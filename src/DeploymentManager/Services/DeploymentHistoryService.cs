@@ -9,6 +9,13 @@ using GenericWeb.DeploymentManager.Models;
 
 namespace GenericWeb.DeploymentManager.Services;
 
+public sealed record DeploymentProjectCatalogEntry(string ProjectId, string ApplicationName, string SiteName, DateTime LatestDeploymentUtc);
+
+public sealed record DeploymentHistoryPage(DeploymentProjectSummary? Summary, IReadOnlyList<DeploymentHistoryRecord> Rows,
+    int PageIndex, int PageSize, int TotalAttempts);
+
+internal sealed record DashboardHistoryEvidence(DeploymentHistoryRecord? Latest, DeploymentHistoryRecord? LatestRecordedRelease);
+
 public sealed class DeploymentHistoryService
 {
     private readonly object _sync = new();
@@ -72,6 +79,9 @@ public sealed class DeploymentHistoryService
         };
 
         Append(record);
+        record.BuildMode = PreserveBuildMode(record.BuildMode);
+        record.Result = PreserveResult(record.Result);
+        if (record.BuildPerformance is { } build) build.BuildMode = PreserveBuildMode(build.BuildMode);
         return record;
     }
 
@@ -122,12 +132,15 @@ public sealed class DeploymentHistoryService
         Append(completed);
     }
 
-    public IReadOnlyList<DeploymentHistoryRecord> GetAttempts(string projectId)
+    public IReadOnlyList<DeploymentHistoryRecord> GetAttempts(string projectId, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var path = GetProjectFile(projectId);
         if (!File.Exists(path)) return Array.Empty<DeploymentHistoryRecord>();
 
-        var events = new List<DeploymentHistoryRecord>();
+        // Keep only the latest event per attempt while reading. Equal timestamps
+        // retain the first event, matching the previous stable OrderBy behavior.
+        var latest = new Dictionary<string, DeploymentHistoryRecord>(StringComparer.OrdinalIgnoreCase);
         lock (_sync)
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -135,28 +148,136 @@ public sealed class DeploymentHistoryService
             int lineNumber = 0;
             while (reader.ReadLine() is string line)
             {
+                ct.ThrowIfCancellationRequested();
                 lineNumber++;
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 try
                 {
-                    events.Add(ReadHistoryRecord(line));
+                    var record = ReadHistoryRecord(line);
+                    if (!latest.TryGetValue(record.AttemptId, out var existing) || record.EventAtUtc > existing.EventAtUtc)
+                        latest[record.AttemptId] = record;
                 }
                 catch (JsonException ex)
                 {
                     // Preserve the original record; never invent dates or successful outcomes.
                     // Report the same damaged row once per process rather than on every refresh.
-                    var key = path + ":" + lineNumber + ":" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(line)));
-                    if (ReportedDamagedRows.TryAdd(key, 0))
-                        InternalDiagnostics.Record(ex, "Read deployment history JSONL record (line " + lineNumber + ")");
+                    ReportDamagedRow(path, lineNumber, line, ex);
                 }
             }
         }
 
-        return events
-            .GroupBy(x => x.AttemptId, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.OrderByDescending(x => x.EventAtUtc).First())
-            .OrderBy(x => x.StartedAtUtc)
-            .ToArray();
+        ct.ThrowIfCancellationRequested();
+        return latest.Values.OrderBy(x => x.StartedAtUtc).ToArray();
+    }
+
+    private static void ReportDamagedRow(string path, int lineNumber, string line, JsonException ex)
+    {
+        var key = path + ":" + lineNumber + ":" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(line.TrimEnd('\r', '\n'))));
+        if (ReportedDamagedRows.TryAdd(key, 0))
+            InternalDiagnostics.Record(ex, "Read deployment history JSONL record (line " + lineNumber + ")");
+    }
+
+    private T? ReadIndexed<T>(string projectId, Func<FileStream, DeploymentHistoryIndex.Snapshot, T> query, CancellationToken ct)
+        where T : class
+    {
+        var path = GetProjectFile(projectId);
+        try
+        {
+            lock (_sync)
+            {
+                ct.ThrowIfCancellationRequested();
+                using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var length = source.Length;
+                var modified = File.GetLastWriteTimeUtc(path);
+                var snapshot = DeploymentHistoryIndex.Read(source, path, (line, text, error) => ReportDamagedRow(path, line, text, error), ct);
+                var result = query(source, snapshot);
+                ct.ThrowIfCancellationRequested();
+                if (!File.Exists(path) || source.Length != length || File.GetLastWriteTimeUtc(path) != modified)
+                    return null;
+                return result;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException or JsonException)
+        {
+            // The legacy reader remains authoritative when an old encoding,
+            // incomplete tail, or a concurrent replacement prevents indexing.
+            return null;
+        }
+    }
+
+    public DeploymentHistoryPage GetHistoryPage(string projectId, int requestedPage, int pageSize, CancellationToken ct = default)
+    {
+        pageSize = Math.Clamp(pageSize, 1, 250);
+        int ClampPage(int count) => Math.Clamp(requestedPage, 0, count == 0 ? 0 : (count - 1) / pageSize);
+        var indexed = ReadIndexed(projectId, (source, snapshot) =>
+        {
+            var sorted = snapshot.Rows.OrderBy(r => r.StartedAtUtc).ThenBy(r => r.FirstOffset).ToArray();
+            var page = ClampPage(sorted.Length);
+            var rows = NewestFirst(sorted, r => r.StartedAtUtc, ct)
+                .Skip(page * pageSize).Take(pageSize).Select(row =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return DeploymentHistoryIndex.ReadRow(source, row);
+                }).ToArray();
+            var summary = sorted.Length == 0 ? null : BuildSummary(projectId, sorted.Select(r => r.ToSummaryRecord()).ToArray(), ct);
+            return new DeploymentHistoryPage(summary, rows, page, pageSize, sorted.Length);
+        }, ct);
+        if (indexed is not null) return indexed;
+
+        var attempts = GetAttempts(projectId, ct);
+        var fallbackPage = ClampPage(attempts.Count);
+        var fallbackRows = NewestFirst(attempts, r => r.StartedAtUtc, ct).Skip(fallbackPage * pageSize).Take(pageSize).ToArray();
+        return new(attempts.Count == 0 ? null : BuildSummary(projectId, attempts, ct), fallbackRows,
+            fallbackPage, pageSize, attempts.Count);
+    }
+
+    internal DashboardHistoryEvidence ReadDashboardHistory(string projectId, CancellationToken ct)
+    {
+        static DashboardHistoryEvidence Select(IReadOnlyList<DeploymentHistoryRecord> ordered)
+        {
+            var completed = ordered.Where(IsRecordedHostedDeployment).OrderBy(r => r.EndedAtUtc).LastOrDefault();
+            return new(ordered.LastOrDefault(), completed);
+        }
+
+        return ReadIndexed(projectId, (_, snapshot) =>
+        {
+            DeploymentHistoryIndex.Row? latest = null, release = null;
+            foreach (var row in snapshot.Rows)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (latest is null || (row.StartedAtUtc, row.FirstOffset).CompareTo((latest.StartedAtUtc, latest.FirstOffset)) > 0)
+                    latest = row;
+                if (IsRecordedHostedDeployment(row.EndedAtUtc, row.Result, row.BuildMode) &&
+                    (release is null || (row.EndedAtUtc, row.StartedAtUtc, row.FirstOffset)
+                        .CompareTo((release.EndedAtUtc, release.StartedAtUtc, release.FirstOffset)) > 0))
+                    release = row;
+            }
+            return new DashboardHistoryEvidence(latest?.ToSummaryRecord(), release?.ToSummaryRecord());
+        }, ct) ?? Select(GetAttempts(projectId, ct));
+    }
+
+    // Reverse the chronological groups, not the equal-time peers within each
+    // group. This retains source order for equal timestamps while avoiding a
+    // second sort and sorted copy of the full index on every page.
+    private static IEnumerable<T> NewestFirst<T>(IReadOnlyList<T> ordered, Func<T, DateTime> started, CancellationToken ct)
+    {
+        var end = ordered.Count;
+        while (end > 0)
+        {
+            var begin = end - 1;
+            var time = started(ordered[begin]);
+            while (begin > 0 && started(ordered[begin - 1]) == time)
+            {
+                ct.ThrowIfCancellationRequested();
+                begin--;
+            }
+            for (var i = begin; i < end; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                yield return ordered[i];
+            }
+            end = begin;
+        }
     }
 
     public IReadOnlyList<DeploymentProjectSummary> GetProjectSummaries()
@@ -177,25 +298,111 @@ public sealed class DeploymentHistoryService
             .ToArray();
     }
 
-    public DeploymentProjectSummary? GetSummary(string projectId)
+    // The project selector needs only identity and recency; do not hold all
+    // projects' detailed attempts and build stages in memory together.
+    public IReadOnlyList<DeploymentProjectCatalogEntry> GetProjectCatalog(CancellationToken ct = default)
     {
-        var attempts = GetAttempts(projectId);
-        return attempts.Count == 0 ? null : BuildSummary(projectId, attempts);
+        ct.ThrowIfCancellationRequested();
+        Directory.CreateDirectory(Root);
+        var catalog = new List<DeploymentProjectCatalogEntry>();
+        foreach (var path in Directory.EnumerateFiles(Root, "*.jsonl", SearchOption.TopDirectoryOnly))
+        {
+            ct.ThrowIfCancellationRequested();
+            var projectId = Path.GetFileNameWithoutExtension(path);
+            var indexed = ReadIndexed(projectId, (_, snapshot) =>
+            {
+                DeploymentHistoryIndex.Row? row = null;
+                foreach (var candidate in snapshot.Rows)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (row is null || (candidate.StartedAtUtc, candidate.FirstOffset)
+                        .CompareTo((row.StartedAtUtc, row.FirstOffset)) > 0)
+                        row = candidate;
+                }
+                return new CatalogLookup(row is null ? null : new(projectId, row.ApplicationName, row.SiteName,
+                    row.EndedAtUtc ?? row.StartedAtUtc));
+            }, ct);
+            if (indexed is not null)
+            {
+                if (indexed.Entry is not null) catalog.Add(indexed.Entry);
+                continue;
+            }
+            var attempts = GetAttempts(projectId, ct);
+            if (attempts.Count == 0) continue;
+            var latest = attempts[^1];
+            catalog.Add(new(projectId, latest.ApplicationName, latest.SiteName,
+                latest.EndedAtUtc ?? latest.StartedAtUtc));
+        }
+        return catalog.OrderByDescending(x => x.LatestDeploymentUtc)
+            .ThenBy(x => x.ApplicationName, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private DeploymentProjectSummary BuildSummary(string projectId, IReadOnlyList<DeploymentHistoryRecord> attempts)
+    private sealed record CatalogLookup(DeploymentProjectCatalogEntry? Entry);
+
+    public DeploymentProjectSummary? GetSummary(string projectId, CancellationToken ct = default)
     {
-        var ordered = attempts.OrderBy(x => x.StartedAtUtc).ToArray();
-        var completed = ordered.Where(x => x.EndedAtUtc.HasValue).ToArray();
-        var durations = completed.Select(x => TimeSpan.FromSeconds(Math.Max(0, x.ElapsedSeconds))).ToArray();
-        var successfulDurations = completed.Where(x => IsResult(x, "Successful")).Select(x => TimeSpan.FromSeconds(Math.Max(0, x.ElapsedSeconds))).ToArray();
-        var intervals = completed
-            .Where(x => x.IntervalSincePreviousSeconds.HasValue)
-            .Select(x => TimeSpan.FromSeconds(Math.Max(0, x.IntervalSincePreviousSeconds!.Value)))
-            .ToArray();
-        var successful = completed.Where(x => IsResult(x, "Successful")).ToArray();
-        var first = ordered.FirstOrDefault();
-        var latest = ordered.LastOrDefault();
+        var attempts = GetAttempts(projectId, ct);
+        ct.ThrowIfCancellationRequested();
+        return attempts.Count == 0 ? null : BuildSummary(projectId, attempts, ct);
+    }
+
+    private DeploymentProjectSummary BuildSummary(string projectId, IReadOnlyList<DeploymentHistoryRecord> attempts, CancellationToken ct = default)
+    {
+        // Both JSONL readers pass chronological records. Aggregate without
+        // allocating separate arrays for outcomes, durations or intervals.
+        var first = attempts.Count == 0 ? null : attempts[0];
+        var latest = attempts.Count == 0 ? null : attempts[^1];
+        int completed = 0, success = 0, hosted = 0, local = 0, failed = 0, cancelled = 0;
+        int unknown = 0, smart = 0, full = 0, prepared = 0, intervalCount = 0;
+        decimal runtimeTicks = 0, successfulTicks = 0, intervalTicks = 0;
+        long fastest = long.MaxValue, slowest = 0;
+        var versions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in attempts)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!row.EndedAtUtc.HasValue) continue;
+            completed++;
+            var ticks = TimeSpan.FromSeconds(row.ElapsedSeconds).Ticks;
+            runtimeTicks += ticks;
+            fastest = Math.Min(fastest, ticks);
+            slowest = Math.Max(slowest, ticks);
+            if (row.IntervalSincePreviousSeconds is double interval)
+            {
+                intervalCount++;
+                intervalTicks += TimeSpan.FromSeconds(interval).Ticks;
+            }
+            switch (row.Result)
+            {
+                case "Successful":
+                    success++;
+                    successfulTicks += ticks;
+                    if (IsRecordedHostedDeployment(row))
+                    {
+                        hosted++;
+                        if (!string.IsNullOrWhiteSpace(row.ApplicationVersion)) versions.Add(row.ApplicationVersion);
+                    }
+                    else if (IsLocalTest(row.BuildMode)) local++;
+                    break;
+                case "Failed":
+                case "RecoveryFailed": failed++; break;
+                case "Cancelled": cancelled++; break;
+                default: unknown++; break;
+            }
+            switch (row.BuildMode)
+            {
+                case "Fast Local Test":
+                case "Fast IIS Update":
+                case "Fast Build":
+                case "Smart Deploy": smart++; break;
+                case "Full IIS Deploy":
+                case "Full Deploy": full++; break;
+                case "Prepared IIS Publish":
+                case "Visual Studio prepared":
+                case "Publish folder": prepared++; break;
+            }
+        }
+        static TimeSpan Duration(decimal ticks) => TimeSpan.FromTicks((long)Math.Min(ticks, long.MaxValue));
+        static TimeSpan AverageDuration(decimal ticks, int count) => Duration(count == 0 ? 0 : ticks / count);
 
         return new DeploymentProjectSummary
         {
@@ -203,31 +410,31 @@ public sealed class DeploymentHistoryService
             ApplicationName = latest?.ApplicationName ?? first?.ApplicationName ?? "Unknown application",
             SiteName = latest?.SiteName ?? first?.SiteName ?? string.Empty,
             DatabaseName = latest?.DatabaseName ?? first?.DatabaseName ?? string.Empty,
-            TotalAttempts = ordered.Length,
-            SuccessfulAttempts = completed.Count(x => IsResult(x, "Successful")),
-            FailedAttempts = completed.Count(x => IsResult(x, "Failed") || IsResult(x, "RecoveryFailed")),
-            CancelledAttempts = completed.Count(x => IsResult(x, "Cancelled")),
-            IncompleteAttempts = ordered.Count(x => !x.EndedAtUtc.HasValue),
-            DistinctVersions = successful
-                .Select(x => x.ApplicationVersion)
-                .Where(x => !string.IsNullOrWhiteSpace(x))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Count(),
+            TotalAttempts = attempts.Count,
+            SuccessfulAttempts = success,
+            FailedAttempts = failed,
+            RecordedHostedSuccesses = hosted,
+            SuccessfulLocalTests = local,
+            SuccessfulUnknownMode = success - hosted - local,
+            UnknownResultAttempts = unknown,
+            CancelledAttempts = cancelled,
+            IncompleteAttempts = attempts.Count - completed,
+            DistinctVersions = versions.Count,
             FirstDeploymentUtc = first?.StartedAtUtc,
             LatestDeploymentUtc = latest?.EndedAtUtc ?? latest?.StartedAtUtc,
             CalendarLifetime = first is null || latest is null
                 ? TimeSpan.Zero
                 : (latest.EndedAtUtc ?? latest.StartedAtUtc) - first.StartedAtUtc,
-            CumulativeRuntime = Sum(durations),
-            AverageRuntime = Average(durations),
-            AverageSuccessfulRuntime = Average(successfulDurations),
-            FastestRuntime = durations.Length == 0 ? TimeSpan.Zero : durations.Min(),
-            SlowestRuntime = durations.Length == 0 ? TimeSpan.Zero : durations.Max(),
-            AverageInterval = Average(intervals),
-            SmartDeployCount = completed.Count(x => string.Equals(x.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase) || string.Equals(x.BuildMode, "Fast IIS Update", StringComparison.OrdinalIgnoreCase) || string.Equals(x.BuildMode, "Fast Build", StringComparison.OrdinalIgnoreCase) || string.Equals(x.BuildMode, "Smart Deploy", StringComparison.OrdinalIgnoreCase)),
-            FullDeployCount = completed.Count(x => string.Equals(x.BuildMode, "Full IIS Deploy", StringComparison.OrdinalIgnoreCase) || string.Equals(x.BuildMode, "Full Deploy", StringComparison.OrdinalIgnoreCase)),
-            PreparedDeployCount = completed.Count(x => x.BuildMode.Contains("prepared", StringComparison.OrdinalIgnoreCase) || x.BuildMode.Contains("publish folder", StringComparison.OrdinalIgnoreCase)),
-            Attempts = ordered
+            CumulativeRuntime = Duration(runtimeTicks),
+            AverageRuntime = AverageDuration(runtimeTicks, completed),
+            AverageSuccessfulRuntime = AverageDuration(successfulTicks, success),
+            FastestRuntime = TimeSpan.FromTicks(completed == 0 ? 0 : fastest),
+            SlowestRuntime = TimeSpan.FromTicks(slowest),
+            AverageInterval = AverageDuration(intervalTicks, intervalCount),
+            SmartDeployCount = smart,
+            FullDeployCount = full,
+            PreparedDeployCount = prepared,
+            Attempts = attempts
         };
     }
 
@@ -255,9 +462,46 @@ public sealed class DeploymentHistoryService
             !document.RootElement.TryGetProperty("StartedAtUtc", out var started) ||
             started.ValueKind != JsonValueKind.String || !started.TryGetDateTime(out var date) || date == default)
             throw new JsonException("Required deployment history identity or timestamp is invalid.");
-        return document.RootElement.Deserialize<DeploymentHistoryRecord>()
+        var record = document.RootElement.Deserialize<DeploymentHistoryRecord>()
             ?? throw new JsonException("Null deployment history record.");
+        // Explicit nulls/invalid numeric data must not crash the entire history
+        // screen or be silently converted into a successful attempt. Missing
+        // optional legacy fields continue to use model defaults.
+        if (record.BuildMode is null || record.Result is null ||
+            !IsValidDuration(record.ElapsedSeconds) ||
+            (record.IntervalSincePreviousSeconds is double interval && !IsValidDuration(interval)))
+            throw new JsonException("Invalid history mode, result or duration.");
+        if (record.BuildPerformance is { } performance &&
+            (performance.Stages is null || !IsValidDuration(performance.TotalMilliseconds / 1000d) ||
+             performance.Stages.Any(stage => stage is null || stage.Status is null ||
+                 !IsValidDuration(stage.ElapsedMilliseconds / 1000d))))
+            throw new JsonException("Invalid build performance history.");
+        record.BuildMode = PreserveBuildMode(record.BuildMode);
+        record.Result = PreserveResult(record.Result);
+        // Legacy raw text is projected into a redacted read model only.
+        record.ApplicationName = SecretRedactor.Redact(record.ApplicationName);
+        record.SiteName = SecretRedactor.Redact(record.SiteName);
+        record.DatabaseName = SecretRedactor.Redact(record.DatabaseName);
+        record.SourceFolder = SecretRedactor.Redact(record.SourceFolder);
+        record.DeploymentTargetPath = SecretRedactor.Redact(record.DeploymentTargetPath);
+        record.ApplicationVersion = SecretRedactor.Redact(record.ApplicationVersion);
+        record.SessionLog = SecretRedactor.Redact(record.SessionLog);
+        if (record.BuildPerformance is { } build)
+        {
+            build.BuildMode = PreserveBuildMode(build.BuildMode);
+            build.DependencyMode = SecretRedactor.Redact(build.DependencyMode);
+            foreach (var stage in build.Stages)
+            {
+                stage.Name = SecretRedactor.Redact(stage.Name);
+                stage.Status = SecretRedactor.Redact(stage.Status);
+                stage.Detail = SecretRedactor.Redact(stage.Detail);
+            }
+        }
+        return record;
     }
+
+    internal static bool IsValidDuration(double seconds) => double.IsFinite(seconds) &&
+        seconds >= 0 && seconds < TimeSpan.MaxValue.TotalSeconds;
 
     // Redact text BEFORE writing JSON. Replacing arbitrary substrings in the
     // serialized document destroys timestamps, IDs and numeric measurements
@@ -271,11 +515,14 @@ public sealed class DeploymentHistoryService
                 if (obj[name] is JsonValue value && value.TryGetValue<string>(out var text))
                     obj[name] = SecretRedactor.Redact(text);
         }
+        root["BuildMode"] = PreserveBuildMode(record.BuildMode);
+        root["Result"] = PreserveResult(record.Result);
         Clean(root, "ApplicationName", "SiteName", "DatabaseName", "SourceFolder",
-            "DeploymentTargetPath", "ApplicationVersion", "SessionLog", "BuildMode");
+            "DeploymentTargetPath", "ApplicationVersion", "SessionLog");
         if (root["BuildPerformance"] is JsonObject performance)
         {
-            Clean(performance, "BuildMode", "DependencyMode");
+            performance["BuildMode"] = PreserveBuildMode(record.BuildPerformance?.BuildMode);
+            Clean(performance, "DependencyMode");
             if (performance["Stages"] is JsonArray stages)
                 foreach (var stage in stages.OfType<JsonObject>())
                     Clean(stage, "Name", "Status", "Detail");
@@ -301,11 +548,49 @@ public sealed class DeploymentHistoryService
         return "Failed";
     }
 
+    private static readonly string[] HistoryResults =
+        ["InProgress", "Successful", "Failed", "Cancelled", "RecoveryFailed"];
+    private static readonly string[] HostedModes =
+        ["Fast IIS Update", "Full IIS Deploy", "Prepared IIS Publish", "Visual Studio prepared", "Full Deploy"];
+    private static readonly string[] OtherModes = ["Fast Local Test", "Fast Build", "Smart Deploy", "Publish folder"];
+
+    // These finite vocabularies are generated metadata. Unknown and partly
+    // redacted historical values must never be promoted to a known outcome.
+    private static string PreserveMetadata(string? value, params string[][] groups)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        foreach (var group in groups)
+            foreach (var option in group)
+                if (option.Equals(value, StringComparison.OrdinalIgnoreCase)) return option;
+        const string unknown = "Unrecognized: ";
+        if (value.StartsWith(unknown, StringComparison.Ordinal)) value = value[unknown.Length..];
+        return unknown + SecretRedactor.Redact(value);
+    }
+
+    internal static string PreserveBuildMode(string? value) => PreserveMetadata(value, HostedModes, OtherModes);
+    internal static string PreserveResult(string? value) => PreserveMetadata(value, HistoryResults);
+
     private static bool IsResult(DeploymentHistoryRecord record, string result) =>
         string.Equals(record.Result, result, StringComparison.OrdinalIgnoreCase);
 
-    private static TimeSpan Sum(IEnumerable<TimeSpan> values) => TimeSpan.FromTicks(values.Sum(x => x.Ticks));
-    private static TimeSpan Average(IReadOnlyCollection<TimeSpan> values) => values.Count == 0 ? TimeSpan.Zero : TimeSpan.FromTicks((long)values.Average(x => x.Ticks));
+    internal static bool IsLocalTest(string mode) => string.Equals(mode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsRecordedHostedDeployment(DeploymentHistoryRecord row) =>
+        IsRecordedHostedDeployment(row.EndedAtUtc, row.Result, row.BuildMode);
+
+    private static bool IsRecordedHostedDeployment(DateTime? ended, string result, string mode) =>
+        ended.HasValue && string.Equals(result, "Successful", StringComparison.OrdinalIgnoreCase) &&
+        HostedModes.Contains(mode, StringComparer.OrdinalIgnoreCase);
+
+    internal static string DescribeAttemptResult(DeploymentHistoryRecord row)
+    {
+        if (!row.EndedAtUtc.HasValue) return "In progress / interrupted";
+        if (!IsResult(row, "Successful"))
+            return string.IsNullOrWhiteSpace(row.Result) ? "Unrecognized result" : row.Result;
+        if (IsLocalTest(row.BuildMode)) return "Successful local test — IIS unchanged";
+        if (IsRecordedHostedDeployment(row)) return "Recorded hosted success";
+        return "Successful attempt — hosting not established";
+    }
 
     private static string DetectApplicationVersion(DeploymentProfile profile)
     {

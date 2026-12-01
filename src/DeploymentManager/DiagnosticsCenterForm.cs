@@ -12,7 +12,7 @@ public sealed partial class DiagnosticsCenterForm : Form
     private readonly string _currentLog;
     private readonly DiagnosticBundleService _bundle = new();
     private readonly RuntimeMetricsService _runtimeMetrics;
-    private readonly System.Windows.Forms.Timer _metricsTimer = new() { Interval = 2000 };
+    private readonly System.Windows.Forms.Timer _metricsTimer = new() { Interval = 5000 };
     private TabPage? _runtimeResourcesTab;
     private Action? _refreshRuntimeResources;
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
@@ -41,6 +41,7 @@ public sealed partial class DiagnosticsCenterForm : Form
         _currentLog = currentLog;
         _runtimeMetrics = runtimeMetrics;
 
+        GwdUi.ConfigureForm(this);
         Text = $"Diagnostics & Deployment History Center — {ProductInfo.DisplayVersion}";
         Width = 1260;
         Height = 820;
@@ -105,7 +106,7 @@ public sealed partial class DiagnosticsCenterForm : Form
         MainMenuStrip = menu;
         root.Controls.Add(menu, 0, 0);
 
-        var statusBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(12, 4, 8, 5), WrapContents = false };
+        var statusBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(12, 4, 8, 5), WrapContents = true };
         statusBar.Controls.Add(_exportStatus);
         statusBar.Controls.Add(new Label
         {
@@ -133,6 +134,7 @@ public sealed partial class DiagnosticsCenterForm : Form
 
         root.Controls.Add(_tabs, 0, 2);
         Controls.Add(root);
+        GwdUi.StyleTree(this);
         UpdateActionMenuState();
         // Closing the dialog stops further progress callbacks and requests
         // cancellation; the worker disposes its temporary ZIP in its own finally.
@@ -216,6 +218,7 @@ public sealed partial class DiagnosticsCenterForm : Form
         {
             _materializingTab = true;
             created = factory();
+            GwdUi.StyleTree(created);
             var index = _tabs.TabPages.IndexOf(placeholder);
             var section = _sectionByTab[placeholder];
             // Keep the actual tab alive: its event handlers, metrics timer and
@@ -264,13 +267,15 @@ public sealed partial class DiagnosticsCenterForm : Form
         header.Controls.Add(projects);
         root.Controls.Add(header, 0, 0);
 
-        var summary = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill, Font = new Font("Consolas", 9F), Text = "Loading deployment history..." };
+        var summary = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill, Font = GwdUi.Mono, Text = "Loading deployment history..." };
         var grid = new DataGridView
         {
             Dock = DockStyle.Fill,
             ReadOnly = true,
             AllowUserToAddRows = false,
             AllowUserToDeleteRows = false,
+            VirtualMode = true,
+            AutoGenerateColumns = false,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
             SelectionMode = DataGridViewSelectionMode.FullRowSelect,
             MultiSelect = false
@@ -287,9 +292,13 @@ public sealed partial class DiagnosticsCenterForm : Form
         const int pageSize = 200;
         var records = Array.Empty<DeploymentHistoryRecord>();
         var page = 0;
+        var total = 0;
+        var loadingPage = false;
         var generation = 0;
         var selectingProjects = false;
         var loadingProjects = false;
+        CancellationTokenSource? historyRequest = null;
+        CancellationTokenSource? catalogRequest = null;
         var previous = new Button { Text = "Previous", AutoSize = true, Enabled = false };
         var next = new Button { Text = "Next", AutoSize = true, Enabled = false };
         var pageInfo = new Label { AutoSize = true, ForeColor = Color.DimGray, Padding = new Padding(8, 7, 0, 0), Text = "Loading..." };
@@ -299,63 +308,90 @@ public sealed partial class DiagnosticsCenterForm : Form
         navigation.Controls.Add(pageInfo);
         root.Controls.Add(navigation, 0, 3);
 
+        foreach (DataGridViewColumn column in grid.Columns)
+            column.SortMode = DataGridViewColumnSortMode.NotSortable;
+        grid.CellValueNeeded += (_, e) =>
+        {
+            var index = e.RowIndex;
+            if (e.RowIndex < 0 || index < 0 || index >= records.Length) return;
+            var a = records[index];
+            e.Value = e.ColumnIndex switch
+            {
+                0 => a.StartedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+                1 => DeploymentHistoryService.DescribeAttemptResult(a),
+                2 => a.EndedAtUtc.HasValue ? TimeSpan.FromSeconds(Math.Max(0, a.ElapsedSeconds)).ToString(@"hh\:mm\:ss") : "—",
+                3 => a.BuildMode,
+                4 => string.IsNullOrWhiteSpace(a.ApplicationVersion) ? "—" : a.ApplicationVersion,
+                5 => a.DeploymentTargetPath,
+                _ => null
+            };
+        };
+
         void RenderPage()
         {
             if (tab.IsDisposed) return;
-            var pages = Math.Max(1, (records.Length + pageSize - 1) / pageSize);
+            var pages = total == 0 ? 1 : (total - 1) / pageSize + 1;
             page = Math.Clamp(page, 0, pages - 1);
-            grid.SuspendLayout();
-            try
-            {
-                grid.Rows.Clear();
-                foreach (var a in records.Skip(page * pageSize).Take(pageSize))
-                {
-                    var duration = a.EndedAtUtc.HasValue ? TimeSpan.FromSeconds(Math.Max(0, a.ElapsedSeconds)).ToString(@"hh\:mm\:ss") : "—";
-                    grid.Rows.Add(a.StartedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), a.EndedAtUtc.HasValue ? a.Result : "Interrupted", duration, a.BuildMode,
-                        string.IsNullOrWhiteSpace(a.ApplicationVersion) ? "—" : a.ApplicationVersion, a.DeploymentTargetPath);
-                }
-            }
-            finally { grid.ResumeLayout(); }
-            previous.Enabled = page > 0;
-            next.Enabled = page < pages - 1;
-            pageInfo.Text = $"Page {page + 1}/{pages} — {records.Length} deployment(s)";
+            grid.RowCount = records.Length;
+            grid.ClearSelection();
+            grid.Invalidate();
+            previous.Enabled = !loadingPage && page > 0;
+            next.Enabled = !loadingPage && page < pages - 1;
+            pageInfo.Text = $"Page {page + 1}/{pages} — {total} attempt(s)";
         }
 
-        async Task LoadProjectAsync()
+        async Task LoadProjectAsync(int requestedPage = 0)
         {
+            historyRequest?.Cancel();
+            var requested = ++generation;
             if (projects.SelectedItem is not ProjectChoice choice)
             {
                 records = Array.Empty<DeploymentHistoryRecord>();
+                page = total = 0;
+                loadingPage = false;
                 summary.Text = "No deployment history has been recorded yet.";
                 RenderPage();
                 return;
             }
-            var requested = ++generation;
+            var request = new CancellationTokenSource();
+            historyRequest = request;
             var id = choice.ProjectId;
-            summary.Text = "Loading project history...";
+            loadingPage = true;
+            if (requestedPage == 0)
+            {
+                records = Array.Empty<DeploymentHistoryRecord>();
+                page = total = 0;
+                summary.Text = "Loading project history...";
+            }
+            RenderPage();
             pageInfo.Text = "Loading...";
             try
             {
-                var result = await Task.Run(() =>
-                {
-                    var s = _history.GetSummary(id);
-                    return (Text: s is null ? string.Empty : BuildSummaryText(s),
-                        Records: s?.Attempts.OrderByDescending(x => x.StartedAtUtc).ToArray() ?? Array.Empty<DeploymentHistoryRecord>());
-                });
-                if (requested != generation || IsDisposed || Disposing || tab.IsDisposed ||
+                var result = await Task.Run(() => _history.GetHistoryPage(id, requestedPage, pageSize, request.Token), request.Token);
+                if (request.IsCancellationRequested || requested != generation || IsDisposed || Disposing || tab.IsDisposed ||
                     (projects.SelectedItem as ProjectChoice)?.ProjectId != id) return;
-                records = result.Records;
-                summary.Text = records.Length == 0 ? "No deployment history has been recorded yet." : result.Text;
-                page = 0;
+                records = result.Rows.ToArray();
+                total = result.TotalAttempts;
+                page = result.PageIndex;
+                loadingPage = false;
+                summary.Text = result.Summary is null ? "No deployment history has been recorded yet." : BuildSummaryText(result.Summary);
                 RenderPage();
             }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
             catch (Exception ex)
             {
                 InternalDiagnostics.Record(ex, "Load diagnostic project history");
                 if (requested != generation || IsDisposed || Disposing || tab.IsDisposed) return;
                 records = Array.Empty<DeploymentHistoryRecord>();
+                page = total = 0;
+                loadingPage = false;
                 summary.Text = "Deployment history unavailable: " + SecretRedactor.Redact(ex.Message);
                 RenderPage();
+            }
+            finally
+            {
+                if (ReferenceEquals(historyRequest, request)) historyRequest = null;
+                request.Dispose();
             }
         }
 
@@ -363,6 +399,10 @@ public sealed partial class DiagnosticsCenterForm : Form
         {
             if (loadingProjects) return;
             loadingProjects = true;
+            projects.Enabled = false;
+            historyRequest?.Cancel();
+            var request = new CancellationTokenSource();
+            catalogRequest = request;
             UpdateActionMenuState();
             var requested = ++generation;
             pageInfo.Text = "Loading projects...";
@@ -370,7 +410,7 @@ public sealed partial class DiagnosticsCenterForm : Form
             try
             {
                 var preferred = selectedId ?? _history.GetProjectId(_profile);
-                var summaries = await Task.Run(() => _history.GetProjectSummaries());
+                var summaries = await Task.Run(() => _history.GetProjectCatalog(request.Token), request.Token);
                 if (requested != generation || IsDisposed || Disposing || tab.IsDisposed) return;
                 selectingProjects = true;
                 projects.BeginUpdate();
@@ -389,6 +429,7 @@ public sealed partial class DiagnosticsCenterForm : Form
                 finally { projects.EndUpdate(); selectingProjects = false; }
                 await LoadProjectAsync();
             }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
             catch (Exception ex)
             {
                 InternalDiagnostics.Record(ex, "Load diagnostics project list");
@@ -401,7 +442,13 @@ public sealed partial class DiagnosticsCenterForm : Form
             finally
             {
                 loadingProjects = false;
-                if (!IsDisposed && !Disposing && !tab.IsDisposed) UpdateActionMenuState();
+                if (ReferenceEquals(catalogRequest, request)) catalogRequest = null;
+                request.Dispose();
+                if (!IsDisposed && !Disposing && !tab.IsDisposed)
+                {
+                    projects.Enabled = true;
+                    UpdateActionMenuState();
+                }
             }
         }
 
@@ -411,11 +458,13 @@ public sealed partial class DiagnosticsCenterForm : Form
         };
         _tabRefreshActions[tab] = LoadProjectsAsync;
         _tabRefreshAvailable[tab] = () => !loadingProjects;
-        previous.Click += (_, _) => { if (page > 0) { page--; RenderPage(); } };
-        next.Click += (_, _) => { if ((page + 1) * pageSize < records.Length) { page++; RenderPage(); } };
+        previous.Click += async (_, _) => { if (!loadingPage && page > 0) await LoadProjectAsync(page - 1); };
+        next.Click += async (_, _) => { if (!loadingPage && (long)(page + 1) * pageSize < total) await LoadProjectAsync(page + 1); };
         tab.Disposed += (_, _) =>
         {
             generation++;
+            historyRequest?.Cancel();
+            catalogRequest?.Cancel();
             _tabRefreshActions.Remove(tab);
             _tabRefreshAvailable.Remove(tab);
         };
@@ -424,56 +473,136 @@ public sealed partial class DiagnosticsCenterForm : Form
         return tab;
     }
 
+    // A bounded preview is not the evidence file. Export and Open continue
+    // to use the original, complete files. No disk I/O runs in tab construction.
+    private const int MaxDiagnosticPreviewChars = 500_000;
+
+    private static string ReadDiagnosticPreview(string path, bool tail)
+    {
+        if (!File.Exists(path)) return "No file is available.";
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        var offset = tail ? Math.Max(0L, stream.Length - MaxDiagnosticPreviewChars) : 0L;
+        stream.Seek(offset, SeekOrigin.Begin);
+        using var reader = new StreamReader(stream);
+        var buffer = new char[MaxDiagnosticPreviewChars];
+        var count = reader.ReadBlock(buffer, 0, buffer.Length);
+        var more = reader.Peek() >= 0;
+        var text = new string(buffer, 0, count);
+        if (offset > 0) text = "[... latest log preview; export contains the complete log ...]\r\n" + text;
+        if (more) text += "\r\n[... preview limit reached; open or export the complete original file ...]";
+        return text;
+    }
+
     private TabPage CreateLogTab()
     {
         var tab = new TabPage("Current Log");
-        var box = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, WordWrap = false, Font = new Font("Consolas", 9.5F) };
-        try
-        {
-            if (File.Exists(_currentLog))
-            {
-                using var fs = new FileStream(_currentLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                fs.Seek(Math.Max(0, fs.Length - 500_000), SeekOrigin.Begin);
-                using var reader = new StreamReader(fs);
-                box.Text = reader.ReadToEnd();
-                box.SelectionStart = box.TextLength;
-                box.ScrollToCaret();
-            }
-        }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Diagnostics current log tab"); box.Text = GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message); }
+        var box = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, WordWrap = false, Font = GwdUi.MonoReading };
         tab.Controls.Add(box);
+        var generation = 0;
+        async Task LoadLogAsync()
+        {
+            var request = ++generation;
+            box.Text = "Loading current log...";
+            string text;
+            try { text = await Task.Run(() => ReadDiagnosticPreview(_currentLog, tail: true)); }
+            catch (Exception ex)
+            {
+                InternalDiagnostics.Record(ex, "Diagnostics current log tab");
+                text = SecretRedactor.Redact(ex.Message);
+            }
+            if (tab.IsDisposed || box.IsDisposed || request != generation) return;
+            box.Text = text;
+            box.SelectionStart = box.TextLength;
+            box.ScrollToCaret();
+        }
+        _tabRefreshActions[tab] = LoadLogAsync;
+        _ = LoadLogAsync();
         return tab;
     }
 
     private TabPage CreateFilesTab(string title, string folder, string pattern)
     {
         var tab = new TabPage(title);
-        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 430 };
-        var list = new ListBox { Dock = DockStyle.Fill, Font = new Font("Consolas", 9F) };
-        var preview = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, WordWrap = false, Font = new Font("Consolas", 9F) };
-        try
+        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical };
+        var splitterInitialized = false;
+        void FitInitialSplitter()
         {
-            if (Directory.Exists(folder))
-                foreach (var file in Directory.EnumerateFiles(folder, pattern).OrderByDescending(File.GetLastWriteTime).Take(500)) list.Items.Add(file);
+            var available = split.ClientSize.Width - split.SplitterWidth;
+            if (splitterInitialized || !split.IsHandleCreated || available <= split.Panel1MinSize + split.Panel2MinSize) return;
+            var preferred = Math.Min(UI.Controls.ResponsiveLayout.Pixels(split, 430), (int)(available * 0.4));
+            split.SplitterDistance = Math.Clamp(preferred, split.Panel1MinSize, available - split.Panel2MinSize);
+            splitterInitialized = true;
         }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Diagnostics file list: " + folder); }
-        list.SelectedIndexChanged += (_, _) =>
+        split.HandleCreated += (_, _) => FitInitialSplitter();
+        split.ClientSizeChanged += (_, _) => FitInitialSplitter();
+        var list = new ListBox { Dock = DockStyle.Fill, Font = GwdUi.Mono };
+        var preview = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, WordWrap = false, Font = GwdUi.Mono };
+        var listGeneration = 0;
+        var previewGeneration = 0;
+
+        async Task LoadFilesAsync()
         {
+            var request = ++listGeneration;
+            var previous = list.SelectedItem as string;
+            preview.Text = "Loading diagnostic files...";
+            string[] files;
+            try
+            {
+                files = await Task.Run(() => Directory.Exists(folder)
+                    ? Directory.EnumerateFiles(folder, pattern).OrderByDescending(File.GetLastWriteTime).Take(500).ToArray()
+                    : Array.Empty<string>());
+            }
+            catch (Exception ex)
+            {
+                InternalDiagnostics.Record(ex, "Diagnostics file list: " + folder);
+                if (!tab.IsDisposed && !preview.IsDisposed && request == listGeneration)
+                    preview.Text = SecretRedactor.Redact(ex.Message);
+                return;
+            }
+            if (tab.IsDisposed || list.IsDisposed || preview.IsDisposed || request != listGeneration) return;
+            ++previewGeneration;
+            list.BeginUpdate();
+            try
+            {
+                list.Items.Clear();
+                list.Items.AddRange(files);
+            }
+            finally { list.EndUpdate(); }
+            preview.Text = files.Length == 0 ? "No diagnostic files found." : "Select a file. Double-click to open the full original.";
+            if (previous is not null && Array.IndexOf(files, previous) >= 0)
+                list.SelectedItem = previous;
+        }
+
+        list.SelectedIndexChanged += async (_, _) =>
+        {
+            var request = ++previewGeneration;
             if (list.SelectedItem is not string file) return;
-            try { preview.Text = File.ReadAllText(file); }
-            catch (Exception ex) { InternalDiagnostics.Record(ex, "Diagnostics file preview: " + file); preview.Text = GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message); }
+            preview.Text = "Loading preview...";
+            string text;
+            try { text = await Task.Run(() => ReadDiagnosticPreview(file, tail: false)); }
+            catch (Exception ex)
+            {
+                InternalDiagnostics.Record(ex, "Diagnostics file preview: " + file);
+                text = SecretRedactor.Redact(ex.Message);
+            }
+            if (tab.IsDisposed || preview.IsDisposed || list.IsDisposed || request != previewGeneration ||
+                !string.Equals(list.SelectedItem as string, file, StringComparison.Ordinal)) return;
+            preview.Text = text;
         };
         list.DoubleClick += (_, _) => { if (list.SelectedItem is string file) OpenTarget(file); };
         split.Panel1.Controls.Add(list);
         split.Panel2.Controls.Add(preview);
         tab.Controls.Add(split);
+        _tabRefreshActions[tab] = LoadFilesAsync;
+        _ = LoadFilesAsync();
         return tab;
     }
 
     private TabPage CreatePerformanceTab()
     {
         var tab = new TabPage("Build Performance");
-        var box = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = new Font("Consolas", 9F) };
+        var box = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = GwdUi.Mono };
         box.Text = _deployment.LastPerformanceSnapshot?.ToPlainText() ?? "No build performance snapshot is available in the current session. Historical stage timings remain available in Deployment History.";
         tab.Controls.Add(box);
         return tab;
@@ -486,8 +615,8 @@ public sealed partial class DiagnosticsCenterForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var current = new Label { AutoSize = true, Font = new Font("Segoe UI Semibold", 11F), Text = "Sampling..." };
-        var history = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = new Font("Consolas", 9F) };
+        var current = new Label { AutoSize = true, Font = GwdUi.Section, Text = "Sampling..." };
+        var history = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = GwdUi.Mono };
         var note = new Label { AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(1000, 0), Text = "CPU/RAM is sampled by the main Wizard every 5 seconds. This tab displays the latest measured sample and never creates extra samples. History is bounded to 720 measurements; no forced GC runs." };
         root.Controls.Add(current, 0, 0); root.Controls.Add(history, 0, 1); root.Controls.Add(note, 0, 2);
         DateTimeOffset? lastRenderedAt = null;
@@ -508,7 +637,7 @@ public sealed partial class DiagnosticsCenterForm : Form
 
             lastRenderedAt = sample.At;
             current.Text = $"Measured {sample.At:HH:mm:ss} | {sample.ToDisplayText()}";
-            var lines = _runtimeMetrics.GetHistory().TakeLast(240)
+            var lines = _runtimeMetrics.GetRecentHistory(240)
                 .Select(x => $"{x.At:HH:mm:ss} | {x.ToDisplayText()}");
             history.Text = string.Join(Environment.NewLine, lines);
             history.SelectionStart = history.TextLength;
@@ -653,7 +782,7 @@ public sealed partial class DiagnosticsCenterForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.Controls.Add(new Label { Text = "Diagnostic file created successfully:", AutoSize = true, Font = new Font("Segoe UI Semibold", 10F) }, 0, 0);
+        root.Controls.Add(new Label { Text = "Diagnostic file created successfully:", AutoSize = true, Font = GwdUi.Section }, 0, 0);
         var pathBox = new TextBox { Text = path, ReadOnly = true, Dock = DockStyle.Fill };
         root.Controls.Add(pathBox, 0, 1);
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
@@ -681,21 +810,23 @@ public sealed partial class DiagnosticsCenterForm : Form
             $"Database                  : {Dash(s.DatabaseName)}",
             $"Project ID                : {s.ProjectId}",
             $"Total attempts            : {s.TotalAttempts}",
-            $"Successful / Failed       : {s.SuccessfulAttempts} / {s.FailedAttempts}",
+            $"Successful / Failed attempts: {s.SuccessfulAttempts} / {s.FailedAttempts}",
+            $"Hosted / local / unknown   : {s.RecordedHostedSuccesses} / {s.SuccessfulLocalTests} / {s.SuccessfulUnknownMode}",
+            $"Unrecognized results       : {s.UnknownResultAttempts}",
             $"Cancelled / Interrupted   : {s.CancelledAttempts} / {s.IncompleteAttempts}",
-            $"Distinct released versions: {s.DistinctVersions}",
-            $"First deployment          : {FormatDate(s.FirstDeploymentUtc)}",
-            $"Latest deployment         : {FormatDate(s.LatestDeploymentUtc)}",
+            $"Distinct recorded hosted versions: {s.DistinctVersions}",
+            $"First attempt          : {FormatDate(s.FirstDeploymentUtc)}",
+            $"Latest attempt         : {FormatDate(s.LatestDeploymentUtc)}",
             $"Calendar lifetime         : {FormatDuration(s.CalendarLifetime)}",
-            $"Cumulative deploy runtime : {FormatDuration(s.CumulativeRuntime)}",
-            $"Average deployment        : {FormatDuration(s.AverageRuntime)}",
-            $"Average successful deploy : {FormatDuration(s.AverageSuccessfulRuntime)}",
+            $"Cumulative attempt runtime : {FormatDuration(s.CumulativeRuntime)}",
+            $"Average attempt        : {FormatDuration(s.AverageRuntime)}",
+            $"Average successful attempt : {FormatDuration(s.AverageSuccessfulRuntime)}",
             $"Fastest / Slowest         : {FormatDuration(s.FastestRuntime)} / {FormatDuration(s.SlowestRuntime)}",
             $"Fast / Full / Prepared    : {s.SmartDeployCount} / {s.FullDeployCount} / {s.PreparedDeployCount}"
         });
     }
 
-    private static string DisplayProjectName(DeploymentProjectSummary s) => string.IsNullOrWhiteSpace(s.SiteName) ? s.ApplicationName : $"{s.ApplicationName} — {s.SiteName}";
+    private static string DisplayProjectName(DeploymentProjectCatalogEntry s) => string.IsNullOrWhiteSpace(s.SiteName) ? s.ApplicationName : $"{s.ApplicationName} — {s.SiteName}";
     private static string Dash(string value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
     private static string FormatDate(DateTime? utc) => utc.HasValue ? utc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "—";
     private static string FormatDuration(TimeSpan duration) => duration.TotalDays >= 1 ? $"{duration.TotalDays:0.0} days" : duration.ToString(@"hh\:mm\:ss");

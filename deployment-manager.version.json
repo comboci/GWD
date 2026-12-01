@@ -1,6 +1,6 @@
 {
-  "version": "268.0.0",
+  "version": "290.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V268 — preserve structured history and export active session logs"
+  "commitNote": "V290-R — GWD final remediation R01–R08; owner source and Windows acceptance pending"
 }

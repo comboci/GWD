@@ -22,6 +22,7 @@ public sealed class AppDataService
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     public string Root { get; } = ResolveRoot();
+    private const long MaximumSettingsBytes = 1024 * 1024;
     public string Logs => Path.Combine(Root, "Logs");
     public string Cache => Path.Combine(Root, "Cache");
     public string NpmCache => Path.Combine(Cache, "npm");
@@ -35,8 +36,8 @@ public sealed class AppDataService
 
     public AppDataService()
     {
-        Directory.CreateDirectory(Root);
         InternalDiagnostics.Configure(Root);
+        EnsureDirectory(Root, nameof(Root));
         EnsureDirectory(Logs, nameof(Logs));
         EnsureDirectory(Cache, nameof(Cache));
         EnsureDirectory(NpmCache, nameof(NpmCache));
@@ -48,10 +49,32 @@ public sealed class AppDataService
 
     public DeploymentManagerSettings GetSettings() => LoadSettings();
 
-    public void SaveSettings(DeploymentManagerSettings settings) => SaveSettingsAtomic(settings);
+    public void SaveSettings(DeploymentManagerSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        WithSettingsWriter(() =>
+        {
+            var current = ReadSettingsCore();
+            if (settings.IsReadOnlyFallback || settings.Revision != current.Revision)
+                throw new InvalidOperationException("Settings changed; reload before saving a complete snapshot.");
+            // The bulk API must not bypass the credential writer or copy older
+            // protected bytes back into a credential that was explicitly erased.
+            var snapshot = JsonSerializer.Deserialize<DeploymentManagerSettings>(JsonSerializer.Serialize(settings))!;
+            snapshot.RemoteHost = current.RemoteHost;
+            snapshot.RemoteUserName = current.RemoteUserName;
+            snapshot.RemotePasswordProtected = current.RemotePasswordProtected;
+            snapshot.RememberRemoteCredential = current.RememberRemoteCredential;
+            snapshot.RemoteCredentialGeneration = current.RemoteCredentialGeneration;
+            SaveSettingsCore(snapshot);
+            settings.Revision = snapshot.Revision;
+            return true;
+        });
+    }
 
     public string GetInstallerCacheFolder()
     {
+        var settings = LoadSettings();
+        if (!string.IsNullOrWhiteSpace(settings.InstallerCacheFolder)) return settings.InstallerCacheFolder;
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RegistryPath, writable: false);
@@ -60,24 +83,17 @@ public sealed class AppDataService
         }
         catch (Exception ex) { InternalDiagnostics.Record(ex, "Read InstallerCacheFolder registry"); }
 
-        var settings = LoadSettings();
-        return !string.IsNullOrWhiteSpace(settings.InstallerCacheFolder) ? settings.InstallerCacheFolder : GetDefaultRepositoryFolder();
+        return GetDefaultRepositoryFolder();
     }
 
     public void SaveInstallerCacheFolder(string folder)
     {
         if (string.IsNullOrWhiteSpace(folder)) return;
-        try
+        UpdateSettings(settings =>
         {
-            using var key = Registry.CurrentUser.CreateSubKey(RegistryPath, writable: true);
-            key.SetValue("InstallerCacheFolder", folder, RegistryValueKind.String);
-        }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Write InstallerCacheFolder registry"); }
-
-        var settings = LoadSettings();
-        settings.InstallerCacheFolder = folder;
-        settings.DeploymentRepositoryFolder = folder;
-        SaveSettingsAtomic(settings);
+            settings.InstallerCacheFolder = folder;
+            settings.DeploymentRepositoryFolder = folder;
+        }, () => MirrorInstallerCacheFolder(folder));
     }
 
     public string GetDeploymentRepositoryFolder()
@@ -90,6 +106,11 @@ public sealed class AppDataService
     {
         if (string.IsNullOrWhiteSpace(folder)) return;
         SaveInstallerCacheFolder(folder);
+        EnsureRepositoryDirectories(folder);
+    }
+
+    private static void EnsureRepositoryDirectories(string folder)
+    {
         try
         {
             Directory.CreateDirectory(folder);
@@ -110,9 +131,7 @@ public sealed class AppDataService
         if (string.IsNullOrWhiteSpace(folder)) return;
         try { Directory.CreateDirectory(folder); }
         catch (Exception ex) { InternalDiagnostics.Record(ex, "Create workspace root"); }
-        var settings = LoadSettings();
-        settings.WorkspaceRoot = folder;
-        SaveSettingsAtomic(settings);
+        UpdateSettings(settings => settings.WorkspaceRoot = folder);
     }
 
     public string GetManagerReleaseRoot()
@@ -125,9 +144,44 @@ public sealed class AppDataService
     public void SaveManagerReleaseRoot(string folder)
     {
         if (string.IsNullOrWhiteSpace(folder)) return;
-        var settings = LoadSettings();
-        settings.ManagerReleaseRoot = Path.GetFullPath(folder);
-        SaveSettingsAtomic(settings);
+        UpdateSettings(settings => settings.ManagerReleaseRoot = Path.GetFullPath(folder));
+    }
+
+    public void SaveManagerPaths(Guid expectedRevision, string? release, string? repository, string? workspace)
+    {
+        WithSettingsWriter(() =>
+        {
+            var current = ReadSettingsCore();
+            if (current.Revision != expectedRevision)
+                throw new InvalidOperationException("Settings changed in another window. Reopen Settings before saving.");
+            if (release is not null) current.ManagerReleaseRoot = release;
+            if (repository is not null)
+            {
+                current.DeploymentRepositoryFolder = repository;
+                current.InstallerCacheFolder = repository;
+            }
+            if (workspace is not null) current.WorkspaceRoot = workspace;
+            SaveSettingsCore(current);
+            if (repository is not null) MirrorInstallerCacheFolder(repository);
+            return true;
+        });
+        if (repository is not null) EnsureRepositoryDirectories(repository);
+        if (workspace is not null) EnsureDirectory(workspace, "workspace root");
+    }
+
+    // JSON is canonical after its first successful write. The legacy mirror
+    // remains best-effort for registry-only consumers, never for recovery.
+    private static void MirrorInstallerCacheFolder(string folder)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RegistryPath, writable: true);
+            key.SetValue("InstallerCacheFolder", folder, RegistryValueKind.String);
+        }
+        catch (Exception ex)
+        {
+            InternalDiagnostics.Record(new IOException("Legacy registry mirror failed (" + ex.GetType().Name + ")."), "Settings registry");
+        }
     }
 
     public string GetDefaultProjectFolder()
@@ -139,9 +193,7 @@ public sealed class AppDataService
     public void SaveDefaultProjectFolder(string folder)
     {
         if (string.IsNullOrWhiteSpace(folder)) return;
-        var settings = LoadSettings();
-        settings.DefaultProjectFolder = Path.GetFullPath(folder);
-        SaveSettingsAtomic(settings);
+        UpdateSettings(settings => settings.DefaultProjectFolder = Path.GetFullPath(folder));
     }
 
     public string GetLastBrowseFolder(BrowseContext context = BrowseContext.General)
@@ -176,7 +228,7 @@ public sealed class AppDataService
         return string.Empty;
     }
 
-    public void SaveLastBrowseFolder(string selectedPath, BrowseContext context = BrowseContext.General)
+    public void SaveLastBrowseFolder(string selectedPath, BrowseContext context = BrowseContext.General, bool throwOnFailure = false)
     {
         if (string.IsNullOrWhiteSpace(selectedPath)) return;
         try
@@ -184,21 +236,22 @@ public sealed class AppDataService
             var folder = Directory.Exists(selectedPath) ? selectedPath : Path.GetDirectoryName(selectedPath);
             if (string.IsNullOrWhiteSpace(folder)) return;
             folder = Path.GetFullPath(folder);
-            var settings = LoadSettings();
-            settings.LastBrowseFolder = folder;
-            switch (context)
+            UpdateSettings(settings =>
             {
-                case BrowseContext.Source: settings.LastSourceBrowseFolder = folder; break;
-                case BrowseContext.Publish: settings.LastPublishBrowseFolder = folder; break;
-                case BrowseContext.Installer: settings.LastInstallerBrowseFolder = folder; break;
-                case BrowseContext.Repository: settings.LastRepositoryBrowseFolder = folder; break;
-                case BrowseContext.Workspace: settings.LastWorkspaceBrowseFolder = folder; break;
-                case BrowseContext.Hosting: settings.LastHostingBrowseFolder = folder; break;
-                case BrowseContext.ReleaseOutput: settings.LastReleaseOutputBrowseFolder = folder; break;
-            }
-            SaveSettingsAtomic(settings);
+                settings.LastBrowseFolder = folder;
+                switch (context)
+                {
+                    case BrowseContext.Source: settings.LastSourceBrowseFolder = folder; break;
+                    case BrowseContext.Publish: settings.LastPublishBrowseFolder = folder; break;
+                    case BrowseContext.Installer: settings.LastInstallerBrowseFolder = folder; break;
+                    case BrowseContext.Repository: settings.LastRepositoryBrowseFolder = folder; break;
+                    case BrowseContext.Workspace: settings.LastWorkspaceBrowseFolder = folder; break;
+                    case BrowseContext.Hosting: settings.LastHostingBrowseFolder = folder; break;
+                    case BrowseContext.ReleaseOutput: settings.LastReleaseOutputBrowseFolder = folder; break;
+                }
+            });
         }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, $"Save browse folder ({context})"); }
+        catch (Exception ex) when (!throwOnFailure) { InternalDiagnostics.Record(ex, $"Save browse folder ({context})"); }
     }
 
     public static string ResolveExistingFolder(string? path)
@@ -225,38 +278,68 @@ public sealed class AppDataService
         return string.Empty;
     }
 
-    public (string Host, string UserName, string Password, bool Remember) GetRemoteCredential()
+    public (string Host, string UserName, string Password, bool Remember) GetRemoteCredential() =>
+        GetRemoteCredential(out _);
+
+    public (string Host, string UserName, string Password, bool Remember) GetRemoteCredential(out Guid generation)
     {
+        generation = Guid.Empty;
         try
         {
-            var settings = LoadSettings();
+            var settings = ReadSettingsCore();
+            generation = settings.RemoteCredentialGeneration;
             if (!settings.RememberRemoteCredential || string.IsNullOrWhiteSpace(settings.RemotePasswordProtected))
                 return (settings.RemoteHost, settings.RemoteUserName, "", false);
             var protectedBytes = Convert.FromBase64String(settings.RemotePasswordProtected);
-            var password = Encoding.UTF8.GetString(ProtectedData.Unprotect(protectedBytes, null, DataProtectionScope.CurrentUser));
-            return (settings.RemoteHost, settings.RemoteUserName, password, true);
+            var clear = ProtectedData.Unprotect(protectedBytes, null, DataProtectionScope.CurrentUser);
+            try { return (settings.RemoteHost, settings.RemoteUserName, Encoding.UTF8.GetString(clear), true); }
+            finally { CryptographicOperations.ZeroMemory(clear); }
         }
         catch (Exception ex)
         {
-            InternalDiagnostics.Record(ex, "Read remote credential");
+            generation = Guid.Empty;
+            InternalDiagnostics.Record(new IOException("Remote credential read failed (" + ex.GetType().Name + ")."), "Read remote credential");
             return ("", "", "", false);
         }
     }
 
     public void SaveRemoteCredential(string host, string userName, string password, bool remember)
     {
-        try
-        {
-            var settings = LoadSettings();
-            settings.RemoteHost = remember ? host : "";
-            settings.RemoteUserName = remember ? userName : "";
-            settings.RememberRemoteCredential = remember;
-            settings.RemotePasswordProtected = remember
-                ? Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(password), null, DataProtectionScope.CurrentUser))
-                : "";
-            SaveSettingsAtomic(settings);
-        }
+        try { SetRemoteCredentialPreference(host, userName, password, remember); }
         catch (Exception ex) { InternalDiagnostics.Record(ex, "Save remote credential"); }
+    }
+
+    // Explicit preference changes fence every previously queued credential edit.
+    public Guid SetRemoteCredentialPreference(string host, string userName, string password, bool remember) =>
+        WithSettingsWriter(() =>
+        {
+            var settings = ReadSettingsCore();
+            settings.RemoteCredentialGeneration = Guid.NewGuid();
+            SetCredentialFields(settings, host, userName, password, remember);
+            SaveSettingsCore(settings);
+            return settings.RemoteCredentialGeneration;
+        });
+
+    public bool SaveRememberedRemoteCredential(Guid generation, string host, string userName, string password) =>
+        WithSettingsWriter(() =>
+        {
+            var settings = ReadSettingsCore();
+            if (!settings.RememberRemoteCredential || settings.RemoteCredentialGeneration != generation)
+                return false;
+            SetCredentialFields(settings, host, userName, password, true);
+            SaveSettingsCore(settings);
+            return true;
+        });
+
+    private static void SetCredentialFields(DeploymentManagerSettings settings, string host, string userName, string password, bool remember)
+    {
+        settings.RemoteHost = remember ? host : "";
+        settings.RemoteUserName = remember ? userName : "";
+        settings.RememberRemoteCredential = remember;
+        if (!remember) { settings.RemotePasswordProtected = ""; return; }
+        var clear = Encoding.UTF8.GetBytes(password);
+        try { settings.RemotePasswordProtected = Convert.ToBase64String(ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser)); }
+        finally { CryptographicOperations.ZeroMemory(clear); }
     }
 
     public string GetDependencyResolutionMode()
@@ -268,9 +351,7 @@ public sealed class AppDataService
     public void SaveDependencyResolutionMode(string mode)
     {
         if (string.IsNullOrWhiteSpace(mode)) return;
-        var settings = LoadSettings();
-        settings.DependencyResolutionMode = mode;
-        SaveSettingsAtomic(settings);
+        UpdateSettings(settings => settings.DependencyResolutionMode = mode);
     }
 
     private static string GetDefaultRepositoryFolder()
@@ -280,7 +361,10 @@ public sealed class AppDataService
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GenericWebDeploymentManager", "Repository");
     }
 
-    public (string HostingRoot, string DeploymentLayout, bool CleanupPreviousDeployments, bool UseDefaultIisWebsite) GetHostingSettings()
+    public (string HostingRoot, string DeploymentLayout, bool CleanupPreviousDeployments, bool UseDefaultIisWebsite) GetHostingSettings() =>
+        ReadHostingSettings(strict: false);
+
+    private static (string HostingRoot, string DeploymentLayout, bool CleanupPreviousDeployments, bool UseDefaultIisWebsite) ReadHostingSettings(bool strict)
     {
         var defaultRoot = @"C:\inetpub\wwwroot\NSPOfficeAutomation";
         var defaultLayout = "Single Folder";
@@ -298,25 +382,36 @@ public sealed class AppDataService
             if (cleanupValue is int i) cleanup = i != 0;
             if (defaultSiteValue is int d) useDefaultIisWebsite = d != 0;
         }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Read hosting settings registry"); }
+        catch (Exception ex) when (!strict) { InternalDiagnostics.Record(ex, "Read hosting settings registry"); }
         return (defaultRoot, defaultLayout, cleanup, useDefaultIisWebsite);
     }
 
-    public void SaveHostingSettings(string hostingRoot, string deploymentLayout, bool cleanupPreviousDeployments, bool useDefaultIisWebsite = false)
+    public void SaveHostingSettings(string hostingRoot, string deploymentLayout, bool cleanupPreviousDeployments, bool useDefaultIisWebsite = false, bool throwOnFailure = false,
+        (string HostingRoot, string DeploymentLayout, bool CleanupPreviousDeployments, bool UseDefaultIisWebsite)? expected = null)
     {
         if (string.IsNullOrWhiteSpace(hostingRoot)) return;
         try
         {
-            using var key = Registry.CurrentUser.CreateSubKey(RegistryPath, writable: true);
-            key.SetValue("HostingRoot", hostingRoot, RegistryValueKind.String);
-            key.SetValue("DeploymentLayout", deploymentLayout, RegistryValueKind.String);
-            key.SetValue("CleanupPreviousDeployments", cleanupPreviousDeployments ? 1 : 0, RegistryValueKind.DWord);
-            key.SetValue("UseDefaultIisWebsite", useDefaultIisWebsite ? 1 : 0, RegistryValueKind.DWord);
+            WithSettingsWriter(() =>
+            {
+                _ = ReadSettingsCore();
+                if (expected.HasValue && ReadHostingSettings(strict: true) != expected.Value)
+                    throw new InvalidOperationException("Hosting settings changed in another window; reopen Deployment Manager.");
+                using var key = Registry.CurrentUser.CreateSubKey(RegistryPath, writable: true);
+                key.SetValue("HostingRoot", hostingRoot, RegistryValueKind.String);
+                key.SetValue("DeploymentLayout", deploymentLayout, RegistryValueKind.String);
+                key.SetValue("CleanupPreviousDeployments", cleanupPreviousDeployments ? 1 : 0, RegistryValueKind.DWord);
+                key.SetValue("UseDefaultIisWebsite", useDefaultIisWebsite ? 1 : 0, RegistryValueKind.DWord);
+                return true;
+            });
         }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Write hosting settings registry"); }
+        catch (Exception ex) when (!throwOnFailure) { InternalDiagnostics.Record(ex, "Write hosting settings registry"); }
     }
 
-    public (string ApplicationName, string SiteName, string DatabaseName) GetDeploymentIdentitySettings()
+    public (string ApplicationName, string SiteName, string DatabaseName) GetDeploymentIdentitySettings() =>
+        ReadDeploymentIdentitySettings(strict: false);
+
+    private static (string ApplicationName, string SiteName, string DatabaseName) ReadDeploymentIdentitySettings(bool strict)
     {
         var app = "NSP Office Automation";
         var site = "NSPOfficeAutomation";
@@ -328,20 +423,28 @@ public sealed class AppDataService
             site = key?.GetValue("SiteName") as string ?? site;
             db = key?.GetValue("DatabaseName") as string ?? db;
         }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Read deployment identity registry"); }
+        catch (Exception ex) when (!strict) { InternalDiagnostics.Record(ex, "Read deployment identity registry"); }
         return (app, site, db);
     }
 
-    public void SaveDeploymentIdentitySettings(string applicationName, string siteName, string databaseName)
+    public void SaveDeploymentIdentitySettings(string applicationName, string siteName, string databaseName, bool throwOnFailure = false,
+        (string ApplicationName, string SiteName, string DatabaseName)? expected = null)
     {
         try
         {
-            using var key = Registry.CurrentUser.CreateSubKey(RegistryPath, writable: true);
-            key.SetValue("ApplicationName", applicationName, RegistryValueKind.String);
-            key.SetValue("SiteName", siteName, RegistryValueKind.String);
-            key.SetValue("DatabaseName", databaseName, RegistryValueKind.String);
+            WithSettingsWriter(() =>
+            {
+                _ = ReadSettingsCore();
+                if (expected.HasValue && ReadDeploymentIdentitySettings(strict: true) != expected.Value)
+                    throw new InvalidOperationException("Identity settings changed in another window; reopen Deployment Manager.");
+                using var key = Registry.CurrentUser.CreateSubKey(RegistryPath, writable: true);
+                key.SetValue("ApplicationName", applicationName, RegistryValueKind.String);
+                key.SetValue("SiteName", siteName, RegistryValueKind.String);
+                key.SetValue("DatabaseName", databaseName, RegistryValueKind.String);
+                return true;
+            });
         }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Write deployment identity registry"); }
+        catch (Exception ex) when (!throwOnFailure) { InternalDiagnostics.Record(ex, "Write deployment identity registry"); }
     }
 
     public string SaveErrorReport(string content)
@@ -439,33 +542,131 @@ public sealed class AppDataService
         };
     }
 
-    private DeploymentManagerSettings LoadSettings()
+    // The deployment manager is Windows-only; a single named mutex covers
+    // settings writes from other windows/instances, including registry writes.
+    private static T WithSettingsWriter<T>(Func<T> write)
     {
+        using var gate = new Mutex(false, @"Global\NSP.DeploymentManager.Settings.V1");
+        bool acquired = false;
         try
         {
-            return File.Exists(SettingsFile)
-                ? JsonSerializer.Deserialize<DeploymentManagerSettings>(File.ReadAllText(SettingsFile)) ?? new()
-                : new();
+            try { acquired = gate.WaitOne(TimeSpan.FromSeconds(2)); }
+            catch (AbandonedMutexException) { acquired = true; }
+            if (!acquired) throw new IOException("The settings file is busy. Try saving again.");
+            return write();
         }
-        catch (Exception ex)
+        finally { if (acquired) gate.ReleaseMutex(); }
+    }
+
+    private void UpdateSettings(Action<DeploymentManagerSettings> update, Action? afterSave = null) =>
+        WithSettingsWriter(() =>
         {
-            InternalDiagnostics.Record(ex, "Load settings.json");
-            return new();
+            var current = ReadSettingsCore();
+            update(current);
+            SaveSettingsCore(current);
+            afterSave?.Invoke();
+            return true;
+        });
+
+    public (string? Warning, bool CanReset) GetSettingsAccessStatus()
+    {
+        try { _ = ReadSettingsCore(); return (null, false); }
+        catch (SettingsContentException)
+        {
+            return ("settings.json is malformed. Existing settings were not overwritten. Restore a valid file or explicitly preserve and reset it in Settings.", true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return ("settings.json could not be accessed. Existing settings were not overwritten. Check folder permissions or file locks, then reopen Settings.", false);
         }
     }
 
-    private void SaveSettingsAtomic(DeploymentManagerSettings settings) => WriteJsonAtomic(SettingsFile, settings);
+    // Called only after explicit UI confirmation. The mutex rechecks content,
+    // and Replace preserves the corrupt original in a separate file atomically.
+    // A valid, absent, or inaccessible file is never reset by this path.
+    public string PreserveAndResetCorruptSettings() => WithSettingsWriter(() =>
+    {
+        try { _ = ReadSettingsCore(); }
+        catch (SettingsContentException)
+        {
+            var backup = SettingsFile + ".corrupt-" + Guid.NewGuid().ToString("N") + ".bak";
+            var reset = new DeploymentManagerSettings
+            {
+                Revision = Guid.NewGuid(),
+                RemoteCredentialGeneration = Guid.NewGuid()
+            };
+            WriteJsonAtomic(SettingsFile, reset, flushToDisk: true, replaceExisting: true, backupPath: backup);
+            return backup;
+        }
+        throw new InvalidOperationException("No corrupt settings file remains. Reopen Settings to load the current file.");
+    });
 
-    private static void WriteJsonAtomic<T>(string path, T value)
+    private DeploymentManagerSettings LoadSettings()
+    {
+        try { return ReadSettingsCore(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            InternalDiagnostics.Record(new IOException("Settings read failed (" + ex.GetType().Name + ")."), "Load settings.json");
+            return new() { IsReadOnlyFallback = true };
+        }
+    }
+
+    private sealed class SettingsContentException : IOException
+    {
+        internal SettingsContentException() : base("settings.json is malformed or unsupported.") { }
+    }
+
+    private DeploymentManagerSettings ReadSettingsCore()
+    {
+        try
+        {
+            using var input = new FileStream(SettingsFile, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (input.Length == 0 || input.Length > MaximumSettingsBytes) throw new SettingsContentException();
+            using var json = JsonDocument.Parse(input, new JsonDocumentOptions { MaxDepth = 32 });
+            if (json.RootElement.ValueKind != JsonValueKind.Object) throw new SettingsContentException();
+            var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var property in json.RootElement.EnumerateObject())
+                if (!fields.Add(property.Name) || (property.Value.ValueKind == JsonValueKind.Null &&
+                    typeof(DeploymentManagerSettings).GetProperty(property.Name)?.PropertyType == typeof(string)))
+                    throw new SettingsContentException();
+            return json.RootElement.Deserialize<DeploymentManagerSettings>() ?? throw new SettingsContentException();
+        }
+        catch (FileNotFoundException) { return new(); }
+        catch (JsonException) { throw new SettingsContentException(); }
+    }
+
+    private void SaveSettingsCore(DeploymentManagerSettings settings)
+    {
+        settings.Revision = Guid.NewGuid();
+        WriteJsonAtomic(SettingsFile, settings, flushToDisk: true, replaceExisting: true);
+    }
+
+    private static void WriteJsonAtomic<T>(string path, T value, bool flushToDisk = false, bool replaceExisting = false, string? backupPath = null)
     {
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(temp, JsonSerializer.Serialize(value, JsonOptions));
-            File.Move(temp, path, true);
+            if (flushToDisk)
+            {
+                using var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                JsonSerializer.Serialize(output, value, JsonOptions);
+                if (output.Length > MaximumSettingsBytes) throw new IOException("The settings exceed the allowed size.");
+                output.Flush(flushToDisk: true);
+            }
+            else File.WriteAllText(temp, JsonSerializer.Serialize(value, JsonOptions));
+            if (!replaceExisting) File.Move(temp, path, true);
+            else
+            {
+                try { File.Replace(temp, path, backupPath); }
+                catch (FileNotFoundException) when (backupPath is null) { File.Move(temp, path, overwrite: false); }
+            }
         }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Atomic JSON save: " + path); throw; }
+        catch (Exception ex)
+        {
+            InternalDiagnostics.Record(new IOException("Atomic JSON save failed (" + ex.GetType().Name + ")."), "Atomic JSON save");
+            throw;
+        }
         finally
         {
             try { if (File.Exists(temp)) File.Delete(temp); }
@@ -513,6 +714,13 @@ public sealed class DeploymentState
 
 public sealed class DeploymentManagerSettings
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool IsReadOnlyFallback { get; set; }
+
+    [System.Text.Json.Serialization.JsonExtensionData]
+    public Dictionary<string, JsonElement>? AdditionalFields { get; set; }
+    public Guid Revision { get; set; }
+    public Guid RemoteCredentialGeneration { get; set; }
     public string InstallerCacheFolder { get; set; } = string.Empty;
     public string DeploymentRepositoryFolder { get; set; } = string.Empty;
     public string WorkspaceRoot { get; set; } = string.Empty;

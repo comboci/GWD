@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V291-R",
+  "release": "V292-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -201,8 +201,9 @@
       "file": "src/DeploymentManager/Services/SqlConnectionStrategy.cs",
       "historicalBlobSha": "8e664241952f609d84b4b2d9042154acc15ca514",
       "v289BlobSha": "8e664241952f609d84b4b2d9042154acc15ca514",
-      "currentBlobSha": "8e664241952f609d84b4b2d9042154acc15ca514",
-      "status": "UNCHANGED"
+      "currentBlobSha": "4538a2d21d523800df89c9ae4d25882482bfc292",
+      "status": "INTENTIONAL_CHANGE",
+      "reason": "V292 adopts successful isolated speculative SQL evidence only for the unchanged fingerprint and unchanged prior verification state, with a nonblocking session gate. Explicit newer results win; no authentication policy or database mutation is changed."
     },
     {
       "file": "src/DeploymentManager/Services/WorkspaceSynchronizer.cs",
@@ -222,7 +223,8 @@
     "tests/verify-ui-performance-phase-05.cjs",
     "tests/verify-ui-performance-phase-06.cjs",
     "tests/verify-ui-performance.cjs",
-    "tests/verify-v291-ui.cjs"
+    "tests/verify-v291-ui.cjs",
+    "tests/verify-v292-prefetch.cjs"
   ],
   "anchors": [
     {

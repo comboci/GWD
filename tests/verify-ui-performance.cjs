@@ -8,7 +8,7 @@ assert(!/DetectApiProject\(|ValidatePreparedPublish\(|Directory\.(Exists|Enumera
 const probe = block(wizard, 'private async Task ProbeNavigationSourceAsync', 'private void UpdateNavigationState');
 assert(probe.includes('Task.Run(') && probe.includes('request.Token') && probe.includes('NavigationSourceKey() == key') && probe.includes('ReferenceEquals(_navigationProbeCts, request)'), 'background probe and stale-result guard');
 assert(block(wizard, 'private async Task NextAsync()', 'private void BuildWelcomePage()').includes('ValidatePreparedPublish('), 'authoritative Next guard retained');
-assert(block(wizard, 'private void ValidateTargetPage()', 'private async Task RunBackgroundAutoVerificationAsync').includes('DetectApiProject('), 'authoritative target validation retained');
+assert(block(wizard, 'private async Task ValidateTargetPage(', 'private void InvalidateEnvironmentEvidence()').includes('DetectApiProject('), 'authoritative target validation retained');
 assert(block(wizard, 'private void BuildReviewPageRefresh()', 'private async Task BusyAsync').includes('DisposeContentControls();'), 'Review uses disposal path preserving persistent log');
 assert(diag.includes('MaxDiagnosticPreviewChars = 500_000') && diag.includes('FileShare.ReadWrite | FileShare.Delete'), 'bounded shared diagnostic preview');
 assert(diag.includes('Task.Run(() => ReadDiagnosticPreview') && diag.includes('request != previewGeneration') && diag.includes('request != listGeneration'), 'async previews discard obsolete results');

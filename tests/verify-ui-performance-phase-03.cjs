@@ -12,7 +12,7 @@ const card = read(dir+'UI/Controls/StatusCardUi.cs');
 const nav = section(navigation,'private void NavigateToPage(','private void DisposeContentControls()','WizardForm.Navigation.cs');
 const dispose = tail(navigation,'private void DisposeContentControls()','WizardForm.Navigation.cs');
 const scanView = read(dir+'UI/Pages/EnvironmentScanView.cs');
-const scanPage = section(core,'private void BuildScanPage()','private Task ScanEnvironmentAsyncWithoutToken');
+const scanPage = section(core,'private void BuildScanPage()','private async Task ScanEnvironmentAsyncWithoutToken');
 const scan = section(core,'private async Task ScanEnvironmentAsync(','private static string NormalizeAutoHostingRoot');
 const busy = section(core,'private async Task BusyAsync(','private static FlowLayoutPanel VerticalPanel');
 const checks = [
@@ -26,9 +26,9 @@ const checks = [
  ['page index and layout order', ordered(nav,'_content.SuspendLayout()','DisposeContentControls();','_pageIndex = requested;','Stages[_pageIndex].Render(this)','_content.ResumeLayout(true)')&&nav.includes('_content.SuspendLayout()')&&nav.includes('_content.ResumeLayout(true)')],
  ['dispose resets render identity and preserves shared log', dispose.includes('_renderedPageIndex = -1')&&dispose.includes('_log.Parent.Controls.Remove(_log)')&&ordered(dispose,'FlushDeferredSettingsSaves();','_log.Parent.Controls.Remove(_log)','control.Dispose()')],
  ['interactive reentrancy guard', navigation.includes('!_dependencySyncRunning && !_navigationInProgress && !_pageActionRunning')&&core.includes('_navigationInProgress = true;')&&busy.includes('_pageActionRunning = true;')&&!busy.includes('_operationRunning = false;')],
- ['auto deploy does not schedule duplicate scan', scanPage.includes('if (!_autoDeployRunning)')&&scanPage.includes('scan.RequestScan();')&&scanView.includes('_scan.PerformClick();')&&core.includes('await ScanEnvironmentAsync(ct);')],
- ['scan publishes only after cancellation and input checks', ordered(scan,'var sqlInstances = await Task.Run(() => _sql.DetectInstancesAsync(ct), ct)','ct.ThrowIfCancellationRequested()','mode != _profile.BuildMode','_iisState = iisState')&&scan.includes('mode != _profile.BuildMode')&&scan.includes('ct.ThrowIfCancellationRequested()')],
- ['background request cancellation on teardown', dispose.includes('CancelBackgroundVerification()')&&source.includes('request.Dispose();')&&core.includes('await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(_profile, ct))')],
+ ['auto deploy does not schedule duplicate scan', scanPage.includes('if (!_autoDeployRunning)')&&scanPage.includes('StartBackgroundVerificationIfReady();')&&!scanPage.includes('scan.RequestScan();')&&scanView.includes('_scan.PerformClick();')&&core.includes('await ScanEnvironmentAsync(ct);')],
+ ['scan publishes only after cancellation and input checks', ordered(scan,'var sqlTask = Task.Run(() => _sql.DetectInstancesAsync(ct), ct)','ct.ThrowIfCancellationRequested()','key != CurrentEnvironmentKey()','_iisState = iisState')&&scan.includes('ReferenceEquals(_environmentScanCts, request)')&&scan.includes('ct.ThrowIfCancellationRequested()')],
+ ['page-independent background request and shutdown cancellation', !dispose.includes('CancelBackgroundVerification()')&&source.includes('request.Dispose();')&&core.includes('CancelNavigationSourceProbe();\n        CancelBackgroundVerification();\n        CancelEnvironmentScan();')],
  ['status cards updated in place', scanView.includes('UpdateStatusCard(_cardViews[i],')&&scan.includes('_scanView?.RefreshCards(GetScanCards())')&&iis.includes('UpdateStatusCard(status, "IIS status"')&&card.includes('internal static void UpdateStatusCard')&&card.includes('if (card.IsDisposed) return;')&&!scanPage.includes('ReplaceCard(')],
  ['installer cards disposed and scroll preserved', infra.includes('foreach (var card in previous) card.Dispose();')&&infra.includes('list.AutoScrollPosition = new Point(-oldScroll.X, -oldScroll.Y);')],
  ['Start Over avoids forced GC', !core.includes('GC.Collect(GC.MaxGeneration')],

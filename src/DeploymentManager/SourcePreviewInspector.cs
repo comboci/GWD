@@ -35,22 +35,30 @@ public sealed partial class WizardForm
 
         if (!Directory.Exists(folder)) return new(false, "Select an existing source folder first.", ["FAIL — Source folder is unavailable."], 1);
         string? api = null;
-        var packages = new List<string>();
+        var packageCount = 0;
+        string? frontendRoot = null;
         var pending = new Queue<string>();
         pending.Enqueue(folder);
         while (pending.TryDequeue(out var current))
         {
             ct.ThrowIfCancellationRequested();
-            foreach (var file in Directory.EnumerateFiles(current))
+            // Only inspect project and package manifests. Do not enumerate every
+            // source/asset file or require ten packages before accepting a complete preview.
+            if (api is null)
+                foreach (var file in Directory.EnumerateFiles(current, "*.csproj", SearchOption.TopDirectoryOnly))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (File.ReadAllText(file).Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase))
+                    { api = file; break; }
+                }
+            if (File.Exists(Path.Combine(current, "package.json")))
             {
-                ct.ThrowIfCancellationRequested();
-                if (api is null && file.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) &&
-                    File.ReadAllText(file).Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase))
-                    api = file;
-                if (packages.Count < 10 && string.Equals(Path.GetFileName(file), "package.json", StringComparison.OrdinalIgnoreCase))
-                    packages.Add(file);
+                packageCount++;
+                if (frontendRoot is null && File.Exists(Path.Combine(current, "index.html")) &&
+                    Directory.EnumerateFiles(current, "vite.config.*", SearchOption.TopDirectoryOnly).Any())
+                    frontendRoot = current;
             }
-            if (api is not null && packages.Count == 10) break;
+            if (api is not null && frontendRoot is not null) break;
             foreach (var directory in Directory.EnumerateDirectories(current))
             {
                 ct.ThrowIfCancellationRequested();
@@ -72,21 +80,13 @@ public sealed partial class WizardForm
         ct.ThrowIfCancellationRequested();
         var content = File.ReadAllText(api);
         var major = environment.DetectTargetFrameworkMajor(api);
-        var requiresNode = packages.Count > 0 || content.Contains("npm ", StringComparison.OrdinalIgnoreCase) ||
+        var requiresNode = packageCount > 0 || content.Contains("npm ", StringComparison.OrdinalIgnoreCase) ||
             content.Contains("ClientApp", StringComparison.OrdinalIgnoreCase) || content.Contains("package.json", StringComparison.OrdinalIgnoreCase);
-        string? frontendRoot = null;
-        foreach (var candidate in packages)
-        {
-            ct.ThrowIfCancellationRequested();
-            var dir = Path.GetDirectoryName(candidate)!;
-            if (File.Exists(Path.Combine(dir, "index.html")) && Directory.EnumerateFiles(dir, "vite.config.*", SearchOption.TopDirectoryOnly).Any())
-            { frontendRoot = dir; break; }
-        }
         var sourceRoot = DeploymentService.ResolveCanonicalSourceRoot(folder, api);
         var name = InferApplicationName(folder, api);
         ct.ThrowIfCancellationRequested();
         var lines = new List<string> { "PASS — Web project structure: " + api, $"PASS — Target framework: .NET {major}",
-            $"PASS — Frontend / Node assets: {(requiresNode ? "detected" : "not required")} ({packages.Count} source package.json candidate(s))",
+            $"PASS — Frontend / Node assets: {(requiresNode ? "detected" : "not required")} ({packageCount} source package.json candidate(s) inspected)",
             "PASS — Source access/readability" };
         if (requiresNode) lines.Add(frontendRoot is null ? "FAIL — Frontend detected but no complete source frontend root was found in the preview." : "PASS — Frontend root: " + frontendRoot);
         return new(true, "Source preview ready.", lines.ToArray(), requiresNode && frontendRoot is null ? 1 : 0,

@@ -66,9 +66,11 @@ public sealed partial class WizardForm
         void DisposeWatcher()
         {
             Interlocked.Increment(ref watcherGeneration);
-            watcher?.Dispose();
-            parentWatcher?.Dispose();
+            var oldWatcher = watcher;
+            var oldParent = parentWatcher;
             watcher = parentWatcher = null;
+            // Detach immediately; disposing native filesystem handles can block on I/O.
+            _ = Task.Run(() => DisposeWatcherPair(oldWatcher, oldParent));
         }
 
         void Signal(bool fault = false)
@@ -78,66 +80,84 @@ public sealed partial class WizardForm
             Interlocked.Increment(ref changeStamp);
         }
 
-        bool InstallWatcher(string folder, bool prepared)
+        static void DisposeWatcherPair(FileSystemWatcher? child, FileSystemWatcher? parent)
         {
-            if (watcher is not null || IsDegradedPreviewPath(folder)) return false;
+            try { child?.Dispose(); } catch (Exception ex) { InternalDiagnostics.Record(ex, "Dispose source watcher"); }
+            try { parent?.Dispose(); } catch (Exception ex) { InternalDiagnostics.Record(ex, "Dispose parent watcher"); }
+        }
+
+        async Task<bool> InstallWatcherAsync(string folder, bool prepared, CancellationToken ct)
+        {
+            if (watcher is not null) return false;
             var ticket = Volatile.Read(ref watcherGeneration);
-            void OnChange(object sender, FileSystemEventArgs e)
+            var pair = await Task.Run(() =>
             {
-                if (ticket != Volatile.Read(ref watcherGeneration)) return;
-                if (prepared || !ShouldIgnorePreviewChange(folder, e.FullPath) ||
-                    e is RenamedEventArgs renamed && !ShouldIgnorePreviewChange(folder, renamed.OldFullPath))
-                    Signal();
-            }
-            void OnRootChange(object sender, FileSystemEventArgs e)
-            {
-                if (ticket != Volatile.Read(ref watcherGeneration)) return;
-                var leaf = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
-                if (string.Equals(e.Name, leaf, StringComparison.OrdinalIgnoreCase) ||
-                    e is RenamedEventArgs renamed && string.Equals(renamed.OldName, leaf, StringComparison.OrdinalIgnoreCase))
-                    Signal(fault: true);
-            }
-            void OnError(object sender, ErrorEventArgs e)
-            {
-                if (ticket == Volatile.Read(ref watcherGeneration)) Signal(fault: true);
-            }
-            try
-            {
-                // Local paths only. Network or unsupported watchers use bounded
-                // advisory polling through the same single-flight preview lane.
-                watcher = new FileSystemWatcher(folder)
+                if (ct.IsCancellationRequested || IsDegradedPreviewPath(folder)) return (Child: (FileSystemWatcher?)null, Parent: (FileSystemWatcher?)null);
+                FileSystemWatcher? child = null, newParentWatcher = null;
+                void OnChange(object sender, FileSystemEventArgs e)
                 {
-                    IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size
-                };
-                watcher.Changed += OnChange;
-                watcher.Created += OnChange;
-                watcher.Deleted += OnChange;
-                watcher.Renamed += OnChange;
-                watcher.Error += OnError;
-                var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(folder));
-                if (parent is not null && Directory.Exists(parent))
-                {
-                    parentWatcher = new FileSystemWatcher(parent)
-                    {
-                        IncludeSubdirectories = false,
-                        NotifyFilter = NotifyFilters.DirectoryName
-                    };
-                    parentWatcher.Created += OnRootChange;
-                    parentWatcher.Deleted += OnRootChange;
-                    parentWatcher.Renamed += OnRootChange;
-                    parentWatcher.Error += OnError;
-                    parentWatcher.EnableRaisingEvents = true;
+                    if (ticket != Volatile.Read(ref watcherGeneration)) return;
+                    if (prepared || !ShouldIgnorePreviewChange(folder, e.FullPath) ||
+                        e is RenamedEventArgs renamed && !ShouldIgnorePreviewChange(folder, renamed.OldFullPath))
+                        Signal();
                 }
-                watcher.EnableRaisingEvents = true;
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException or PlatformNotSupportedException)
+                void OnRootChange(object sender, FileSystemEventArgs e)
+                {
+                    if (ticket != Volatile.Read(ref watcherGeneration)) return;
+                    var leaf = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+                    if (string.Equals(e.Name, leaf, StringComparison.OrdinalIgnoreCase) ||
+                        e is RenamedEventArgs renamed && string.Equals(renamed.OldName, leaf, StringComparison.OrdinalIgnoreCase))
+                        Signal(fault: true);
+                }
+                void OnError(object sender, ErrorEventArgs e)
+                {
+                    if (ticket == Volatile.Read(ref watcherGeneration)) Signal(fault: true);
+                }
+                try
+                {
+                    child = new FileSystemWatcher(folder)
+                    {
+                        IncludeSubdirectories = true,
+                        NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size
+                    };
+                    child.Changed += OnChange;
+                    child.Created += OnChange;
+                    child.Deleted += OnChange;
+                    child.Renamed += OnChange;
+                    child.Error += OnError;
+                    var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(folder));
+                    if (parent is not null && Directory.Exists(parent))
+                    {
+                        newParentWatcher = new FileSystemWatcher(parent)
+                        {
+                            IncludeSubdirectories = false,
+                            NotifyFilter = NotifyFilters.DirectoryName
+                        };
+                        newParentWatcher.Created += OnRootChange;
+                        newParentWatcher.Deleted += OnRootChange;
+                        newParentWatcher.Renamed += OnRootChange;
+                        newParentWatcher.Error += OnError;
+                        newParentWatcher.EnableRaisingEvents = true;
+                    }
+                    child.EnableRaisingEvents = true;
+                    return (Child: child, Parent: newParentWatcher);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException or PlatformNotSupportedException)
+                {
+                    DisposeWatcherPair(child, newParentWatcher);
+                    InternalDiagnostics.Record(ex, "Watch current source preview; degraded polling");
+                    return (Child: (FileSystemWatcher?)null, Parent: (FileSystemWatcher?)null);
+                }
+            });
+            if (ct.IsCancellationRequested || ticket != Volatile.Read(ref watcherGeneration) ||
+                IsDisposed || Disposing || view.IsDisposed || view.Disposing || watcher is not null)
             {
-                DisposeWatcher();
-                InternalDiagnostics.Record(ex, "Watch current source preview; degraded polling");
+                _ = Task.Run(() => DisposeWatcherPair(pair.Child, pair.Parent));
                 return false;
             }
+            watcher = pair.Child;
+            parentWatcher = pair.Parent;
+            return watcher is not null;
         }
 
         void OnPreviewActivated(object? sender, EventArgs args)
@@ -167,6 +187,7 @@ public sealed partial class WizardForm
                 observedStamp = stamp;
                 var key = NavigationSourceKey();
                 RememberNavigationSourceReadiness(key.Prepared, key.Folder, false);
+                InvalidateEnvironmentEvidence();
                 UpdateNavigationState();
             }
             if (stamp != scheduledStamp && sourcePreflightCts is null && CanNavigateInteractively() &&
@@ -182,10 +203,12 @@ public sealed partial class WizardForm
             if (_sourcePresenterFresh == presenterFresh) _sourcePresenterFresh = null;
             StopSourcePreflight();
             DisposeWatcher();
-            InvalidateNavigationSourceReadiness();
+            // The accepted source and environment results belong to the wizard,
+            // not to the lifetime of this page. Only invalidate unaccepted evidence.
+            if (acceptedStamp != Interlocked.Read(ref changeStamp)) InvalidateNavigationSourceReadiness();
         };
 
-        void RunSourcePreflight(bool preserveIdentity = true, bool followWithEnvironment = false)
+        void RunSourcePreflight(bool preserveIdentity = true, bool followWithEnvironment = true)
         {
             StopSourcePreflight();
             acceptedStamp = -1;
@@ -239,17 +262,14 @@ public sealed partial class WizardForm
                 try
                 {
                     await Task.Delay(200, request.Token);
-                    var result = await InspectSourcePreviewAsync(prepared, input, request.Token);
-                    if (!Current()) return;
-                    if (result.CanWatch && InstallWatcher(input, prepared))
+                    // Attach the watcher before the first full preview; no second
+                    // recursive scan just to establish initial watch coverage.
+                    if (watcher is null)
                     {
-                        // A change could have happened before watching began.
-                        // Keep the originating manual preflight's options when
-                        // taking fresh evidence under the newly attached watcher.
-                        Signal();
-                        RunSourcePreflight(preserveIdentity, followWithEnvironment);
-                        return;
+                        await InstallWatcherAsync(input, prepared, request.Token);
+                        if (!Current()) return;
                     }
+                    var result = await InspectSourcePreviewAsync(prepared, input, request.Token);
                     if (!Current()) return;
                     if (prepared)
                     {
@@ -278,14 +298,8 @@ public sealed partial class WizardForm
                     RememberNavigationSourceReadiness(prepared, input, result.Ready);
                     UpdateNavigationState();
                     if (!prepared) AppendLog($"Source preflight completed: {Math.Max(0, result.Lines.Length - result.Failures)} passed, {result.Failures} failed.");
-                    if (followWithEnvironment && result.Ready && Current() && CanNavigateInteractively())
-                    {
-                        CancelBackgroundVerification();
-                        using var verification = CancellationTokenSource.CreateLinkedTokenSource(request.Token);
-                        _backgroundVerifyCts = verification;
-                        try { await RunBackgroundAutoVerificationAsync(verification.Token); }
-                        finally { if (ReferenceEquals(_backgroundVerifyCts, verification)) _backgroundVerifyCts = null; }
-                    }
+                    if (followWithEnvironment && result.Ready && Current())
+                        StartBackgroundVerificationIfReady();
                 }
                 catch (OperationCanceledException) when (request.IsCancellationRequested) { }
                 catch (Exception ex)
@@ -428,6 +442,7 @@ public sealed partial class WizardForm
         {
             _offlineDependenciesReady = false;
             _offlineDependenciesDetail = "Source changed; dependency readiness must be rechecked if required.";
+            _profile.ApiProjectPath = string.Empty;
             InvalidateEnvironmentEvidence();
             RunSourcePreflight(preserveIdentity: false, followWithEnvironment: true);
         };

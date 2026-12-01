@@ -1,6 +1,6 @@
 {
-  "version": "291.0.0",
+  "version": "292.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V291 — resizable system status panel and standalone dependency center; Windows acceptance pending"
+  "commitNote": "V292 — wizard-owned proactive environment checks and nonblocking source validation; Windows acceptance pending"
 }

@@ -19,7 +19,7 @@ const tests=[
  ['discovery and restore off UI',run.includes('await Task.Run(() =>')&&run.includes('await Task.Run(() => _deployment.PrepareOfflinePackageAsync(_profile, ct), ct)')&&run.includes('await Task.Run(() => _deployment.ValidateOfflinePackageAsync(_profile, ct), ct)')],
  ['no recursive UI cache polling',!wizard.includes('SafeDirectorySize(')&&!wizard.includes('TryGetLatestRepositoryFile(')],
  ['guarded lifetime and cancellation',ordered(run,'_dependencySyncRunning = true;','await Task.Run(','finally','_dependencySyncRunning = false;')&&dep.includes('window.FormClosing +=')&&dep.includes('active.Cancel();')],
- ['release metadata',read('Directory.Build.props').includes('<DeploymentManagerVersion>291.0.0</DeploymentManagerVersion>')&&JSON.parse(read('deployment-manager.version.json')).version==='291.0.0']
+ ['release metadata',read('Directory.Build.props').includes('<DeploymentManagerVersion>'+JSON.parse(read('deployment-manager.version.json')).version+'</DeploymentManagerVersion>')]
 ];
 for(const [name,ok] of tests){assert(ok,name);console.log('PASS: '+name);}
 console.log(tests.length+' V291 source checks; Windows runtime NOT_RUN.');

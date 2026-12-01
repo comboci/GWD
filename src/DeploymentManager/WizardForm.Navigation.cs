@@ -82,11 +82,8 @@ public sealed partial class WizardForm
         _reviewView = null;
         _locationView?.Deactivate();
         _locationView = null;
-        if (_pageIndex == 0)
-        {
-            CancelBackgroundVerification();
-            InvalidateNavigationSourceReadiness();
-        }
+        // A page switch does not cancel wizard-owned environment discovery.
+        // The source presenter cancels only its own preview/watcher on disposal.
         // Source/target controls may own the latest unsaved edit. Their queued
         // actions must execute while controls are still alive.
         FlushDeferredSettingsSaves();

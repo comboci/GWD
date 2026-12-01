@@ -74,7 +74,8 @@ public sealed partial class WizardForm
             string.IsNullOrWhiteSpace(_profile.ApplicationName) ? "No project selected" : SecretRedactor.Redact(_profile.ApplicationName);
         var mode = string.IsNullOrWhiteSpace(_profile.BuildMode) ? "Not selected" : _profile.BuildMode;
         var operation = _operationRunning ? "Operation running" : _autoDeployRunning ? "Auto Deploy running" :
-            _dependencySyncRunning ? "Dependency sync" : _pageActionRunning || _navigationInProgress ? "Checking..." : "Idle";
+            _dependencySyncRunning ? "Dependency sync" : _pageActionRunning || _navigationInProgress ? "Checking..." :
+            _backgroundVerifyCts is not null || _environmentScanCts is not null ? "Background checks" : "Idle";
         SetDashboardValue(_dashboardProject, name);
         SetDashboardValue(_dashboardMode, mode);
         SetDashboardValue(_dashboardOperation, operation);

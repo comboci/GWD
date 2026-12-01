@@ -27,7 +27,7 @@ check('Services/AppDataService.cs','RemoteCredentialGeneration != generation','W
 check('Services/DeploymentHistoryIndex.cs','GetCurrentHash()','VerifyStable','ReadSidecar','ReadRow');
 check('DeploymentHistoryForm.cs','GetHistoryPage(','HistoryPageSize');
 check('SourcePreviewInspector.cs','_sourcePreviewSlots','environment.DetectApiProject(folder)','Task.WhenAny');
-check('WizardForm.SourceAndTarget.cs','generation == sourcePreflightGeneration','result.CanWatch','SaveRememberedRemoteCredential(currentGeneration,');
+check('WizardForm.SourceAndTarget.cs','generation == sourcePreflightGeneration','await InstallWatcherAsync(input, prepared, request.Token);','SaveRememberedRemoteCredential(currentGeneration,');
 check('WizardForm.cs','ValidatePreparedPublish(','_healthMonitor.IsCurrent(snapshot)','VerifyRunningApiReleaseAsync(','VerifyRunningFrontendReleaseAsync(','RECOVERY REVIEW REQUIRED');
 check('Services/BackgroundHealthMonitor.cs','SnapshotForHealth()','_inFlightGeneration != _generation','generation == _generation','AllowAutoRedirect = false');
 check('DeploymentManager.csproj','PerMonitorV2');

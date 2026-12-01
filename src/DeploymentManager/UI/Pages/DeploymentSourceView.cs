@@ -24,6 +24,7 @@ internal sealed class DeploymentSourceView : UserControl
     private readonly TableLayoutPanel _form;
     private readonly int _preparedFolderRow;
     private readonly int _preparedValidationRow;
+    private bool? _preparedModeVisible;
     internal Label SourceTestResult { get; }
     internal Button RecheckSource { get; }
 
@@ -97,6 +98,8 @@ internal sealed class DeploymentSourceView : UserControl
 
     internal void SetPreparedMode(bool prepared)
     {
+        if (_preparedModeVisible == prepared) return;
+        _preparedModeVisible = prepared;
         _form.SuspendLayout();
         try
         {

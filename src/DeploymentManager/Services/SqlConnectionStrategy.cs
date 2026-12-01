@@ -60,6 +60,32 @@ public sealed class SqlConnectionStrategy
         _sessions.Add(clone, _sessions.GetOrCreateValue(source));
     }
 
+    // The speculative worker has its own session. Transfer only genuine,
+    // successful evidence for the same unchanged input and never overwrite
+    // an active or newer explicit verification.
+    internal bool TryAdoptSuccessfulVerification(DeploymentProfile owner, DeploymentProfile probe, string expectedFingerprint, SqlVerificationState previousEvidence)
+    {
+        var evidence = State(probe);
+        if (!evidence.Verified || evidence.SuccessfulTimestamp is not long stamp ||
+            evidence.Fingerprint != expectedFingerprint || Fingerprint(owner) != expectedFingerprint) return false;
+        var session = _sessions.GetOrCreateValue(owner);
+        if (!session.Gate.Wait(0)) return false;
+        try
+        {
+            lock (session)
+            {
+                if (Fingerprint(owner) != expectedFingerprint) return false;
+                var current = State(owner);
+                // Even a newer explicit failure must win over the speculative success.
+                if (!ReferenceEquals(current, previousEvidence) ||
+                    current.SuccessfulTimestamp is long newer && newer > stamp) return false;
+                session.State = evidence with { DatabaseVerified = evidence.DatabaseVerified || current.DatabaseVerified };
+                return true;
+            }
+        }
+        finally { session.Gate.Release(); }
+    }
+
     public bool HasRecentSuccessfulSql(DeploymentProfile profile, TimeSpan maxAge)
     {
         if (maxAge <= TimeSpan.Zero || string.IsNullOrWhiteSpace(profile.SqlInstance)

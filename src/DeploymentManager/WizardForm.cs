@@ -1010,14 +1010,22 @@ public sealed partial class WizardForm : Form
                     case 0:
                         if (string.Equals(_profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase))
                         {
-                            var prepared = DeploymentService.ValidatePreparedPublish(_profile.ReadyPublishFolder);
+                            var preparedFolder = _profile.ReadyPublishFolder;
+                            var prepared = await Task.Run(() => DeploymentService.ValidatePreparedPublish(preparedFolder), ct);
+                            ct.ThrowIfCancellationRequested();
                             if (!prepared.Ok) throw new InvalidOperationException(prepared.Detail);
                         }
                         else
                         {
-                            if (!Directory.Exists(_profile.SourceFolder)) throw new InvalidOperationException("Select a valid source folder.");
-                            _profile.ApiProjectPath = _environment.DetectApiProject(_profile.SourceFolder)
-                                ?? throw new InvalidOperationException("No ASP.NET Core Web project was found in this source.");
+                            var sourceFolder = _profile.SourceFolder;
+                            _profile.ApiProjectPath = await Task.Run(() =>
+                            {
+                                ct.ThrowIfCancellationRequested();
+                                if (!Directory.Exists(sourceFolder)) throw new InvalidOperationException("Select a valid source folder.");
+                                return _environment.DetectApiProject(sourceFolder)
+                                    ?? throw new InvalidOperationException("No ASP.NET Core Web project was found in this source.");
+                            }, ct);
+                            ct.ThrowIfCancellationRequested();
                         }
                         if (string.IsNullOrWhiteSpace(_profile.ApplicationName)) throw new InvalidOperationException("Application name is required.");
                         break;
@@ -1041,7 +1049,7 @@ public sealed partial class WizardForm : Form
                         _iisState = await _environment.CheckIisAsync();
                         if (!_iisState.Installed)
                             throw new InvalidOperationException("IIS is not installed. Automatic deployment stopped on the IIS step. Install/enable IIS here, then run Auto Deploy again.");
-                        if (_profile.TargetMode != "Remote IIS Server") await _deployment.ValidateIisPreflightAsync(_profile, ct);
+                        if (_profile.TargetMode != "Remote IIS Server") await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct));
                         break;
 
                     case 4:
@@ -1060,7 +1068,7 @@ public sealed partial class WizardForm : Form
                         if (string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlInstances.Count > 0) _profile.SqlInstance = _sqlInstances[0].ServerName;
                         if (string.IsNullOrWhiteSpace(_profile.SqlInstance)) throw new InvalidOperationException("No SQL Server instance is selected.");
                         if (string.IsNullOrWhiteSpace(_profile.DatabaseName)) throw new InvalidOperationException("Database name is required.");
-                        await _sql.TestConnectionWithSafeFallbackAsync(_profile, ct);
+                        await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(_profile, ct));
                         ct.ThrowIfCancellationRequested();
                         break;
 
@@ -1231,13 +1239,18 @@ public sealed partial class WizardForm : Form
                 case 0:
                     if (string.Equals(_profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase))
                     {
-                        var prepared = DeploymentService.ValidatePreparedPublish(_profile.ReadyPublishFolder);
+                        var preparedFolder = _profile.ReadyPublishFolder;
+                        var prepared = await Task.Run(() => DeploymentService.ValidatePreparedPublish(preparedFolder));
                         if (!prepared.Ok) throw new InvalidOperationException(prepared.Detail);
                     }
                     else
                     {
-                        if (!Directory.Exists(_profile.SourceFolder)) throw new InvalidOperationException("Select a valid project source folder.");
-                        _profile.ApiProjectPath = _environment.DetectApiProject(_profile.SourceFolder) ?? throw new InvalidOperationException("No ASP.NET Core Web project was found in this source.");
+                        var sourceFolder = _profile.SourceFolder;
+                        _profile.ApiProjectPath = await Task.Run(() =>
+                        {
+                            if (!Directory.Exists(sourceFolder)) throw new InvalidOperationException("Select a valid project source folder.");
+                            return _environment.DetectApiProject(sourceFolder) ?? throw new InvalidOperationException("No ASP.NET Core Web project was found in this source.");
+                        });
                     }
                     if (string.IsNullOrWhiteSpace(_profile.ApplicationName)) throw new InvalidOperationException("Application identity could not be determined.");
                     break;
@@ -1267,7 +1280,7 @@ public sealed partial class WizardForm : Form
                     if (string.IsNullOrWhiteSpace(_profile.SqlInstance)) throw new InvalidOperationException("Select or install a SQL Server instance.");
                     if (string.IsNullOrWhiteSpace(_profile.DatabaseName)) throw new InvalidOperationException("Database name is required.");
                     if (!_sqlAdminConnectionVerified || !_databaseConnectionVerified) throw new InvalidOperationException("Verify SQL Server and database connectivity before continuing.");
-                    await _sql.TestConnectionWithSafeFallbackAsync(_profile);
+                    await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(_profile));
                     break;
                 case 6:
                     if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
@@ -1428,15 +1441,17 @@ public sealed partial class WizardForm : Form
         var readyPublish = mode == "Prepared IIS Publish";
         // Gather a full snapshot before publication; a cancelled/stale scan cannot
         // publish partially updated global flags.
-        var iisState = await _environment.CheckIisAsync();
+        // Keep service discovery and its synchronous continuations off WinForms.
+        // Preserve the ordered scan and atomic stale-input-checked publication.
+        var iisState = await Task.Run(() => _environment.CheckIisAsync(), ct);
         ct.ThrowIfCancellationRequested();
-        var hostingState = await _environment.CheckHostingBundleAsync(major, ct);
+        var hostingState = await Task.Run(() => _environment.CheckHostingBundleAsync(major, ct), ct);
         ct.ThrowIfCancellationRequested();
-        var sdkState = readyPublish ? new PrerequisiteState(true, "Not required — build is skipped because a ready publish folder was selected.") : await _environment.CheckDotNetSdkAsync(major);
+        var sdkState = readyPublish ? new PrerequisiteState(true, "Not required — build is skipped because a ready publish folder was selected.") : await Task.Run(() => _environment.CheckDotNetSdkAsync(major), ct);
         ct.ThrowIfCancellationRequested();
-        var nodeState = readyPublish ? new PrerequisiteState(true, "Not required — build is skipped because a ready publish folder was selected.") : await _environment.CheckNodeAsync(requiresNode);
+        var nodeState = readyPublish ? new PrerequisiteState(true, "Not required — build is skipped because a ready publish folder was selected.") : await Task.Run(() => _environment.CheckNodeAsync(requiresNode), ct);
         ct.ThrowIfCancellationRequested();
-        var sqlInstances = await _sql.DetectInstancesAsync(ct);
+        var sqlInstances = await Task.Run(() => _sql.DetectInstancesAsync(ct), ct);
         ct.ThrowIfCancellationRequested();
         if (IsDisposed || Disposing || mode != _profile.BuildMode || source != _profile.SourceFolder ||
             prepared != _profile.ReadyPublishFolder || targetMode != _profile.TargetMode || targetHost != _profile.TargetHost ||
@@ -1671,7 +1686,8 @@ public sealed partial class WizardForm : Form
             _deployment.ResetPerformanceSnapshot();
             try
             {
-                historyAttempt = _history.BeginAttempt(_profile, _logService.LogFile);
+                // History may inspect source metadata and synchronously append to disk.
+                historyAttempt = await Task.Run(() => _history.BeginAttempt(_profile, _logService.LogFile));
                 AppendLog($"[HISTORY] Deployment attempt recorded. Project ID: {historyAttempt.ProjectId}; Attempt ID: {historyAttempt.AttemptId}; Version: {(string.IsNullOrWhiteSpace(historyAttempt.ApplicationVersion) ? "unknown" : historyAttempt.ApplicationVersion)}");
             }
             catch (Exception historyEx)
@@ -1697,15 +1713,18 @@ public sealed partial class WizardForm : Form
             if (isRemote) throw new InvalidOperationException("Remote IIS deployment is blocked until equivalent target-side IIS safety checks and locking are verified. No remote changes were made.");
             if (!isFastLocalTest)
             {
-                iisAttempt = _deployment.BeginIisAttempt(_profile, historyAttempt?.AttemptId);
-                await _deployment.ValidateIisPreflightAsync(_profile, ct);
+                iisAttempt = await Task.Run(() => _deployment.BeginIisAttempt(_profile, historyAttempt?.AttemptId));
+                await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct));
             }
-            if (!isRemote && !isFastLocalTest) previousSitePath = await _deployment.GetSitePhysicalPathAsync(_profile, ct);
+            if (!isRemote && !isFastLocalTest) previousSitePath = await Task.Run(() => _deployment.GetSitePhysicalPathAsync(_profile, ct));
             AppendLog($"Starting deployment. Target mode: {_profile.TargetMode}; Build mode: {_profile.BuildMode}; Dependency mode: {_profile.DependencyResolutionMode}; Offline build: {_profile.OfflineBuild}");
             if (isRemote) { AppendLog("[REMOTE] Checking/bootstrapping target prerequisites..."); await _remote.BootstrapAsync(_profile, ct); }
-            if (!isFastLocalTest && !isRemote) await _sql.TestConnectionWithSafeFallbackAsync(_profile, ct);
+            if (!isFastLocalTest && !isRemote) await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(_profile, ct));
             _deployment.IisStage("BUILD", "RUNNING");
-            stagedPublish = await _deployment.PublishAsync(_profile, ct);
+            // Service methods mix synchronous filesystem work and asynchronous commands.
+            // Start them on the pool to avoid capturing the WinForms context.
+            // Await each stage; deployment mutations and rollback stay serialized.
+            stagedPublish = await Task.Run(() => _deployment.PublishAsync(_profile, ct));
             _deployment.IisStage("BUILD", "PASS");
             if (isFastLocalTest)
             {
@@ -1727,40 +1746,40 @@ public sealed partial class WizardForm : Form
             else
             {
                 AppendLog("Activating selected hosted site folder...");
-                publish = await _deployment.ActivateStagingAsync(_profile, stagedPublish, ct);
+                publish = await Task.Run(() => _deployment.ActivateStagingAsync(_profile, stagedPublish, ct));
                 stagedPublish = null;
                 AppendLog("Configuring IIS site and application pool...");
                 _deployment.IisStage("CONFIGURE", "RUNNING");
-                await _deployment.ConfigureIisAsync(_profile, publish, ct);
+                await Task.Run(() => _deployment.ConfigureIisAsync(_profile, publish, ct));
                 _deployment.IisStage("CONFIGURE", "PASS");
                 AppendLog("Preparing database and IIS application-pool login...");
-                await _sql.CreateDatabaseAndAppPoolLoginAsync(_profile, ct);
-                _deployment.WriteConnectionString(publish, _profile);
+                await Task.Run(() => _sql.CreateDatabaseAndAppPoolLoginAsync(_profile, ct));
+                await Task.Run(() => _deployment.WriteConnectionString(publish, _profile));
                 _deployment.IisStage("START", "RUNNING");
-                await _deployment.RestartAppAsync(_profile, ct);
+                await Task.Run(() => _deployment.RestartAppAsync(_profile, ct));
                 _deployment.IisStage("START", "PASS");
                 _deployment.IisStage("HEALTH", "RUNNING");
                 await Task.Delay(2500, ct);
-                var health = await _deployment.HealthCheckAsync(_profile, ct);
+                var health = await Task.Run(() => _deployment.HealthCheckAsync(_profile, ct));
                 AppendLog($"Health check [{health.Classification}]: " + health.Detail);
                 _deployment.RecordDeploymentHealth($"{health.Classification}; HTTP={health.HttpStatus}; URL={health.Url}; {health.Detail}");
                 if (!health.Ok)
                 {
                     AppendLog("[DIAGNOSTICS] Health failure detected. Collecting startup diagnostics BEFORE rollback...");
-                    var startupDiagnostics = await _deployment.CollectStartupDiagnosticsAsync(_profile, publish, health, CancellationToken.None);
+                    var startupDiagnostics = await Task.Run(() => _deployment.CollectStartupDiagnosticsAsync(_profile, publish, health, CancellationToken.None));
                     AppendLog(startupDiagnostics);
                     var summary = health.Classification == "ASP.NET_CORE_STARTUP_FAILURE_500_30"
                         ? "ASP.NET Core Startup Failure — HTTP 500.30. The application process did not start successfully."
                         : $"Post-deploy health failure — {health.Classification}.";
                     throw new InvalidOperationException(summary + " Diagnostics were captured before rollback. Review the diagnostic report and log.");
                 }
-                var deployVerification = _deployment.VerifyActivatedDeployment(_profile, publish);
+                var deployVerification = await Task.Run(() => _deployment.VerifyActivatedDeployment(_profile, publish));
                 AppendLog("Post-deploy verification: " + deployVerification.Detail);
                 if (!deployVerification.Ok) throw new InvalidOperationException(deployVerification.Detail);
-                var apiRelease = await _deployment.VerifyRunningApiReleaseAsync(_profile, publish, ct);
+                var apiRelease = await Task.Run(() => _deployment.VerifyRunningApiReleaseAsync(_profile, publish, ct));
                 AppendLog("Running API release verification: " + apiRelease.Detail);
                 if (!apiRelease.Ok) throw new InvalidOperationException(apiRelease.Detail);
-                var frontendRelease = await _deployment.VerifyRunningFrontendReleaseAsync(_profile, publish, ct);
+                var frontendRelease = await Task.Run(() => _deployment.VerifyRunningFrontendReleaseAsync(_profile, publish, ct));
                 AppendLog("Running frontend release verification: " + frontendRelease.Detail);
                 if (!frontendRelease.Ok) throw new InvalidOperationException(frontendRelease.Detail);
             }
@@ -1775,12 +1794,12 @@ public sealed partial class WizardForm : Form
                 _deployment.IisStage("COMMIT", "PASS");
                 // Publish the success marker while the IIS recovery journal and rollback
                 // ownership are still active. A marker-write failure must not disable rollback.
-                _deployment.MarkDeploymentSuccessful(publish);
-                _deployment.ResolveIisAttempt();
+                await Task.Run(() => _deployment.MarkDeploymentSuccessful(publish));
+                await Task.Run(() => _deployment.ResolveIisAttempt());
                 // Persistent successful-build state must not advance before the
                 // attempt and deployment completion markers have both succeeded.
-                try { _deployment.FinalizeSuccessfulDeployment(_profile, publish); } catch (Exception cleanupEx) { AppendLog("[CLEANUP] Post-success cleanup warning: " + cleanupEx.Message); }
-                try { _deployment.CleanupCommittedAttempt(_profile); } catch (Exception cleanupEx) { AppendLog("[CLEANUP] Current-attempt cleanup warning: " + cleanupEx.Message); }
+                try { await Task.Run(() => _deployment.FinalizeSuccessfulDeployment(_profile, publish)); } catch (Exception cleanupEx) { AppendLog("[CLEANUP] Post-success cleanup warning: " + cleanupEx.Message); }
+                try { await Task.Run(() => _deployment.CleanupCommittedAttempt(_profile)); } catch (Exception cleanupEx) { AppendLog("[CLEANUP] Current-attempt cleanup warning: " + cleanupEx.Message); }
                 _lastSuccessfulPublishPath = publish;
             }
             _deploymentStatus = isFastLocalTest ? "FAST LOCAL TEST PASSED — HOSTED IIS UNCHANGED" : "DEPLOYMENT SUCCESSFUL";
@@ -1813,12 +1832,12 @@ public sealed partial class WizardForm : Form
             var rollbackAttempted = false;
             try
             {
-                try { if (!string.IsNullOrWhiteSpace(stagedPublish) && Directory.Exists(stagedPublish)) Directory.Delete(stagedPublish, recursive: true); }
+                try { await Task.Run(() => { if (!string.IsNullOrWhiteSpace(stagedPublish) && Directory.Exists(stagedPublish)) Directory.Delete(stagedPublish, recursive: true); }); }
                 catch (Exception stagingEx) { AppendLog("[CLEANUP] Staging cleanup failed; IIS recovery will still be attempted: " + stagingEx); }
                 if (!isFastLocalTest && _profile.TargetMode != "Remote IIS Server")
                 {
                     rollbackAttempted = publish is not null;
-                    await _deployment.CleanupFailedDeploymentAsync(_profile, publish, previousSitePath, CancellationToken.None);
+                    await Task.Run(() => _deployment.CleanupFailedDeploymentAsync(_profile, publish, previousSitePath, CancellationToken.None));
                 }
 
                 AppendLog("[CANCEL] Recovery handler completed; inspect separate staging cleanup warnings. Rollback " + (rollbackAttempted ? "attempt completed (restoration not independently verified)." : "not required or not attempted."));
@@ -1849,14 +1868,14 @@ public sealed partial class WizardForm : Form
                     SecretRedactor.Redact(ex.Message), "Deployment preparation failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
-            try { if (iisAttempt is not null) await _deployment.CollectIisFailureDiagnosticsAsync(_profile); }
+            try { if (iisAttempt is not null) await Task.Run(() => _deployment.CollectIisFailureDiagnosticsAsync(_profile)); }
             catch (Exception diagnosticEx) { AppendLog("[DIAGNOSTICS] Collection failed; primary deployment error preserved: " + diagnosticEx); }
             var recoveryFailed = false;
             try
             {
-                try { if (!string.IsNullOrWhiteSpace(stagedPublish) && Directory.Exists(stagedPublish)) Directory.Delete(stagedPublish, recursive: true); }
+                try { await Task.Run(() => { if (!string.IsNullOrWhiteSpace(stagedPublish) && Directory.Exists(stagedPublish)) Directory.Delete(stagedPublish, recursive: true); }); }
                 catch (Exception stagingEx) { AppendLog("[CLEANUP] Staging cleanup failed; IIS recovery will still be attempted: " + stagingEx); }
-                if (!isFastLocalTest && _profile.TargetMode != "Remote IIS Server") await _deployment.CleanupFailedDeploymentAsync(_profile, publish, previousSitePath, CancellationToken.None);
+                if (!isFastLocalTest && _profile.TargetMode != "Remote IIS Server") await Task.Run(() => _deployment.CleanupFailedDeploymentAsync(_profile, publish, previousSitePath, CancellationToken.None));
 
             }
             catch (Exception cleanupEx)
@@ -1905,8 +1924,9 @@ public sealed partial class WizardForm : Form
         {
             try
             {
-                try { iisAttempt?.Dispose(); } catch (Exception journalEx) { AppendLog("[IIS] Could not finalize attempt journal: " + journalEx.Message); }
-                codeQuality.Finish(_persistentState.LastResult == "Successful" ? "Successful" : _persistentState.LastResult == "Cancelled" ? "Cancelled" : "Failed");
+                try { await Task.Run(() => iisAttempt?.Dispose()); } catch (Exception journalEx) { AppendLog("[IIS] Could not finalize attempt journal: " + journalEx.Message); }
+                var qualityResult = _persistentState.LastResult == "Successful" ? "Successful" : _persistentState.LastResult == "Cancelled" ? "Cancelled" : "Failed";
+                await Task.Run(() => codeQuality.Finish(qualityResult));
                 _runner.CodeQuality = null;
                 deploymentStopwatch.Stop();
                 if (historyAttempt is not null)
@@ -1914,7 +1934,7 @@ public sealed partial class WizardForm : Form
                     try
                     {
                         var historyResult = _persistentState.LastResult == "Successful" ? "Successful" : (_persistentState.LastResult == "Cancelled" ? "Cancelled" : (_persistentState.LastResult == "RecoveryFailed" ? "RecoveryFailed" : "Failed"));
-                        _history.CompleteAttempt(historyAttempt, _profile, historyResult, deploymentStopwatch.Elapsed, publish ?? _profile.HostingRoot, _deployment.LastPerformanceSnapshot);
+                        await Task.Run(() => _history.CompleteAttempt(historyAttempt, _profile, historyResult, deploymentStopwatch.Elapsed, publish ?? _profile.HostingRoot, _deployment.LastPerformanceSnapshot));
                         AppendLog($"[HISTORY] Deployment attempt finalized: {historyResult}; elapsed {deploymentStopwatch.Elapsed:hh\\:mm\\:ss}.");
                     }
                     catch (Exception historyEx)

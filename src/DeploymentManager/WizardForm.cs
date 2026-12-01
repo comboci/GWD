@@ -535,6 +535,10 @@ public sealed partial class WizardForm : Form
         var diagnosticsMenu = new ToolStripMenuItem("Diagnostics Center");
         diagnosticsMenu.Click += (_, _) => OpenDiagnostics();
         actionsMenu.DropDownItems.Add(diagnosticsMenu);
+        var resetDiagnosticsMenu = new ToolStripMenuItem("Clear All Logs && Diagnostics...");
+        resetDiagnosticsMenu.Click += async (_, _) => await ResetDiagnosticHistoryAsync();
+        actionsMenu.DropDownItems.Add(resetDiagnosticsMenu);
+        actionsMenu.DropDownOpening += (_, _) => resetDiagnosticsMenu.Enabled = CanNavigateInteractively();
         actionsMenu.DropDownItems.Add(new ToolStripSeparator());
         var emailNotificationsMenu = new ToolStripMenuItem("Email Notifications...");
         emailNotificationsMenu.Click += (_, _) =>
@@ -2533,6 +2537,11 @@ public sealed partial class WizardForm : Form
 
     private void WizardForm_FormClosing(object? sender, FormClosingEventArgs e)
     {
+        if (_diagnosticResetRunning)
+        {
+            e.Cancel = true;
+            return; // Finish the bounded disk cleanup before tearing down its owner.
+        }
         var warning = !CanNavigateInteractively()
             ? "A deployment/install operation is currently running. Closing now may interrupt it.\r\n\r\nDo you want to exit?"
             : "Do you want to close Deployment Manager?";

@@ -32,6 +32,18 @@ public sealed class LogService
         }
     }
 
+    // Rotate the writer and discard the old UI backlog at the same ordering
+    // boundary. New producer lines always belong to the fresh session.
+    internal string RotateForDiagnosticReset(Action onRotated)
+    {
+        lock (_sync)
+        {
+            var next = StartNewSession();
+            onRotated();
+            return next;
+        }
+    }
+
     // Closing the window releases the handle; a late process callback can
     // safely reopen the same session file and still retain its evidence.
     public void CloseSession()

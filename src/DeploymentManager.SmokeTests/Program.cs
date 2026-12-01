@@ -44,6 +44,11 @@ internal static class Program
                 UiPerformancePhase02Tests.Run(testRoot);
                 return 0;
             }
+            if (args.Contains("--diagnostic-reset"))
+            {
+                DiagnosticResetTests.Run(testRoot);
+                return 0;
+            }
             if (args.Contains("--full-redeploy-recovery"))
             {
                 FullRedeployRecoveryTests.Run(testRoot);

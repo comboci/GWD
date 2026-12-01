@@ -9,6 +9,11 @@ public static class InternalDiagnostics
 
     public static void Configure(string root) => _root = root;
 
+    internal static void ClearStoredLogs(Action clear)
+    {
+        lock (Sync) clear();
+    }
+
     public static void Record(Exception ex, string? context = null)
     {
         try

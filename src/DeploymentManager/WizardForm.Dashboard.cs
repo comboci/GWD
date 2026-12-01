@@ -20,6 +20,7 @@ public sealed partial class WizardForm
     private void OpenDashboardEvidence()
     {
         if (IsDisposed || Disposing || _visualResourcesStopped) return;
+        if (_diagnosticResetRunning) return;
         if (_dashboardWindow is { IsDisposed: false }) { _dashboardWindow.Activate(); return; }
         var window = new Form { Text = "Deployment status and evidence", Width = 900, Height = 620, StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(window);

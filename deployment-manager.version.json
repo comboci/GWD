@@ -1,6 +1,6 @@
 {
-  "version": "293.0.0",
+  "version": "294.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V293 — guarded full redeployment recovery, HTTP-only checks and persistent data protection; Windows acceptance pending"
+  "commitNote": "V294 — operator-confirmed full diagnostic history reset; Windows acceptance pending"
 }

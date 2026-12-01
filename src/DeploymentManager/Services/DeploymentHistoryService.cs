@@ -31,6 +31,15 @@ public sealed class DeploymentHistoryService
         Directory.CreateDirectory(Root);
     }
 
+    internal void ClearDiagnosticHistory(Action clear)
+    {
+        lock (_sync)
+        {
+            clear();
+            ReportedDamagedRows.Clear();
+        }
+    }
+
     public string GetProjectId(DeploymentProfile profile)
     {
         var application = NormalizeIdentity(profile.ApplicationName);

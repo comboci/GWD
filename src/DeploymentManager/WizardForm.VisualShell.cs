@@ -224,6 +224,7 @@ public sealed partial class WizardForm
 
     private void OpenNotifications()
     {
+        if (_diagnosticResetRunning) return;
         if (_noticeWindow is { IsDisposed: false }) { _noticeWindow.Activate(); return; }
         var dialog = new Form { Text = "Session notifications", Width = 820, Height = 460, StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(dialog);
@@ -244,6 +245,7 @@ public sealed partial class WizardForm
 
     private void OpenLiveLog()
     {
+        if (_diagnosticResetRunning) return;
         var path = _logService.LogFile;
         if (_liveLogWindow is { IsDisposed: false } existing && _liveLogPath == path) { existing.Activate(); return; }
         _liveLogWindow?.Close();
@@ -258,6 +260,7 @@ public sealed partial class WizardForm
 
     private void OpenDiagnostics()
     {
+        if (_diagnosticResetRunning) return;
         // Preserve the existing modal Diagnostics access, including during
         // deployment. Live Log is also available in a non-modal window.
         using var dialog = new DiagnosticsCenterForm(_appData, _history, _profile, _deployment, _logService.LogFile, _runtimeMetrics);

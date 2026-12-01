@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V293-R",
+  "release": "V294-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -154,15 +154,17 @@
       "file": "src/DeploymentManager/Services/InternalDiagnostics.cs",
       "historicalBlobSha": "9f09714d6a61826f9b8b404b72406173070af4fe",
       "v289BlobSha": "9f09714d6a61826f9b8b404b72406173070af4fe",
-      "currentBlobSha": "9f09714d6a61826f9b8b404b72406173070af4fe",
-      "status": "UNCHANGED"
+      "currentBlobSha": "522afcda62d7c236e6aceb0c0d221937ef146ec2",
+      "status": "INTENTIONAL_CHANGE",
+      "reason": "V294 serializes the explicit operator diagnostic purge with internal diagnostic writes; no recovery or deployment data is cleared."
     },
     {
       "file": "src/DeploymentManager/Services/LogService.cs",
       "historicalBlobSha": "01bd08b5f21748e36b01e09eb78080a715b0f118",
       "v289BlobSha": "01bd08b5f21748e36b01e09eb78080a715b0f118",
-      "currentBlobSha": "01bd08b5f21748e36b01e09eb78080a715b0f118",
-      "status": "UNCHANGED"
+      "currentBlobSha": "1744cd5131cee8ed61ef28da6f765904077c3320",
+      "status": "INTENTIONAL_CHANGE",
+      "reason": "V294 adds a synchronized fresh-session rotation and UI backlog boundary for the explicit diagnostic purge."
     },
     {
       "file": "src/DeploymentManager/Services/PrerequisiteService.cs",
@@ -227,7 +229,8 @@
     "tests/verify-ui-performance.cjs",
     "tests/verify-v291-ui.cjs",
     "tests/verify-v292-prefetch.cjs",
-    "tests/verify-v293-recovery.cjs"
+    "tests/verify-v293-recovery.cjs",
+    "tests/verify-v294-diagnostic-reset.cjs"
   ],
   "anchors": [
     {

@@ -87,6 +87,16 @@ public sealed class RuntimeMetricsService : IDisposable
         lock (_sync) return _history.Skip(Math.Max(0, _history.Count - Math.Max(0, maxSamples))).ToArray();
     }
 
+    internal void ClearHistory()
+    {
+        lock (_sampleSync)
+        lock (_sync)
+        {
+            _history.Clear();
+            _latestSample = null;
+        }
+    }
+
     public string ToPlainText() => string.Join(Environment.NewLine, GetHistory().Select(x => $"{x.At:yyyy-MM-dd HH:mm:ss} | {x.ToDisplayText()}"));
     public string ToJson() => JsonSerializer.Serialize(GetHistory(), new JsonSerializerOptions { WriteIndented = true });
 

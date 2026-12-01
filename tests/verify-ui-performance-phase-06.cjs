@@ -23,7 +23,7 @@ const checks=[
 ['dependency finalizers preserve result',section(s,'offlineAction.Click','offlineTest.Click').includes('_activity.Text = _offlineDependenciesReady ?')&&!section(s,'offlineAction.Click','offlineTest.Click').includes('ApplyDependencyMode();')&&!section(s,'offlineTest.Click','// Start only with a WinForms message pump').includes('finally { ApplyDependencyMode(); }')],
 ['manual and automatic final target validation',ordered(next,'case 7:','ValidateTargetPage();','ValidateIisSitePage();','await DeployAsync();')&&ordered(auto,'case 7:','ValidateTargetPage();','ct.ThrowIfCancellationRequested();','ValidateIisSitePage();','await DeployAsync();')],
 ['automatic source validation',ordered(auto,'case 0:','ValidatePreparedPublish','DetectApiProject','case 1:')],
-['automatic SQL cancellation',auto.includes('await _sql.TestConnectionWithSafeFallbackAsync(_profile, ct);')],
+['automatic SQL cancellation',auto.includes('await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(_profile, ct));')],
 ['automatic deployment cancellation forwarded',ordered(w,'_autoDeploy.Click +=','if (_autoDeployRunning)','if (_operationRunning && _pageIndex == _steps.Length - 1)','RequestDeploymentCancellation();','_autoDeployCts?.Cancel();')],
 ['manual local build skips IIS and database requirements',next.includes('case 3:\n                    if (string.Equals(_profile.BuildMode, "Fast Local Test"')&&next.includes('case 5:\n                    if (string.Equals(_profile.BuildMode, "Fast Local Test"')&&next.includes('(!localOnly && !_hostingState.Installed)')],
 ['environment evidence reset before scan',ordered(scan,'_scanCompleted = false;','ValidateTargetPage();','var sqlInstances = await','_scanCompleted = true;')],

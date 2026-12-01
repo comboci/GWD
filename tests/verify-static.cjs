@@ -46,7 +46,7 @@ check(!/if \(passwordWasSuggested\).*GenerateStrongPassword/.test(wizard) && wiz
 check(strategy.includes('&& configured &&') && strategy.includes('IsIntegratedAuthenticationFailure(ex)'), 'Fallback requires configured credential and Integrated-auth failure');
 check(strategy.includes('SemaphoreSlim') && strategy.includes('Fingerprint(profile) != state.Fingerprint'), 'Concurrent/stale connection guard remains present');
 check(wizard.indexOf('CollectStartupDiagnosticsAsync(_profile, publish, health') >= 0 && wizard.indexOf('CollectStartupDiagnosticsAsync(_profile, publish, health') < wizard.indexOf('Post-deploy health failure —'), 'Startup diagnostics remain before health-failure throw and rollback');
-check(wizard.includes('_deployment.WriteConnectionString(publish, _profile);'), 'Effective connection refreshed after database preparation');
+check(wizard.includes('await Task.Run(() => _deployment.WriteConnectionString(publish, _profile));'), 'Effective connection refreshed after database preparation');
 check(deploy.includes('"appsettings.json", "appsettings.Production.json"'), 'Base and Production application connections aligned');
 const declaredVersion = /<DeploymentManagerVersion>([^<]+)<\/DeploymentManagerVersion>/.exec(read('Directory.Build.props'))?.[1];
 check(Boolean(declaredVersion) && JSON.parse(read('deployment-manager.version.json')).version === declaredVersion, 'Release metadata matches Directory.Build.props');

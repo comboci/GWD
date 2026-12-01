@@ -13,6 +13,7 @@ internal sealed class ReviewStageView : UserControl
     private readonly Control _sharedLog;
     private readonly Label _activity;
     private readonly Label _elapsed;
+    private readonly Label _statusBanner;
     private ReviewStageActions? _actions;
     private readonly Color _defaultElapsedColor;
 
@@ -64,15 +65,16 @@ internal sealed class ReviewStageView : UserControl
         var recoveryWarning = state.Status.Contains("UNSUCCESSFUL", StringComparison.OrdinalIgnoreCase)
             || state.Status.Contains("RECOVERY FAILED", StringComparison.OrdinalIgnoreCase)
             || state.Status.Contains("INTERRUPTED", StringComparison.OrdinalIgnoreCase);
-        root.Controls.Add(new Label { Text = state.Status, AutoSize = true, Padding = new Padding(8), Font = GwdUi.Section,
+        _statusBanner = new Label { Name = "DeploymentStatusBanner", Text = state.Status, AutoSize = true, Padding = new Padding(8), Font = GwdUi.Section,
             ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : recoveryWarning ? Color.Firebrick :
-                state.Status.Contains("SUCCESSFUL", StringComparison.OrdinalIgnoreCase) ? Color.ForestGreen : Color.DimGray }, 0, 1);
+                state.Status.Contains("SUCCESSFUL", StringComparison.OrdinalIgnoreCase) ? Color.ForestGreen : Color.DimGray };
+        root.Controls.Add(_statusBanner, 0, 1);
 
         var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, FixedPanel = FixedPanel.None };
         var initialized = false;
         void InitializeSplit()
         {
-            if (initialized || split.IsDisposed || !split.IsHandleCreated ||
+            if (initialized || IsDisposed || Disposing || split.IsDisposed || split.Disposing || !split.IsHandleCreated ||
                 split.Height <= split.Panel1MinSize + split.Panel2MinSize + split.SplitterWidth) return;
             var height = split.Height - split.SplitterWidth;
             split.SplitterDistance = Math.Clamp((int)(height * state.SplitRatio), split.Panel1MinSize, height - split.Panel2MinSize);
@@ -149,6 +151,13 @@ internal sealed class ReviewStageView : UserControl
     internal void ShowActivity(string value)
     {
         if (!IsDisposed && !Disposing) _activity.Text = value;
+    }
+
+    internal void ShowStatus(string value, Color color)
+    {
+        if (IsDisposed || Disposing || _statusBanner.IsDisposed) return;
+        _statusBanner.Text = value;
+        _statusBanner.ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : color;
     }
 
     internal void ShowElapsed(string value, Color? color = null)

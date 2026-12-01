@@ -286,6 +286,7 @@ public sealed partial class WizardForm : Form
         _healthTip.SetToolTip(_deploymentIndicator, needsReview
             ? "Do not infer successful recovery from IIS status or HTTP response. Review the attempt Journal, recovery markers, backups and actual site/API/frontend state before retrying."
             : "Recorded process outcome only; check actual IIS target, HTTP endpoint and running release identity independently.");
+        _reviewView?.ShowStatus(_deploymentStatus, _deploymentIndicator.ForeColor);
         ObserveRecordedStatus(needsReview);
         UpdateDashboard();
     }
@@ -1822,6 +1823,7 @@ public sealed partial class WizardForm : Form
         {
             _deploymentStatus = "DEPLOYMENT CANCELLED";
             _persistentState.LastResult = "Cancelled";
+            UpdateDeploymentIndicator();
             if (!engineEntered)
             {
                 AppendLog("[CANCEL] Deployment cancelled during preparation; the deployment engine was not started.");
@@ -1847,6 +1849,7 @@ public sealed partial class WizardForm : Form
                 cleanupOk = false;
                 _deploymentStatus = "DEPLOYMENT CANCELLED — RECOVERY FAILED";
                 _persistentState.LastResult = "RecoveryFailed";
+                UpdateDeploymentIndicator();
                 AppendLog("[CANCEL] Cleanup/recovery FAILED: " + cleanupEx);
                 ShowTrayDeploymentResult(false);
             }
@@ -1861,6 +1864,7 @@ public sealed partial class WizardForm : Form
         {
             _deploymentStatus = "DEPLOYMENT UNSUCCESSFUL";
             _persistentState.LastResult = "Failed";
+            UpdateDeploymentIndicator();
             AppendLog("DEPLOYMENT UNSUCCESSFUL: " + ex);
             if (!engineEntered)
             {
@@ -1883,6 +1887,7 @@ public sealed partial class WizardForm : Form
                 recoveryFailed = true;
                 _deploymentStatus = "DEPLOYMENT FAILED — RECOVERY FAILED";
                 _persistentState.LastResult = "RecoveryFailed";
+                UpdateDeploymentIndicator();
                 AppendLog("[CLEANUP] Recovery FAILED: " + cleanupEx);
             }
             ShowTrayDeploymentResult(false);
@@ -2004,10 +2009,11 @@ public sealed partial class WizardForm : Form
             await EmailNotificationService.SendAsync(settings, subject, body);
             AppendLog("[EMAIL] Deployment result notification accepted by SMTP server.");
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // No SMTP exception payload or credential material enters diagnostics.
-            try { AppendLog("[EMAIL] Result notification failed. Check Email Notifications settings and Test Email. Deployment result is unchanged."); }
+            // Only allow-listed categories or numeric SMTP status codes enter diagnostics.
+            // Never log raw replies, exception messages or credential material.
+            try { AppendLog("[EMAIL] Result notification failed (" + EmailNotificationService.FailureCategory(ex) + "). Check Email Notifications settings and Test Email. Deployment result is unchanged."); }
             catch { /* Never fail deployment due to notification or notification logging. */ }
         }
     }

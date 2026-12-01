@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V294-R",
+  "release": "V295-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"

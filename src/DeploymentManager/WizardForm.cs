@@ -434,9 +434,6 @@ public sealed partial class WizardForm : Form
         resetWizard.Click += (_, _) => { if (CanNavigateInteractively()) startOverMenu.Show(resetWizard, new Point(0, resetWizard.Height)); };
         footerButtons.Controls.Add(resetWizard);
         footerButtons.Controls.Add(_autoDeploy);
-        var viewLogs = new Button { Text = "Diagnostics", AccessibleName = "Diagnostics Center", AutoSize = true, MinimumSize = new Size(108, 36) };
-        viewLogs.Click += (_, _) => OpenDiagnostics();
-        footerButtons.Controls.Add(viewLogs);
         var liveLog = new Button { Text = "Live log", AutoSize = true, MinimumSize = new Size(90, 36) };
         liveLog.Click += (_, _) => OpenLiveLog();
         footerButtons.Controls.Add(liveLog);

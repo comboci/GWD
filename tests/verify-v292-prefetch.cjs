@@ -23,7 +23,7 @@ const tests=[
  ['SQL evidence scoped and not newer than explicit evidence',run.includes('TryAdoptSuccessfulVerification(_profile, probe, fingerprint, previousEvidence)')&&sql.includes('!ReferenceEquals(current, previousEvidence)')&&sql.includes('!session.Gate.Wait(0)')],
  ['remote not certified from local observations',start.includes('_profile.TargetMode == "Remote IIS Server"')&&scan.includes('key.TargetMode != "Remote IIS Server"')],
  ['source invalidation and shutdown cancel outstanding inventory',w.includes('CancelBackgroundVerification();\n        CancelEnvironmentScan();')&&s.includes('InvalidateEnvironmentEvidence();')],
- ['release metadata',read('Directory.Build.props').includes('<DeploymentManagerVersion>292.0.0</DeploymentManagerVersion>')&&JSON.parse(read('deployment-manager.version.json')).version==='292.0.0']
+ ['release metadata',read('Directory.Build.props').includes('<DeploymentManagerVersion>'+JSON.parse(read('deployment-manager.version.json')).version+'</DeploymentManagerVersion>')]
 ];
 for(const [name,ok] of tests){assert(ok,name);console.log('PASS: '+name);}
 console.log(tests.length+' V292 source checks; runtime and Windows timing NOT_RUN.');

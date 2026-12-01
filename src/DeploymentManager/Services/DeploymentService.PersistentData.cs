@@ -1,0 +1,368 @@
+using GenericWeb.DeploymentManager.Models;
+using System.Net;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace GenericWeb.DeploymentManager.Services;
+
+public sealed partial class DeploymentService
+{
+    private bool _recoveryReleaseVerified;
+    private bool _keyringExplicitProfile;
+    private string? _effectiveKeyringPath;
+    private bool _effectiveKeyringRequiresUserProfile;
+
+    private static bool ExistsRegularFile(string path)
+    {
+        DeploymentPathSafety.Normalize(path);
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(path); }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new IOException("Expected a regular protected file: " + path);
+        return true;
+    }
+
+    private static bool HasIncompletePayload(string root)
+    {
+        var marker = DeploymentPathSafety.Normalize(Path.Combine(root, ".deployment-incomplete"));
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(marker); }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new IOException("Unsafe incomplete deployment marker: " + marker);
+        if (new FileInfo(marker).Length is < 1 or > 128 ||
+            !DateTimeOffset.TryParse(File.ReadAllText(marker).Trim(), System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out _))
+            throw new IOException("Incomplete marker has unknown format. Original files retained: " + marker);
+        return true;
+    }
+
+    public static bool MatchesHttpBinding(string bindings, int port, string? host)
+    {
+        if (port is < 1 or > 65535) return false;
+        host = (host ?? "").Trim();
+        foreach (var binding in bindings.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var match = Regex.Match(binding, @"\Ahttp/(?<ip>.+):(?<port>[0-9]+):(?<host>[^:]*)\z",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (match.Success && int.TryParse(match.Groups["port"].Value, out var actualPort) &&
+                actualPort == port && string.Equals(match.Groups["host"].Value, host, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    public static bool IsHttpProtocolMismatch(int status, Uri? location, string body)
+        => (status is >= 300 and < 400 && location is { IsAbsoluteUri: true } &&
+                location.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            || (status == 403 && body.Contains("403.4", StringComparison.OrdinalIgnoreCase))
+            || (status is >= 400 and < 500 && body.Contains("HTTPS_REQUIRED", StringComparison.OrdinalIgnoreCase));
+
+    private async Task RequireSelectedHttpBindingAsync(DeploymentProfile profile, CancellationToken ct)
+    {
+        var bindings = await Iis().CheckedAsync($"list site /name:\"{profile.SiteName}\" /text:bindings", ct);
+        if (!MatchesHttpBinding(bindings.Output.Trim(), profile.HttpPort, profile.HostHeader))
+            throw new IOException($"HTTP_BINDING_MISMATCH: selected site must own an HTTP binding for port {profile.HttpPort} and selected host. No HTTPS binding, certificate, or other site binding was modified.");
+    }
+
+    private async Task RequireExclusivePhysicalTargetAsync(DeploymentProfile profile, CancellationToken ct)
+    {
+        var target = DeploymentPathSafety.RequireExclusiveLocalTarget(profile.HostingRoot);
+        var inventory = await Iis().CheckedAsync("list vdir /xml", ct);
+        var vdirs = IisInventoryParser.ParseVirtualDirectories(inventory.Output);
+        var rootName = profile.SiteName + "/";
+        if (!vdirs.TryGetValue(rootName, out var physical) ||
+            !PathsEqual(DeploymentPathSafety.Normalize(Environment.ExpandEnvironmentVariables(physical)), target))
+            throw new IOException("Recovery target is not the selected IIS root virtual directory.");
+        foreach (var (name, path) in vdirs)
+        {
+            if (string.Equals(name, rootName, StringComparison.OrdinalIgnoreCase)) continue;
+            var other = DeploymentPathSafety.Normalize(Environment.ExpandEnvironmentVariables(path));
+            if (DeploymentPathSafety.Contains(target, other) || DeploymentPathSafety.Contains(other, target))
+                throw new IOException("Recovery target overlaps another IIS application or virtual directory: " + name);
+        }
+    }
+
+    private static void ValidatePreparedRecoveryIntegrity(string staging)
+    {
+        var file = Path.Combine(staging, "gwd-release-integrity.json");
+        if (!ExistsRegularFile(file)) throw new IOException("Prepared recovery requires a release integrity manifest.");
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+        var root = doc.RootElement;
+        string Read(string name) => root.TryGetProperty(name, out var value) &&
+            value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() ?? "" : "";
+        if (string.IsNullOrWhiteSpace(Read("releaseId")) ||
+            !string.Equals(Read("frontendSha256"), HashDirectory(Path.Combine(staging, "wwwroot")), StringComparison.Ordinal) ||
+            !string.Equals(Read("apiPayloadSha256"), HashPublishedApiPayload(staging), StringComparison.Ordinal))
+            throw new IOException("Prepared recovery artifact integrity could not be established; IIS was not stopped.");
+    }
+
+    private static readonly string[] ConventionalPersistentDirectories =
+        ["App_Data", "Data", "Uploads", "Attachments", "KeyRing", "Keys", "DataProtection-Keys"];
+
+    private static string[] GetPersistentDirectories(DeploymentProfile profile, string root)
+    {
+        var paths = (profile.PreserveProductionDirectories ?? []).Concat(ConventionalPersistentDirectories)
+            .Concat(ConventionalPersistentDirectories.Select(x => Path.Combine("wwwroot", x)));
+        var result = new List<string>();
+        foreach (var relative in paths.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var path = DeploymentPathSafety.RelativeFile(root, relative);
+            if (!Directory.Exists(path))
+            {
+                if (File.Exists(path) && (profile.PreserveProductionDirectories ?? []).Contains(relative, StringComparer.OrdinalIgnoreCase))
+                    throw new IOException("Configured persistent directory is a file: " + relative);
+                continue;
+            }
+            // Mutable data cannot be silently inserted into the hashed frontend.
+            // Retain original tree and require a verified external storage layout.
+            var normalizedRelative = Path.GetRelativePath(root, path);
+            if (normalizedRelative.Equals("wwwroot", StringComparison.OrdinalIgnoreCase) ||
+                normalizedRelative.StartsWith("wwwroot" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Persistent data overlaps frontend release integrity: " + relative + ". Move data to an application-configured external storage location before replacing this payload.");
+            DeploymentPathSafety.RequirePlainTree(path);
+            if (result.Any(existing => DeploymentPathSafety.Contains(DeploymentPathSafety.RelativeFile(root, existing), path)))
+                continue;
+            result.RemoveAll(existing => DeploymentPathSafety.Contains(path, DeploymentPathSafety.RelativeFile(root, existing)));
+            result.Add(normalizedRelative);
+        }
+        return result.ToArray();
+    }
+
+    private void PreservePersistentDirectories(DeploymentProfile profile, string previousRoot, string preparedRoot, CancellationToken ct)
+    {
+        if (!Directory.Exists(previousRoot)) return;
+        foreach (var relative in GetPersistentDirectories(profile, previousRoot))
+        {
+            ct.ThrowIfCancellationRequested();
+            var previous = DeploymentPathSafety.RelativeFile(previousRoot, relative);
+            var next = DeploymentPathSafety.RelativeFile(preparedRoot, relative);
+            var inventory = CaptureRecoveryInventory(previous, ct);
+            if (File.Exists(next)) throw new IOException("Persistent directory conflicts with a release file: " + relative);
+            CopyDirectory(previous, next, ct);
+            // Preserve all old bytes, including any new data written before a
+            // failed attempt is rolled back. Extra files in the new tree may
+            // remain; the untouched originals and rollback copy are retained.
+            var copied = CaptureRecoveryInventory(next, ct);
+            if (inventory.Any(pair => !copied.TryGetValue(pair.Key, out var hash) || hash != pair.Value))
+                throw new IOException("Persistent data copy failed SHA256 verification: " + relative);
+            VerifyRecoveryInventory(previous, inventory, ct);
+            _runner.Report("[DATA] Verified preserved directory: " + relative + "; entries=" + inventory.Count);
+        }
+    }
+
+    private sealed record KeyringSettings(string? Path, bool RequiresUserProfile);
+
+    private static KeyringSettings ReadKeyringSettings(string root)
+    {
+        string? path = null;
+        bool loadProfile = false;
+        // These are supported configuration contracts, not an inference that
+        // every ASP.NET application reads them. Production overrides base.
+        foreach (var filename in new[] { "appsettings.json", "appsettings.Production.json" })
+        {
+            var file = Path.Combine(root, filename);
+            if (!ExistsRegularFile(file)) continue;
+            DeploymentPathSafety.Normalize(file);
+            var json = JsonNode.Parse(File.ReadAllText(file), documentOptions: new System.Text.Json.JsonDocumentOptions
+            { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject
+                ?? throw new IOException("Invalid application settings object: " + filename);
+            if (json["DataProtection"] is not JsonObject protection) continue;
+            var configured = new[] { "KeyRingPath", "KeysPath", "KeyPath", "KeyDirectory", "KeyRingDirectory" }
+                .Select(key => protection[key]).OfType<JsonValue>()
+                .Select(value => value.TryGetValue<string>(out var text) ? text : null)
+                .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (configured.Length > 1) throw new IOException("Conflicting DataProtection paths in " + filename);
+            if (configured.Length == 1) path = configured[0];
+            foreach (var key in new[] { "LoadUserProfile", "UseDpapi", "ProtectKeysWithDpapi" })
+                if (protection[key] is JsonValue value && value.TryGetValue<bool>(out var enabled) && enabled)
+                    loadProfile = true;
+        }
+        var config = Path.Combine(root, "web.config");
+        if (ExistsRegularFile(config))
+        {
+            DeploymentPathSafety.Normalize(config);
+            using var reader = XmlReader.Create(config, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            var xml = XDocument.Load(reader);
+            var paths = xml.Descendants("environmentVariable")
+                .Where(element => new[] { "DataProtection__KeyRingPath", "DataProtection__KeysPath", "DataProtection__KeyPath",
+                    "DataProtection__KeyDirectory", "DataProtection__KeyRingDirectory" }
+                    .Contains((string?)element.Attribute("name"), StringComparer.OrdinalIgnoreCase))
+                .Select(element => (string?)element.Attribute("value")).Where(x => !string.IsNullOrWhiteSpace(x))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (paths.Length > 1 || (paths.Length == 1 && path is not null && !string.Equals(path, paths[0], StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("Conflicting DataProtection configuration between JSON and IIS environment variables.");
+            if (paths.Length == 1) path = paths[0];
+        }
+        return new(path, loadProfile);
+    }
+
+    private static string NormalizeKeyringPath(DeploymentProfile profile, string path)
+    {
+        var keyring = DeploymentPathSafety.RequireApplicationDirectory(Environment.ExpandEnvironmentVariables(path.Trim()));
+        // These trees can be replaced, copied, or cleaned; keys must never be in them.
+        foreach (var root in new[] { profile.HostingRoot, Path.Combine(profile.DeploymentRoot, "Staging"),
+            GetRollbackRoot(profile), Path.Combine(profile.BackupRoot, SanitizeFolderName(profile.ApplicationName)),
+            profile.SourceFolder, profile.ReadyPublishFolder, profile.WorkspaceRoot }.Where(x => !string.IsNullOrWhiteSpace(x)))
+            DeploymentPathSafety.RequireSeparate(root, keyring);
+        return keyring;
+    }
+
+    private void ValidatePersistentKeyring(DeploymentProfile profile, string oldRoot, string staging)
+    {
+        _keyringExplicitProfile = !string.IsNullOrWhiteSpace(profile.DataProtectionKeyRingPath);
+        var previous = ReadKeyringSettings(oldRoot);
+        var next = ReadKeyringSettings(staging);
+        var configured = new[] { profile.DataProtectionKeyRingPath, previous.Path, next.Path }
+            .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => NormalizeKeyringPath(profile, x!))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (configured.Length > 1)
+            throw new IOException("DataProtection keyring path changed or conflicts with the previous release. Existing keys were not moved or replaced.");
+        _effectiveKeyringPath = configured.Length == 0 ? null : configured[0];
+        _effectiveKeyringRequiresUserProfile = profile.DataProtectionRequiresUserProfile ||
+            previous.RequiresUserProfile || next.RequiresUserProfile;
+    }
+
+    private void PreparePersistentKeyringConfiguration(DeploymentProfile profile, string prepared)
+    {
+        if (string.IsNullOrWhiteSpace(_effectiveKeyringPath)) return;
+        var path = NormalizeKeyringPath(profile, _effectiveKeyringPath);
+        var configured = ReadKeyringSettings(prepared).Path;
+        if (configured is not null)
+        {
+            if (!PathsEqual(NormalizeKeyringPath(profile, configured), path))
+                throw new IOException("Prepared payload would switch the existing keyring.");
+            return;
+        }
+        if (!_keyringExplicitProfile)
+            throw new IOException("The previously configured keyring setting disappeared from the new payload. Existing keys were retained; application configuration consumption must be established.");
+        // Explicit profile declaration selects the generic JSON contract.
+        // Applications must actually consume DataProtection:KeyRingPath.
+        var settings = Path.Combine(prepared, "appsettings.Production.json");
+        var node = File.Exists(settings)
+            ? JsonNode.Parse(File.ReadAllText(settings), documentOptions: new System.Text.Json.JsonDocumentOptions
+                { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject
+            : new JsonObject();
+        if (node is null) throw new IOException("Invalid Production configuration for DataProtection.");
+        if (node["DataProtection"] is null) node["DataProtection"] = new JsonObject();
+        if (node["DataProtection"] is not JsonObject section) throw new IOException("Invalid DataProtection configuration object.");
+        section["KeyRingPath"] = path;
+        var temporary = settings + ".gwd-keyring-" + Guid.NewGuid().ToString("N");
+        try { File.WriteAllText(temporary, node.ToJsonString(new() { WriteIndented = true })); File.Move(temporary, settings, overwrite: true); }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    private static void RequirePrivateKeyAcl(FileSystemSecurity acl, SecurityIdentifier pool)
+    {
+        var broad = new[] { new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+            new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+            new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null) };
+        foreach (FileSystemAccessRule rule in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+        {
+            if (rule.IdentityReference is not SecurityIdentifier sid) continue;
+            if (rule.AccessControlType == AccessControlType.Allow &&
+                (broad.Contains(sid) || (sid.Value.StartsWith("S-1-5-82-", StringComparison.Ordinal) && !sid.Equals(pool))) &&
+                (rule.FileSystemRights & (FileSystemRights.ReadData | FileSystemRights.WriteData | FileSystemRights.AppendData |
+                    FileSystemRights.Delete | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership)) != 0)
+                throw new IOException("Keyring has a broad public/group access rule; existing keys and ACL retained.");
+            if (rule.AccessControlType == AccessControlType.Deny && sid.Equals(pool) &&
+                (rule.FileSystemRights & FileSystemRights.Modify) != 0)
+                throw new IOException("Keyring denies its configured IIS identity; existing ACL retained.");
+        }
+    }
+
+    private static void RequirePoolModify(FileSystemSecurity acl, SecurityIdentifier pool)
+    {
+        RequirePrivateKeyAcl(acl, pool);
+        FileSystemRights allowed = 0;
+        foreach (FileSystemAccessRule rule in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            if (rule.IdentityReference.Equals(pool) && rule.AccessControlType == AccessControlType.Allow &&
+                (rule.PropagationFlags & PropagationFlags.InheritOnly) == 0)
+                allowed |= rule.FileSystemRights;
+        if ((allowed & FileSystemRights.Modify) != FileSystemRights.Modify)
+            throw new IOException("Required keyring AppPool Modify ACL could not be verified.");
+    }
+
+    private async Task ProvisionPersistentKeyringAsync(DeploymentProfile profile, string publishFolder, CancellationToken ct)
+    {
+        var settings = ReadKeyringSettings(publishFolder);
+        var configured = _effectiveKeyringPath ?? profile.DataProtectionKeyRingPath;
+        if (string.IsNullOrWhiteSpace(configured) && string.IsNullOrWhiteSpace(settings.Path)) return;
+        var path = NormalizeKeyringPath(profile, string.IsNullOrWhiteSpace(configured) ? settings.Path! : configured);
+        if (settings.Path is not null && !PathsEqual(path, NormalizeKeyringPath(profile, settings.Path)))
+            throw new IOException("Active configuration does not match the retained keyring.");
+        var iis = Iis();
+        var identity = await iis.CheckedAsync($"list apppool /name:\"{profile.AppPoolName}\" /text:processModel.identityType", ct);
+        if (identity.Output.Trim() is not ("ApplicationPoolIdentity" or "4"))
+            throw new IOException("Keyring provisioning requires a verified ApplicationPoolIdentity. The existing custom service identity was not changed.");
+        var pool = (SecurityIdentifier)new NTAccount("IIS AppPool", profile.AppPoolName).Translate(typeof(SecurityIdentifier));
+        var inheritance = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        var directory = new DirectoryInfo(path);
+        bool exists;
+        try
+        {
+            var attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.Directory) == 0 || (attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Configured keyring is not a plain directory.");
+            exists = true;
+        }
+        catch (FileNotFoundException) { exists = false; }
+        catch (DirectoryNotFoundException) { exists = false; }
+        if (!exists)
+        {
+            ct.ThrowIfCancellationRequested();
+            // The new directory is empty. Establish private inheritable ACLs
+            // before the application can create any key material.
+            var acl = new DirectorySecurity();
+            acl.SetAccessRuleProtection(true, false);
+            acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                FileSystemRights.FullControl, inheritance, PropagationFlags.None, AccessControlType.Allow));
+            acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                FileSystemRights.FullControl, inheritance, PropagationFlags.None, AccessControlType.Allow));
+            acl.AddAccessRule(new FileSystemAccessRule(pool, FileSystemRights.Modify, inheritance, PropagationFlags.None, AccessControlType.Allow));
+            directory.Create(acl);
+        }
+        DeploymentPathSafety.RequirePlainTree(path);
+        var allDirectories = new[] { directory }.Concat(directory.EnumerateDirectories("*", SearchOption.AllDirectories)).ToArray();
+        var allFiles = directory.EnumerateFiles("*", SearchOption.AllDirectories).ToArray();
+        // Inspect every ACL before applying changes; never remove existing access
+        // rules or overwrite key files, and never grant Everyone/Users.
+        foreach (var item in allDirectories) RequirePrivateKeyAcl(item.GetAccessControl(AccessControlSections.Access), pool);
+        foreach (var item in allFiles) RequirePrivateKeyAcl(item.GetAccessControl(AccessControlSections.Access), pool);
+        foreach (var item in allDirectories)
+        {
+            ct.ThrowIfCancellationRequested();
+            var acl = item.GetAccessControl(AccessControlSections.Access);
+            acl.AddAccessRule(new FileSystemAccessRule(pool, FileSystemRights.Modify, inheritance, PropagationFlags.None, AccessControlType.Allow));
+            item.SetAccessControl(acl);
+            RequirePoolModify(item.GetAccessControl(AccessControlSections.Access), pool);
+        }
+        foreach (var item in allFiles)
+        {
+            ct.ThrowIfCancellationRequested();
+            var acl = item.GetAccessControl(AccessControlSections.Access);
+            acl.AddAccessRule(new FileSystemAccessRule(pool, FileSystemRights.Modify, AccessControlType.Allow));
+            item.SetAccessControl(acl);
+            RequirePoolModify(item.GetAccessControl(AccessControlSections.Access), pool);
+        }
+        if (_effectiveKeyringRequiresUserProfile || profile.DataProtectionRequiresUserProfile || settings.RequiresUserProfile)
+        {
+            var current = await iis.CheckedAsync($"list apppool /name:\"{profile.AppPoolName}\" /text:processModel.loadUserProfile", ct);
+            if (!current.Output.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
+            {
+                await iis.CheckedAsync($"set apppool /apppool.name:\"{profile.AppPoolName}\" /processModel.loadUserProfile:true", ct);
+                var actual = await iis.CheckedAsync($"list apppool /name:\"{profile.AppPoolName}\" /text:processModel.loadUserProfile", ct);
+                if (!actual.Output.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Load User Profile could not be verified for DataProtection.");
+            }
+        }
+        _runner.Report("[KEYRING] External path and private AppPool ACL provisioned; existing key files and pool identity retained. Application configuration consumption must be verified.");
+    }
+}

@@ -68,6 +68,10 @@ public static class IisInventoryParser
         return result;
     }
 
+    public static IReadOnlyDictionary<string, string> ParseVirtualDirectories(string xml)
+        => Index(Rows(xml, "VDIR"), "VDIR.NAME").ToDictionary(pair => pair.Key,
+            pair => Attribute(pair.Value, "physicalPath").Trim('"'), StringComparer.OrdinalIgnoreCase);
+
     public static IReadOnlyList<IisAppPoolInfo> ParsePools(string xml)
         => Index(Rows(xml, "APPPOOL"), "APPPOOL.NAME")
             .Select(pair => new IisAppPoolInfo(pair.Key, State(pair.Value))).ToArray();

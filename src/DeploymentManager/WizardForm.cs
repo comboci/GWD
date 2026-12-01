@@ -1831,8 +1831,13 @@ public sealed partial class WizardForm : Form
             if (isRemote) throw new InvalidOperationException("Remote IIS deployment is blocked until equivalent target-side IIS safety checks and locking are verified. No remote changes were made.");
             if (!isFastLocalTest)
             {
-                iisAttempt = await Task.Run(() => _deployment.BeginIisAttempt(_profile, historyAttempt?.AttemptId));
+                iisAttempt = await Task.Run(() => _deployment.BeginIisAttempt(_profile, historyAttempt?.AttemptId, allowFullRedeployRecovery: true));
                 await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct));
+                if (_deployment.IsFullRedeployRecovery)
+                {
+                    UpdateDashboard();
+                    AppendLog("[RECOVERY] Effective mode: " + _profile.BuildMode + "; backup and rollback retention enabled.");
+                }
             }
             if (!isRemote && !isFastLocalTest) previousSitePath = await Task.Run(() => _deployment.GetSitePhysicalPathAsync(_profile, ct));
             AppendLog($"Starting deployment. Target mode: {_profile.TargetMode}; Build mode: {_profile.BuildMode}; Dependency mode: {_profile.DependencyResolutionMode}; Offline build: {_profile.OfflineBuild}");
@@ -2667,10 +2672,11 @@ public sealed partial class WizardForm : Form
         string ReadyPublishFolder, string DeploymentRepositoryFolder, string WorkspaceRoot, string DeploymentRoot, string BackupRoot,
         string HostingRoot, string DeploymentLayout, bool CleanupPreviousDeployments, bool UseDefaultIisWebsite,
         string SiteName, string AppPoolName, int HttpPort, string HostHeader, string HealthPath,
-        string SqlInstance, string DatabaseName, bool UseWindowsAuthentication, string SqlUserName, bool SourceLocked)
+        string SqlInstance, string DatabaseName, bool UseWindowsAuthentication, string SqlUserName, bool SourceLocked,
+        string[]? PreserveProductionDirectories = null, string? DataProtectionKeyRingPath = null, bool DataProtectionRequiresUserProfile = false)
     {
-        public static DeploymentProfileSnapshot From(DeploymentProfile p, bool locked) => new(p.ApplicationName,p.SourceFolder,p.ApiProjectPath,p.BuildMode,p.DependencyResolutionMode,p.ReadyPublishFolder,p.DeploymentRepositoryFolder,p.WorkspaceRoot,p.DeploymentRoot,p.BackupRoot,p.HostingRoot,p.DeploymentLayout,p.CleanupPreviousDeployments,p.UseDefaultIisWebsite,p.SiteName,p.AppPoolName,p.HttpPort,p.HostHeader,p.HealthPath,p.SqlInstance,p.DatabaseName,p.UseWindowsAuthentication,p.SqlUserName,locked);
-        public void ApplyTo(DeploymentProfile p) { p.ApplicationName=ApplicationName;p.SourceFolder=SourceFolder;p.ApiProjectPath=ApiProjectPath;p.BuildMode=BuildMode;p.DependencyResolutionMode=DependencyResolutionMode;p.OfflineBuild=DependencyResolutionMode.Equals("Offline Only",StringComparison.OrdinalIgnoreCase);p.ReadyPublishFolder=ReadyPublishFolder;p.DeploymentRepositoryFolder=DeploymentRepositoryFolder;p.WorkspaceRoot=WorkspaceRoot;p.DeploymentRoot=DeploymentRoot;p.BackupRoot=BackupRoot;p.HostingRoot=HostingRoot;p.DeploymentLayout=DeploymentLayout;p.CleanupPreviousDeployments=CleanupPreviousDeployments;p.UseDefaultIisWebsite=UseDefaultIisWebsite;p.SiteName=SiteName;p.AppPoolName=AppPoolName;p.HttpPort=HttpPort;p.HostHeader=HostHeader;p.HealthPath=HealthPath;p.SqlInstance=SqlInstance;p.DatabaseName=DatabaseName;p.UseWindowsAuthentication=UseWindowsAuthentication;p.SqlUserName=SqlUserName; }
+        public static DeploymentProfileSnapshot From(DeploymentProfile p, bool locked) => new(p.ApplicationName,p.SourceFolder,p.ApiProjectPath,p.BuildMode,p.DependencyResolutionMode,p.ReadyPublishFolder,p.DeploymentRepositoryFolder,p.WorkspaceRoot,p.DeploymentRoot,p.BackupRoot,p.HostingRoot,p.DeploymentLayout,p.CleanupPreviousDeployments,p.UseDefaultIisWebsite,p.SiteName,p.AppPoolName,p.HttpPort,p.HostHeader,p.HealthPath,p.SqlInstance,p.DatabaseName,p.UseWindowsAuthentication,p.SqlUserName,locked,p.PreserveProductionDirectories,p.DataProtectionKeyRingPath,p.DataProtectionRequiresUserProfile);
+        public void ApplyTo(DeploymentProfile p) { p.ApplicationName=ApplicationName;p.SourceFolder=SourceFolder;p.ApiProjectPath=ApiProjectPath;p.BuildMode=BuildMode;p.DependencyResolutionMode=DependencyResolutionMode;p.OfflineBuild=DependencyResolutionMode.Equals("Offline Only",StringComparison.OrdinalIgnoreCase);p.ReadyPublishFolder=ReadyPublishFolder;p.DeploymentRepositoryFolder=DeploymentRepositoryFolder;p.WorkspaceRoot=WorkspaceRoot;p.DeploymentRoot=DeploymentRoot;p.BackupRoot=BackupRoot;p.HostingRoot=HostingRoot;p.DeploymentLayout=DeploymentLayout;p.CleanupPreviousDeployments=CleanupPreviousDeployments;p.UseDefaultIisWebsite=UseDefaultIisWebsite;p.SiteName=SiteName;p.AppPoolName=AppPoolName;p.HttpPort=HttpPort;p.HostHeader=HostHeader;p.HealthPath=HealthPath;p.SqlInstance=SqlInstance;p.DatabaseName=DatabaseName;p.UseWindowsAuthentication=UseWindowsAuthentication;p.SqlUserName=SqlUserName;p.PreserveProductionDirectories=PreserveProductionDirectories?.ToArray() ?? [];p.DataProtectionKeyRingPath=DataProtectionKeyRingPath ?? string.Empty;p.DataProtectionRequiresUserProfile=DataProtectionRequiresUserProfile; }
     }
 
     private sealed class CleanExportOptionsForm : Form

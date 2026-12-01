@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V292-R",
+  "release": "V293-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -19,8 +19,9 @@
       "file": "src/DeploymentManager.Cli/Program.cs",
       "historicalBlobSha": "f5e47bf6a77796a82af330d5fa51871b1213679c",
       "v289BlobSha": "f5e47bf6a77796a82af330d5fa51871b1213679c",
-      "currentBlobSha": "f5e47bf6a77796a82af330d5fa51871b1213679c",
-      "status": "UNCHANGED"
+      "currentBlobSha": "e2b4aae043b2c15fc675153f0c559b968f9bc646",
+      "status": "INTENTIONAL_CHANGE",
+      "reason": "V293 explicit recovery lease and shared staging/backup path for recovery, HTTP no-redirect probes."
     },
     {
       "file": "src/DeploymentManager/Models/DeploymentHistoryModels.cs",
@@ -34,9 +35,9 @@
       "file": "src/DeploymentManager/Models/DeploymentProfile.cs",
       "historicalBlobSha": "223d8c018cc27fac2d5987c2a385ab290c58dee2",
       "v289BlobSha": "3af1486ac40ee71434fab41dfc5c1356b7a7ba3e",
-      "currentBlobSha": "3af1486ac40ee71434fab41dfc5c1356b7a7ba3e",
+      "currentBlobSha": "54a127a5fd6b753a4c3c1669169ca6fdbc892f1a",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V270–V289 health profile snapshots isolate mutable UI settings from background probes."
+      "reason": "V293 literal persistent directory and external keyring profile fields; snapshot isolation retained."
     },
     {
       "file": "src/DeploymentManager/Services/AppDataService.cs",
@@ -108,9 +109,9 @@
       "file": "src/DeploymentManager/Services/DeploymentService.cs",
       "historicalBlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
       "v289BlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
-      "currentBlobSha": "5400f73b120afcafa3066b50aaab4fc07103e1de",
+      "currentBlobSha": "1b3f4cb173be31ac369db87554e49e68dcea85af",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "Merged diagnostic branch: capacity checks before IIS STOP and before copying; avoid payload restoration before live mutation."
+      "reason": "V293 guarded full redeployment, verified staging and backup, preservation before swap/rollback, verified HTTP protocol, keyring provisioning and retained prior payload."
     },
     {
       "file": "src/DeploymentManager/Services/EmailNotificationService.cs",
@@ -131,8 +132,9 @@
       "file": "src/DeploymentManager/Services/IisDeploymentAttempt.cs",
       "historicalBlobSha": "2575c29d0602576973685d3976682d1431b693bd",
       "v289BlobSha": "2575c29d0602576973685d3976682d1431b693bd",
-      "currentBlobSha": "2575c29d0602576973685d3976682d1431b693bd",
-      "status": "UNCHANGED"
+      "currentBlobSha": "575e3e0b916e8d32edda6a752d34615e6c111184",
+      "status": "INTENTIONAL_CHANGE",
+      "reason": "V293 exact recovery scope and inherited marker ownership; clear only after verified deployment. Default non-recovery lease remains fail-closed."
     },
     {
       "file": "src/DeploymentManager/Services/IisDiagnostics.cs",
@@ -224,7 +226,8 @@
     "tests/verify-ui-performance-phase-06.cjs",
     "tests/verify-ui-performance.cjs",
     "tests/verify-v291-ui.cjs",
-    "tests/verify-v292-prefetch.cjs"
+    "tests/verify-v292-prefetch.cjs",
+    "tests/verify-v293-recovery.cjs"
   ],
   "anchors": [
     {

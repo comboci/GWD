@@ -10,6 +10,31 @@ public sealed class IisDeploymentAttempt : IDisposable
     private readonly Action<string> _log;
     private readonly string _journal;
     private readonly string[] _unresolved;
+    private readonly string[] _targetKeys;
+    private readonly string? _contentRoot;
+    private readonly Dictionary<string, string> _inheritedMarkers = new(StringComparer.OrdinalIgnoreCase);
+    public bool RequiresFullRedeploy { get; private set; }
+    private bool _verifiedRedeploy;
+    private readonly bool _allowFullRedeployRecovery;
+    public void RequireFullRedeploy()
+    {
+        AssertOwnership();
+        if (!_allowFullRedeployRecovery || MutationStarted || Resolved)
+            throw new IOException("Full redeploy recovery requires a fresh deployment lease.");
+        RequiresFullRedeploy = true;
+        Save();
+    }
+    public void ConfirmVerifiedRedeploy()
+    {
+        AssertOwnership();
+        if (!RequiresFullRedeploy) return;
+        if (!MutationStarted || !_states.TryGetValue("HEALTH", out var health) || health != "PASS" ||
+            !_states.TryGetValue("COMMIT", out var commit) || commit != "PASS")
+            throw new IOException("Recovery completion requires successful health and release verification.");
+        _verifiedRedeploy = true;
+    }
+    public void RevokeVerifiedRedeploy() => _verifiedRedeploy = false;
+    private string ExpectedOwner(string path) => _inheritedMarkers.TryGetValue(path, out var owner) ? owner : Id;
     private readonly Dictionary<string, string> _states = new();
     private readonly Dictionary<string, DateTime> _starts = new();
     private readonly Dictionary<string, double> _durations = new();
@@ -39,14 +64,17 @@ public sealed class IisDeploymentAttempt : IDisposable
     }
     public bool MutationStarted { get; private set; }
     public bool Resolved { get; private set; }
-    public IisDeploymentAttempt(string lockRoot, string journalRoot, IEnumerable<string> targets, string id, Action<string> log, string? contentRoot = null, string? resolvedRecoveryOwner = null)
+    public IisDeploymentAttempt(string lockRoot, string journalRoot, IEnumerable<string> targets, string id, Action<string> log, string? contentRoot = null, string? resolvedRecoveryOwner = null, bool allowFullRedeployRecovery = false)
     {
         if (string.IsNullOrWhiteSpace(id) || id is "." or ".." || id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new ArgumentException("Invalid IIS attempt identifier.", nameof(id));
         Id = id; _log = log;
+        _allowFullRedeployRecovery = allowFullRedeployRecovery;
+        _contentRoot = contentRoot is null ? null : DeploymentPathSafety.Normalize(contentRoot);
         Directory.CreateDirectory(lockRoot);
         Directory.CreateDirectory(journalRoot);
         var keys = targets.Select(x => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(x.ToUpperInvariant())))).Distinct().Order().ToArray();
+        _targetKeys = keys;
         var lockPaths = keys.Select(key => Path.Combine(lockRoot, key + ".lock")).ToList();
         var markers = keys.Select(key => Path.Combine(lockRoot, key + ".unresolved")).ToList();
         if (contentRoot is not null)
@@ -88,8 +116,22 @@ public sealed class IisDeploymentAttempt : IDisposable
                 if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
                     throw new IOException("IIS_UNRESOLVED_ATTEMPT: unsafe recovery marker; manual inspection required: " + path);
                 if (resolvedRecoveryOwner is not null && IsResolvedOwner(path, journalRoot, resolvedRecoveryOwner)) continue;
+                if (allowFullRedeployRecovery && resolvedRecoveryOwner is null)
+                {
+                    var owner = ReadRecoveryOwner(path);
+                    _inheritedMarkers.Add(path, owner);
+                    continue;
+                }
                 throw new IOException("IIS_UNRESOLVED_ATTEMPT: deployment blocked; inspect prior backup, IIS and HTTP before manual resolution. Marker: "
                     + path + "; " + DescribeUnresolvedMarker(path, journalRoot));
+            }
+            if (_inheritedMarkers.Count > 0)
+            {
+                // All leases are held before inspecting prior ownership. A
+                // volume marker alone never proves this site owns the payload.
+                foreach (var owner in _inheritedMarkers.Values.Distinct(StringComparer.Ordinal))
+                    RequireMatchingRecoveryJournal(owner, lockRoot, journalRoot);
+                RequiresFullRedeploy = true;
             }
             if (contentRoot is not null)
             {
@@ -100,7 +142,7 @@ public sealed class IisDeploymentAttempt : IDisposable
                 // File.Exists silently treats some access errors as "not found":
                 // GetAttributes fails closed instead, retaining earlier lock evidence.
                 for (var ancestor = target; !string.IsNullOrEmpty(Path.GetDirectoryName(ancestor)); ancestor = Path.GetDirectoryName(ancestor)!)
-                    if (resolvedRecoveryOwner is null || !_unresolved.Contains(ancestor + ".gwd.unresolved", StringComparer.OrdinalIgnoreCase))
+                    if (!(resolvedRecoveryOwner is not null || _inheritedMarkers.ContainsKey(ancestor + ".gwd.unresolved")) || !_unresolved.Contains(ancestor + ".gwd.unresolved", StringComparer.OrdinalIgnoreCase))
                         RequireNoHistoricalMarker(ancestor + ".gwd.unresolved", journalRoot, "Ancestor", wasEnumerated: false);
                 bool targetExists;
                 try
@@ -136,6 +178,47 @@ public sealed class IisDeploymentAttempt : IDisposable
         }
         catch { foreach (var item in _locks) item.Dispose(); throw; }
     }
+    private static string ReadRecoveryOwner(string path)
+    {
+        DeploymentPathSafety.Normalize(path);
+        var info = new FileInfo(path);
+        if ((info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||
+            info.Length is < 1 or > 128) throw new IOException("Invalid recovery marker length: " + path);
+        var owner = File.ReadAllText(path).Trim();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(owner, @"\A[A-Za-z0-9_-]{1,80}\z"))
+            throw new IOException("Invalid recovery marker owner: " + path);
+        return owner;
+    }
+
+    private void RequireMatchingRecoveryJournal(string owner, string lockRoot, string journalRoot)
+    {
+        var journal = DeploymentPathSafety.Normalize(Path.Combine(journalRoot, owner + ".json"));
+        var info = new FileInfo(journal);
+        if (!info.Exists || info.Length is < 2 or > 4194304 ||
+            (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new IOException("Prior recovery journal unavailable; ownership cannot be established.");
+        using var doc = JsonDocument.Parse(File.ReadAllText(journal));
+        var root = doc.RootElement;
+        if (root.GetProperty("AttemptId").GetString() != owner)
+            throw new IOException("Prior recovery journal owner mismatch.");
+        if (root.TryGetProperty("TargetKeys", out var keys))
+        {
+            var prior = keys.EnumerateArray().Select(x => x.GetString()).Order(StringComparer.Ordinal).ToArray();
+            if (!prior.SequenceEqual(_targetKeys.Order(StringComparer.Ordinal)) ||
+                !string.Equals(root.GetProperty("ContentRoot").GetString(), _contentRoot, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Prior attempt belongs to a different IIS target.");
+            return;
+        }
+        // V292 and earlier did not record target identities in the journal.
+        // Require the complete exact site/pool/path marker set (and the
+        // physical sibling when supplied), all naming this same prior owner.
+        if (_targetKeys.Length != 3 ||
+            !root.GetProperty("MutationStarted").GetBoolean() ||
+            !_targetKeys.All(key => _inheritedMarkers.TryGetValue(Path.Combine(lockRoot, key + ".unresolved"), out var value) && value == owner) ||
+            (_contentRoot is not null && (!_inheritedMarkers.TryGetValue(_contentRoot + ".gwd.unresolved", out var sibling) || sibling != owner)))
+            throw new IOException("Legacy recovery ownership is incomplete or ambiguous; no files or markers changed.");
+    }
+
     private static bool IsResolvedOwner(string path, string journalRoot, string owner)
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(owner, @"\A[A-Za-z0-9_-]{1,80}\z")) return false;
@@ -255,6 +338,11 @@ public sealed class IisDeploymentAttempt : IDisposable
             foreach (var path in _unresolved)
             {
                 DeploymentPathSafety.Normalize(path);
+                if (_inheritedMarkers.TryGetValue(path, out var owner))
+                {
+                    if (ReadRecoveryOwner(path) != owner) throw new IOException("Inherited recovery marker changed.");
+                    continue; // Preserve original marker and prior journal through the new build.
+                }
                 using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 // Track the marker immediately: even a failed write or flush
                 // can leave a newly created file on disk.
@@ -297,12 +385,14 @@ public sealed class IisDeploymentAttempt : IDisposable
     public void Resolve()
     {
         AssertOwnership();
+        if (RequiresFullRedeploy && !_verifiedRedeploy)
+            throw new IOException("Previous incomplete deployment remains unresolved until a new full deployment is verified.");
         foreach (var path in _unresolved)
         {
             DeploymentPathSafety.Normalize(path);
             if (MutationStarted && !Resolved && !File.Exists(path))
                 throw new IOException("Recovery marker is missing; automatic resolution blocked: " + path);
-            if (File.Exists(path) && File.ReadAllText(path) != Id)
+            if (File.Exists(path) && File.ReadAllText(path).Trim() != ExpectedOwner(path))
                 throw new IOException("Recovery marker belongs to another attempt; it was not removed: " + path);
         }
         // Persist resolution before clearing write-ahead recovery markers.
@@ -320,7 +410,7 @@ public sealed class IisDeploymentAttempt : IDisposable
         {
             try
             {
-                if (File.Exists(path) && File.ReadAllText(path) == Id)
+                if (File.Exists(path) && ReadRecoveryOwner(path) == ExpectedOwner(path))
                     File.Delete(path);
             }
             catch (IOException ex)
@@ -379,11 +469,11 @@ public sealed class IisDeploymentAttempt : IDisposable
         ObjectDisposedException.ThrowIf(IsDisposed, this);
         if (_locks.Count == 0 || _locks.Any(x => x.SafeFileHandle.IsClosed || x.SafeFileHandle.IsInvalid))
             throw new IOException("Deployment exclusive lease is no longer owned.");
-        if (MutationStarted && !Resolved)
-            foreach (var path in _unresolved)
+        if (!Resolved)
+            foreach (var path in MutationStarted ? _unresolved : _inheritedMarkers.Keys.ToArray())
             {
                 DeploymentPathSafety.Normalize(path);
-                if (!File.Exists(path) || File.ReadAllText(path) != Id)
+                if (!File.Exists(path) || File.ReadAllText(path).Trim() != ExpectedOwner(path))
                     throw new IOException("Deployment recovery marker ownership is no longer established: " + path);
             }
     }
@@ -392,7 +482,7 @@ public sealed class IisDeploymentAttempt : IDisposable
         var temporary = _journal + ".tmp";
         using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            JsonSerializer.Serialize(stream, new { AttemptId = Id, UpdatedUtc = DateTime.UtcNow, MutationStarted, FilesChanged, Resolved, Recovery, Stages = _states, DurationMs = _durations, Observations = _observations });
+            JsonSerializer.Serialize(stream, new { AttemptId = Id, TargetKeys = _targetKeys, ContentRoot = _contentRoot, InheritedMarkers = _inheritedMarkers, RequiresFullRedeploy, UpdatedUtc = DateTime.UtcNow, MutationStarted, FilesChanged, Resolved, Recovery, Stages = _states, DurationMs = _durations, Observations = _observations });
             stream.Flush(flushToDisk: true);
         }
         File.Move(temporary, _journal, overwrite: true);

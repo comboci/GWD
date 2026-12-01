@@ -159,7 +159,7 @@ internal static class CliApplication
         profile.BuildMode = mode == "fast" ? "Fast IIS Update" : "Full IIS Deploy";
         var (runner, deployment, sql) = CreateEngine();
         runner.Output += line => Console.Error.WriteLine(Redact(line));
-        using var iisAttempt = deployment.BeginIisAttempt(profile);
+        using var iisAttempt = deployment.BeginIisAttempt(profile, allowFullRedeployRecovery: true);
         await deployment.ValidateIisPreflightAsync(profile);
         deployment.IisStage("BUILD", "RUNNING");
         string stage;
@@ -168,24 +168,28 @@ internal static class CliApplication
         ValidatePublishedOutput(profile, stage);
         deployment.IisStage("BUILD", "PASS");
 
-        string backup;
+        string backup = string.Empty;
         string? previousSitePath = null;
         var preparationPhase = "IIS STOP";
         try
         {
             previousSitePath = await deployment.GetSitePhysicalPathAsync(profile);
-            // CLI backups must use a stopped-site snapshot, just like the shared
-            // activation engine. The target lease was acquired before publishing.
-            deployment.IisStage("STOP", "RUNNING");
-            await deployment.StopSiteForDeploymentAsync(profile);
-            deployment.IisStage("STOP", "PASS");
+            if (!deployment.IsFullRedeployRecovery)
+            {
+                // Preserve the legacy CLI backup path for ordinary deployments.
+                deployment.IisStage("STOP", "RUNNING");
+                await deployment.StopSiteForDeploymentAsync(profile);
+                deployment.IisStage("STOP", "PASS");
 
-            preparationPhase = "backup";
-            deployment.IisStage("BACKUP", "RUNNING");
-            backup = CreateBackup(profile);
-            preparationPhase = "preserve production settings";
-            PreserveProductionSettings(profile, stage);
-            deployment.IisStage("BACKUP", "PASS");
+                preparationPhase = "backup";
+                deployment.IisStage("BACKUP", "RUNNING");
+                backup = CreateBackup(profile);
+                preparationPhase = "preserve production settings";
+                PreserveProductionSettings(profile, stage);
+                deployment.IisStage("BACKUP", "PASS");
+            }
+            // Recovery uses the shared engine's prevalidated staging and owned,
+            // SHA256-verified backup before any STOP or payload replacement.
         }
         catch (Exception ex)
         {
@@ -206,6 +210,7 @@ internal static class CliApplication
         try
         {
             target = await deployment.ActivateStagingAsync(profile, stage);
+            if (deployment.IsFullRedeployRecovery) backup = deployment.CurrentVerifiedBackup ?? backup;
             deployment.IisStage("CONFIGURE", "RUNNING");
             await deployment.ConfigureIisAsync(profile, target);
             deployment.IisStage("CONFIGURE", "PASS");
@@ -238,7 +243,7 @@ internal static class CliApplication
             catch (Exception cleanupEx) { runner.Report("[CLEANUP] Post-success bookkeeping warning: " + cleanupEx.Message); }
             return CliResult.Ok("deploy", profile.ApplicationName, new()
             {
-                ["mode"] = mode, ["sourcePath"] = profile.SourceFolder, ["publishPath"] = target,
+                ["mode"] = deployment.IsFullRedeployRecovery ? "full" : mode, ["sourcePath"] = profile.SourceFolder, ["publishPath"] = target,
                 ["targetPath"] = profile.HostingRoot, ["backupPath"] = backup,
                 ["previousVersion"] = previousVersion, ["deployedVersion"] = DetectVersion(target),
                 ["healthCheck"] = health, ["rolledBack"] = false
@@ -248,7 +253,7 @@ internal static class CliApplication
         {
             try { await deployment.CollectIisFailureDiagnosticsAsync(profile); }
             catch (Exception diagnosticEx) { runner.Report("[DIAGNOSTICS] Collection failed; primary deployment error preserved: " + diagnosticEx.Message); }
-            if (!args.Has("no-auto-rollback"))
+            if (deployment.IsFullRedeployRecovery || !args.Has("no-auto-rollback"))
             {
                 try { await deployment.CleanupFailedDeploymentAsync(profile, target, previousSitePath); }
                 catch (Exception recoveryEx) { throw new CliFailure(7, "Deploy failed: " + ex.Message + "; Recovery: " + recoveryEx.Message); }
@@ -431,7 +436,7 @@ internal static class CliApplication
         {
             try
             {
-                using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+                using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
                 using var response = await client.GetAsync(url);
                 if (response.IsSuccessStatusCode) return new(url, (int)response.StatusCode, true, attempt, null);
                 error = $"HTTP {(int)response.StatusCode}";

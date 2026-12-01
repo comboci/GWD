@@ -43,6 +43,11 @@ public sealed class DeploymentProfile
     public string DeploymentRoot { get; set; } = @"C:\WebDeployments"; // persistent Data/Logs/backup root
     public string BackupRoot { get; set; } = @"D:\NSPBackups";
     public string[] PreserveProductionFiles { get; set; } = ["appsettings.json", "appsettings.Production.json"];
+    // Literal relative data directories; conventional top-level data folders
+    // are also detected. Prefer storage outside the replaceable payload.
+    public string[] PreserveProductionDirectories { get; set; } = [];
+    public string DataProtectionKeyRingPath { get; set; } = string.Empty;
+    public bool DataProtectionRequiresUserProfile { get; set; }
     public string HostingRoot { get; set; } = @"C:\inetpub\wwwroot\NSPOfficeAutomation";
     public string DeploymentLayout { get; set; } = "Single Folder";
     public bool CleanupPreviousDeployments { get; set; } = true;
@@ -76,6 +81,7 @@ public sealed class DeploymentProfile
     {
         var copy = (DeploymentProfile)MemberwiseClone();
         copy.PreserveProductionFiles = PreserveProductionFiles?.ToArray() ?? [];
+        copy.PreserveProductionDirectories = PreserveProductionDirectories?.ToArray() ?? [];
         copy.SqlInstance ??= string.Empty;
         copy.DatabaseName ??= string.Empty;
         copy.HealthPath ??= string.Empty;

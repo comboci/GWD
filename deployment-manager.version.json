@@ -1,6 +1,6 @@
 {
-  "version": "292.0.0",
+  "version": "293.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V292 — wizard-owned proactive environment checks and nonblocking source validation; Windows acceptance pending"
+  "commitNote": "V293 — guarded full redeployment recovery, HTTP-only checks and persistent data protection; Windows acceptance pending"
 }

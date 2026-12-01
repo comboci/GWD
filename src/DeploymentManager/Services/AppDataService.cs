@@ -708,6 +708,7 @@ public sealed class DeploymentState
     public string LastSourceFolder { get; set; } = "";
     public string LastSiteName { get; set; } = "";
     public string LastStage { get; set; } = "Welcome";
+    public int FooterPanelHeight { get; set; } = 104; // logical 96-DPI pixels
     public string LastResult { get; set; } = "NotStarted";
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }

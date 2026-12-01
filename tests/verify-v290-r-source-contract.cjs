@@ -23,4 +23,4 @@ for (const check of manifest.anchors) {
     for (const anchor of check.forbidden || []) assert(typeof anchor === 'string' && anchor.length && !region.includes(anchor), check.id+' forbidden or invalid '+String(anchor));
 }
 for (const file of manifest.currentVerifiers) assert(read(file).trim().length > 0, 'Empty mapped verifier: '+file);
-console.log('Completed '+executed.size+' positive V290-R source anchor groups and integrity checks; Windows runtime NOT_RUN.');
+console.log('Completed '+executed.size+' positive '+manifest.release+' source anchor groups and integrity checks; Windows runtime NOT_RUN.');

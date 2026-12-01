@@ -57,11 +57,11 @@ public sealed partial class WizardForm
     private static Control DashboardCard(string title, Label value)
     {
         var card = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2, Padding = new Padding(10, 7, 10, 7), Margin = new Padding(0, 0, 6, 0) };
-        card.BackColor = GwdUi.HighContrast ? SystemColors.Control : GwdUi.Surface;
+        card.BackColor = GwdUi.HighContrast ? SystemColors.Control : Color.FromArgb(209, 222, 237);
         card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         card.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-        card.Controls.Add(new Label { Text = title, AutoSize = true, Font = GwdUi.Small }, 0, 0);
+        card.Controls.Add(new Label { Text = title, AutoSize = true, Font = GwdUi.Small, ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : GwdUi.Muted }, 0, 0);
         value.TextAlign = ContentAlignment.MiddleLeft;
         card.Controls.Add(value, 0, 1);
         return card;

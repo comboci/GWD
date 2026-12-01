@@ -295,18 +295,17 @@ public sealed partial class WizardForm : Form
     {
         // Independent health/status row and full-width action footer avoid the
         // old competition for horizontal space at 125%/150% DPI.
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3 };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2 };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 246));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         _stepPanel.Dock = DockStyle.Fill;
         _stepPanel.FlowDirection = FlowDirection.TopDown;
         _stepPanel.WrapContents = false;
         _stepPanel.AutoScroll = true;
-        _stepPanel.BackColor = GwdUi.HighContrast ? SystemColors.Control : GwdUi.Surface;
+        _stepPanel.BackColor = GwdUi.HighContrast ? SystemColors.Control : Color.FromArgb(223, 231, 240);
         _stepPanel.Padding = new Padding(10, 16, 10, 8);
         _stepPanel.Controls.Add(new Label { Text = "GWD / " + ProductInfo.DisplayVersion, AutoSize = true, Font = GwdUi.Section, Margin = new Padding(8, 3, 3, 8) });
         _stepPanel.Controls.Add(new Label { Text = "DEPLOYMENT WORKFLOW", AutoSize = true, Font = GwdUi.Small, Margin = new Padding(8, 5, 3, 7) });
@@ -340,6 +339,7 @@ public sealed partial class WizardForm : Form
         root.SetRowSpan(_stepPanel, 2);
 
         var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(18, 14, 18, 4) };
+        right.BackColor = GwdUi.HighContrast ? SystemColors.Control : Color.FromArgb(248, 250, 252);
         right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -375,6 +375,7 @@ public sealed partial class WizardForm : Form
         // parented to a visible control. Keep the recovery warning in the top
         // line, with horizontally scrollable status details below it.
         var healthBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2, Padding = new Padding(12, 4, 12, 6), Margin = new Padding(0) };
+        healthBar.BackColor = GwdUi.HighContrast ? SystemColors.Control : Color.FromArgb(231, 237, 244);
         healthBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         healthBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         healthBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -396,9 +397,9 @@ public sealed partial class WizardForm : Form
         healthDetails.Controls.Add(_healthChecked);
         healthBar.Controls.Add(healthDetails, 0, 1);
         root.Controls.Add(healthBar, 1, 1);
-        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 4, Padding = new Padding(10, 4, 10, 6) };
+        var footer = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 3, Padding = new Padding(10, 4, 10, 6) };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (var i = 0; i < 4; i++) footer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        for (var i = 0; i < 3; i++) footer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _activity.AutoEllipsis = true;
         _activity.Dock = DockStyle.Top;
         _activity.Height = 28;
@@ -407,7 +408,7 @@ public sealed partial class WizardForm : Form
         footer.Controls.Add(_resourceUsage, 0, 1);
         footer.Controls.Add(BuildNotificationBar(), 0, 2);
 
-        var footerButtons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = true, Margin = new Padding(0) };
+        var footerButtons = new FlowLayoutPanel { Name = "MainCommandBar", AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = true, Margin = new Padding(0), Padding = new Padding(10, 4, 10, 6) };
         foreach (var button in new[] { _next, _back, _autoDeploy })
         {
             button.AutoSize = true;
@@ -430,11 +431,54 @@ public sealed partial class WizardForm : Form
         var liveLog = new Button { Text = "Live log", AutoSize = true, MinimumSize = new Size(90, 36) };
         liveLog.Click += (_, _) => OpenLiveLog();
         footerButtons.Controls.Add(liveLog);
-        footer.Controls.Add(footerButtons, 0, 3);
-        root.Controls.Add(footer, 0, 2);
-        root.SetColumnSpan(footer, 2);
+        // Only the activity/resource/notification region is resizable. The
+        // main commands occupy a separate auto-sized row and cannot be hidden
+        // by dragging the splitter or by a small display.
+        var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var footerSplit = new SplitContainer
+        {
+            Name = "FooterResizeSplit", AccessibleName = "Resize activity and system status panel",
+            Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, FixedPanel = FixedPanel.Panel2,
+            SplitterWidth = 7, Panel1MinSize = 0, Panel2MinSize = 0, Size = new Size(800, 500)
+        };
+        var footerColor = GwdUi.HighContrast ? SystemColors.Control : Color.FromArgb(231, 237, 244);
+        footerSplit.BackColor = GwdUi.HighContrast ? SystemColors.ControlDark : Color.FromArgb(190, 205, 221);
+        footerSplit.Panel2.BackColor = footerColor;
+        footerButtons.BackColor = footerColor;
+        footerSplit.Panel2.AutoScroll = true;
+        footerSplit.Panel1.Controls.Add(root);
+        footerSplit.Panel2.Controls.Add(footer);
+        shell.Controls.Add(footerSplit, 0, 0);
+        shell.Controls.Add(footerButtons, 0, 1);
+        bool footerReady = false, positioningFooter = false;
+        void PositionFooter()
+        {
+            if (!footerReady || positioningFooter || footerSplit.IsDisposed || footerSplit.Disposing) return;
+            var available = footerSplit.ClientSize.Height - footerSplit.SplitterWidth;
+            if (available < 2) return;
+            var mainMin = Math.Min(UI.Controls.ResponsiveLayout.Pixels(this, 160), available / 2);
+            var footerMin = Math.Min(UI.Controls.ResponsiveLayout.Pixels(this, 60), available - mainMin);
+            var wanted = UI.Controls.ResponsiveLayout.Pixels(this, Math.Clamp(_persistentState.FooterPanelHeight, 60, 480));
+            var distance = available - Math.Clamp(wanted, footerMin, available - mainMin);
+            positioningFooter = true;
+            try { if (footerSplit.SplitterDistance != distance) footerSplit.SplitterDistance = distance; }
+            finally { positioningFooter = false; }
+        }
+        footerSplit.SizeChanged += (_, _) => PositionFooter();
+        footerSplit.SplitterMoved += (_, _) =>
+        {
+            if (!footerReady || positioningFooter || footerSplit.IsDisposed) return;
+            var height = footerSplit.ClientSize.Height - footerSplit.SplitterDistance - footerSplit.SplitterWidth;
+            _persistentState.FooterPanelHeight = Math.Clamp((int)Math.Round(height * 96.0 / Math.Max(96, DeviceDpi)), 60, 480);
+            PositionFooter();
+        };
+        Shown += (_, _) => { footerReady = true; PositionFooter(); };
+        DpiChanged += (_, _) => PositionFooter();
 
-        Controls.Add(root);
+        Controls.Add(shell);
         Controls.Add(_progress);
         _progress.AccessibleName = "Wizard position (not deployment completion)";
         var menu = new MenuStrip { Dock = DockStyle.Top };
@@ -447,22 +491,7 @@ public sealed partial class WizardForm : Form
         fileMenu.DropDownItems.Add(loadMenu);
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         var settingsMenu = new ToolStripMenuItem("Settings");
-        settingsMenu.Click += (_, _) =>
-        {
-            if (!CanNavigateInteractively()) return;
-            if (!DrainSettingsSaves()) return;
-            using var dialog = new SettingsForm(_appData);
-            if (dialog.ShowDialog(this) == DialogResult.OK)
-            {
-                _profile.DeploymentRepositoryFolder = _appData.GetDeploymentRepositoryFolder();
-                _profile.WorkspaceRoot = _appData.GetWorkspaceRoot();
-                AppendLog("Settings updated. Release output: " + _appData.GetManagerReleaseRoot());
-                NotifyUi(UiNoticeKind.Info, "Settings saved.");
-                // These views display the settings that just changed.
-                if (_pageIndex == 0 || _pageIndex == 4) RebuildCurrentPage();
-            }
-        };
-
+        settingsMenu.Click += (_, _) => OpenManagerSettings(this);
 
         fileMenu.DropDownItems.Add(settingsMenu);
         var databaseMenu = new ToolStripMenuItem("Database Management");
@@ -517,6 +546,13 @@ public sealed partial class WizardForm : Form
             }
         };
         actionsMenu.DropDownItems.Add(emailNotificationsMenu);
+        var dependenciesMenu = new ToolStripMenuItem("&Dependencies");
+        dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Settings & Status...", null, (_, _) => OpenDependencyCenter()));
+        dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Repository / Workspace...", null, (_, _) => OpenManagerSettings(this)));
+        dependenciesMenu.DropDownItems.Add(new ToolStripSeparator());
+        dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Sync Missing Online Once...", null, (_, _) => OpenDependencyCenter(1)));
+        dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Test Offline Build...", null, (_, _) => OpenDependencyCenter(2)));
+        menu.Items.Add(dependenciesMenu);
         var viewMenu = new ToolStripMenuItem("&View");
         viewMenu.DropDownItems.Add(new ToolStripMenuItem("Live Log", null, (_, _) => OpenLiveLog()) { ShortcutKeys = Keys.Control | Keys.L });
         viewMenu.DropDownItems.Add(new ToolStripMenuItem("Diagnostics Center", null, (_, _) => OpenDiagnostics()) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.D });
@@ -525,7 +561,7 @@ public sealed partial class WizardForm : Form
         menu.Items.Add(viewMenu);
         MainMenuStrip = menu;
         Controls.Add(menu);
-        GwdUi.StyleTree(root);
+        GwdUi.StyleTree(shell);
         GwdUi.StyleTree(menu);
         GwdUi.ButtonStyle(_next, primary: true);
         UpdateDeploymentIndicator();
@@ -907,6 +943,7 @@ public sealed partial class WizardForm : Form
         foreach (var button in _stepLabels) button.Enabled = canNavigate;
         foreach (var action in new Control?[] { _saveProfileAction, _loadProfileAction, _lockSourceAction, _exportSourceAction })
             if (action is { IsDisposed: false }) action.Enabled = canNavigate;
+        RefreshDependencySummary();
         UpdateDashboard();
     }
 
@@ -1110,7 +1147,7 @@ public sealed partial class WizardForm : Form
                 MessageBox.Show(
                     this,
                     "A dependency required by the real build is missing from the Offline Repository.\r\n\r\n" +
-                    "Go back to the Source & Dependencies page and use Sync Missing Online Once while Internet is available, then run Auto Deploy again.\r\n\r\n" +
+                    "Open Dependencies > Sync Missing Online Once while Internet is available, then run Auto Deploy again.\r\n\r\n" +
                     GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message),
                     "Offline Repository needs attention",
                     MessageBoxButtons.OK,
@@ -1153,74 +1190,6 @@ public sealed partial class WizardForm : Form
             "Missing dependency"
         ];
         return markers.Any(marker => text.Contains(marker, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private async Task<DeploymentService.OfflinePackageValidation> PrepareOfflineRepositoryWithProgressAsync(CancellationToken ct)
-    {
-        var repository = _profile.DeploymentRepositoryFolder;
-        var nodeCache = Path.Combine(repository, "Node", "npm-cache");
-        var nugetCache = Path.Combine(repository, "NuGet");
-        var before = SafeDirectorySize(nodeCache) + SafeDirectorySize(nugetCache);
-        var preparation = _deployment.PrepareOfflinePackageAsync(_profile, ct);
-
-        while (!preparation.IsCompleted)
-        {
-            ct.ThrowIfCancellationRequested();
-            var current = SafeDirectorySize(nodeCache) + SafeDirectorySize(nugetCache);
-            var added = Math.Max(0, current - before);
-            var latest = TryGetLatestRepositoryFile(repository);
-            var latestText = string.IsNullOrWhiteSpace(latest) ? "scanning/downloading dependencies" : $"current: {latest}";
-            _activity.Text = $"Offline repository: {FormatBytes(current)} total | +{FormatBytes(added)} this run | {latestText}";
-            await Task.Delay(500, ct);
-        }
-
-        var result = await preparation;
-        var after = SafeDirectorySize(nodeCache) + SafeDirectorySize(nugetCache);
-        AppendLog($"[OFFLINE-PREP] Repository size: {FormatBytes(after)}; added this run: {FormatBytes(Math.Max(0, after - before))}.");
-        _activity.Text = result.Ok ? $"OFFLINE BUILD READY — repository {FormatBytes(after)}" : "Offline repository preparation failed.";
-        return result;
-    }
-
-    private static long SafeDirectorySize(string folder)
-    {
-        try
-        {
-            if (!Directory.Exists(folder)) return 0;
-            long total = 0;
-            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
-            {
-                try { total += new FileInfo(file).Length; } catch (Exception ex) { InternalDiagnostics.Record(ex, "Measure file size: " + file); }
-            }
-            return total;
-        }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Calculate directory size"); return 0; }
-    }
-
-    private static string TryGetLatestRepositoryFile(string repository)
-    {
-        try
-        {
-            if (!Directory.Exists(repository)) return string.Empty;
-            var file = Directory.EnumerateFiles(repository, "*", SearchOption.AllDirectories)
-                .Select(path => new FileInfo(path))
-                .OrderByDescending(info => info.LastWriteTimeUtc)
-                .FirstOrDefault();
-            return file is null ? string.Empty : Path.GetRelativePath(repository, file.FullName);
-        }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Read version metadata"); return string.Empty; }
-    }
-
-    private static string FormatBytes(long bytes)
-    {
-        string[] units = ["B", "KB", "MB", "GB", "TB"];
-        double value = Math.Max(0, bytes);
-        var index = 0;
-        while (value >= 1024 && index < units.Length - 1)
-        {
-            value /= 1024;
-            index++;
-        }
-        return $"{value:0.##} {units[index]}";
     }
 
     private async Task NextAsync()

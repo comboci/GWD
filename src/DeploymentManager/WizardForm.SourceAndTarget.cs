@@ -15,8 +15,8 @@ public sealed partial class WizardForm
 {
     private void BuildProjectSourcePage()
     {
-        _pageTitle.Text = "Select source and dependency strategy";
-        _pageDescription.Text = "Choose the incoming source and all build/dependency settings here. Source preflight runs automatically. Persistent dependencies and stable build workspaces stay outside the versioned source folder.";
+        _pageTitle.Text = "Select project source";
+        _pageDescription.Text = "Choose the incoming source and build mode. Source preflight runs automatically. Persistent repository, workspace and offline actions are in the Dependencies menu." ;
         var view = new UI.Pages.DeploymentSourceView(_profile.SourceFolder, _sourceLocked, _profile.ApplicationName,
             _profile.SiteName, _profile.DatabaseName, _profile.BuildMode, NormalizeDependencyMode(_profile.DependencyResolutionMode),
             _profile.ReadyPublishFolder, _profile.DeploymentRepositoryFolder, _profile.WorkspaceRoot);
@@ -31,20 +31,10 @@ public sealed partial class WizardForm
         var site = view.SiteInput;
         var database = view.Database;
         var buildMode = view.BuildMode;
-        var dependencyMode = view.DependencyMode;
         var modeMeaning = view.ModeMeaning;
         var preparedPublish = view.PreparedPublish;
         var browsePreparedPublish = view.BrowsePreparedPublish;
         var preparedValidation = view.PreparedValidation;
-        var repository = view.Repository;
-        var browseRepository = view.BrowseRepository;
-        var workspace = view.Workspace;
-        var browseWorkspace = view.BrowseWorkspace;
-        var offlineAction = view.OfflineAction;
-        var offlineTest = view.OfflineTest;
-        var offlineState = view.OfflineState;
-        var dependencySyncProgress = view.DependencySyncProgress;
-        var dependencySyncActivity = view.DependencySyncActivity;
         var sourceTestResult = view.SourceTestResult;
         var recheckSource = view.RecheckSource;
         _saveProfileAction = saveProfile;
@@ -52,6 +42,7 @@ public sealed partial class WizardForm
         _lockSourceAction = lockSource;
         _exportSourceAction = exportSource;
         _content.Controls.Add(view);
+        view.OpenDependencies.Click += (_, _) => OpenDependencyCenter();
 
         CancellationTokenSource? sourcePreflightCts = null;
         long sourcePreflightGeneration = 0;
@@ -205,7 +196,7 @@ public sealed partial class WizardForm
             var input = prepared ? selectedPrepared : selectedSource;
             var expected = (App: app.Text, Site: site.Text, Db: database.Text);
             preparedPublish.Enabled = browsePreparedPublish.Enabled = prepared;
-            repository.Enabled = browseRepository.Enabled = workspace.Enabled = browseWorkspace.Enabled = dependencyMode.Enabled = !prepared;
+            view.SetPreparedMode(prepared);
             if (!string.Equals(watchedPath, input, StringComparison.OrdinalIgnoreCase) || watcherPrepared != prepared)
             {
                 DisposeWatcher();
@@ -314,34 +305,6 @@ public sealed partial class WizardForm
             }
         }
 
-        void ApplyDependencyMode(bool invalidate = true)
-        {
-            _profile.DependencyResolutionMode = NormalizeDependencyMode(dependencyMode.SelectedItem?.ToString());
-            _profile.OfflineBuild = string.Equals(_profile.DependencyResolutionMode, "Offline Only", StringComparison.OrdinalIgnoreCase);
-            SaveDependencyMode(_profile.DependencyResolutionMode);
-            if (invalidate)
-            {
-                _offlineDependenciesReady = false;
-                _offlineDependenciesDetail = "Dependency readiness must be checked again.";
-            }
-            offlineState.ForeColor = Color.DimGray;
-            offlineState.Text = _profile.DependencyResolutionMode switch
-            {
-                "Offline Only" => "Local Repository -> System Cache -> FAIL. Use Sync Missing Online Once while Internet is available, then Test Offline Build.",
-                "Hybrid" => "Local Repository -> System Cache -> Internet fallback. Sync is optional but recommended for future offline use.",
-                _ => "Online mode: package restore may use Internet sources; offline readiness is not required."
-            };
-            var sourceBuild = !string.Equals(_profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase);
-            if (!invalidate && sourceBuild && _offlineDependenciesReady)
-            {
-                offlineState.ForeColor = Color.ForestGreen;
-                offlineState.Text = "OFFLINE REPOSITORY READY — " + _offlineDependenciesDetail;
-            }
-            offlineAction.Enabled = sourceBuild && _profile.DependencyResolutionMode != "Online" && !_dependencySyncRunning;
-            offlineTest.Enabled = sourceBuild && _profile.DependencyResolutionMode == "Offline Only" && !_dependencySyncRunning;
-            UpdateNavigationState();
-        }
-
         lockSource.CheckedChanged += (_, _) =>
         {
             // The path is always browse-only; locking also prevents folder changes.
@@ -379,6 +342,9 @@ public sealed partial class WizardForm
                     !string.Equals(_profile.SqlUserName, dto.SqlUserName, StringComparison.OrdinalIgnoreCase) ||
                     _profile.UseWindowsAuthentication != dto.UseWindowsAuthentication;
                 dto.ApplyTo(_profile);
+                _profile.DependencyResolutionMode = NormalizeDependencyMode(_profile.DependencyResolutionMode);
+                _profile.OfflineBuild = _profile.DependencyResolutionMode == "Offline Only";
+                SaveDependencyMode(_profile.DependencyResolutionMode);
                 if (sqlIdentityChanged)
                 {
                     _profile.SqlPassword = string.Empty;
@@ -458,16 +424,6 @@ public sealed partial class WizardForm
                 RunSourcePreflight();
         }
         preparedPublish.TextChanged += (_, _) => CommitAndValidatePreparedPublish();
-        browseRepository.Click += (_, _) =>
-        {
-            using var dialog = new FolderBrowserDialog { Description = @"Select persistent Shared Dependency Repository (for example G:\Developer-Packages)", SelectedPath = BrowseStartFolder(repository.Text, BrowseContext.Repository) };
-            if (dialog.ShowDialog(this) == DialogResult.OK) { repository.Text = dialog.SelectedPath; RememberBrowseSelection(dialog.SelectedPath, BrowseContext.Repository); }
-        };
-        browseWorkspace.Click += (_, _) =>
-        {
-            using var dialog = new FolderBrowserDialog { Description = "Select the persistent Stable Build Workspace root", SelectedPath = BrowseStartFolder(workspace.Text, BrowseContext.Workspace) };
-            if (dialog.ShowDialog(this) == DialogResult.OK) { workspace.Text = dialog.SelectedPath; RememberBrowseSelection(dialog.SelectedPath, BrowseContext.Workspace); }
-        };
         source.TextChanged += (_, _) =>
         {
             _offlineDependenciesReady = false;
@@ -475,26 +431,7 @@ public sealed partial class WizardForm
             InvalidateEnvironmentEvidence();
             RunSourcePreflight(preserveIdentity: false, followWithEnvironment: true);
         };
-        repository.TextChanged += (_, _) =>
-        {
-            _profile.DeploymentRepositoryFolder = repository.Text.Trim();
-            _profile.InstallerCacheFolder = Path.Combine(_profile.DeploymentRepositoryFolder, "Installers");
-            if (!string.IsNullOrWhiteSpace(_profile.DeploymentRepositoryFolder))
-                SaveFolderSetting("repository", _profile.DeploymentRepositoryFolder, _appData.SaveDeploymentRepositoryFolder, defer: true);
-            _offlineDependenciesReady = false;
-            UpdateNavigationState();
-        };
-        workspace.TextChanged += (_, _) =>
-        {
-            _profile.WorkspaceRoot = workspace.Text.Trim();
-            _offlineDependenciesReady = false;
-            if (!string.IsNullOrWhiteSpace(_profile.WorkspaceRoot))
-                SaveFolderSetting("workspace", _profile.WorkspaceRoot, _appData.SaveWorkspaceRoot, defer: true);
-            UpdateNavigationState();
-        };
         app.TextChanged += (_, _) => { _profile.ApplicationName = app.Text.Trim(); UpdateNavigationState(); };
-        repository.Leave += (_, _) => FlushDeferredSettingsSaves();
-        workspace.Leave += (_, _) => FlushDeferredSettingsSaves();
         site.TextChanged += (_, _) => { _profile.SiteName = site.Text.Trim(); _profile.AppPoolName = _profile.SiteName; UpdateNavigationState(); };
         database.TextChanged += (_, _) => { _profile.DatabaseName = database.Text.Trim(); UpdateNavigationState(); };
         void RefreshModeMeaning() => modeMeaning.Text = _profile.BuildMode switch
@@ -505,7 +442,7 @@ public sealed partial class WizardForm
             "Prepared IIS Publish" => "Direct deploy of an already-built IIS publish. npm, frontend build, dotnet restore/build/publish and dependency sync are bypassed.",
             _ => "Uses the selected prepared-source/publish workflow."
         };
-        buildMode.SelectedIndexChanged += (_, _) => { _profile.BuildMode = buildMode.SelectedItem?.ToString() ?? "Fast Local Test"; InvalidateEnvironmentEvidence(); RefreshModeMeaning(); ApplyDependencyMode(); if (_profile.BuildMode == "Prepared IIS Publish") CommitAndValidatePreparedPublish(); else RunSourcePreflight(); };
+        buildMode.SelectedIndexChanged += (_, _) => { _profile.BuildMode = buildMode.SelectedItem?.ToString() ?? "Fast Local Test"; InvalidateEnvironmentEvidence(); RefreshModeMeaning(); InvalidateDependencyReadiness("Build mode changed; dependency readiness must be rechecked if required."); if (_profile.BuildMode == "Prepared IIS Publish") CommitAndValidatePreparedPublish(); else RunSourcePreflight(); };
         recheckSource.Click += (_, _) =>
         {
             if (!CanNavigateInteractively()) return;
@@ -513,98 +450,8 @@ public sealed partial class WizardForm
             InvalidateEnvironmentEvidence();
             RunSourcePreflight();
         };
-        dependencyMode.SelectedIndexChanged += (_, _) => ApplyDependencyMode();
         RefreshModeMeaning();
-
-        offlineAction.Click += async (_, _) =>
-        {
-            if (!CanNavigateInteractively()) return;
-            CancelBackgroundVerification();
-            _dependencySyncRunning = true;
-            UpdateNavigationState();
-            try
-            {
-                _profile.SourceFolder = source.Text.Trim();
-                if (!Directory.Exists(_profile.SourceFolder)) throw new InvalidOperationException("Select a valid source folder first.");
-                if (string.IsNullOrWhiteSpace(_profile.DeploymentRepositoryFolder)) throw new InvalidOperationException("Select a persistent Shared Dependency Repository first.");
-                _profile.ApiProjectPath = _environment.DetectApiProject(_profile.SourceFolder) ?? throw new InvalidOperationException("No ASP.NET Core Web .csproj was found under the selected source folder.");
-                _profile.TargetFrameworkMajor = _environment.DetectTargetFrameworkMajor(_profile.ApiProjectPath);
-                _profile.RequiresNode = _environment.DetectNodeRequirement(_profile.SourceFolder, _profile.ApiProjectPath);
-                offlineAction.Enabled = false; offlineTest.Enabled = false;
-                dependencySyncProgress.Visible = true; dependencySyncActivity.Visible = true;
-                dependencySyncActivity.Text = "Checking NuGet and npm dependencies; downloading missing items...";
-                offlineState.Text = "SYNC IN PROGRESS — reusable packages are being prepared in the Shared Dependency Repository.";
-                offlineState.ForeColor = Color.RoyalBlue; _activity.Text = "Dependency sync running...";
-                UpdateNavigationState();
-                AppendLog("[ONLINE-ONCE] Operator requested one-time synchronization of missing dependencies.");
-                var result = await PrepareOfflineRepositoryWithProgressAsync(CancellationToken.None);
-                _offlineDependenciesReady = result.Ok; _offlineDependenciesDetail = result.Detail;
-                offlineState.Text = result.Ok ? "OFFLINE REPOSITORY READY ✓ — " + result.Detail : "OFFLINE REPOSITORY INCOMPLETE ✕ — " + result.Detail;
-                offlineState.ForeColor = result.Ok ? Color.ForestGreen : Color.Firebrick;
-                dependencySyncActivity.Text = result.Ok ? "Dependency sync completed successfully." : "Dependency sync finished with missing/incomplete dependencies.";
-                AppendLog(result.Ok ? "[ONLINE-ONCE] COMPLETE — OFFLINE REPOSITORY READY." : "[ONLINE-ONCE] COMPLETE — repository is still incomplete: " + result.Detail);
-            }
-            catch (Exception ex)
-            {
-                _offlineDependenciesReady = false; _offlineDependenciesDetail = GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message);
-                offlineState.Text = "OFFLINE REPOSITORY INCOMPLETE ✕ — " + GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message); offlineState.ForeColor = Color.Firebrick;
-                dependencySyncActivity.Text = "Dependency sync failed."; AppendLog("[ONLINE-ONCE] FAILED: " + GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message));
-                InternalDiagnostics.Record(ex, "Source page dependency sync");
-            }
-            finally
-            {
-                _dependencySyncRunning = false;
-                if (!IsDisposed && !Disposing && !view.IsDisposed && !view.Disposing)
-                {
-                    dependencySyncProgress.Visible = false;
-                    offlineAction.Enabled = _profile.DependencyResolutionMode != "Online";
-                    offlineTest.Enabled = _profile.DependencyResolutionMode == "Offline Only";
-                    UpdateNavigationState();
-                    _activity.Text = _offlineDependenciesReady ? "Offline repository ready." : "Dependency sync finished; repository needs attention.";
-                    ApplyInteractiveCursors(this);
-                }
-            }
-        };
-        offlineTest.Click += async (_, _) =>
-        {
-            if (!CanNavigateInteractively()) return;
-            CancelBackgroundVerification();
-            _dependencySyncRunning = true;
-            UpdateNavigationState();
-            try
-            {
-                _profile.SourceFolder = source.Text.Trim();
-                if (!Directory.Exists(_profile.SourceFolder)) throw new InvalidOperationException("Select a valid source folder first.");
-                _profile.ApiProjectPath = _environment.DetectApiProject(_profile.SourceFolder) ?? throw new InvalidOperationException("No ASP.NET Core Web .csproj was found under the selected source folder.");
-                _profile.TargetFrameworkMajor = _environment.DetectTargetFrameworkMajor(_profile.ApiProjectPath);
-                _profile.RequiresNode = _environment.DetectNodeRequirement(_profile.SourceFolder, _profile.ApiProjectPath);
-                offlineTest.Enabled = false; offlineState.Text = "Testing with online package sources disabled...";
-                AppendLog("[OFFLINE-TEST] Starting local-only dependency restore test.");
-                var result = await _deployment.ValidateOfflinePackageAsync(_profile);
-                _offlineDependenciesReady = result.Ok; _offlineDependenciesDetail = result.Detail;
-                offlineState.Text = result.Ok ? "OFFLINE BUILD READY ✓" : "OFFLINE BUILD FAILED ✕ — " + result.Detail;
-                offlineState.ForeColor = result.Ok ? Color.ForestGreen : Color.Firebrick;
-            }
-            catch (Exception ex)
-            {
-                _offlineDependenciesReady = false; _offlineDependenciesDetail = GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message);
-                offlineState.Text = "OFFLINE BUILD FAILED ✕ — " + GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message); offlineState.ForeColor = Color.Firebrick;
-                AppendLog("[OFFLINE-TEST] FAILED: " + GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message)); InternalDiagnostics.Record(ex, "Source page offline dependency test");
-            }
-            finally
-            {
-                _dependencySyncRunning = false;
-                if (!IsDisposed && !Disposing && !view.IsDisposed && !view.Disposing)
-                {
-                    offlineAction.Enabled = _profile.DependencyResolutionMode != "Online";
-                    offlineTest.Enabled = _profile.DependencyResolutionMode == "Offline Only";
-                    UpdateNavigationState();
-                }
-            }
-        };
-
-        RefreshModeMeaning();
-        ApplyDependencyMode(invalidate: false);
+        RefreshDependencySummary();
         // Start only with a WinForms message pump; later page visits already have a handle.
         if (IsHandleCreated) RunSourcePreflight();
         else

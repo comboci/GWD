@@ -8,7 +8,7 @@ public sealed partial class WizardForm
     // Manual and automatic validation keep the same stable index contract.
     private static readonly WizardStage[] Stages =
     {
-        new("Project Source & Dependencies", static wizard => wizard.BuildProjectSourcePage()),
+        new("Project Source", static wizard => wizard.BuildProjectSourcePage()),
         new("Target & Identity", static wizard => wizard.BuildTargetPage()),
         new("Environment Scan", static wizard => wizard.BuildScanPage()),
         new("IIS", static wizard => wizard.BuildIisPage()),

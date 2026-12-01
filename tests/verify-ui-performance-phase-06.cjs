@@ -5,6 +5,7 @@ const w=read('WizardForm.cs'), s=read('WizardForm.SourceAndTarget.cs'), ins=read
 const engine=read('Services/DeploymentService.cs'), env=read('Services/EnvironmentService.cs'), history=read('Services/DeploymentHistoryService.cs'), reader=read('Services/LogPreviewReader.cs');
 const { section, ordered } = require('./source-contract-r03.cjs');
 const sourceView=read('UI/Pages/DeploymentSourceView.cs');
+const dependencies=read('WizardForm.Dependencies.cs');
 const nav=section(w,'private void UpdateNavigationState()','private bool CanLeaveTargetPage()');
 const auto=section(w,'private async Task AutoDeployAsync()','private static bool IsLikelyOfflineDependencyFailure');
 const next=section(w,'private async Task NextAsync()','private void BuildWelcomePage()');
@@ -17,10 +18,10 @@ const checks=[
 ['source cache no recursive validation in navigation',!/DetectApiProject\(|ValidatePreparedPublish\(|Directory\.(Exists|EnumerateFiles)/.test(nav)],
 ['page inputs frozen while busy',nav.includes('_content.Enabled = canNavigate;')&&nav.includes('CanNavigateInteractively()')],
 ['prepared identity preserved',sourceView.includes('Text = applicationName')&&s.includes('Source project not required in Prepared IIS Publish mode.')&&s.includes('app.Text == expected.App && (string.IsNullOrWhiteSpace(app.Text) || (!preserveIdentity && !prepared))')&&s.includes('site.Text == expected.Site')&&s.includes('database.Text == expected.Db')],
-['manual recheck',s.includes('recheckSource.Click')&&ordered(section(s,'recheckSource.Click','dependencyMode.SelectedIndexChanged','manual source recheck'),'InvalidateNavigationSourceReadiness();','InvalidateEnvironmentEvidence();','RunSourcePreflight();')&&s.includes('_ = RunSourceTestsAsync();')],
+['manual recheck',s.includes('recheckSource.Click')&&ordered(section(s,'recheckSource.Click','// Start only with a WinForms message pump','manual source recheck'),'InvalidateNavigationSourceReadiness();','InvalidateEnvironmentEvidence();','RunSourcePreflight();')&&s.includes('_ = RunSourceTestsAsync();')],
 ['profile import snapshot avoids TextChanged overwrite',ordered(s,'var sqlIdentityChanged =','dto.ApplyTo(_profile);','_sourceLocked = dto.SourceLocked;','RebuildCurrentPage();')],
 ['credentials not reused after SQL identity change',ordered(s,'if (sqlIdentityChanged)','_profile.SqlPassword = string.Empty;','_profile.SqlCredentialConfigured = false;')],
-['dependency finalizers preserve result',section(s,'offlineAction.Click','offlineTest.Click').includes('_activity.Text = _offlineDependenciesReady ?')&&!section(s,'offlineAction.Click','offlineTest.Click').includes('ApplyDependencyMode();')&&!section(s,'offlineTest.Click','// Start only with a WinForms message pump').includes('finally { ApplyDependencyMode(); }')],
+['dependency finalizers preserve result',section(dependencies,'async Task RunDependencyAsync(bool synchronize)','sync.Click +=').includes('_activity.Text = _offlineDependenciesReady ?')&&section(dependencies,'async Task RunDependencyAsync(bool synchronize)','sync.Click +=').includes('_offlineDependenciesDetail = SecretRedactor.Redact(result.Detail);')&&!section(dependencies,'async Task RunDependencyAsync(bool synchronize)','sync.Click +=').includes('InvalidateDependencyReadiness(')],
 ['manual and automatic final target validation',ordered(next,'case 7:','ValidateTargetPage();','ValidateIisSitePage();','await DeployAsync();')&&ordered(auto,'case 7:','ValidateTargetPage();','ct.ThrowIfCancellationRequested();','ValidateIisSitePage();','await DeployAsync();')],
 ['automatic source validation',ordered(auto,'case 0:','ValidatePreparedPublish','DetectApiProject','case 1:')],
 ['automatic SQL cancellation',auto.includes('await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(_profile, ct));')],

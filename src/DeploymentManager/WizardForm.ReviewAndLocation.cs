@@ -57,6 +57,7 @@ public sealed partial class WizardForm
             {
                 _profile.BuildMode = index switch { 1 => "Fast IIS Update", 2 => "Full IIS Deploy", _ => "Fast Local Test" };
                 InvalidateEnvironmentEvidence();
+                InvalidateDependencyReadiness("Build mode changed; dependency readiness must be rechecked if required.");
                 UpdateDashboard();
                 return DescribeReview();
             },

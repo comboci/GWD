@@ -11,6 +11,8 @@ function check(ok, name) { if (!ok) throw Error(name); console.log('PASS ' + nam
 const activate = section(engine, 'public async Task<string> ActivateStagingAsync', 'private async Task RestoreHostedFolderSafelyAsync');
 check(ordered(activate,'ValidateIisPreflightAsync','CreateUniqueRollbackFolder'), 'preflight precedes backup creation');
 check(ordered(activate,'await StopSiteForDeploymentAsync','CopyDirectory(stagingFolder'), 'checked STOP precedes file preparation');
+check(ordered(activate,'DeploymentCapacityGuard.Check(target, targetBytes, backupBytes > 0 ? rollback : null, backupBytes)','IisStage("STOP", "RUNNING")','DeploymentCapacityGuard.Check(target, targetBytes, null, 0)','CopyDirectory(stagingFolder'), 'capacity checked before STOP and before staged copy');
+check(activate.includes('if (_filesChanged && profile.KeepPreviousDeploymentForRollback'), 'no blind payload restoration before live mutation');
 check(ordered(activate,'CopyDirectory(stagingFolder','await WaitForAppPoolStoppedAsync(profile, ct);','Directory.Move(fullTarget'), 'STOP revalidated after staging copy and before swap');
 check(!engine.includes('delete site ') && !engine.includes('add site '), 'deploy and recovery never delete or recreate sites');
 check(!engine.includes('iisreset') && !engine.includes('Restart-Service'), 'no IIS reset or service restart in deployment engine');

@@ -65,8 +65,9 @@
       "file": "src/DeploymentManager/Services/BuildPerformanceTrace.cs",
       "historicalBlobSha": "1b212f460da5b3ec9265e785e9a7e3ffb303c8a9",
       "v289BlobSha": "1b212f460da5b3ec9265e785e9a7e3ffb303c8a9",
-      "currentBlobSha": "1b212f460da5b3ec9265e785e9a7e3ffb303c8a9",
-      "status": "UNCHANGED"
+      "currentBlobSha": "784d6a3349bb9e5727773bc6c94815ac7f9320c1",
+      "status": "INTENTIONAL_CHANGE",
+      "reason": "Merged diagnostic branch: classify nonzero process exit codes as FAILED without changing caller retry policy."
     },
     {
       "file": "src/DeploymentManager/Services/CodeQualitySession.cs",
@@ -107,15 +108,17 @@
       "file": "src/DeploymentManager/Services/DeploymentService.cs",
       "historicalBlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
       "v289BlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
-      "currentBlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
-      "status": "UNCHANGED"
+      "currentBlobSha": "5400f73b120afcafa3066b50aaab4fc07103e1de",
+      "status": "INTENTIONAL_CHANGE",
+      "reason": "Merged diagnostic branch: capacity checks before IIS STOP and before copying; avoid payload restoration before live mutation."
     },
     {
       "file": "src/DeploymentManager/Services/EmailNotificationService.cs",
       "historicalBlobSha": "5adbb7e91e439be61cac0f30a4d2ac78e73f5d4b",
       "v289BlobSha": "5adbb7e91e439be61cac0f30a4d2ac78e73f5d4b",
-      "currentBlobSha": "5adbb7e91e439be61cac0f30a4d2ac78e73f5d4b",
-      "status": "UNCHANGED"
+      "currentBlobSha": "9fb06d0dfdcdc5865800dd034922f53e196eb7ca",
+      "status": "INTENTIONAL_CHANGE",
+      "reason": "Merged diagnostic branch: safe allow-listed SMTP failure categories, no raw error or credential logging."
     },
     {
       "file": "src/DeploymentManager/Services/EmailProviderPresets.cs",

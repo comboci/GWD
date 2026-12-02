@@ -10,7 +10,7 @@ namespace GenericWeb.DeploymentManager.Services;
 
 // The fixed names below describe the adapter's executable/package ABI, NOT
 // the directory name or the editable application/profile identity.
-internal sealed class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
+internal sealed partial class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
 {
     internal const string ContractId = "portfolio-http-schema3";
     internal const string ReleaseManifest = "nsp-portfolio-release.json";
@@ -217,6 +217,10 @@ internal sealed class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
         profile.ConnectionStringName = "Portfolio";
         profile.DatabaseSelectionSource = selection;
         profile.DatabaseName = sqlite ? "" : PortfolioDeployment.Site;
+        // The adapter uses Windows principals and its own TLS/SQL contract.
+        profile.UseWindowsAuthentication=true;
+        profile.SqlPassword="";profile.SqlCredentialConfigured=false;
+        profile.SqlUserName="";
         if (sqlite)
         {
             profile.SqlInstance = "";
@@ -228,12 +232,15 @@ internal sealed class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
         {
             profile.DatabaseFilePath = "";
             if (string.IsNullOrWhiteSpace(profile.SqlInstance)) profile.SqlInstance = "localhost";
+            if(profile.DatabaseCreationPolicy is not ("SQL Server default" or "Custom directory"))
+                profile.DatabaseCreationPolicy="SQL Server default";
         }
         profile.HttpPort = PortfolioDeployment.Port;
         profile.HostHeader = "";
         profile.HealthPath = "/api/health";
         profile.UseDefaultIisWebsite = false;
         profile.TargetMode = "Local Server";
+        profile.TargetHost = Environment.MachineName;
         profile.ApiProjectPath = route.ProjectFile ?? "";
         profile.RequiresNode = false;
         profile.TargetFrameworkMajor = 10;
@@ -269,11 +276,4 @@ internal sealed class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
             }, progress, ct);
     }
 
-    public Form CreateWorkflow(ProjectDeploymentRoute route, string workspace, string repository, string dependencyMode,
-        DeploymentProfile? profile, Func<Task<bool>>? saveProfile)
-    {
-        var form = new PortfolioDeploymentForm(route, workspace, repository, dependencyMode);
-        if (profile is not null && saveProfile is not null) form.BindProjectProfile(profile, saveProfile);
-        return form;
-    }
 }

@@ -250,6 +250,7 @@ public sealed partial class WizardForm
             if(prepared||!preserveIdentity)SetStartupChoices(null);
             var input = prepared ? selectedPrepared : selectedSource;
             ClearProjectContract(pending: input.Length > 0);
+            targetMode.Enabled=true;
             acceptedPackagePlan = null;
             _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
             view.PrepareVerifiedPackage.Enabled = false;
@@ -320,6 +321,7 @@ public sealed partial class WizardForm
                             pool.Text = _profile.AppPoolName;
                             database.Text = _profile.DatabaseName;
                             targetMode.SelectedItem = _profile.TargetMode;
+                            targetMode.Enabled=false;
                             app.ReadOnly = site.ReadOnly = pool.ReadOnly = true;
                             ShowDatabaseStatus(status);
                         }
@@ -330,8 +332,9 @@ public sealed partial class WizardForm
                         sourceTestResult.ForeColor = contract.Blocked ? Color.Firebrick : Color.ForestGreen;
                         preparedValidation.Text = contract.Detail;
                         acceptedStamp = scannedStamp;
-                        RememberNavigationSourceReadiness(prepared, input, false);
+                        RememberNavigationSourceReadiness(prepared, input, !contract.Blocked);
                         UpdateNavigationState();
+                        if(!contract.Blocked&&followWithEnvironment&&Current())StartContractEnvironmentVerification();
                         AppendLog("[SOURCE][CONTRACT] " + contract.Detail);
                         return;
                     }

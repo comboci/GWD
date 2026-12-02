@@ -5,60 +5,171 @@ namespace GenericWeb.DeploymentManager;
 public sealed partial class WizardForm
 {
     private ProjectDeploymentRoute? _detectedProjectContract;
-    private (bool Prepared, string Folder)? _detectedContractKey;
+    private (bool Prepared,string Folder)? _detectedContractKey;
     private bool _sourceContractPending;
+    private ContractOperationInput _contractOperation=new();
+    private (ContractOperationPlan Plan,string Profile,long Stamp)? _contractApproval;
+    private Action? _refreshContractActions;
+    private EnvironmentCheckKey? _contractEnvironmentAttempt;
+    private long _contractEnvironmentAttemptAt;
 
-    private ProjectDeploymentRoute? CurrentProjectContract => _detectedContractKey == NavigationSourceKey() ? _detectedProjectContract : null;
-    private bool BlocksGenericWorkflow => CurrentProjectContract is not null || (_pageIndex == 0 && _sourceContractPending);
+    private ProjectDeploymentRoute? CurrentProjectContract => _detectedContractKey==NavigationSourceKey()?_detectedProjectContract:null;
+    // Keep legacy/generic engine gates intact. A recognized contract is never
+    // permission to enter the generic SQL db_owner/IIS mutation pipeline.
+    private bool BlocksGenericWorkflow => CurrentProjectContract is not null||(_pageIndex==0&&_sourceContractPending);
+    private bool HasStandardContract => CurrentProjectContract is {Blocked:false};
+    private bool BlocksStageNavigation => BlocksGenericWorkflow&&!HasStandardContract;
+    private bool ContractSourceReady => HasStandardContract&&(_pageIndex!=0||(_navigationSourceReady&&_sourcePresenterFresh?.Invoke()==true));
 
-    private void ClearProjectContract(bool pending = false)
+    private void InvalidateContractApproval()
     {
-        _detectedProjectContract = null;
-        _detectedContractKey = null;
-        _sourceContractPending = pending;
+        _contractApproval=null;
+        _refreshContractActions?.Invoke();
+    }
+    private void ClearProjectContract(bool pending=false)
+    {
+        InvalidateContractApproval();
+        _detectedProjectContract=null;_detectedContractKey=null;_sourceContractPending=pending;
+        _contractEnvironmentAttempt=null;
+        if(!pending)_contractOperation=new();
+    }
+    private void AcceptProjectContract(ProjectDeploymentRoute? route,bool prepared,string folder)
+    {
+        if((prepared,folder.Trim())!=NavigationSourceKey())return;
+        _sourceContractPending=false;
+        _detectedProjectContract=route;_detectedContractKey=(prepared,folder.Trim());
+        if(route is not null)
+        {
+            _deployment.CancelSourceInventoryPrefetch();CancelBackgroundVerification();CancelEnvironmentScan();
+            InvalidateContractApproval();_contractEnvironmentAttempt=null;
+            _contractOperation=new();
+        }
     }
 
-    private void AcceptProjectContract(ProjectDeploymentRoute? route, bool prepared, string folder)
+    // Reuse standard read-only environment scan. Do not run generic SQL
+    // credential verification, generic path readiness or any mutation.
+    private void StartContractEnvironmentVerification()
     {
-        if ((prepared, folder.Trim()) != NavigationSourceKey()) return;
-        _sourceContractPending = false;
-        _detectedProjectContract = route;
-        _detectedContractKey = (prepared, folder.Trim());
-        if (route is not null)
-        {
-            _deployment.CancelSourceInventoryPrefetch();
-            CancelBackgroundVerification();
-            CancelEnvironmentScan();
-        }
+        if(!ContractSourceReady||!IsHandleCreated||IsDisposed||Disposing||_pageActionRunning||
+            _operationRunning||_autoDeployRunning||_dependencySyncRunning||FreshEnvironment||
+            _environmentScanTask is {IsCompleted:false})return;
+        var key=CurrentEnvironmentKey();
+        if(_contractEnvironmentAttempt==key&&Environment.TickCount64-_contractEnvironmentAttemptAt<120000)return;
+        _contractEnvironmentAttempt=key;_contractEnvironmentAttemptAt=Environment.TickCount64;
+        _=ObserveContractEnvironmentAsync();
+    }
+    private async Task ObserveContractEnvironmentAsync()
+    {
+        try{await ScanEnvironmentAsync();}
+        catch(OperationCanceledException){}
+        catch(Exception ex){if(!IsDisposed&&!Disposing)AppendLog("[CONTRACT][ENVIRONMENT] "+SecretRedactor.Redact(ex.Message));}
     }
 
-    private bool OpenDetectedDeploymentWorkflow()
+    private async Task ValidateContractStageAsync(int stage)
     {
-        var route = CurrentProjectContract;
-        if (route is null) return BlocksGenericWorkflow;
-        if (route.Blocked)
+        var route=CurrentProjectContract??throw new IOException("Select a detected deployment contract.");
+        var snapshot=_profile.SnapshotForHealth();
+        var fingerprint=ProfileFingerprint();
+        await Task.Run(()=>ProjectDeploymentRouter.ValidateStage(route,snapshot,stage));
+        if(CurrentProjectContract!=route||ProfileFingerprint()!=fingerprint)
+            throw new IOException("Contract selection changed during validation. Recheck Project Source.");
+        if(stage is 2 or 4)await ScanEnvironmentAsync();
+    }
+
+    private async Task NextContractStageAsync()
+    {
+        if(!ContractSourceReady)return;
+        await BusyAsync(_next,async()=>
         {
-            MessageBox.Show(this, route.Detail, "Deployment contract blocked", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return true;
-        }
-        if (!CanNavigateInteractively() || (_pageIndex == 0 && _sourcePresenterFresh?.Invoke() != true)) return true;
-        CancelBackgroundVerification();
-        CancelEnvironmentScan();
-        _deployment.CancelSourceInventoryPrefetch();
-        _pageActionRunning = true;
-        try
+            if(_pageIndex==7){await ExecuteContractOperationAsync(false);return;}
+            await ValidateContractStageAsync(_pageIndex);
+            ShowPage(AdjacentStage(_pageIndex,1));
+        });
+    }
+
+    private async Task AutoPlanContractAsync()
+    {
+        if(!ContractSourceReady)return;
+        await BusyAsync(_autoDeploy,async()=>
         {
-            UpdateNavigationState();
-            using var dialog = ProjectDeploymentRouter.CreateWorkflow(route, _profile.WorkspaceRoot,
-                _profile.DeploymentRepositoryFolder, _profile.DependencyResolutionMode, _profile, async ()=>
-                {
-                    if(!ProjectProfileSaved&&!await SaveSelectedProjectAsync(false))return false;
-                    RequireSavedProjectProfile();return true;
-                });
-            dialog.ShowDialog(this);
-        }
-        catch (Exception ex) { MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Deployment workflow", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-        finally { _pageActionRunning = false; if (!IsDisposed && !Disposing) UpdateNavigationState(); }
+            // Validate the same standard stages, but never silently choose
+            // fresh Install, InitializeSql, or other destructive operation.
+            foreach(var stage in StageOrder.Where(StageApplicable))
+            {
+                if(stage==0){await ValidateContractStageAsync(stage);continue;}
+                ShowPage(stage);await ValidateContractStageAsync(stage);
+            }
+            AppendLog("[CONTRACT][AUTO] Standard stage review ready. Select an operation; Apply always requires explicit approval.");
+            if(CurrentProjectContract is {ProjectFile:not null}&&
+                string.IsNullOrWhiteSpace(_profile.ReadyPublishFolder))
+            {
+                if(!await PrepareContractPackageAsync())return;
+            }
+            await ExecuteContractOperationAsync(false);
+        });
+    }
+
+    private async Task<bool> PrepareContractPackageAsync()
+    {
+        var route=CurrentProjectContract??throw new IOException("Select a detected source contract.");
+        if(route.ProjectFile is null)throw new IOException("This selection is already a prepared package.");
+        if(MessageBox.Show(this,"Build the exact clean Git HEAD of this trusted source in an isolated workspace? No IIS or database deployment is performed.",
+            "Confirm source build",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return false;
+        InvalidateContractApproval();
+        var snapshot=_profile.SnapshotForHealth();
+        var fingerprint=ProfileFingerprint();
+        var progress=new Progress<string>(line=>{if(!IsDisposed&&!Disposing)AppendLog(line);});
+        var package=await Task.Run(async()=>
+        {
+            ProjectDeploymentRouter.RequireCurrent(route,snapshot);
+            return await ProjectDeploymentRouter.PreparePackageAsync(route,ProjectDeploymentRouter.CapturePackagePreparation(route,snapshot),progress);
+        });
+        if(CurrentProjectContract!=route||ProfileFingerprint()!=fingerprint)
+            throw new IOException("Source selection changed; the prepared package was not adopted.");
+        _profile.ReadyPublishFolder=package;
+        AppendLog("[CONTRACT] Verified package prepared, NOT DEPLOYED: "+package);
+        if(_pageIndex==7)RebuildCurrentPage();
         return true;
+    }
+
+    private async Task ExecuteContractOperationAsync(bool apply)
+    {
+        var route=CurrentProjectContract??throw new IOException("Select a detected source or package.");
+        var snapshot=_profile.SnapshotForHealth();var input=_contractOperation;
+        var fingerprint=ProfileFingerprint();
+        var approved=_contractApproval;
+        InvalidateContractApproval();
+        var current=await Task.Run(()=>ProjectDeploymentRouter.CaptureOperation(route,snapshot,input));
+        void RequireSame()
+        {
+            if(CurrentProjectContract!=route||ProfileFingerprint()!=fingerprint||_contractOperation!=input)
+                throw new IOException("Operation inputs changed. Run Check / Plan again.");
+        }
+        RequireSame();
+        if(apply)
+        {
+            if(approved is not { } prior||!current.CanApply||prior.Plan.Fingerprint!=current.Fingerprint||
+                prior.Profile!=fingerprint||Environment.TickCount64-prior.Stamp>300000)
+                throw new IOException("A fresh matching successful plan is required (five-minute limit). Run Check / Plan again.");
+            if(!ProjectProfileSaved&&!await SaveSelectedProjectAsync(false))return;
+            RequireSavedProjectProfile();RequireSame();
+            if(MessageBox.Show(this,"Apply "+current.Operation+"? "+current.Detail+
+                "\r\nThe adapter will recheck live target safety before mutation. Failed operations may require explicit recovery; data is not automatically restored.",
+                "Confirm deployment operation",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            RequireSavedProjectProfile();RequireSame();
+            var fresh=await Task.Run(()=>ProjectDeploymentRouter.CaptureOperation(route,snapshot,input));
+            RequireSame();
+            if(fresh.Fingerprint!=current.Fingerprint||Environment.TickCount64-prior.Stamp>300000)
+                throw new IOException("Source/package or plan changed during approval. Plan again.");
+            current=fresh;
+        }
+        CancelBackgroundVerification();CancelEnvironmentScan();
+        AppendLog("[CONTRACT] "+current.Operation+(apply?" APPLY":" CHECK / PLAN")+" — "+current.Detail);
+        var progress=new Progress<string>(line=>{if(!IsDisposed&&!Disposing)AppendLog(line);});
+        await Task.Run(()=>current.Execute(apply,progress));
+        RequireSame();
+        if(!apply&&current.CanApply)_contractApproval=(current,fingerprint,Environment.TickCount64);
+        AppendLog("[CONTRACT] "+current.Operation+(apply?" completed; verify operation output.":" Check / Plan passed; no deployment performed."));
+        _refreshContractActions?.Invoke();
     }
 }

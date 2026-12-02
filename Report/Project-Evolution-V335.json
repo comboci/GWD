@@ -1,0 +1,25 @@
+{
+  "version": "V335.0.0",
+  "parent": "8bf0799b079fcd12917c1e286b5a9b2a3c15e219",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Remove dedicated PortfolioDeploymentForm and modal factory. Adapter-neutral field and operation descriptors render within standard Database (second), IIS, Deployment Location and Review stages. Source, Environment and Installers pages remain shared.",
+    "Profile-bound provider, external data/backup/hosting roots, SQL placement, IPv4/host, Windows manager/reader identities, package and operation settings retained. Source preparation uses existing verified Git HEAD builder. SQLite initial location selected in ordinary Database/Location rather than second workflow dialog.",
+    "All 10 existing SQL-capable operations and seven existing SQLite-capable operations retained through shared Check/Plan and explicit Apply dispatch. Five-minute approval binding to exact source route, profile and package hash; require saved unchanged profile, revalidate immediately before Apply. Fast Local Test disallows Apply.",
+    "Next and Auto Plan traverse ordinary stages without invoking generic SQL or IIS engine for the reserved contract. Auto Plan may prepare a trusted package with confirmation and plan selected operation; never applies automatically or chains Install/InitializeSql/Activate.",
+    "Read-only environment scan reused after source selection. Existing generic-path fail-closed guards, embedded least-privilege SQL, HTTP 5088, package/migration validation, backup, restore drill and release rollback scripts retained. Old source guards updated; additional structural smoke fixtures authored."
+  ],
+  "limitations": [
+    "This is shared UI and operation dispatch, not a rewrite of the stronger embedded contract-specific engine into generic IIS/SQL algorithms. Contract scripts remain execution adapters; no generic db_owner path or generic recovery engine bypass. SQLite physical Backup/RestoreDrill remains blocked exactly as before; production database restore is not automatic.",
+    "Contract Auto Plan stops before mutation; operator selects and explicitly approves each operation. Fast Local Test may plan but cannot Apply. SQL initialization and activation remain independent; generic Auto Deploy is unchanged for noncontract projects.",
+    "Actual Windows build, smoke tests, source guard execution, GitHub Actions, SQL/IIS/Portfolio runtime acceptance NOT_RUN. New shared stage presentation and existing adapter contract need full regression acceptance."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

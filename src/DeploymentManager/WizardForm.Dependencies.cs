@@ -137,7 +137,7 @@ public sealed partial class WizardForm
         if (!CanNavigateInteractively()) return;
         if (BlocksGenericWorkflow)
         {
-            MessageBox.Show(this, "Use the detected workflow's dependency policy and package preparation.", "Deployment contract", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "Use Project Source or Review > Prepare verified package with the selected dependency policy.", "Deployment contract", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         using var window = new Form

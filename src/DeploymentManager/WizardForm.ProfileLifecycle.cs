@@ -188,7 +188,7 @@ public sealed partial class WizardForm
         if(!CanNavigateInteractively())return;
         if(CurrentProjectContract is {Blocked:false})
         {
-            MessageBox.Show(this,"Use the detected contract workflow to edit its dedicated target and database storage settings.","Project Settings",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            MessageBox.Show(this,"Edit detected contract settings in the standard Database, IIS and Deployment Location stages.","Project Settings",MessageBoxButtons.OK,MessageBoxIcon.Information);
             return;
         }
         using var form=new Form{Text="Project Settings",StartPosition=FormStartPosition.CenterParent,Width=760,Height=640};

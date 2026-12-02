@@ -26,7 +26,7 @@ public sealed partial class WizardForm
         if (ProjectDeploymentRouter.Detect(folder, ct) is { } contract)
         {
             // Specialized readiness is NOT generic wizard readiness.
-            return new(false, contract.Detail, [contract.Blocked ? "BLOCKED — " + contract.Detail : "PASS — " + contract.Detail + "; open the detected deployment workflow."],
+            return new(false, contract.Detail, [contract.Blocked ? "BLOCKED — " + contract.Detail : "PASS — " + contract.Detail + "; continue through the standard Database, IIS, Location and Review stages."],
                 contract.Blocked ? 1 : 0, SourceRoot: contract.Root, CanWatch: Directory.Exists(folder), Contract: contract);
         }
         if (prepared)

@@ -1,6 +1,6 @@
 {
-  "version": "334.0.0",
+  "version": "335.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V334 candidate — common Review recovery controls and retained snapshot safeguards; NOT ACCEPTED"
+  "commitNote": "V335 candidate — standard contract stages and explicit common operation dispatch; NOT ACCEPTED"
 }

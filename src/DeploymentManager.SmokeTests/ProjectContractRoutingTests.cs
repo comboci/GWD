@@ -69,6 +69,21 @@ internal static class ProjectContractRoutingTests
         Check(detectedProfile.DatabaseProvider == "SqlServer" && detectedProfile.ConnectionStringName == "Portfolio" &&
             detectedProfile.HttpPort == 5088 && detectedProfile.TargetFrameworkMajor == 10 && !detectedProfile.RequiresNode,
             "Common source contract applies detected SQL, framework, port and dependency requirements");
+        Check(assembly.GetType("GenericWeb.DeploymentManager.PortfolioDeploymentForm") is null,
+            "No dedicated Portfolio deployment Form remains");
+        Check(router.GetMethod("CreateWorkflow",BindingFlags.Static|BindingFlags.NonPublic) is null,
+            "Adapter registry no longer exposes a modal workflow factory");
+        var describe=router.GetMethod("DescribeFields",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var listOps=router.GetMethod("Operations",BindingFlags.Static|BindingFlags.NonPublic)!;
+        string[] Labels(int stage)=>((System.Collections.IEnumerable)describe.Invoke(null,new object?[]{route,detectedProfile,stage})!)
+            .Cast<object>().Select(x=>(string)Property(x,"Label")!).ToArray();
+        Check(Labels(5).Contains("Database provider")&&Labels(3).Contains("Manager groups (; separated)")&&
+            Labels(6).Contains("Backup root")&&Labels(7).Contains("Verified publish folder"),
+            "Contract fields are allocated to existing standard stages");
+        var allOps=((System.Collections.IEnumerable)listOps.Invoke(null,new object?[]{route,detectedProfile})!).Cast<object>().ToArray();
+        Check(allOps.Select(x=>(string)Property(x,"Name")!).SequenceEqual(PortfolioDeployment.Operations),
+            "All ten prior SQL-capable operations retained in common Review");
+        Check(allOps.All(x=>Property(x,"CanApply") is false),"Fast Local Test cannot Apply a deployment operation");
         var snapshot = router.GetMethod("CapturePackagePreparation", BindingFlags.Static | BindingFlags.NonPublic)!
             .Invoke(null, new object?[] { route, detectedProfile });
         var originalHosting = detectedProfile.HostingRoot;
@@ -108,6 +123,10 @@ internal static class ProjectContractRoutingTests
         defaults.Invoke(null, new object?[] { dual, dualProfile, source });
         Check(dualProfile.DatabaseProvider == "SqlServer" && dualProfile.DatabaseMode == DatabaseContract.SqlServer,
             "Explicit SQL selection survives source recheck");
+        var sqliteOps=((System.Collections.IEnumerable)listOps.Invoke(null,new object?[]{dual,new DeploymentProfile{DatabaseProvider="SQLite"}})!)
+            .Cast<object>().Select(x=>(string)Property(x,"Name")!).ToArray();
+        Check(sqliteOps.Length==7&&!sqliteOps.Contains("InitializeSql")&&!sqliteOps.Contains("Backup")&&!sqliteOps.Contains("RestoreDrill"),
+            "SQLite cannot enter SQL-only legacy backup or provisioning operations");
         var blockedDefaults = false;
         try { defaults.Invoke(null, new object?[] { Detect(Path.Combine(source,"server")), dualProfile, source }); }
         catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException) { blockedDefaults = true; }

@@ -52,7 +52,7 @@ public static class PortfolioDeployment
     public static void RequireGenericTarget(DeploymentProfile profile)
     {
         if(IsReservedTarget(profile))
-            throw new InvalidOperationException("Reserved HTTP Schema 3 target requires the detected deployment workflow. Generic deploy/SQL preparation is blocked.");
+            throw new InvalidOperationException("Reserved HTTP Schema 3 target requires its detected contract adapter in the standard deployment stages. Generic deploy/SQL preparation is blocked.");
         ProjectDeploymentRouter.RequireGenericSource(profile);
     }
     public static void ValidateRequest(PortfolioDeploymentRequest request)

@@ -20,9 +20,11 @@ internal interface IProjectDeploymentAdapter
     string ApplySourceDefaults(ProjectDeploymentRoute route, DeploymentProfile profile, string selection);
     ProjectPackagePreparation CapturePackagePreparation(DeploymentProfile profile);
     Task<string> PreparePackageAsync(ProjectDeploymentRoute route, ProjectPackagePreparation request, IProgress<string> progress, CancellationToken ct);
-    // Transitional compatibility only: remove after the standard deployment stages have parity.
-    Form CreateWorkflow(ProjectDeploymentRoute route, string workspace, string repository, string dependencyMode,
-        DeploymentProfile? profile, Func<Task<bool>>? saveProfile);
+    ContractStageField[] DescribeFields(ProjectDeploymentRoute route,DeploymentProfile profile,int stage);
+    string DescribeStage(ProjectDeploymentRoute route,int stage);
+    void ValidateStage(ProjectDeploymentRoute route,DeploymentProfile profile,int stage);
+    ContractOperationChoice[] Operations(ProjectDeploymentRoute route,DeploymentProfile profile);
+    ContractOperationPlan CaptureOperation(ProjectDeploymentRoute route,DeploymentProfile profile,ContractOperationInput input,CancellationToken ct);
 }
 
 internal static class ProjectDeploymentRouter
@@ -80,7 +82,7 @@ internal static class ProjectDeploymentRouter
         // stale UI preview, user-editable profile name, or a remembered result.
         var selected = profile.BuildMode == "Prepared IIS Publish" ? profile.ReadyPublishFolder : profile.SourceFolder;
         if (Detect(selected) is { } route)
-            throw new InvalidOperationException("SOURCE_CONTRACT_ROUTE_REQUIRED: " + route.Detail + ". Use Project Source > Open deployment workflow.");
+            throw new InvalidOperationException("SOURCE_CONTRACT_ROUTE_REQUIRED: " + route.Detail + ". Use the detected contract in the standard deployment stages.");
     }
 
     private static IProjectDeploymentAdapter RequireAdapter(ProjectDeploymentRoute route)
@@ -106,7 +108,23 @@ internal static class ProjectDeploymentRouter
         return adapter.PreparePackageAsync(route, request, progress, ct);
     }
 
-    internal static Form CreateWorkflow(ProjectDeploymentRoute route, string workspace, string repository, string dependencyMode,
-        DeploymentProfile? profile = null, Func<Task<bool>>? saveProfile = null) =>
-        RequireAdapter(route).CreateWorkflow(route, workspace, repository, dependencyMode, profile, saveProfile);
+    // Common stage/operation interface: the shell never interprets a product name.
+    internal static ContractStageField[] DescribeFields(ProjectDeploymentRoute route,DeploymentProfile profile,int stage)
+        => RequireAdapter(route).DescribeFields(route,profile,stage);
+    internal static string DescribeStage(ProjectDeploymentRoute route,int stage)
+        => RequireAdapter(route).DescribeStage(route,stage);
+    internal static ContractOperationChoice[] Operations(ProjectDeploymentRoute route,DeploymentProfile profile)
+        => RequireAdapter(route).Operations(route,profile);
+    internal static ProjectDeploymentRoute RequireCurrent(ProjectDeploymentRoute expected,DeploymentProfile profile,CancellationToken ct=default)
+    {
+        var selection=profile.BuildMode=="Prepared IIS Publish"?profile.ReadyPublishFolder:profile.SourceFolder;
+        var actual=Detect(selection,ct);
+        if(actual is null||actual.Blocked||actual!=expected)
+            throw new InvalidOperationException("Deployment contract changed or is no longer valid. Return to Project Source and recheck.");
+        return actual;
+    }
+    internal static void ValidateStage(ProjectDeploymentRoute route,DeploymentProfile profile,int stage,CancellationToken ct=default)
+        => RequireAdapter(route).ValidateStage(RequireCurrent(route,profile,ct),profile,stage);
+    internal static ContractOperationPlan CaptureOperation(ProjectDeploymentRoute route,DeploymentProfile profile,ContractOperationInput input,CancellationToken ct=default)
+        => RequireAdapter(route).CaptureOperation(RequireCurrent(route,profile,ct),profile,input,ct);
 }

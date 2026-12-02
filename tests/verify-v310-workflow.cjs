@@ -5,7 +5,7 @@ const w=app('WizardForm.cs'),p=app('WizardForm.ProfileLifecycle.cs'),pr=app('Wiz
 const recent=app('Services/RecentProjectStore.cs'),db=app('Services/DatabaseContract.cs'),dbui=app('WizardForm.DatabaseSettings.cs'),sql=app('Services/SqlServerService.cs');
 const src=app('WizardForm.SourceAndTarget.cs'),sv=app('UI/Pages/DeploymentSourceView.cs'),dep=app('WizardForm.Dependencies.cs'),nav=app('WizardForm.Navigation.cs');
 const engine=app('Services/DeploymentService.cs'),port=app('Services/IisPortSafety.cs'),iis=app('WizardForm.Iis.cs'),clean=app('WizardForm.CleanIis.cs');
-const portfolio=app('PortfolioDeploymentForm.cs'),sqlScript=app('PortfolioDeployment/Initialize-NSPPortfolioSql.ps1');
+const portfolio=app('Services/PortfolioHttpContractAdapter.Stages.cs'),sqlScript=app('PortfolioDeployment/Initialize-NSPPortfolioSql.ps1');
 const checks=[
  ['startup before main; no auto deploy',ordered(app('Program.cs'),'new StartWindow','start.ShowDialog()','InitializeStartupProject','Application.Run(main)')&&!start.includes('DeployAsync(')],
  ['recent inventory shares actual profile store and last use',start.includes('new(data)')&&recent.includes('Scan(ProfilesFolder)')&&recent.includes('Scan(data.LegacyProjects)')&&recent.includes('RecordUse(')&&p.includes('new RecentProjectStore(_appData).List()')],
@@ -20,7 +20,7 @@ const checks=[
  ['named connection rewrite or skip no-db',engine.includes('if(profile.DatabaseMode==DatabaseContract.None)return;')&&engine.includes('DatabaseContract.RewriteLocalConnection')&&engine.includes('Selected connection string key was not present')],
  ['port check, reservation warning and authoritative preflight',port.includes('http show urlacl')&&port.includes('GetActiveTcpListeners()')&&port.includes('not proof of a conflict')&&iis.includes('portPoll.Tick')&&engine.includes('port.BlocksDeployment')],
  ['missing site distinguished; cleanup does not delete',engine.includes('IisInventoryParser.ParseSiteNames')&&engine.includes('No Previous Deployment Found')&&engine.includes('FAST_BASELINE_MISSING')&&clean.includes('Delete all IIS websites — BLOCKED')&&!clean.includes('Directory.Delete(')],
- ['dedicated SQL storage and HTTP contract preserved',portfolio.includes('DatabaseCreationDirectory')&&portfolio.includes('StoreProjectSettings(request)')&&sqlScript.includes('Get-NspDatabasePlacement')&&sqlScript.includes('Existing NSPPortfolio files retained')&&app('PortfolioDeployment/NSPPortfolio.Common.ps1').includes('$script:NspPort = 5088')],
+ ['dedicated SQL storage and HTTP contract preserved',portfolio.includes('DatabaseCreationDirectory')&&portfolio.includes('DescribeFields(')&&portfolio.includes('CaptureOperation(')&&sqlScript.includes('Get-NspDatabasePlacement')&&sqlScript.includes('Existing NSPPortfolio files retained')&&app('PortfolioDeployment/NSPPortfolio.Common.ps1').includes('$script:NspPort = 5088')],
  ['new runtime fixtures in CI',read('.github/workflows/portfolio-http.yml').includes('--v310-workflow')&&read('src/DeploymentManager.SmokeTests/Program.cs').includes('V310WorkflowTests.Run(testRoot)')],
  ['successor version consistent and not accepted',read('Directory.Build.props').includes('<DeploymentManagerVersion>'+JSON.parse(read('deployment-manager.version.json')).version+'</DeploymentManagerVersion>')&&Number(JSON.parse(read('deployment-manager.version.json')).version.split('.')[0])>=310&&read('deployment-manager.version.json').includes('NOT ACCEPTED')]
 ];

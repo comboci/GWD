@@ -1,6 +1,6 @@
 {
-  "version": "316.0.0",
+  "version": "319.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V316 candidate — generic ANCM publish discovery and server-hosted resource integrity; NOT ACCEPTED"
+  "commitNote": "V319 candidate — startup-scoped database discovery and connection ambiguity safeguards; NOT ACCEPTED"
 }

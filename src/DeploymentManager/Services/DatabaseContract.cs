@@ -75,8 +75,13 @@ public static class DatabaseContract
             }
             var directory=string.IsNullOrWhiteSpace(project)?root:Path.GetDirectoryName(Path.GetFullPath(project))??root;
             var settings=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-            foreach(var dir in new[]{root,directory}.Distinct(StringComparer.OrdinalIgnoreCase))
-                foreach(var name in new[]{"appsettings.json","appsettings.Production.json"})
+            // The selected startup application's configuration is authoritative.
+            // A repository-root configuration is a fallback only when the startup
+            // directory contains neither supported environment configuration file.
+            string[] configNames=["appsettings.json","appsettings.Production.json"];
+            var configDirectory=configNames.Any(name=>File.Exists(Path.Combine(directory,name)))?directory:root;
+            foreach(var dir in new[]{configDirectory})
+                foreach(var name in configNames)
                 {
                     var path=Path.Combine(dir,name);if(!File.Exists(path))continue;
                     using var doc=ReadJson(path);
@@ -92,18 +97,34 @@ public static class DatabaseContract
             var sqliteDependency=projectText.Contains("Sqlite",StringComparison.OrdinalIgnoreCase);
             var accessDependency=projectText.Contains("OleDb",StringComparison.OrdinalIgnoreCase);
             var found=new List<Detection>();
+            var configuredCount=0;
             foreach(var entry in settings)
             {
                 if(declaredKey.Length>0&&!entry.Key.Equals(declaredKey,StringComparison.OrdinalIgnoreCase))continue;
                 if(string.IsNullOrWhiteSpace(entry.Value))continue;
+                configuredCount++;
                 var cs=new DbConnectionStringBuilder{ConnectionString=entry.Value};
+                var fileKeys=cs.Keys.Cast<string>().Count(k=>new[]{"Data Source","DataSource","Filename","File Name"}.Contains(k,StringComparer.OrdinalIgnoreCase));
+                if(fileKeys>1)return unknown with{Detail="Ambiguous data-source aliases in a configured connection string."};
                 var data=DataSource(cs);
+                // A SQL catalog/SQL authentication is stronger evidence than a
+                // data-source suffix (a SQL Server hostname can end in .db).
+                var sqlMarkers=new[]{"Initial Catalog","Database","Integrated Security","Trusted_Connection","User ID","UID","Server","Address","Addr","Network Address"}
+                    .Any(k=>cs.ContainsKey(k));
                 var isAccess=cs.TryGetValue("Provider",out var provider)&&Convert.ToString(provider) is string p&&
                     (p.Contains("ACE.OLEDB",StringComparison.OrdinalIgnoreCase)||p.Contains("Jet.OLEDB",StringComparison.OrdinalIgnoreCase));
-                if(isAccess&&FileExtensionMatches(data,"Access"))
-                    found.Add(new(Local,"Access",entry.Key,"",data,"Access/Jet/ACE file connection detected."));
-                else if((declared=="SQLite"||sqliteDependency)&&FileExtensionMatches(data,"SQLite"))
-                    found.Add(new(Local,"SQLite",entry.Key,"",data,"SQLite provider and file connection detected."));
+                if(isAccess)
+                {
+                    if(FileExtensionMatches(data,"Access"))
+                        found.Add(new(Local,"Access",entry.Key,"",data,"Access/Jet/ACE file connection detected."));
+                }
+                else if(!sqlMarkers&&FileExtensionMatches(data,"SQLite"))
+                {
+                    if(declared=="SQLite"||sqliteDependency)
+                        found.Add(new(Local,"SQLite",entry.Key,"",data,"SQLite provider and file connection detected."));
+                    // A file-shaped connection must not fall through to the SQL
+                    // parser, which also accepts a Data Source parameter.
+                }
                 else if(declared=="SqlServer"||sqlDependency)
                 {
                     try
@@ -118,15 +139,24 @@ public static class DatabaseContract
             if(declared=="None")
                 return found.Count==0&&settings.Count==0&&!sqlDependency&&!sqliteDependency&&!accessDependency?
                     new(None,"","","","","Explicit manifest declares no database."):unknown with{Detail="No-database declaration conflicts with connection or provider evidence."};
+            if(configuredCount>1)return unknown with{Detail="Multiple configured database connections; select the intended connection key explicitly."};
             if(found.Count==1&&(declared.Length==0||found[0].Provider==declared))return found[0];
             if(found.Count>1)return unknown with{Detail="Multiple possible database connections; select the intended connection key explicitly."};
             if(found.Count==1&&declared.Length>0&&found[0].Provider!=declared)
                 return unknown with{Detail="Declared database provider conflicts with the configured connection; resolve the contradiction."};
+            if(configuredCount>0)return unknown with{Detail="The configured connection could not be matched to a supported database provider; review its declaration."};
             if(declared=="SqlServer"&&declaredKey.Length>0)return new(SqlServer,"SqlServer",declaredKey,"","","SQL Server declared by manifest; connection details must be supplied.");
             if((declared is "SQLite" or "Access")&&declaredKey.Length>0)
                 return new(Local,declared,declaredKey,"","","Local database declared by manifest; select the real database file.");
+            // A single provider dependency can guide first installation, but
+            // an empty configuration is never proof of an existing database.
+            var suggestedKey=settings.Count==1?settings.Keys.Single():"";
             if(sqlDependency&&!sqliteDependency&&!accessDependency)
-                return new(SqlServer,"SqlServer","","","","SQL Server dependency detected; select the connection key and database.");
+                return new(SqlServer,"SqlServer",suggestedKey,"","","SQL Server dependency detected; connection and database must be established.");
+            if(sqliteDependency&&!sqlDependency&&!accessDependency)
+                return new(Local,"SQLite",suggestedKey,"","","SQLite dependency detected; select the database file and confirm schema initialization if necessary.");
+            if(accessDependency&&!sqlDependency&&!sqliteDependency)
+                return new(Local,"Access",suggestedKey,"","","Access dependency detected; select an existing database file.");
             return unknown;
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException or InvalidOperationException)

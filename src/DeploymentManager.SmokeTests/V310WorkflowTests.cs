@@ -37,6 +37,30 @@ internal static class V310WorkflowTests
         Write(source,"deployment.manifest.json","{\"schemaVersion\":999,\"database\":{\"provider\":\"none\"}}");
         Check(DatabaseContract.Detect(source,api).Mode==DatabaseContract.Unknown,"unsupported manifest schema does not authorize no-database mode");
 
+        // V319: selected startup settings, environment overrides and ambiguous
+        // providers. These fixtures do not connect to databases or mutate IIS.
+        var multi=Path.Combine(root,"unrelated-application");
+        var selected=Path.Combine(multi,"backend","Host.csproj");
+        Write(multi,"backend/Host.csproj","<Project Sdk=\"Microsoft.NET.Sdk.Web\"><ItemGroup><PackageReference Include=\"Microsoft.Data.SqlClient\"/><PackageReference Include=\"Microsoft.Data.Sqlite\"/></ItemGroup></Project>");
+        Write(multi,"appsettings.json","{\"ConnectionStrings\":{\"Unrelated\":\"Server=other;Database=OtherDb\"}}");
+        Write(multi,"backend/appsettings.json","{\"ConnectionStrings\":{\"App\":\"Data Source=base.db\"}}");
+        Write(multi,"backend/appsettings.Production.json","{\"ConnectionStrings\":{\"App\":\"Data Source=production.db\"}}");
+        Check(DatabaseContract.Detect(multi,selected) is {Mode:DatabaseContract.Local,Provider:"SQLite",Key:"App",SuggestedFile:"production.db"},"selected startup settings override unrelated root and production overrides base");
+        Write(multi,"backend/appsettings.Production.json","{\"ConnectionStrings\":{\"App\":\"Data Source=sql.db;Initial Catalog=LiveDb;Integrated Security=True\"}}");
+        Check(DatabaseContract.Detect(multi,selected) is {Mode:DatabaseContract.SqlServer,Name:"LiveDb"},"SQL catalog disambiguates hostname ending in .db");
+        Write(multi,"backend/appsettings.Production.json","{\"ConnectionStrings\":{\"App\":\"Data Source=production.db\",\"Other\":\"Host=postgres;Database=Other\"}}");
+        Check(DatabaseContract.Detect(multi,selected).Mode==DatabaseContract.Unknown,"additional configured connection cannot silently be ignored");
+        Write(multi,"deployment.manifest.json","{\"schemaVersion\":1,\"database\":{\"provider\":\"SQLite\",\"connectionStringName\":\"App\"}}");
+        Check(DatabaseContract.Detect(multi,selected) is {Provider:"SQLite",Key:"App"},"explicit manifest selects connection without guessing");
+        Write(multi,"backend/appsettings.Production.json","{\"ConnectionStrings\":{\"App\":\"Data Source=one.db;Filename=two.db\"}}");
+        Check(DatabaseContract.Detect(multi,selected).Mode==DatabaseContract.Unknown,"conflicting file aliases rejected");
+        Write(multi,"backend/appsettings.Production.json","{\"ConnectionStrings\":{\"App\":\"Host=postgres;Database=Other\"}}");
+        Check(DatabaseContract.Detect(multi,selected).Mode==DatabaseContract.Unknown,"unsupported populated connection cannot be replaced by manifest defaults");
+        File.Delete(Path.Combine(multi,"deployment.manifest.json"));
+        Write(multi,"backend/Host.csproj","<Project Sdk=\"Microsoft.NET.Sdk.Web\"><ItemGroup><PackageReference Include=\"Microsoft.Data.Sqlite\"/></ItemGroup></Project>");
+        Write(multi,"backend/appsettings.Production.json","{\"ConnectionStrings\":{\"App\":\"\"}}");
+        Check(DatabaseContract.Detect(multi,selected) is {Mode:DatabaseContract.Local,Provider:"SQLite",Key:"App",SuggestedFile:""},"single SQLite dependency and empty named connection guide first setup without creating a file");
+        
         var data=Path.Combine(root,"external-db");Directory.CreateDirectory(data);
         var profile=new DeploymentProfile{ApplicationName="Fixture",SiteName="FixtureSite",AppPoolName="IndependentPool",
             SourceFolder=source,ApiProjectPath=api,HostingRoot=Path.Combine(root,"host"),DeploymentRoot=Path.Combine(root,"deploy"),

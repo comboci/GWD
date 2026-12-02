@@ -1,0 +1,19 @@
+{
+  "version": "V319.0.0",
+  "parent": "e00efab8d68992ea313fd031d5cd79ebcd1e70a9",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Selected startup directory configuration takes precedence over unrelated repository-root configuration; production overrides base.",
+    "Do not silently select one of multiple populated connection strings without an explicit manifest key.",
+    "Disambiguate SQL catalog/host evidence from SQLite file paths; reject ambiguous file aliases and unsupported populated connections.",
+    "Single-provider empty-connection evidence guides first installation without creating any database.",
+    "Add seven synthetic database discovery regression cases."
+  ],
+  "limitations": [
+    "Windows build and C# regression not run; GitHub Actions manual dispatch only, owner has not requested it.",
+    "Legacy specialized Portfolio workflow and provisioning remain; generic migration and parity tests outstanding.",
+    "IIS HTTP 404 root cause and real deployment not yet validated.",
+    "Root appsettings fallback is used only when no selected startup-directory base/production settings exist; other environments and external providers need explicit support."
+  ],
+  "ownerEnvironmentChanged": false
+}

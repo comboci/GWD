@@ -6,7 +6,11 @@ namespace GenericWeb.DeploymentManager.Services;
 /// <summary>Mirrors explicit non-cache files and verifies actual bytes before build.</summary>
 public static class WorkspaceSynchronizer
 {
-    public sealed record Result(int Added, int Updated, int Removed, int Unchanged, int Verified, int Mismatch);
+    public sealed record Result(int Added, int Updated, int Removed, int Unchanged, int Verified, int Mismatch)
+    {
+        internal IReadOnlyDictionary<string, string> VerifiedSourceFiles { get; init; } =
+            new Dictionary<string, string>();
+    }
     private const string Manifest = ".gwd-workspace-manifest.json";
     private static readonly HashSet<string> ExcludedDirectories = new(StringComparer.OrdinalIgnoreCase)
         { ".git", ".worktrees", "IIS-Publish", "bin", "obj", "node_modules", ".vs", "dist", "out" };
@@ -90,7 +94,7 @@ public static class WorkspaceSynchronizer
         }, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(manifestPath + ".tmp", manifestPath, true);
         log($"[WORKSPACE] Added: {added}; Updated: {updated}; Removed: {removed}; Unchanged: {unchanged}; Verified: {verified}; Mismatch: 0");
-        return new(added, updated, removed, unchanged, verified, 0);
+        return new(added, updated, removed, unchanged, verified, 0) { VerifiedSourceFiles = expected };
     }
 
     public static int Verify(string source, string workspace, Action<string> log, CancellationToken ct = default,

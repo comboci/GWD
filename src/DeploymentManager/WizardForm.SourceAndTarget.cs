@@ -452,7 +452,7 @@ public sealed partial class WizardForm
         void RefreshModeMeaning() => modeMeaning.Text = _profile.BuildMode switch
         {
             "Fast Local Test" => "Compile/test only. The IIS website is NOT updated, so the browser can still show the previously hosted version.",
-            "Fast IIS Update" => "IIS deployment with fresh frontend build (when needed) and dotnet publish. Hosted-release reuse and fingerprint-based build skips are disabled pending release/rollback safety verification; dependency caches may still be reused.",
+            "Fast IIS Update" => "Uses a verified successful staging artifact for unchanged inputs; frontend-only builds require an explicit independent frontend contract. Otherwise performs a fresh full publish. IIS, health and rollback checks remain mandatory.",
             "Full IIS Deploy" => "Complete publish, IIS/database preparation, health check and rollback protection.",
             "Prepared IIS Publish" => "Direct deploy of an already-built IIS publish. npm, frontend build, dotnet restore/build/publish and dependency sync are bypassed.",
             _ => "Uses the selected prepared-source/publish workflow."
@@ -559,7 +559,7 @@ public sealed partial class WizardForm
                     : _profile.BuildMode == "Fast Local Test"
                         ? "Fast Local Test performs only change-aware frontend and incremental backend builds. It does not run dotnet publish, stage files, modify IIS, or prepare rollback."
                         : _profile.BuildMode == "Fast IIS Update"
-                            ? "Fast IIS Update currently runs a fresh frontend build (if required) and dotnet publish before IIS activation. Hosted-binary/fingerprint skip shortcuts are disabled until release and rollback integrity are proven."
+                            ? "Fast IIS Update verifies the last successful build artifact and source fingerprints. Unchanged inputs can reuse it; uncertain or changed inputs fall back to a fresh publish. Frontend-only mode requires an explicit project contract."
                             : "Full IIS Deploy creates a new publish and performs the complete IIS and database workflow.";
             }
             UpdateNavigationState();

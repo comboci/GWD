@@ -1,6 +1,6 @@
 {
-  "version": "295.0.0",
+  "version": "296.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V295 — remove duplicate Diagnostics footer button; Windows acceptance pending"
+  "commitNote": "V296 — first guarded Fast IIS Update artifact-reuse phase; Windows acceptance pending"
 }

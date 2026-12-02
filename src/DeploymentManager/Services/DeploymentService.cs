@@ -207,7 +207,7 @@ public sealed partial class DeploymentService
     // JSON records without this field deserialize as schema 0, not version 3.
     private const int CurrentFingerprintSchemaVersion = 3;
 
-    private sealed record WorkspaceSyncResult(DeploymentProfile Profile, string Workspace, int Added, int Updated, int Unchanged, int Removed, int Verified);
+    private sealed record WorkspaceSyncResult(DeploymentProfile Profile, string Workspace, int Added, int Updated, int Unchanged, int Removed, int Verified, IReadOnlyDictionary<string, string> VerifiedSourceFiles);
 
     public void ResetPerformanceSnapshot()
     {
@@ -304,7 +304,7 @@ public sealed partial class DeploymentService
     private static IEnumerable<string> EnumerateSourceFiles(string root, Func<string,bool> include)
     {
         if (!Directory.Exists(root)) return Array.Empty<string>();
-        return Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Where(f =>
+        return EnumerateFingerprintInputs(root).Where(f =>
         {
             var rel = Path.GetRelativePath(root, f).Replace('\\','/');
             if (IsGeneratedPath(rel) || WorkspaceSynchronizer.IsExcluded(rel)) return false;
@@ -315,7 +315,8 @@ public sealed partial class DeploymentService
     private static IReadOnlyList<string> FindFrontendRoots(DeploymentProfile profile)
     {
         if (!Directory.Exists(profile.SourceFolder)) return Array.Empty<string>();
-        return Directory.EnumerateFiles(profile.SourceFolder, "package.json", SearchOption.AllDirectories)
+        return EnumerateFingerprintInputs(profile.SourceFolder)
+            .Where(x => Path.GetFileName(x).Equals("package.json", StringComparison.OrdinalIgnoreCase))
             .Where(x =>
             {
                 var relative = Path.GetRelativePath(profile.SourceFolder, x);
@@ -649,7 +650,7 @@ public sealed partial class DeploymentService
         if (!liveApi.Ok)
             throw new IOException("FAST_BASELINE_UNVERIFIED: " + liveApi.Detail);
         ct.ThrowIfCancellationRequested();
-        _runner.Report("[FAST][PROVENANCE] Read-only IIS site/pool/path, hosted build-state, frontend SHA256 and live release markers verified. Fast Skip remains disabled pending F2–F5.");
+        _runner.Report("[FAST][PROVENANCE] Read-only IIS site/pool/path, hosted build-state, frontend SHA256 and live release markers verified.");
     }
 
     // F2: reissue identity only in a NEW staging directory after the hosted
@@ -712,7 +713,7 @@ public sealed partial class DeploymentService
         if (!string.Equals(HashDirectory(frontendRoot), finalFrontendHash, StringComparison.Ordinal)
             || !string.Equals(HashPublishedApiPayload(stagedPublish), apiHash, StringComparison.Ordinal))
             throw new IOException("FAST_REUSE_BLOCKED: staged frontend/API payload changed during release sealing.");
-        _runner.Report("[FAST][RELEASE-EVIDENCE] New staging releaseId, frontend marker, manifest and API payload SHA256 issued. Fast Skip remains disabled pending F3–F5.");
+        _runner.Report("[FAST][RELEASE-EVIDENCE] New staging releaseId, frontend marker, manifest and API payload SHA256 issued.");
     }
 
     private void WriteSmartState(string output, SmartDeployState state)
@@ -734,7 +735,7 @@ public sealed partial class DeploymentService
     {
         try
         {
-            var candidates = Directory.EnumerateFiles(profile.SourceFolder, "*", SearchOption.AllDirectories)
+            var candidates = EnumerateFingerprintInputs(profile.SourceFolder)
                 .Where(f => !IsGeneratedPath(Path.GetRelativePath(profile.SourceFolder, f)))
                 .Where(f => new[]{"version.txt","version.json","build-version.txt","release-version.txt"}.Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase))
                 .Take(8);
@@ -788,6 +789,11 @@ public sealed partial class DeploymentService
     public async Task<string> PublishAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
         _lastPreparedState = null;
+        _pendingFastArtifact = null;
+        _fastArtifactReused = false;
+        _fastFullFallback = false;
+        IReadOnlyDictionary<string, string>? verifiedFastInputs = null;
+        var incomingProfile = profile;
         profile.DependencyResolutionMode = NormalizeDependencyMode(profile.DependencyResolutionMode);
         profile.OfflineBuild = IsOfflineOnly(profile);
         var trace = new BuildPerformanceTrace(profile.BuildMode, profile.DependencyResolutionMode);
@@ -808,6 +814,7 @@ public sealed partial class DeploymentService
             var incoming = profile.SourceFolder;
             var sync = trace.Measure("Stable workspace sync", () => PrepareStableWorkspace(profile, ct), "Synchronizes changed source files for every source-based mode while preserving node_modules/bin/obj build caches.");
             profile = sync.Profile;
+            verifiedFastInputs = sync.VerifiedSourceFiles;
             _runner.Report($"[WORKSPACE] Incoming source (read-only): {incoming}");
             _runner.Report($"[WORKSPACE] Path: {sync.Workspace}");
             _runner.Report($"[WORKSPACE] Added: {sync.Added}; Updated: {sync.Updated}; Unchanged: {sync.Unchanged}; Removed: {sync.Removed}; Verified: {sync.Verified}; Mismatch: 0");
@@ -829,7 +836,7 @@ public sealed partial class DeploymentService
         _runner.Report($"[DEPLOY] Building into staging folder: {output}");
         _runner.Report($"[BUILD] Build mode: {profile.BuildMode}");
         if (string.Equals(profile.BuildMode, "Fast IIS Update", StringComparison.OrdinalIgnoreCase))
-            _runner.Report("[FAST][SAFETY] Hosted-release reuse and fingerprint-based build skips are DISABLED. Fresh frontend build (when required) and dotnet publish run before the normal IIS activation and recovery checks; persistent dependency caches remain available.");
+            _runner.Report("[FAST][V296] Verified successful staging artifact reuse is evaluated before building. Unknown or changed inputs use the full publish pipeline.");
         _runner.Report($"[BUILD] Dependency mode: {profile.DependencyResolutionMode}");
         _runner.Report($"[BUILD] Offline build: {(profile.OfflineBuild ? "ENABLED" : "DISABLED")}");
         ReportDependencyCheck(profile);
@@ -840,6 +847,38 @@ public sealed partial class DeploymentService
         {
             await BuildFastLocalTestAsync(profile, output, trace, ct);
             return output;
+        }
+
+        // V296 uses only a verified pre-activation artifact, never a copy of
+        // live hosted content. The older hosted-reuse branches remain disabled.
+        var fastProof = await TryCaptureFastProofAsync(incomingProfile, profile, verifiedFastInputs, ct);
+        if (profile.BuildMode == "Fast IIS Update" && fastProof is not null)
+        {
+            var reused = await TryPrepareFastArtifactAsync(profile, fastProof, output, trace, ct);
+            if (reused)
+            {
+                RememberFastArtifactCandidate(profile, fastProof, output, ct);
+                return output;
+            }
+            // The attempted staging copy may be incomplete. Never overlay a
+            // fresh build on it or remove a foreign/active directory.
+            if (Directory.EnumerateFileSystemEntries(output).Any(x =>
+                !Path.GetFileName(x).Equals(".deployment-incomplete", StringComparison.OrdinalIgnoreCase)))
+            {
+                output = Path.Combine(stagingRoot, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N"));
+                DeploymentPathSafety.Normalize(output);
+                if (Directory.Exists(output)) throw new IOException("Fallback staging path already exists.");
+                Directory.CreateDirectory(output);
+                File.WriteAllText(Path.Combine(output, ".deployment-incomplete"), DateTime.Now.ToString("O"));
+            }
+        }
+        if (profile.BuildMode == "Fast IIS Update")
+        {
+            _fastFullFallback = true;
+            // profile is the exclusively owned workspace clone, not the
+            // operator's selected mode. Execute actual Full dependency/build logic.
+            profile.BuildMode = "Full IIS Deploy";
+            _runner.Report("[FAST][FALLBACK] Effective build pipeline: Full IIS Deploy; prior successful artifact retained.");
         }
 
         // Fast IIS Update currently uses the safe fresh-publish path. The hosted
@@ -1272,6 +1311,7 @@ public sealed partial class DeploymentService
         var finalFrontendOutputHash = trace.Measure("Frontend output hash", () => HashDirectory(Path.Combine(output, "wwwroot")), "Hashes staged wwwroot for stale-UI protection.");
         var finalState = trace.Measure("Final fingerprint scan", () => ComputeSmartState(profile, finalFrontendOutputHash) with { DependenciesValidated = fastDependenciesValidated || !profile.OfflineBuild }, "Recomputes source fingerprints for the successful staging output.");
         trace.Measure("Write build state", () => WriteSmartState(output, finalState), "Writes staging Fast Build state manifest.");
+        if (fastProof is not null) RememberFastArtifactCandidate(profile, fastProof, output, ct);
         return output;
         }
         finally
@@ -1349,7 +1389,7 @@ public sealed partial class DeploymentService
         _sql.Connections.ShareSession(sourceProfile, cloned);
         cloned.SourceFolder = workspaceFull;
         cloned.ApiProjectPath = workspaceApi;
-        return new WorkspaceSyncResult(cloned, workspaceFull, sync.Added, sync.Updated, sync.Unchanged, sync.Removed, sync.Verified);
+        return new WorkspaceSyncResult(cloned, workspaceFull, sync.Added, sync.Updated, sync.Unchanged, sync.Removed, sync.Verified, sync.VerifiedSourceFiles);
     }
 
     public static string ResolveCanonicalSourceRoot(string selectedFolder, string? apiProjectPath = null)
@@ -2142,7 +2182,12 @@ public sealed partial class DeploymentService
             }
             // Staging cleanup is not part of activation: a locked leftover must not
             // trigger rollback of an otherwise successfully activated release.
-            try { Directory.Delete(stagingFolder, recursive: true); }
+            try
+            {
+                if (ShouldRetainFastArtifact(stagingFolder))
+                    _runner.Report("[FAST][CACHE] Verified build candidate retained in isolated staging pending successful commit.");
+                else Directory.Delete(stagingFolder, recursive: true);
+            }
             catch (Exception cleanupEx)
             {
                 // Staging cleanup is best-effort. A diagnostics failure must not
@@ -2588,6 +2633,7 @@ public sealed partial class DeploymentService
             }
         }
         catch (Exception ex) { _runner.Report("[FAST] Warning: persistent build-state commit failed: " + ex.Message); }
+        CommitFastArtifactReceipt(profile, currentPublishFolder);
         // V159: cleanup of this attempt is delayed until the IIS attempt is resolved.
         // Never remove the only previous payload before the deployment is committed.
         // Retain recovery ownership until the attempt journal and markers resolve.
@@ -2600,6 +2646,7 @@ public sealed partial class DeploymentService
         // A full deployment can contain app-owned data not described by its
         // profile. Never garbage-collect the previous tree or backup automatically.
         if (profile.BuildMode != "Fast IIS Update" || _iisAttempt is { RequiresFullRedeploy: true } ||
+            _fastArtifactReused || _fastFullFallback ||
             (profile.PreserveProductionDirectories?.Length ?? 0) > 0 ||
             (!string.IsNullOrWhiteSpace(_activeDisplacedFolder) && GetPersistentDirectories(profile, _activeDisplacedFolder).Length > 0))
         {

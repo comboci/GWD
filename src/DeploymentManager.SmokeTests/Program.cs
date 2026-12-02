@@ -44,6 +44,11 @@ internal static class Program
                 UiPerformancePhase02Tests.Run(testRoot);
                 return 0;
             }
+            if (args.Contains("--fast-artifact-plan"))
+            {
+                FastArtifactPlanTests.Run();
+                return 0;
+            }
             if (args.Contains("--diagnostic-reset"))
             {
                 DiagnosticResetTests.Run(testRoot);

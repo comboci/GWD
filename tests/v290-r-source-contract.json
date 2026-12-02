@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V295-R",
+  "release": "V296-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -109,9 +109,9 @@
       "file": "src/DeploymentManager/Services/DeploymentService.cs",
       "historicalBlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
       "v289BlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
-      "currentBlobSha": "1b3f4cb173be31ac369db87554e49e68dcea85af",
+      "currentBlobSha": "a8f46455cf43c8cc52ac693a5a6a7c01ba6b73c2",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V293 guarded full redeployment, verified staging and backup, preservation before swap/rollback, verified HTTP protocol, keyring provisioning and retained prior payload."
+      "reason": "V296 first guarded immutable staging artifact reuse, actual full-build fallback, retained rollback data, pruned source scans; legacy hosted copy remains disabled."
     },
     {
       "file": "src/DeploymentManager/Services/EmailNotificationService.cs",
@@ -213,8 +213,9 @@
       "file": "src/DeploymentManager/Services/WorkspaceSynchronizer.cs",
       "historicalBlobSha": "fc9d5f7a0d3b67fbde84271244aabb8a04c5e2bc",
       "v289BlobSha": "fc9d5f7a0d3b67fbde84271244aabb8a04c5e2bc",
-      "currentBlobSha": "fc9d5f7a0d3b67fbde84271244aabb8a04c5e2bc",
-      "status": "UNCHANGED"
+      "currentBlobSha": "1a48249d07d49c237df842c04348bd3c550b7a02",
+      "status": "INTENTIONAL_CHANGE",
+      "reason": "V296 exposes already verified in-memory source inventory for reuse decisions; existing workspace verification and exclusions remain unchanged."
     }
   ],
   "currentVerifiers": [
@@ -230,7 +231,8 @@
     "tests/verify-v291-ui.cjs",
     "tests/verify-v292-prefetch.cjs",
     "tests/verify-v293-recovery.cjs",
-    "tests/verify-v294-diagnostic-reset.cjs"
+    "tests/verify-v294-diagnostic-reset.cjs",
+    "tests/verify-v296-fast-artifact.cjs"
   ],
   "anchors": [
     {

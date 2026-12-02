@@ -278,7 +278,15 @@ public sealed partial class WizardForm
         var verifyDatabase = view.VerifyDatabase;
         var databaseState = view.DatabaseState;
         databaseName.TextChanged += (_, _) => { _profile.DatabaseName = databaseName.Text.Trim();   databaseState.Text = "Not verified"; databaseState.ForeColor = Color.Firebrick; UpdateNavigationState(); };
-        verifyDatabase.Click += async (_, _) => await BusyAsync(verifyDatabase, async () => { await _sql.TestConnectionWithSafeFallbackAsync(_profile);  databaseState.Text = "✓ Administrative SQL verified; database prepared at deploy"; databaseState.ForeColor = Color.ForestGreen; UpdateStepIndicator(); UpdateNavigationState(); });
+        verifyDatabase.Click += async (_, _) => await BusyAsync(verifyDatabase, async () =>
+        {
+            _sqlResetAttempted = false;
+            try { await VerifySqlWithTimedRecoveryAsync(); }
+            finally { if (!password.IsDisposed) password.Text = _profile.SqlPassword; }
+            databaseState.Text = "✓ Administrative SQL verified; database prepared at deploy";
+            databaseState.ForeColor = Color.ForestGreen;
+            UpdateStepIndicator(); UpdateNavigationState();
+        });
         _content.Controls.Add(view);
 
 
@@ -500,7 +508,9 @@ public sealed partial class WizardForm
             _profile.UseWindowsAuthentication = windowsAuth.Checked;
             _profile.SqlUserName = user.Text.Trim();
             _profile.SqlPassword = password.Text;
-            await _sql.TestConnectionWithSafeFallbackAsync(_profile);
+            _sqlResetAttempted = false;
+            try { await VerifySqlWithTimedRecoveryAsync(); }
+            finally { if (!password.IsDisposed) password.Text = _profile.SqlPassword; }
             
             _healthMonitor.ReportSqlSuccess(_sql.Connections.State(_profile).Detail, _profile);
             verified.Text = _sql.Connections.State(_profile).Detail;

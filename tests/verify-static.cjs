@@ -26,7 +26,7 @@ const sql = read('src/DeploymentManager/Services/SqlServerService.cs');
 const strategy = read('src/DeploymentManager/Services/SqlConnectionStrategy.cs');
 const deploy = read('src/DeploymentManager/Services/DeploymentService.cs');
 const sync = read('src/DeploymentManager/Services/WorkspaceSynchronizer.cs');
-check(sync.includes('Hash(entry)') && sync.includes('hash == destinationHash') && !sync.includes('FileInfo'), 'Workspace Unchanged compares actual SHA256, not metadata/manifest');
+check(sync.includes('Hash(entry, ct)') && sync.includes('hash == destinationHash') && !sync.includes('FileInfo'), 'Workspace Unchanged compares actual SHA256, not metadata/manifest');
 check(sync.indexOf('var verified = Verify(') >= 0 && sync.indexOf('File.Move(manifestPath') >= 0 && sync.indexOf('var verified = Verify(') < sync.indexOf('File.Move(manifestPath') && sync.includes('Build/Publish blocked.'), 'Mandatory verification before manifest promotion, fail closed');
 check(sync.includes('"IIS-Publish"') && !/EndsWith\([^\n]*\.cs/.test(sync), 'Explicit directory exclusions, no source extension filter');
 check(deploy.indexOf('PrepareStableWorkspace(profile, ct)') >= 0 && deploy.indexOf('Staging cleanup / create') >= 0 && deploy.indexOf('PrepareStableWorkspace(profile, ct)') < deploy.indexOf('Staging cleanup / create') && member(deploy, 'PrepareStableWorkspace').includes('WorkspaceSynchronizer.Sync'), 'Production source pipeline sync+verify precedes staging/build/publish');

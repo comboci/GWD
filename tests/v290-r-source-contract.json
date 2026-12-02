@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V297-R",
+  "release": "V298-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -206,9 +206,9 @@
       "file": "src/DeploymentManager/Services/SqlConnectionStrategy.cs",
       "historicalBlobSha": "8e664241952f609d84b4b2d9042154acc15ca514",
       "v289BlobSha": "8e664241952f609d84b4b2d9042154acc15ca514",
-      "currentBlobSha": "4538a2d21d523800df89c9ae4d25882482bfc292",
+      "currentBlobSha": "42997c3bdbce3dbd728a20d6840178d30cc6d718",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V292 adopts successful isolated speculative SQL evidence only for the unchanged fingerprint and unchanged prior verification state, with a nonblocking session gate. Explicit newer results win; no authentication policy or database mutation is changed."
+      "reason": "V298 preserves typed provider authentication rejection evidence without retaining original exceptions or secrets. Timed reset applies only to explicit SQL authentication of the selected local built-in SA login and is independently validated. Existing serialized verification and fallback contracts remain."
     },
     {
       "file": "src/DeploymentManager/Services/WorkspaceSynchronizer.cs",
@@ -234,7 +234,8 @@
     "tests/verify-v293-recovery.cjs",
     "tests/verify-v294-diagnostic-reset.cjs",
     "tests/verify-v296-fast-artifact.cjs",
-    "tests/verify-v297-startup.cjs"
+    "tests/verify-v297-startup.cjs",
+    "tests/verify-v298-sql-timed-reset.cjs"
   ],
   "anchors": [
     {

@@ -111,7 +111,7 @@ internal sealed class SqlConfigurationView : UserControl
             new Label { Text = "SQL user", AutoSize = true, Padding = new Padding(0, 7, 8, 0) }, User,
             new Label { Text = "Password", AutoSize = true, Padding = new Padding(12, 7, 8, 0) }, Password,
             ShowPassword, Generate, Copy));
-        authPanel.Controls.Add(new Label { Text = "Enter an existing SQL credential, or generate a password and apply Configure / Reset sa. Passwords are session-only and excluded from profiles and diagnostics.", AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(790, 0) });
+        authPanel.Controls.Add(new Label { Text = "Enter an existing SQL credential, or generate a password and apply Configure / Reset sa. On an eligible local SA login failure during an explicit Test or Deploy, a 10-second reset dialog is offered. Other SQL failures never reset passwords. Passwords are session-only and excluded from profiles and diagnostics.", AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(790, 0) });
         authPanel.Controls.Add(Wrap(ResetSa, Emergency));
         authPanel.Controls.Add(Wrap(Test, Verified));
         AuthBox.Controls.Add(authPanel);

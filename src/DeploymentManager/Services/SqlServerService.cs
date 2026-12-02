@@ -4,6 +4,8 @@ using Microsoft.Win32;
 
 namespace GenericWeb.DeploymentManager.Services;
 
+public sealed class SqlPasswordResetUncertainException(string message) : InvalidOperationException(message) { }
+
 public sealed class SqlServerService
 {
     private const string RecoveryApplicationName = "GenericWeb.DeploymentManager";
@@ -195,8 +197,112 @@ SELECT
 
     public async Task TestSqlLoginAsync(string instance, string userName, string password, CancellationToken ct = default)
     {
-        await using var connection = await OpenConnectionAsync(instance, "master", false, userName, password, ct);
+        // A pooled old session is not proof that the newly entered password works.
+        await using var connection = await OpenConnectionAsync(instance, "master", false, userName, password, ct, pooling: false);
     }
+
+    // Only literal local default/named instances qualify; ports, aliases,
+    // cluster names and remote targets cannot trigger an unattended rotation.
+    public static string? LocalSaRecoveryInstance(string? instance)
+    {
+        if (string.IsNullOrWhiteSpace(instance)) return null;
+        var match = System.Text.RegularExpressions.Regex.Match(instance.Trim(),
+            @"\A(?<host>[^\\,;:]+)(?:\\(?<name>[A-Za-z0-9_]{1,16}))?\z");
+        if (!match.Success) return null;
+        var host = match.Groups["host"].Value;
+        if (!(host == "." || host.Equals("(local)", StringComparison.OrdinalIgnoreCase) ||
+            host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            host == "127.0.0.1" || host.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase))) return null;
+        return match.Groups["name"].Success ? match.Groups["name"].Value : "MSSQLSERVER";
+    }
+
+    private async Task<SqlConnection> OpenVerifiedLocalSaAdminAsync(string instance, CancellationToken ct)
+    {
+        var expected = LocalSaRecoveryInstance(instance);
+        if (expected is null) throw new InvalidOperationException("Timed SA reset requires a literal local SQL instance.");
+        var registryName = expected.Equals("MSSQLSERVER", StringComparison.OrdinalIgnoreCase) ? "." : @".\" + expected;
+        if (GetInstanceId(registryName) is null)
+            throw new InvalidOperationException("Selected local SQL instance is not registered. No password changed.");
+        SqlConnection? admin = null;
+        try
+        {
+            // Existing SQL connection boundary; independent Windows sysadmin proof.
+            admin = await OpenConnectionAsync(instance, "master", true, null, null, ct, pooling: false, connectTimeout: 5);
+            await using var check = admin.CreateCommand();
+            check.CommandTimeout = 10;
+            check.CommandText = @"SELECT CAST(SERVERPROPERTY('MachineName') AS nvarchar(128)),
+COALESCE(CAST(SERVERPROPERTY('InstanceName') AS nvarchar(128)), N'MSSQLSERVER'),
+CAST(SERVERPROPERTY('IsClustered') AS int), CAST(SERVERPROPERTY('IsIntegratedSecurityOnly') AS int),
+IS_SRVROLEMEMBER('sysadmin'),
+CASE WHEN EXISTS (SELECT 1 FROM sys.sql_logins WHERE sid=0x01 AND name=N'sa' AND is_disabled=0) THEN 1 ELSE 0 END;";
+            await using (var row = await check.ExecuteReaderAsync(ct))
+            {
+                if (!await row.ReadAsync(ct) || Enumerable.Range(0, 6).Any(row.IsDBNull) ||
+                    !row.GetString(0).Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase) ||
+                    !row.GetString(1).Equals(expected, StringComparison.OrdinalIgnoreCase) ||
+                    row.GetInt32(2) != 0 || row.GetInt32(3) != 0 || row.GetInt32(4) != 1 || row.GetInt32(5) != 1)
+                    throw new InvalidOperationException("Timed SA reset requires the exact local, nonclustered Mixed Mode instance, Windows sysadmin access and an enabled built-in sa login. No password changed.");
+            }
+            return admin;
+        }
+        catch (OperationCanceledException) { if (admin is not null) await admin.DisposeAsync(); throw; }
+        catch (Exception ex)
+        {
+            if (admin is not null) await admin.DisposeAsync();
+            throw new InvalidOperationException("Timed SA reset preflight failed. No password changed: " + SecretRedactor.Redact(ex.Message));
+        }
+    }
+
+    public async Task ValidateTimedSaResetAsync(string instance, CancellationToken ct = default)
+    {
+        await using var admin = await OpenVerifiedLocalSaAdminAsync(instance, ct);
+    }
+
+    // Reuse the normal SA password change operation, without its manual
+    // connectivity repair, mixed-mode modification or service restart.
+    public async Task ResetVerifiedLocalSaPasswordAsync(string instance, string password, CancellationToken ct = default)
+    {
+        ValidateSaRequest(instance, password);
+        if (password.Length > 128) throw new InvalidOperationException("SQL login password must be at most 128 characters.");
+        SecretRedactor.Register(password);
+        await using var admin = await OpenVerifiedLocalSaAdminAsync(instance, ct);
+        await using var command = admin.CreateCommand();
+        command.CommandTimeout = 20;
+        command.CommandText = @"IF NOT EXISTS (SELECT 1 FROM sys.sql_logins WHERE sid=0x01 AND name=N'sa' AND is_disabled=0)
+    THROW 50001, 'Selected built-in sa login changed or is disabled.', 1;
+" + SaPasswordChangeCommand(password);
+        ct.ThrowIfCancellationRequested();
+        // Once the mutation is sent, await its bounded result even if the
+        // deployment is cancelled. Do not retry an uncertain password change.
+        try { await command.ExecuteNonQueryAsync(CancellationToken.None); }
+        catch (Exception)
+        {
+            throw new SqlPasswordResetUncertainException("SQL password change was not confirmed. The new candidate is retained in the session but unverified; inspect the selected instance before retrying.");
+        }
+    }
+
+    // Explicit, nonpooled authentication plus server/login identity proof.
+    // Avoid accepting a successful connection to a different SQL endpoint.
+    public async Task VerifyFreshLocalSaPasswordAsync(string instance, string password, CancellationToken ct = default)
+    {
+        var expected = LocalSaRecoveryInstance(instance)
+            ?? throw new InvalidOperationException("The selected SA target is not a literal local instance.");
+        await using var connection = await OpenConnectionAsync(instance, "master", false, "sa", password, ct, pooling: false, connectTimeout: 5);
+        await using var check = connection.CreateCommand();
+        check.CommandTimeout = 10;
+        check.CommandText = @"SELECT CAST(SERVERPROPERTY('MachineName') AS nvarchar(128)),
+COALESCE(CAST(SERVERPROPERTY('InstanceName') AS nvarchar(128)), N'MSSQLSERVER'),
+CAST(SERVERPROPERTY('IsClustered') AS int), CASE WHEN SUSER_SID()=0x01 THEN 1 ELSE 0 END;";
+        await using var row = await check.ExecuteReaderAsync(ct);
+        if (!await row.ReadAsync(ct) || Enumerable.Range(0, 4).Any(row.IsDBNull) ||
+            !row.GetString(0).Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase) ||
+            !row.GetString(1).Equals(expected, StringComparison.OrdinalIgnoreCase) ||
+            row.GetInt32(2) != 0 || row.GetInt32(3) != 1)
+            throw new InvalidOperationException("Fresh login did not establish the selected local built-in SA identity.");
+    }
+
+    private static string SaPasswordChangeCommand(string password) =>
+        $"ALTER LOGIN [sa] WITH PASSWORD = N'{Lit(password)}' UNLOCK;";
 
     public async Task ConfigureOrResetSaAsync(string instance, string password, CancellationToken ct = default)
     {
@@ -225,7 +331,7 @@ SELECT
 IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name=N'sa')
     THROW 50001, 'The built-in sa login is not named sa on this instance.', 1;
 ALTER LOGIN [sa] ENABLE;
-ALTER LOGIN [sa] WITH PASSWORD = N'{Lit(password)}' UNLOCK;";
+{SaPasswordChangeCommand(password)}";
             await command.ExecuteNonQueryAsync(ct);
 
             if (windowsOnly)

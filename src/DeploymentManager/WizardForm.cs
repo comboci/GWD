@@ -1051,6 +1051,7 @@ public sealed partial class WizardForm : Form
         _autoDeployCts = new CancellationTokenSource();
         var ct = _autoDeployCts.Token;
         _autoDeployRunning = true;
+        _sqlResetAttempted = false;
         UpdateNavigationState();
         _next.Enabled = false;
         _back.Enabled = false;
@@ -1130,10 +1131,17 @@ public sealed partial class WizardForm : Form
 
                     case 5:
                         if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) { AppendLog("[AUTO][LOCAL] SQL & Database step skipped."); break; }
-                        if (string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlInstances.Count > 0) _profile.SqlInstance = _sqlInstances[0].ServerName;
+                        var hadSelectedSqlInstance = !string.IsNullOrWhiteSpace(_profile.SqlInstance);
+                        if (!hadSelectedSqlInstance && _sqlInstances.Count > 0)
+                        {
+                            _profile.SqlInstance = _sqlInstances[0].ServerName;
+                            // Discovery may select a candidate for read-only connectivity,
+                            // but never authorizes password mutation during this attempt.
+                            _sqlResetAttempted = true;
+                        }
                         if (string.IsNullOrWhiteSpace(_profile.SqlInstance)) throw new InvalidOperationException("No SQL Server instance is selected.");
                         if (string.IsNullOrWhiteSpace(_profile.DatabaseName)) throw new InvalidOperationException("Database name is required.");
-                        await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(_profile, ct));
+                        await VerifySqlWithTimedRecoveryAsync(ct, allowReset: hadSelectedSqlInstance);
                         ct.ThrowIfCancellationRequested();
                         break;
 
@@ -1277,7 +1285,8 @@ public sealed partial class WizardForm : Form
                     if (string.IsNullOrWhiteSpace(_profile.SqlInstance)) throw new InvalidOperationException("Select or install a SQL Server instance.");
                     if (string.IsNullOrWhiteSpace(_profile.DatabaseName)) throw new InvalidOperationException("Database name is required.");
                     if (!_sqlAdminConnectionVerified || !_databaseConnectionVerified) throw new InvalidOperationException("Verify SQL Server and database connectivity before continuing.");
-                    await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(_profile));
+                    _sqlResetAttempted = false;
+                    await VerifySqlWithTimedRecoveryAsync();
                     break;
                 case 6:
                     if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
@@ -1801,6 +1810,7 @@ public sealed partial class WizardForm : Form
 
     private async Task DeployAsync()
     {
+        if (!_autoDeployRunning) _sqlResetAttempted = false;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         if (_profile.UseDefaultIisWebsite && !isFastLocalTest)
         {
@@ -1897,7 +1907,7 @@ public sealed partial class WizardForm : Form
             {
                 SetDeploymentWork("SQL connectivity");
                 AppendLog("[PREFLIGHT] Verifying SQL administrative connectivity...");
-                await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(_profile, ct));
+                await VerifySqlWithTimedRecoveryAsync(ct);
             }
             ct.ThrowIfCancellationRequested();
             SetDeploymentWork("Source preparation / build plan");

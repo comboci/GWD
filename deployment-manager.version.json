@@ -1,6 +1,6 @@
 {
-  "version": "297.0.0",
+  "version": "298.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V297 — nonblocking Code Quality startup, immediate elapsed timer and visible workspace progress; Windows acceptance pending"
+  "commitNote": "V298 — timed, verified local SQL SA password recovery before deployment; Windows acceptance pending"
 }

@@ -14,6 +14,15 @@ public sealed record SqlVerificationState(string Fingerprint, bool Verified, boo
     internal long? SuccessfulTimestamp { get; init; }
 }
 
+// Provider details are deliberately not retained as an InnerException.
+public sealed class SqlConnectionVerificationException : InvalidOperationException
+{
+    public int? ProviderNumber { get; }
+    public bool SaPasswordResetEligible { get; }
+    internal SqlConnectionVerificationException(string detail, int? number, bool eligible) : base(detail)
+    { ProviderNumber = number; SaPasswordResetEligible = eligible; }
+}
+
 // One session state per profile. Freshness is caller-defined; credentials are never persisted.
 public sealed class SqlConnectionStrategy
 {
@@ -115,6 +124,12 @@ public sealed class SqlConnectionStrategy
 
     public static string AuthName(bool integrated) => integrated ? "Windows Authentication" : "SQL Authentication";
 
+    // 18456 state 1 is the intentionally generic client login rejection; 8 is
+    // invalid password. Other states (disabled login, database access, etc.)
+    // do not justify rotation. Expired/must-change passwords are explicit.
+    public static bool IsPasswordRejection(int number, byte state) =>
+        (number == 18456 && state is 1 or 8) || number is 18487 or 18488;
+
     public static bool IsIntegratedAuthenticationFailure(Exception error)
     {
         if (error is OperationCanceledException) return false;
@@ -203,8 +218,16 @@ public sealed class SqlConnectionStrategy
             {
                 if (state is not null && Fingerprint(profile) == state.Fingerprint) Invalidate(profile, detail);
             }
-            // The original provider exception may contain a secret. Sanitized diagnostics retain its type and message.
-            throw new InvalidOperationException(detail);
+            // Preserve only typed, nonsecret evidence. A guessed message, an
+            // unavailable credential, network failure or Windows login failure
+            // must never initiate an automatic password change.
+            var provider = ex as SqlException;
+            var eligible = state is not null && !state.RequestedIntegrated && !integrated &&
+                !fallbackAttempted && database.Equals("master", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(profile.SqlUserName?.Trim(), "sa", StringComparison.OrdinalIgnoreCase) &&
+                provider is not null && IsPasswordRejection(provider.Number, provider.State) &&
+                Fingerprint(profile) == state.Fingerprint;
+            throw new SqlConnectionVerificationException(detail, provider?.Number, eligible);
         }
         finally { session.Gate.Release(); }
     }
@@ -224,7 +247,7 @@ public sealed class SqlConnectionStrategy
             {
                 await connection.DisposeAsync();
                 _report("[SQL] " + AuthName(integrated) + " failed: " + SecretRedactor.Redact(ex.Message));
-                if (IsIntegratedAuthenticationFailure(ex) || ex is SqlException { Number: 18456 or 4060 }) throw;
+                if (IsIntegratedAuthenticationFailure(ex) || ex is SqlException { Number: 18456 or 18487 or 18488 or 4060 }) throw;
                 last = ex;
             }
         }

@@ -78,6 +78,7 @@ try {
 
     public async Task BootstrapAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
+        PortfolioDeployment.RequireGenericTarget(profile);
         var readiness = await CheckReadinessAsync(profile, ct);
         if (!readiness.Connected)
             throw new InvalidOperationException("Remote connection failed. " + readiness.Detail);

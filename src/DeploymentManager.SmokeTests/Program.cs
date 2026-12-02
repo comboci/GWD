@@ -14,6 +14,16 @@ internal static class Program
 
         try
         {
+            if (args.Contains("--project-contract-routing"))
+            {
+                ProjectContractRoutingTests.Run(testRoot);
+                return 0;
+            }
+            if (args.Contains("--portfolio-sql-iis-acceptance"))
+            {
+                PortfolioSqlIisAcceptance.Run().GetAwaiter().GetResult();
+                return 0;
+            }
             if (args.Contains("--portfolio-deployment") || args.Contains("--portfolio-iis-fixture"))
             {
                 PortfolioDeploymentTests.Run(testRoot,args.Contains("--portfolio-iis-fixture")).GetAwaiter().GetResult();

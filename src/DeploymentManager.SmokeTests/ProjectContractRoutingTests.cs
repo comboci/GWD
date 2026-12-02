@@ -1,0 +1,88 @@
+using System.Reflection;
+using GenericWeb.DeploymentManager.Models;
+using GenericWeb.DeploymentManager.Services;
+
+namespace GenericWeb.DeploymentManager.SmokeTests;
+
+internal static class ProjectContractRoutingTests
+{
+    internal static void Run(string root)
+    {
+        var assembly = typeof(PortfolioDeployment).Assembly;
+        var detect = assembly.GetType("GenericWeb.DeploymentManager.Services.ProjectDeploymentRouter")!
+            .GetMethod("Detect", BindingFlags.Static | BindingFlags.NonPublic)!;
+        object? Detect(string path) => detect.Invoke(null, new object?[] { path, CancellationToken.None });
+        object? Property(object? route, string name) => route?.GetType().GetProperty(name)!.GetValue(route);
+        void Check(bool ok, string detail)
+        {
+            if (!ok) throw new InvalidOperationException(detail);
+            Console.WriteLine("PASS: " + detail);
+        }
+        void Write(string folder, string relative, string value)
+        {
+            var file = Path.Combine(folder, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, value);
+        }
+        var ordinary = Path.Combine(root, "NSP-Portfolio-Builder-name-only");
+        Write(ordinary, "App.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />");
+        Check(Detect(ordinary) is null, "Folder name alone never selects the specialized adapter");
+        var source = Path.Combine(root, "renamed-arbitrary-repository");
+        const string project = "server/anything.csproj";
+        Write(source, project, """
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><AspNetCoreHostingModel>InProcess</AspNetCoreHostingModel><AssemblyName>NSP.Portfolio.Server</AssemblyName><Version>0.4.3</Version></PropertyGroup>
+  <ItemGroup><PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" /></ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Editor/workspace-client.js" LogicalName="NSP.Portfolio.Server.workspace-client.js" />
+    <EmbeddedResource Include="Editor/sha256-http.js" LogicalName="NSP.Portfolio.Server.sha256-http.js" />
+    <EmbeddedResource Include="Editor/storage-bridge.js" LogicalName="NSP.Portfolio.Server.storage-bridge.js" />
+    <EmbeddedResource Include="Editor/repository-bridge.js" LogicalName="NSP.Portfolio.Server.repository-bridge.js" />
+    <Content Include="../index.html" Link="EditorSource/index.html" TargetPath="EditorSource/index.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../Portfolio Instruction/feature.js" Link="EditorSource/Portfolio Instruction/feature.js" TargetPath="EditorSource/Portfolio Instruction/feature.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../Portfolio Instruction/feature.json" Link="EditorSource/Portfolio Instruction/feature.json" TargetPath="EditorSource/Portfolio Instruction/feature.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../Portfolio Instruction/SECTIONS_STRUCTURE.json" Link="EditorSource/Portfolio Instruction/SECTIONS_STRUCTURE.json" TargetPath="EditorSource/Portfolio Instruction/SECTIONS_STRUCTURE.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
+""");
+        foreach (var input in new[] { "index.html", "Portfolio Instruction/feature.js", "Portfolio Instruction/feature.json", "Portfolio Instruction/SECTIONS_STRUCTURE.json",
+            "server/Editor/workspace-client.js", "server/Editor/sha256-http.js", "server/Editor/storage-bridge.js", "server/Editor/repository-bridge.js", "server/Program.cs" })
+            Write(source, input, "synthetic detection fixture, not executable Portfolio source");
+        Write(source, "server/PortfolioRelease.cs", """
+// nsp-portfolio-release.json
+// GetProperty("contract").GetInt32()!=2
+// GetProperty("sqlSchema").GetInt32()!=3
+// GetProperty("browserVersion").GetInt32()!=348
+// ReadString("protocol")!="http"
+""");
+        var embedded = Path.Combine(root, "contract-embedded");
+        PortfolioDeployment.WriteEmbeddedScripts(embedded);
+        foreach (var name in new[] { "001_baseline.sql", "002_workspace_receipts.sql", "003_page_assets.sql" })
+            Write(source, "server/Sql/" + name, File.ReadAllText(Path.Combine(embedded, "Sql", name)));
+        var before = Directory.GetFiles(source, "*", SearchOption.AllDirectories).OrderBy(x => x).Select(x => (x, WorkspaceSynchronizer.Hash(x))).ToArray();
+        var route = Detect(source);
+        Check(Property(route,"AdapterId") as string == "portfolio-http-schema3" && Property(route,"Blocked") is false && Property(route,"Version") as string == "0.4.3", "Renamed root and project filename detected from manifest and structure");
+        Check(before.SequenceEqual(Directory.GetFiles(source,"*",SearchOption.AllDirectories).OrderBy(x=>x).Select(x=>(x,WorkspaceSynchronizer.Hash(x)))), "Detection is read-only");
+        Check(Property(Detect(Path.Combine(source,"server")),"Blocked") is true, "Selecting server subfolder cannot bypass adapter");
+        var renamedProfile = new DeploymentProfile { SourceFolder = source, ApplicationName = "UnrelatedName", SiteName = "UnrelatedSite", DatabaseName = "UnrelatedDb" };
+        bool blocked = false;
+        try { PortfolioDeployment.RequireGenericTarget(renamedProfile); } catch (InvalidOperationException) { blocked = true; }
+        Check(blocked, "Renamed profile cannot enter generic engine for a recognized contract");
+        Write(source, "server/Sql/003_page_assets.sql", "altered migration");
+        Check(Property(Detect(source),"Blocked") is true, "Changed SQL migration rejects the source contract");
+        Write(source, "server/Sql/003_page_assets.sql", File.ReadAllText(Path.Combine(embedded,"Sql","003_page_assets.sql")));
+        Write(source, "gwd-deployment.json", "{\"schemaVersion\":1,\"adapter\":\"unknown-adapter\"}");
+        Check(Property(Detect(source),"Blocked") is true, "Unsupported declared adapter cannot fall through");
+        Write(source, "gwd-deployment.json", "{\"schemaVersion\":1,\"adapter\":\"portfolio-http-schema3\"}");
+        Check(Property(Detect(source),"Blocked") is false, "Explicit matching descriptor plus validated structure accepted");
+        File.Delete(Path.Combine(source,"index.html"));
+        Check(Property(Detect(source),"Blocked") is true, "Explicit descriptor alone cannot authorize an incomplete source");
+        var badPackage = Path.Combine(root,"invalid-package");
+        Write(badPackage,"nsp-portfolio-release.json","{\"protocol\":\"https\"}");
+        Check(Property(Detect(badPackage),"Blocked") is true, "Malformed or non-HTTP package never routes generically");
+        bool healthApplyBlocked=false;
+        try { PortfolioDeployment.ValidateRequest(new(){Operation="Health",Apply=true}); } catch(ArgumentException) {healthApplyBlocked=true;}
+        Check(healthApplyBlocked,"Health cannot be applied as a mutation");
+        Console.WriteLine("PROJECT CONTRACT ROUTING TESTS COMPLETE (source fixture only; real publish/IIS/SQL NOT_RUN)");
+    }
+}

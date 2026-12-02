@@ -35,7 +35,7 @@ public static class PortfolioDeployment
     public const string Pool = "NSPPortfolioPool";
     public const int Port = 5088;
     public const string ResourcePrefix = "Gwd.Portfolio.";
-    public static readonly string[] Operations = ["Validate","Install","InitializeSql","Activate","Update","Rollback","Backup","RestoreDrill"];
+    public static readonly string[] Operations = ["Validate","Install","InitializeSql","Activate","Update","FastUpdate","Health","Rollback","Backup","RestoreDrill"];
     private static readonly string[] ScriptFiles = [
         "Invoke-PortfolioOperation.ps1","NSPPortfolio.Common.ps1","NSPPortfolio.Sql.ps1",
         "Install-NSPPortfolioIis.ps1","Initialize-NSPPortfolioSql.ps1","Activate-NSPPortfolioRelease.ps1",
@@ -49,18 +49,19 @@ public static class PortfolioDeployment
     public static void RequireGenericTarget(DeploymentProfile profile)
     {
         if(IsReservedTarget(profile))
-            throw new InvalidOperationException("NSPPortfolio requires File > NSP Portfolio HTTP (5088). Generic deploy/SQL preparation is blocked for this reserved target.");
+            throw new InvalidOperationException("Reserved HTTP Schema 3 target requires the detected deployment workflow. Generic deploy/SQL preparation is blocked.");
+        ProjectDeploymentRouter.RequireGenericSource(profile);
     }
     public static void ValidateRequest(PortfolioDeploymentRequest request)
     {
         if(!Operations.Contains(request.Operation,StringComparer.Ordinal))throw new ArgumentException("Unsupported Portfolio operation.");
-        if(request.Operation=="Validate"&&request.Apply)throw new ArgumentException("Validate is read-only.");
-        if(request.Operation is "Validate" or "Install" or "Update")
+        if(request.Operation is ("Validate" or "Health") && request.Apply)throw new ArgumentException("Validate and Health are read-only.");
+        if(request.Operation is "Validate" or "Install" or "Update" or "FastUpdate")
         {
             if(string.IsNullOrWhiteSpace(request.PackageFolder)||!Path.IsPathFullyQualified(request.PackageFolder))
                 throw new ArgumentException("Choose the verified HTTP package's publish directory.");
         }
-        if(request.Operation is "Install" or "Activate" or "Update" or "Rollback")
+        if(request.Operation is "Install" or "Activate" or "Update" or "FastUpdate" or "Health" or "Rollback")
         {
             if(string.IsNullOrWhiteSpace(request.HttpHost)||!System.Text.RegularExpressions.Regex.IsMatch(request.HttpHost,@"\A[A-Za-z0-9.-]+\z"))
                 throw new ArgumentException("Enter the server IPv4 or DNS name (no URL or port).");

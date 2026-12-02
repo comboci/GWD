@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V308-R",
+  "release": "V309-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -110,9 +110,9 @@
       "file": "src/DeploymentManager/Services/DeploymentService.cs",
       "historicalBlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
       "v289BlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
-      "currentBlobSha": "2653d30575a8c84905b6219a1d7ade315e0d76f0",
+      "currentBlobSha": "529509881ebf65aeec86cc296908ebe190878692",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V307 aligns restore and build configurations, preserves unchanged NuGet config bytes/time, requires same-operation restore for actual local backend compilation, retains all V306 dependency and V305/V304 HTTP/IIS/SQL/recovery gates."
+      "reason": "V309 rechecks contract at publish and dependency preparation boundaries; V305–V307 restore/build and existing IIS/SQL safety remain."
     },
     {
       "file": "src/DeploymentManager/Services/EmailNotificationService.cs",
@@ -185,8 +185,9 @@
       "file": "src/DeploymentManager/Services/RemoteDeploymentService.cs",
       "historicalBlobSha": "703585e6fd79a93ad1f2dcf4e21a34923e018203",
       "v289BlobSha": "703585e6fd79a93ad1f2dcf4e21a34923e018203",
-      "currentBlobSha": "703585e6fd79a93ad1f2dcf4e21a34923e018203",
-      "status": "UNCHANGED"
+      "currentBlobSha": "e5e691fe528996da3710912212bebcfe1f6248bb",
+      "status": "INTENTIONAL_CHANGE",
+      "reason": "V309 rechecks specialized source contract at remote bootstrap boundary; existing remote safety block retained."
     },
     {
       "file": "src/DeploymentManager/Services/RetentionPlanner.cs",
@@ -244,7 +245,8 @@
     "tests/verify-v305-source-prefetch.cjs",
     "tests/verify-v306-dependencies.cjs",
     "tests/verify-v307-restore-build.cjs",
-    "tests/verify-v308-audit.cjs"
+    "tests/verify-v308-audit.cjs",
+    "tests/verify-v309-contract-routing.cjs"
   ],
   "anchors": [
     {

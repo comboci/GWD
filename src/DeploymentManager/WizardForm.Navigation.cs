@@ -43,6 +43,7 @@ public sealed partial class WizardForm
     {
         if (IsDisposed || Disposing) return;
         var requested = Math.Clamp(index, 0, _steps.Length - 1);
+        if (CurrentProjectContract is not null && requested != 0) return;
         if (!StageApplicable(requested)) requested = AdjacentStage(requested, 1);
         if (!forceRebuild && _renderedPageIndex == requested && _pageIndex == requested &&
             _content.Controls.Count > 0)

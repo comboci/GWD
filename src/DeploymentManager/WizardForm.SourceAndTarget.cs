@@ -212,6 +212,7 @@ public sealed partial class WizardForm
             var selectedPrepared = _profile.ReadyPublishFolder = preparedPublish.Text.Trim();
             var prepared = string.Equals(mode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase);
             var input = prepared ? selectedPrepared : selectedSource;
+            ClearProjectContract(pending: input.Length > 0);
             var expected = (App: app.Text, Site: site.Text, Db: database.Text);
             preparedPublish.Enabled = browsePreparedPublish.Enabled = prepared;
             view.SetPreparedMode(prepared);
@@ -266,6 +267,20 @@ public sealed partial class WizardForm
                     }
                     var result = await InspectSourcePreviewAsync(prepared, input, request.Token);
                     if (!Current()) return;
+                    AcceptProjectContract(result.Contract, prepared, input);
+                    if (result.Contract is { } contract)
+                    {
+                        detectedRoot.Text = contract.Root;
+                        detectedRoot.ForeColor = contract.Blocked ? Color.Firebrick : Color.ForestGreen;
+                        sourceTestResult.Text = string.Join(Environment.NewLine, result.Lines);
+                        sourceTestResult.ForeColor = contract.Blocked ? Color.Firebrick : Color.ForestGreen;
+                        preparedValidation.Text = contract.Detail;
+                        acceptedStamp = scannedStamp;
+                        RememberNavigationSourceReadiness(prepared, input, false);
+                        UpdateNavigationState();
+                        AppendLog("[SOURCE][CONTRACT] " + contract.Detail);
+                        return;
+                    }
                     if (prepared)
                     {
                         preparedValidation.Text = result.Detail;
@@ -301,6 +316,8 @@ public sealed partial class WizardForm
                 {
                     InternalDiagnostics.Record(ex, "Source preflight background task");
                     if (!Current()) return;
+                    // A failed inspection cannot permit generic deployment.
+                    AcceptProjectContract(new("unknown", input, null, null, null, "Source contract inspection failed; re-check the selected folder.", true), prepared, input);
                     sourceTestResult.Text = "FAIL — " + SecretRedactor.Redact(ex.Message);
                     sourceTestResult.ForeColor = Color.Firebrick;
                     RememberNavigationSourceReadiness(prepared, input, false);

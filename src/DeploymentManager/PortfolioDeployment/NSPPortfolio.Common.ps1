@@ -204,6 +204,7 @@ function Assert-NspHttpHost([string]$HttpHost,[string]$Ip) {
 function Test-NspHttpHealth([string]$HttpHost,[string]$ExpectedReleaseId,[int]$Attempts=12) {
     if($ExpectedReleaseId -notmatch '^0\.4\.[0-9]+-[a-f0-9]{12}$'){throw 'Expected HTTP release identity is missing.'}
     $url='http://'+$HttpHost+':5088/api/health'
+    $lastFailure='No HTTP response'
     for ($n=1; $n -le $Attempts; $n++) {
         try {
             $r=Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 6 -MaximumRedirection 0 -ErrorAction Stop
@@ -213,9 +214,16 @@ function Test-NspHttpHealth([string]$HttpHost,[string]$ExpectedReleaseId,[int]$A
                $json.browserVersion -eq 348 -and $json.releaseId -ceq $ExpectedReleaseId -and
                $json.version -ceq $ExpectedReleaseId.Split('-')[0] -and
                $json.commit -cmatch '^[a-f0-9]{40}$' -and $json.commit.Substring(0,12) -ceq $ExpectedReleaseId.Split('-')[1]) { return $true }
-        } catch { }
+            $lastFailure='HTTP '+[string]$r.StatusCode+'; readiness or release identity did not match'
+        } catch {
+            $lastFailure=$_.Exception.GetType().Name
+            if($_.Exception -is [Net.WebException] -and $null -ne $_.Exception.Response){
+                $lastFailure+=' HTTP '+[string]([int]$_.Exception.Response.StatusCode)
+            }
+        }
         Start-Sleep -Seconds 1
     }
+    Write-Warning ('HTTP health failed after '+$Attempts+' attempts: '+$lastFailure)
     return $false
 }
 function Assert-NspPoolStopped {

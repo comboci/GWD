@@ -775,6 +775,7 @@ public sealed partial class WizardForm : Form
         _autoDeployCts = null;
         _deployment.ResetPerformanceSnapshot();
         _deployment.CancelSourceInventoryPrefetch();
+        ClearProjectContract();
         InvalidateNavigationSourceReadiness();
         CancelBackgroundVerification();
         CancelEnvironmentScan();
@@ -1008,20 +1009,23 @@ public sealed partial class WizardForm : Form
         }
         else
         {
-            _next.Enabled = canNext && CanNavigateInteractively();
+            _next.Enabled = CurrentProjectContract is { Blocked: false } && _pageIndex == 0
+                ? CanNavigateInteractively() && _sourcePresenterFresh?.Invoke() == true
+                : !BlocksGenericWorkflow && canNext && CanNavigateInteractively();
+            if (_pageIndex == 0) _next.Text = CurrentProjectContract is { Blocked: false } ? "Open deployment workflow" : "Next >";
         }
         _back.Enabled = _pageIndex > 0 && CanNavigateInteractively();
         if (_autoDeployRunning)
             _autoDeploy.Enabled = _autoDeployCts?.IsCancellationRequested != true &&
                 _deploymentCts?.IsCancellationRequested != true && !_deploymentCancelConfirmationOpen;
         else
-            _autoDeploy.Enabled = CanNavigateInteractively() && CanAutoDeployStart();
+            _autoDeploy.Enabled = !BlocksGenericWorkflow && CanNavigateInteractively() && CanAutoDeployStart();
         var canNavigate = CanNavigateInteractively();
         // The active operation owns the mutable profile. Freeze page inputs,
         // while keeping the shell's cancellation and log commands available.
         _content.Enabled = canNavigate;
         for (var index = 0; index < _stepLabels.Count; index++)
-            _stepLabels[index].Enabled = canNavigate && StageApplicable(index);
+            _stepLabels[index].Enabled = canNavigate && StageApplicable(index) && (!BlocksGenericWorkflow || index == 0);
         UpdateStepIndicator();
         _stepIndicator.Text = $"Step {VisibleStageNumber(_pageIndex)} of {VisibleStageCount}";
         if (_lockSourceAction is { IsDisposed: false } sourceLock) sourceLock.Enabled = canNavigate;
@@ -1101,7 +1105,7 @@ public sealed partial class WizardForm : Form
 
     private async Task AutoDeployAsync()
     {
-        if (!CanNavigateInteractively()) return;
+        if (!CanNavigateInteractively() || BlocksGenericWorkflow) return;
         // Auto Deploy joins the existing read-only worker instead of cancelling it.
         _autoDeployCts?.Dispose();
         _autoDeployCts = new CancellationTokenSource();
@@ -1286,6 +1290,8 @@ public sealed partial class WizardForm : Form
             return;
         }
         if (!CanNavigateInteractively()) return;
+        if (_pageIndex == 0 && OpenDetectedDeploymentWorkflow()) return;
+        if (BlocksGenericWorkflow) return;
         _navigationInProgress = true;
         UpdateNavigationState();
         try
@@ -1385,6 +1391,7 @@ public sealed partial class WizardForm : Form
     private async Task ValidateSourceForNavigationAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        await Task.Run(() => ProjectDeploymentRouter.RequireGenericSource(_profile), ct);
         // Reuse accepted preview for navigation only; final Review/Deploy
         // still invokes authoritative source and target validation.
         if (_navigationSourceReady && _navigationSourceKey == NavigationSourceKey() &&
@@ -1410,6 +1417,7 @@ public sealed partial class WizardForm : Form
 
     private async Task ValidateTargetPage(CancellationToken ct = default, bool validateTarget = true)
     {
+        await Task.Run(() => ProjectDeploymentRouter.RequireGenericSource(_profile), ct);
         ValidateProjectIdentity();
         if (validateTarget) ValidateTargetIdentity();
         var mode = _profile.BuildMode;
@@ -1490,7 +1498,7 @@ public sealed partial class WizardForm : Form
 
     private void StartBackgroundVerificationIfReady(bool allowNavigation = false)
     {
-        if (!IsHandleCreated || IsDisposed || Disposing || _operationRunning || _dependencySyncRunning || _pageActionRunning ||
+        if (BlocksGenericWorkflow || !IsHandleCreated || IsDisposed || Disposing || _operationRunning || _dependencySyncRunning || _pageActionRunning ||
             (!allowNavigation && !CanNavigateInteractively()) ||
             !_navigationSourceReady || _navigationSourceKey != NavigationSourceKey() ||
             (_pageIndex == 0 && _sourcePresenterFresh?.Invoke() != true) ||
@@ -1983,6 +1991,8 @@ public sealed partial class WizardForm : Form
 
     private async Task DeployAsync()
     {
+        if (BlocksGenericWorkflow) throw new InvalidOperationException("Open the detected deployment workflow instead of generic Deploy.");
+        await Task.Run(() => PortfolioDeployment.RequireGenericTarget(_profile));
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         if (!isFastLocalTest && (_profile.UseDefaultIisWebsite ||

@@ -1,0 +1,33 @@
+{
+  "mission": "GWD — GENERAL AUTO-DETECTION & PORTFOLIO ACCEPTANCE",
+  "candidate": "V309.0.0",
+  "releaseStatus": "NOT_ACCEPTED",
+  "base": {"repository":"comboci/GWD","branch":"main","reviewedV307":"349ed5b25c293bdb71f380cae607b25e34524847","actualV308":"1f6f40ce52e1b23d3f61534d159ce259cd8f9421"},
+  "portfolioReadOnlyHead":"a578545d3362a0f5448027162e020670e226b5cf",
+  "delivery":"Independent offline patch generator and new source files; exact baseline blob checks; no commit, push, merge, or applied repository changes.",
+  "changes":[
+    "Generic New Project preview calls a contract adapter registry; supported Portfolio source/package is identified by XML/JSON manifests, required editor inputs, release ABI, and embedded SQL migrations, not selected folder or profile name.",
+    "Recognized contracts dispatch to the dedicated workflow on explicit user action; invalid/unknown claims block generic deployment; generic engine and remote bootstrap recheck source evidence.",
+    "Explicit preparation from trusted clean Git HEAD extracts exact committed build inputs, verifies Git blob identities and SHA256 workspace inventory, keeps a dedicated stable workspace, reuses V307 restore policy and uses dotnet publish --no-restore; no npm stage for this adapter.",
+    "Read-only Health and dedicated FastUpdate, with same-release no-op only after verified manifest, active path, and live HTTP identity; changed releases use existing journaled activation and rollback.",
+    "Preserve HTTP port 5088, NSPPortfolio site/database, NSPPortfolioPool, Schema 3, existing authentication and encrypted SQL policy. Candidate health-only anonymous identity correction and failed-health diagnostics; backup canonical SQL connection-string keywords.",
+    "New routing smoke tests, isolated SQL/IIS acceptance harness, CI source guard and owner runbook. V305–V308 existing verification and restore/build logic retained."
+  ],
+  "evidence":{
+    "V308Historical": {"run":"https://github.com/comboci/GWD/actions/runs/46861016217","windowsBuild":"PASS (zero warnings/errors)","workspaceRegression":"PASS","startupRegression":"PASS","syntheticBenchmark":"PASS","iisInstall":"PASS","iisActivate":"FAIL: HTTP readiness or running release identity failed","realSql":"NOT_RUN (InitializeSql Plan only)","updateRollbackBackup":"NOT_RUN"},
+    "V309Candidate": {"sourceReview":"PASS (read-only reviewed repository evidence)","patchKitSynthetic":"PASS (46 anchor replacements, diff checks, exact resulting bytes; no commits)","staticGuardsOnAssembledFragments":"PASS (14/14; not a full checkout test)","exactHeadApply":"NOT_RUN","windowsBuild":"NOT_RUN","routingSmoke":"NOT_RUN","regression":"NOT_RUN","sqlIisAcceptance":"BLOCKED (no Windows IIS/SQL VM available and no remote push authorized)","ownerBenchmark":"NOT_RUN"}
+  },
+  "performanceEvidence":{
+    "V298OwnerSeconds":{"total":1106,"workspaceSync":527.666,"publish":205.233,"frontendBuild":108.728,"finalFingerprint":48.744,"npmCheck":23.024,"restore":20.672},
+    "V308SyntheticMilliseconds":{"cold":1231,"unchanged":804,"prefetchSync":218,"prefetchCapture":99,"prefetchSerialTotal":317,"changed":238,"includedFiles":1960,"excludedFiles":5599},
+    "PortfolioTrackedScope":{"allFiles":835,"allBytes":96904864,"contractFiles":31,"contractBytes":8491245},
+    "limitations":"Synthetic and tracked-scope data are not an end-to-end owner performance benchmark. VS compilation must be compared with matching build/publish settings and a separate deployment total."
+  },
+  "decisionsAndLimits":[
+    "Only the currently reviewed Portfolio HTTP Schema 3 ABI and existing generic path are supported; unknown explicit adapters or changed recipe fail closed. No arbitrary stack support is claimed.",
+    "Source preparation requires a trusted clean Git checkout. ZIP or dirty source requires a separately verified prepared publish package; GWD does not commit source.",
+    "Specialized target parameters remain in the dedicated dialog; existing generic saved-profile format is not changed. Dedicated settings persistence is not implemented.",
+    "New health-only IIS identity change is a hypothesis pending real IIS acceptance; no root cause proven. It affects new install configuration only; existing deployed sites are not silently changed.",
+    "No application repository changes, NSPOffice or production operations, profile changes, port 80 changes or HTTPS/SSL/redirect additions."
+  ]
+}

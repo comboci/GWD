@@ -36,7 +36,7 @@ jobs:
       - name: Workspace and performance regression
         shell: pwsh
         run: |
-          foreach($guard in @('verify-v296-fast-artifact.cjs','verify-v297-startup.cjs','verify-v300-source-exclusions.cjs','verify-v301-workspace-performance.cjs','verify-v302-fingerprint.cjs','verify-v303-release-metadata.cjs','verify-v305-source-prefetch.cjs','verify-v306-dependencies.cjs','verify-v307-restore-build.cjs','verify-v308-audit.cjs')){
+          foreach($guard in @('verify-v296-fast-artifact.cjs','verify-v297-startup.cjs','verify-v300-source-exclusions.cjs','verify-v301-workspace-performance.cjs','verify-v302-fingerprint.cjs','verify-v303-release-metadata.cjs','verify-v305-source-prefetch.cjs','verify-v306-dependencies.cjs','verify-v307-restore-build.cjs','verify-v308-audit.cjs','verify-v309-contract-routing.cjs')){
             node "tests/$guard"
             if($LASTEXITCODE -ne 0){throw "Source guard failed: $guard"}
           }
@@ -44,6 +44,8 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Workspace regression failed'}
           dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --deployment-startup
           if($LASTEXITCODE -ne 0){throw 'Startup regression failed'}
+          dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --project-contract-routing
+          if($LASTEXITCODE -ne 0){throw 'Project contract routing regression failed'}
       - name: Synthetic workspace benchmark
         shell: pwsh
         run: |

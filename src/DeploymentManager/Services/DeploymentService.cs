@@ -1017,6 +1017,7 @@ public sealed partial class DeploymentService
 
     public async Task<string> PublishAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
+        PortfolioDeployment.RequireGenericTarget(profile);
         _lastPreparedState = null;
         _pendingFastArtifact = null;
         _fastArtifactReused = false;
@@ -2162,6 +2163,7 @@ public sealed partial class DeploymentService
 
     public async Task<OfflinePackageValidation> PrepareOfflinePackageAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
+        PortfolioDeployment.RequireGenericTarget(profile);
         if (NormalizeDependencyMode(profile.DependencyResolutionMode) == "Online")
             return new(true, "Online mode: offline repository preparation skipped.");
         if (profile.BuildMode == "Prepared IIS Publish") return new(true, "Prepared publish mode does not require source dependency caches.");
@@ -2207,6 +2209,7 @@ public sealed partial class DeploymentService
 
     public async Task<OfflinePackageValidation> ValidateOfflinePackageAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
+        PortfolioDeployment.RequireGenericTarget(profile);
         if (!IsOfflineOnly(profile))
             return new(false, $"Offline readiness validation was skipped because Dependency Mode is {NormalizeDependencyMode(profile.DependencyResolutionMode)}.");
         return await ValidateOfflinePackageCoreAsync(profile, ct);

@@ -92,7 +92,11 @@ try {
         # Exact read-only health locations only. Editor and APIs remain Windows authenticated.
         foreach($route in @('/api/health','/api/v1/health')){
             $health=$script:NspSite+$route
-            $cfg.GetSection('system.webServer/security/authentication/anonymousAuthentication',$health).SetAttributeValue('enabled',$true)
+            $healthAnonymous=$cfg.GetSection('system.webServer/security/authentication/anonymousAuthentication',$health)
+            $healthAnonymous.SetAttributeValue('enabled',$true)
+            # Health-only requests use the app-pool identity that has explicit
+            # access to the private release ACL, not default IUSR.
+            $healthAnonymous.SetAttributeValue('userName','')
             $cfg.GetSection('system.webServer/security/authentication/windowsAuthentication',$health).SetAttributeValue('enabled',$false)
         }
         $cfg.GetSection('system.webServer/security/access',$script:NspSite).SetAttributeValue('sslFlags',0)

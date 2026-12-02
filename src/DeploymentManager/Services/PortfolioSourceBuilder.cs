@@ -1,0 +1,218 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using GenericWeb.DeploymentManager.Models;
+
+namespace GenericWeb.DeploymentManager.Services;
+
+// Contract-specific recipe. Generic source-build and restore paths remain unchanged.
+internal static class PortfolioSourceBuilder
+{
+    private const string BuildProperties = " -p:ImportDirectoryBuildProps=false -p:ImportDirectoryBuildTargets=false";
+    private const long MaximumSnapshotBytes = 512L * 1024 * 1024;
+    private sealed record GitFile(string Path, string Blob);
+
+    private static async Task<string> GitAsync(string source, CancellationToken ct, params string[] args)
+    {
+        var info = new ProcessStartInfo("git.exe") { UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
+        foreach (var arg in new[] { "--no-optional-locks", "-C", source }.Concat(args)) info.ArgumentList.Add(arg);
+        using var process = new Process { StartInfo = info };
+        if (!process.Start()) throw new IOException("Git could not start.");
+        var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromMinutes(3));
+        try { await process.WaitForExitAsync(timeout.Token); }
+        catch (OperationCanceledException)
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            await process.WaitForExitAsync(CancellationToken.None);
+            ct.ThrowIfCancellationRequested();
+            throw new TimeoutException("Local Git inspection/archive timed out.");
+        }
+        await Task.WhenAll(stdout, stderr);
+        if (process.ExitCode != 0) throw new IOException("Local Git operation failed: " + SecretRedactor.Redact(await stderr));
+        return await stdout;
+    }
+
+    private static string[] Paths(string source) => ["server", .. PortfolioHttpContractAdapter.EditorInputs,
+        .. (File.Exists(Path.Combine(source, "gwd-deployment.json")) ? new[] { "gwd-deployment.json" } : Array.Empty<string>())];
+
+    private static async Task<string> RequireCleanHeadAsync(string source, string[] paths, CancellationToken ct)
+    {
+        var root = (await GitAsync(source, ct, "rev-parse", "--show-toplevel")).Trim();
+        if (!string.Equals(Path.GetFullPath(root), Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Source must be the root of its trusted Git checkout. For ZIP exports, select an already verified publish package instead.");
+        var head = (await GitAsync(source, ct, "rev-parse", "HEAD")).Trim();
+        if (!Regex.IsMatch(head, @"\A[a-f0-9]{40}\z")) throw new IOException("A real 40-hex source commit is required; no synthetic commit is permitted.");
+        var tracked = await GitAsync(source, ct, "status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=none");
+        if (tracked.Length != 0) throw new IOException("Tracked source changes are present. Build a reviewed clean commit or use a prepared package; GWD will not commit changes.");
+        var status = await GitAsync(source, ct, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none", "--", .. paths]);
+        foreach (var line in status.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (!line.StartsWith("?? ", StringComparison.Ordinal) || !WorkspaceSynchronizer.IsExcluded(line[3..]))
+                throw new IOException("Uncommitted build input in selected source scope. Generated bin/obj caches may remain; authored inputs must belong to HEAD.");
+        }
+        return head;
+    }
+
+    private static async Task<Dictionary<string, GitFile>> ReadTreeAsync(string source, string head, string[] paths, CancellationToken ct)
+    {
+        var raw = await GitAsync(source, ct, ["ls-tree", "-r", "-z", "--full-tree", head, "--", .. paths]);
+        var result = new Dictionary<string, GitFile>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in raw.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var tab = line.IndexOf('\t'); if (tab < 0) throw new IOException("Unexpected Git tree record.");
+            var meta = line[..tab].Split(' '); var path = line[(tab + 1)..];
+            if (meta.Length != 3 || meta[0] is not ("100644" or "100755") || meta[1] != "blob" ||
+                !Regex.IsMatch(meta[2], @"\A[a-f0-9]{40}\z") || !IsSafePath(path) || WorkspaceSynchronizer.IsExcluded(path) ||
+                !result.TryAdd(path, new(path, meta[2])))
+                throw new IOException("Unsupported Git input (link, submodule, generated tracked output or ambiguous path): " + path);
+        }
+        if (result.Count == 0 || !PortfolioHttpContractAdapter.EditorInputs.All(p => result.ContainsKey(p)))
+            throw new IOException("Committed source inventory is incomplete.");
+        return result;
+    }
+
+    private static bool IsSafePath(string path) => path.Length > 0 && !path.StartsWith('/') && !path.Contains('\\') && !path.Contains(':') &&
+        path.Split('/').All(p => p is not ("" or "." or "..") && !p.EndsWith('.') && !p.EndsWith(' ') && p.IndexOfAny(Path.GetInvalidFileNameChars()) < 0);
+
+    private static void ExtractVerifiedArchive(string zipPath, string destination, Dictionary<string, GitFile> expected, CancellationToken ct)
+    {
+        using var archive = ZipFile.OpenRead(zipPath);
+        var extracted = new HashSet<string>(StringComparer.OrdinalIgnoreCase); long total = 0;
+        foreach (var entry in archive.Entries)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (entry.FullName.EndsWith('/')) continue; // directories are created only from verified file paths
+            if (!IsSafePath(entry.FullName) || !expected.TryGetValue(entry.FullName, out var item) || item.Path != entry.FullName ||
+                !extracted.Add(entry.FullName) || entry.Length < 0 || entry.Length > MaximumSnapshotBytes ||
+                (total = checked(total + entry.Length)) > MaximumSnapshotBytes)
+                throw new IOException("Unsafe, unexpected or oversized Git archive entry: " + entry.FullName);
+            var output = DeploymentPathSafety.RelativeFile(destination, entry.FullName);
+            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA1); // exact Git blob identity, not a substitute for SHA256 release validation
+            hash.AppendData(Encoding.UTF8.GetBytes("blob " + entry.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\0"));
+            using (var input = entry.Open())
+            using (var file = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                var buffer = new byte[65536]; long copied = 0; int read;
+                while ((read = input.Read(buffer, 0, buffer.Length)) != 0)
+                {
+                    ct.ThrowIfCancellationRequested(); copied += read;
+                    if (copied > entry.Length) throw new IOException("Archive byte count mismatch.");
+                    hash.AppendData(buffer.AsSpan(0, read)); file.Write(buffer, 0, read);
+                }
+                if (copied != entry.Length) throw new IOException("Archive byte count mismatch.");
+            }
+            if (!Convert.ToHexString(hash.GetHashAndReset()).Equals(item.Blob, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Archive differs from committed Git blob (export filters are not accepted): " + entry.FullName);
+        }
+        if (extracted.Count != expected.Count) throw new IOException("Git archive omitted committed inputs.");
+    }
+
+    internal static async Task<string> PrepareAsync(ProjectDeploymentRoute route, string workspaceRoot, string repository,
+        string dependencyMode, PortfolioDeploymentRequest target, IProgress<string> progress, CancellationToken ct = default)
+    {
+        if (route.ProjectFile is null || route.Blocked) throw new IOException("A recognized source contract is required.");
+        var source = DeploymentPathSafety.Normalize(route.Root);
+        var checkedRoute = ProjectDeploymentRouter.Detect(source, ct);
+        if (checkedRoute is not { Blocked: false, ProjectFile: not null } || checkedRoute.AdapterId != PortfolioHttpContractAdapter.ContractId || checkedRoute.Version != route.Version ||
+            !string.Equals(checkedRoute.ProjectFile, route.ProjectFile, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Source contract changed. Return to Project Source and reselect the folder.");
+        var workspace = DeploymentPathSafety.RequireApplicationDirectory(workspaceRoot);
+        var repo = DeploymentPathSafety.RequireApplicationDirectory(repository);
+        DeploymentPathSafety.RequireSeparate(source, workspace);
+        DeploymentPathSafety.RequireSeparate(source, repo);
+        foreach (var path in new[] { target.HostingRoot, target.DataRoot, target.BackupRoot })
+        {
+            DeploymentPathSafety.RequireSeparate(path, workspace);
+            DeploymentPathSafety.RequireSeparate(path, repo);
+        }
+        var total = Stopwatch.StartNew(); var phase = Stopwatch.StartNew();
+        var paths = Paths(source);
+        var head = await RequireCleanHeadAsync(source, paths, ct);
+        var expected = await ReadTreeAsync(source, head, paths, ct);
+        progress.Report($"[CONTRACT][SOURCE] Exact HEAD {head}; selected committed build inputs={expected.Count}; no npm or unrelated research/archive files. elapsedMs={phase.ElapsedMilliseconds}");
+        var scope = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source.ToUpperInvariant()))).ToLowerInvariant();
+        var owner = Path.Combine(workspace, "gwd-contract-workspaces", PortfolioHttpContractAdapter.ContractId, scope);
+        var marker = Path.Combine(owner, "owner.txt");
+        DeploymentPathSafety.Normalize(owner);
+        Directory.CreateDirectory(Path.GetDirectoryName(owner)!);
+        // Exclusive parent lease before initialization, even on first creation.
+        using var lease = new FileStream(owner + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        if (!Directory.Exists(owner))
+        {
+            Directory.CreateDirectory(owner);
+            File.WriteAllText(marker, source);
+        }
+        else if (!File.Exists(marker) || !string.Equals(File.ReadAllText(DeploymentPathSafety.Normalize(marker)), source, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Existing adapter workspace has no matching ownership marker; nothing overwritten.");
+        var work = Path.Combine(owner, "build");
+        var attempt = Path.Combine(owner, "attempts", Guid.NewGuid().ToString("N"));
+        var snapshot = Path.Combine(attempt, "source"); var zip = Path.Combine(attempt, "source.zip");
+        var output = Path.Combine(attempt, "publish");
+        Directory.CreateDirectory(snapshot);
+        phase.Restart();
+        await GitAsync(source, ct, ["archive", "--format=zip", "--output=" + zip, head, "--", .. paths]);
+        ExtractVerifiedArchive(zip, snapshot, expected, ct);
+        var snapProject = Path.Combine(snapshot, Path.GetRelativePath(source, checkedRoute.ProjectFile));
+        var version = PortfolioHttpContractAdapter.ValidateSource(snapshot, snapProject, ct);
+        if (version != checkedRoute.Version) throw new IOException("Committed source version differs from preview.");
+        progress.Report($"[CONTRACT][SNAPSHOT] {expected.Count} committed blob identities verified; elapsedMs={phase.ElapsedMilliseconds}");
+        phase.Restart();
+        // The small contract-specific snapshot is read-only. V305/V307 generic
+        // verification and incremental build cache behavior are preserved.
+        DeploymentPathSafety.RequireSeparate(snapshot, work);
+        DeploymentPathSafety.Normalize(work);
+        var sync = WorkspaceSynchronizer.Sync(snapshot, work, progress.Report, ct);
+        if (sync.Verified != expected.Count || sync.Mismatch != 0) throw new IOException("Workspace contract inventory mismatch.");
+        progress.Report($"[CONTRACT][SYNC] elapsedMs={phase.ElapsedMilliseconds}");
+        var profile = new DeploymentProfile { SourceFolder = work, ApiProjectPath = Path.Combine(work, Path.GetRelativePath(snapshot, snapProject)),
+            ApplicationName = PortfolioDeployment.Site, BuildMode = "Full IIS Deploy", RequiresNode = false,
+            DeploymentRepositoryFolder = repo, InstallerCacheFolder = Path.Combine(repo, "Installers"), DependencyResolutionMode = dependencyMode };
+        var runner = new CommandRunner(); runner.Output += progress.Report;
+        var dotnet = EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
+        phase.Restart();
+        var sdk = await runner.RunCheckedAsync(dotnet, "--version", work, ct, TimeSpan.FromSeconds(30));
+        progress.Report("[CONTRACT][SDK] " + sdk.Output.Trim());
+        var restore = DeploymentService.PortfolioRestoreArguments(profile) + BuildProperties;
+        await runner.RunCheckedAsync(dotnet, restore, work, ct, TimeSpan.FromMinutes(10));
+        progress.Report($"[CONTRACT][RESTORE] elapsedMs={phase.ElapsedMilliseconds}");
+        phase.Restart();
+        Directory.CreateDirectory(output);
+        await runner.RunCheckedAsync(dotnet, $"publish \"{profile.ApiProjectPath}\" -c Release --no-restore -o \"{output}\" -p:SkipClientBuild=true --verbosity minimal" + BuildProperties,
+            work, ct, TimeSpan.FromMinutes(15));
+        progress.Report($"[CONTRACT][PUBLISH] elapsedMs={phase.ElapsedMilliseconds}");
+        // Build must not modify tracked build inputs; final full SHA256 checks
+        // independently confirm workspace against the original archive snapshot.
+        WorkspaceSynchronizer.Verify(snapshot, work, progress.Report, ct);
+        if (await RequireCleanHeadAsync(source, paths, ct) != head) throw new IOException("Source HEAD changed during preparation.");
+        phase.Restart();
+        var manifest = new { contract = 2, protocol = "http", serverVersion = version, browserVersion = 348, sqlSchema = 3,
+            commit = head, releaseId = version + "-" + head[..12], createdUtc = DateTime.UtcNow.ToString("O"), files = PortfolioHttpContractAdapter.Inventory(output, ct) };
+        using (var file = new FileStream(Path.Combine(output, PortfolioHttpContractAdapter.ReleaseManifest), FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            JsonSerializer.Serialize(file, manifest, new JsonSerializerOptions { WriteIndented = true });
+        PortfolioHttpContractAdapter.ValidatePackage(output, ct);
+        await PortfolioDeployment.RunAsync(target with { Operation = "Validate", Apply = false, PackageFolder = output }, progress);
+        progress.Report($"[CONTRACT][PACKAGE] Verified by embedded adapter; elapsedMs={phase.ElapsedMilliseconds}; preparationTotalMs={total.ElapsedMilliseconds}");
+        return output; // retained independent package; no deployment or deletion of other packages
+    }
+}
+
+public sealed partial class DeploymentService
+{
+    // Reuse V307's real policy and configuration-aligned restore arguments.
+    internal static string PortfolioRestoreArguments(DeploymentProfile profile)
+    {
+        var paths = GetOfflinePaths(profile);
+        Directory.CreateDirectory(paths.NugetPackages);
+        var offline = IsOfflineOnly(profile);
+        var config = offline ? WriteNugetConfig(profile, offlineOnly: true)
+            : NormalizeDependencyMode(profile.DependencyResolutionMode) == "Hybrid" ? WriteNugetConfig(profile, offlineOnly: false) : null;
+        return BuildSourceRestoreArguments(profile, paths.NugetPackages, config, offline);
+    }
+}

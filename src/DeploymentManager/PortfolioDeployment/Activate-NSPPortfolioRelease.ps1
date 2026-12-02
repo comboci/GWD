@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$HttpHost,
     [Parameter(ParameterSetName='New',Mandatory)][string]$PackageFolder,
     [Parameter(ParameterSetName='Retained',Mandatory)][ValidatePattern('^0\.4\.[0-9]+-[a-f0-9]{12}$')][string]$ReleaseId,
-    [switch]$Apply
+    [switch]$Apply,
+    [switch]$Fast
 )
 . "$PSScriptRoot\NSPPortfolio.Common.ps1"
 $HostingRoot=Get-SafeLocalPath $HostingRoot
@@ -29,6 +30,16 @@ try {
             $next=Join-Path (Join-Path $HostingRoot 'releases') $ReleaseId
             $new=Read-NspRelease $next
             if ($new.releaseId -cne $ReleaseId) { throw 'Retained release identity mismatch.' }
+        }
+        # A true no-op is permitted only for an identical already-running
+        # immutable package with independent HTTP readiness and identity proof.
+        if($Fast -and $PSCmdlet.ParameterSetName -eq 'New' -and $next -ieq $previous -and $previousRunning){
+            Assert-NspInventory $previous $new.files $script:NspManifest
+            if(Test-NspHttpHealth $HttpHost $old.releaseId){
+                Assert-NspActiveRelease $HostingRoot $previous $old.releaseId
+                Write-Output ('FAST_NOOP: identical verified active release '+$old.releaseId+'; no stop, start, copy or database mutation.')
+                return
+            }
         }
         [pscustomobject]@{mode=if($Apply){'activate'}else{'plan'};site=$script:NspSite;pool=$script:NspPool;
             old=$old.releaseId;next=$new.releaseId;health=('http://'+$HttpHost+':5088/api/health');dataRollback=$false} | ConvertTo-Json

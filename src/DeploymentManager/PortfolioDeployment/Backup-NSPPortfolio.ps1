@@ -27,7 +27,7 @@ try{
         $sqlEntry=@($vars|Where-Object {$_.GetAttributeValue('name') -eq 'ConnectionStrings__Portfolio'})
         if($sqlEntry.Count -ne 1){throw 'Missing configured SQL connection.'}
         $conn=[System.Data.SqlClient.SqlConnectionStringBuilder]::new([string]$sqlEntry[0].GetAttributeValue('value'))
-        if($conn.InitialCatalog -ne 'NSPPortfolio' -or $conn.DataSource -ine $SqlInstance){throw 'SQL instance differs from the configured Portfolio instance.'}
+        if($conn['Initial Catalog'] -ne 'NSPPortfolio' -or $conn['Data Source'] -ine $SqlInstance){throw 'SQL instance differs from the configured Portfolio instance.'}
     }finally{$sm.Dispose()}
     $db=Open-NspSql $SqlInstance 'NSPPortfolio'
     try{Assert-NspSchema $db}finally{$db.Dispose()}

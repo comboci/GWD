@@ -12,35 +12,26 @@ Assert-NspLocalSql $SqlInstance
 $BackupFolder=Get-SafeLocalPath $BackupFolder;$RestoreRoot=Get-SafeLocalPath $RestoreRoot
 Assert-SeparatePaths @($BackupFolder,$RestoreRoot)
 $manifestPath=Join-Path $BackupFolder 'backup-manifest.json'
-$manifestItem=Get-Item -LiteralPath $manifestPath
-if($manifestItem.PSIsContainer -or ($manifestItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unsafe backup manifest.'}
-$m=Get-Content -LiteralPath $manifestPath -Raw|ConvertFrom-Json
+$m=Read-NspVerifiedManifest $manifestPath $ExpectedBackupManifestHash
 if($null -ne $m.PSObject.Properties['provider'] -and $m.provider -cne 'SqlServer'){throw 'Backup provider is not SQL Server.'}
 if($m.contract -ne 1 -or $m.database -cne 'NSPPortfolio' -or $m.schema -ne 3){throw 'Invalid Portfolio backup manifest.'}
 Assert-NspInventory $BackupFolder $m.files 'backup-manifest.json'
 $bak=Join-Path $BackupFolder 'NSPPortfolio.bak'
 if(-not(Test-Path -LiteralPath $bak -PathType Leaf)){throw 'Backup SQL file missing.'}
 if(Test-Path -LiteralPath $RestoreRoot){throw 'Use a new empty isolated restore directory (no overwriting existing files).'}
-if(-not $Apply){Write-Output 'PLAN: restore into a NEW NSPPortfolio_Restore_<random> database and new directory; NEVER replace NSPPortfolio or any other existing database.';return}
-Assert-Administrator
+if($Apply){Assert-Administrator}
 $lock=[Threading.Mutex]::new($false,'Global\NSPPortfolioDeploymentV1');$locked=$false
 try{
     $locked=$lock.WaitOne(0);if(-not $locked){throw 'Another Portfolio deployment is active.'}
-    if($ExpectedBackupManifestHash -and (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash -ine $ExpectedBackupManifestHash){throw 'Approved restore manifest changed; plan again.'}
+    $m=Read-NspVerifiedManifest $manifestPath $ExpectedBackupManifestHash
+    if(($null -ne $m.PSObject.Properties['provider'] -and $m.provider -cne 'SqlServer') -or $m.contract -ne 1 -or $m.database -cne 'NSPPortfolio' -or $m.schema -ne 3){throw 'Wrong SQL backup contract/provider.'}
     Assert-NspInventory $BackupFolder $m.files 'backup-manifest.json'
     if(Test-Path -LiteralPath $RestoreRoot){throw 'Restore directory is no longer new.'}
     $sm=Open-NspIis
-    try{Assert-OtherSitePaths $sm @($RestoreRoot,$BackupFolder)
-        $s=$sm.Sites[$script:NspSite]
-        if($null -ne $s){foreach($app in $s.Applications){foreach($vdir in $app.VirtualDirectories){
-            Assert-SeparatePaths @($RestoreRoot,([Environment]::ExpandEnvironmentVariables($vdir.PhysicalPath)))
-        }}}
-    }finally{$sm.Dispose()}
+    try{Assert-NspIsolatedRecoveryPaths $sm $RestoreRoot $BackupFolder}finally{$sm.Dispose()}
     $id=[guid]::NewGuid().ToString('N').Substring(0,12)
     $database='NSPPortfolio_Restore_'+$id
-    [void](New-Item -ItemType Directory -Path $RestoreRoot)
-    Grant-NspSqlServiceDirectory $SqlInstance $RestoreRoot
-    # Confirm the backup header belongs to the expected source database.
+    # Confirm the backup header belongs to the expected source database before creating anything.
     $db=Open-NspSql $SqlInstance
     try{
         $check=Get-NspSqlTable $db 'SELECT DB_ID(@db) AS Id;' @{'@db'=$database}
@@ -51,6 +42,13 @@ try{
            [int]$header.Rows[0].BackupType -ne 1){throw 'Unexpected backup source or backup type.'}
         $list=Get-NspSqlTable $db 'RESTORE FILELISTONLY FROM DISK=@file;' @{'@file'=$bak}
         if($list.Rows.Count -lt 2){throw 'Unexpected SQL file list.'}
+        if(@($list.Rows|Where-Object {[string]$_.Type -notin @('D','L')}).Count){throw 'Unsupported SQL file type; manual restore required.'}
+        if(-not $Apply){Write-Output 'PLAN: restore into a NEW NSPPortfolio_Restore_<random> database and new directory; NEVER replace NSPPortfolio or any other existing database.';return}
+        if(Test-Path -LiteralPath $RestoreRoot){throw 'Restore directory is no longer new.'}
+        [void](New-Item -ItemType Directory -Path $RestoreRoot)
+        Grant-NspSqlServiceDirectory $SqlInstance $RestoreRoot
+        Copy-NspVerifiedAssets (Join-Path $BackupFolder 'assets') (Join-Path $RestoreRoot 'assets')
+        Assert-NspRestoredAssetInventory (Join-Path $RestoreRoot 'assets') $m.files
         $moves=@();$i=0
         foreach($row in $list.Rows){
             $kind=[string]$row.Type
@@ -74,10 +72,11 @@ try{
         foreach($row in $assets.Rows){
             $hash=([string]$row.Sha256).Trim()
             if($hash -notmatch '^[a-f0-9]{64}$' -or -not $map.ContainsKey([string]$row.MediaType)){throw 'Invalid restored asset identity.'}
-            $file=Join-Path (Join-Path (Join-Path $BackupFolder 'assets') $hash.Substring(0,2)) ($hash+'.'+$map[[string]$row.MediaType])
+            $file=Join-Path (Join-Path (Join-Path $RestoreRoot 'assets') $hash.Substring(0,2)) ($hash+'.'+$map[[string]$row.MediaType])
             $item=Get-Item -LiteralPath $file
             if($item.Length -ne [long]$row.Bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash){throw 'Restored asset missing or corrupt.'}
         }
+        Assert-NspRestoredAssetInventory (Join-Path $RestoreRoot 'assets') $m.files
         Write-Output ('Restore drill PASS: '+$database+' / '+$assets.Rows.Count+' asset records. Retained for inspection; no production cutover or DROP performed.')
     }finally{$restored.Dispose()}
 }finally{if($locked){$lock.ReleaseMutex()};$lock.Dispose()}

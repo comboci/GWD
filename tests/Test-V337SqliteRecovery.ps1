@@ -3,14 +3,14 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\..\src\DeploymentManager\PortfolioDeployment\NSPPortfolio.SQLite.ps1"
-$root=Join-Path ([IO.Path]::GetTempPath()) ('GwdV337Sqlite-'+[guid]::NewGuid().ToString('N'))
+$root=Join-Path ([IO.Path]::GetTempPath()) ('GwdV338Sqlite-'+[guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $root)
 $script:passed=0
 function Check([bool]$ok,[string]$name){if(-not $ok){throw $name};$script:passed++;Write-Output "PASS $name"}
 function Reject([scriptblock]$action,[string]$name){$failed=$false;try{& $action}catch{$failed=$true};Check $failed $name}
 try {
-    # SQLite fixture, 512-byte pages, one application table, one row.
-    $bytes=[Convert]::FromBase64String('H4sIAAAAAAAC/wsO9MksSVVIyy/KTSxRMGZgYmBkZHBQUGBgADIhGAYYgZgFjU8IMDHoVRXyghQzLmAAolFAIohjZBeXlmZsFC5JTMpJda1IzC2AU0zOQa6OIa4KIY5OPq4KUEENzxQFT78QV3fXIIWAIE9fx6BIBW/XSB2FgMTKnPzEFIUQ14gQBT9/IA718dGExM1rBiAaBcMbCDMyM+i6h7sohBkbmyukZVaUlBalAgAq/Zw0AAQAAA==')
+    # SQLite Schema 3 fixture, generated from Portfolio main f4fe846fb246cca59d1c1af32aa66f8119a37015; one asset row.
+    $bytes=[Convert]::FromBase64String('H4sIAAAAAAAC/+1aT3PbRBTftVOrSeumaSmidTPZwGhiTRTqP6nTNKSDYyutp47s2g4kHPDIltKq8b/YSkuY4eCkDHDjO8AZPkCPfABm4Bv0AgcuXBhmuLCSJXslO0lLAkPH+2xpd9++t7Pap7fvp93NP0hruoq26s2qrKMo8AAIwfsIAQAm8HUd9MiPrxGiDPHlNTJSPpsFg2kCvPvpzhmc8cEXRjkA/4J/wN/hb/CXDoPSf0BvGaZ8Yxzfxs/j27mzhkEMq4x4DKN64c8A2+QFTii9/uT3esF0JBSJzYXC+O/3OIvQWTQ0PHTQhvZlMc0/DuAGMOaH/VUPw3IcfJbR5VJFza4UP6w3t1sNuezIexM5MV4QUSG+khYRWRNMKSglFcS7Yg5JmQKS1tNplM2l1uK5TXRf3ESJe2LiPpZaDvMCyqlPtJZWr/WrdMTs+jumdFbeq9RlBRXEjYJb8nGrXis+kSuaErTEeKyx3lBkXVXi+rpedqklxdX4erqAgi29uaVrVTU4w23OcdU5TkHcvdvc2m1ua0aYqdWfzhAtrew5mxFQWm7pSa21nWmoTVk3nsUQ4NscZNipKbh/1R7IfPmRWpW7GY97CDvs4Adqc/CIEIMooHijUdFO4cF46v9D7v/wTwzidgF4AX/AyXv49+/T9hmGXZyG7VGtpqifpDaK+PXPNuuP1bJezNZbmuFGPdZZy1NSUlLcQIOlUUZCPXbQZgsphW9/7GXY6Wl4wNieaEn1cmfcvmi3k7Imm0QmnTYEVlKS4YKDfVKSq6p7duj2z+3Opzc38dERH3t3GgJzMFs7FYzni/KuXjfL5GCFe3kGW8FAgWCM+v9QE7U/xX/U/tT/KQ2v/3tBCIBfwfc4CR4n/9lZhl3mYJsjoVu9qW/VK1rdAd5s5vlB8K1PwwZwdkXQAiopRSDB3ALjY+9zR2GdbsthsjS2f8VnftgeVLso0K4j86N9SLC/Q0dCQgEdK/CKOJHAmMSg4LEQ0GomJ6buSs4qHuXEVTEnSgkx78SyvDHISTEt4l4l4vlEPCny1P+p/1P70/hPaXj9fwS8A+BP8Bso4MwSZiw5RPZ95xl2chIeFO3QGW+1VN1OL7lDpskN5h/JkZuxl14+sZZxK2rtof7IUuaXY/M4yq2piiYX9hp9QXNlT1dbhy0dm5V3Qlg/0VRPZ6Fl9xzDRgOwzZPYR36oOmAPLk8MQjyknA12MM+Bcyyo4cI8c2M+Nh44CvMYbYetzIWD0ijDBgLwi0AX6WC2lfhJY2HbXjQM3N+XYxAM0dOTgqGCpldeCQ0Zz0LuA3SsTbJT+Y5xMznk2BXoSvB8p52+3YdeW72qXmMk39qQGAjNSDseDtNIsT7INgAFD4ZvdP6ndOL5H8JvAf5T+p/SR9DX9k/B6VJJjiqL82E5JEfnSwtKKRJTwjcjpVs3w1u3FKW8UAort+RoTJVLcmk+uqiWQ4sLZTWmxCILEXl+UaviGexGo/Yw0Nv/HzPt/xzgP6XXi5Ijbf/oSd8JP/wSeIEE4I9Agl+ftEv7CxcYdnYWPuNce202YiSLVw7Zdevgx5fFIqb0S4DNw6I1oX8qKyrONsjWXa2QMJk3Arm5H7c87mMfzB6/mWdqkzt6JuPNG34fm5g8Qr2nZ+Yu0+9/+v1P7U/tT2l48b8HvA3gV/h2bWBMVybMk2yfs3ZMX5HL27uNbuaqO4532ORJQHKhJ75eyKQkrLMmSoXBuyHd04SHng/8J4cBrXWg/iN8p7VAJKCc/DRTq+z1r0nZ7YTsg41dQRQMCWFjcekiwy7Owvbl/jNRnZiNkYKLxR5+MKqr4jwY1cEcJCih8Z/6P7X/kM//cAnA7+ASHY1Xop3LDBudgu1JYsbuhL5iTi2rNb1bvj5gonZIWrO0FTgd8Sgp5hMCDqVGymcv+YzP600zElufdy11Z1etld3Fa46o7KoM1nDUFXCJ7v8POf0NRPl5+wA4AAA=')
     $source=Join-Path $root 'source.db'
     $mem=[IO.MemoryStream]::new($bytes)
     $gzip=[IO.Compression.GZipStream]::new($mem,[IO.Compression.CompressionMode]::Decompress)
@@ -48,10 +48,13 @@ try {
     $manifest|ConvertTo-Json -Depth 6|Set-Content -LiteralPath $manifestFile -Encoding UTF8
     $manifestHash=(Get-FileHash -LiteralPath $manifestFile -Algorithm SHA256).Hash
     [void](Read-NspSqliteBackup $backup $manifestHash)
-    Check $true 'valid manifest and snapshot verified'
+    Check $true 'valid manifest and schema3 asset linkage verified'
+    $missing=Join-Path $root 'missing-assets';[void](New-Item -ItemType Directory -Path $missing)
+    Reject {Assert-NspSqliteIntegrity $snapshot $missing} 'missing referenced asset rejected'
     Reject {Read-NspSqliteBackup $backup ('0'*64)} 'stale manifest proof rejected'
     [IO.File]::AppendAllText((Join-Path (Join-Path (Join-Path $backup 'assets') $digest.Substring(0,2)) ($digest+'.png')),'tampered')
     Reject {Read-NspSqliteBackup $backup $manifestHash} 'tampered asset rejected'
+    Reject {Assert-NspSqliteIntegrity $snapshot (Join-Path $backup 'assets')} 'referenced asset hash mismatch rejected'
     Check ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ceq $sourceHash) 'original database unchanged'
     Write-Output "$script:passed isolated SQLite helper checks passed. Real IIS/Portfolio acceptance remains separate."
 }finally{Remove-Item -LiteralPath $root -Recurse -Force}

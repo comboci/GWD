@@ -13,6 +13,8 @@ try {
     if($provider -ceq 'SQLite' -and $op -eq 'InitializeSql'){throw 'SQL initialization is disabled for SQLite.'}
     $expectedBackupHash=if($null -eq $request.PSObject.Properties['ExpectedBackupManifestHash']){''}else{[string]$request.ExpectedBackupManifestHash}
     if($expectedBackupHash -and (-not $apply -or $op -ne 'RestoreDrill' -or $expectedBackupHash -notmatch '^[a-fA-F0-9]{64}$')){throw 'Unexpected restore manifest proof.'}
+    $expectedReleaseHash=if($null -eq $request.PSObject.Properties['ExpectedReleaseManifestHash']){''}else{[string]$request.ExpectedReleaseManifestHash}
+    if($expectedReleaseHash -and ($op -notin @('Install','Update','FastUpdate','Rollback') -or $expectedReleaseHash -notmatch '^[a-fA-F0-9]{64}$')){throw 'Unexpected release manifest proof.'}
     if($op -notin @('Validate','Install','InitializeSql','Activate','Update','FastUpdate','Health','Rollback','Backup','RestoreDrill')){throw 'Unsupported operation.'}
     if($apply -and $op -in @('Validate','Health')){throw 'Read-only operation cannot Apply.'}
     . "$PSScriptRoot\NSPPortfolio.Common.ps1"
@@ -34,13 +36,13 @@ try {
             SqlInstance=$sql;DatabaseProvider=$provider;ManagerUsers=[string[]]@($request.ManagerUsers);ManagerGroups=[string[]]@($request.ManagerGroups)
             ReaderUsers=[string[]]@($request.ReaderUsers);ReaderGroups=[string[]]@($request.ReaderGroups)
         }
-        & "$PSScriptRoot\Install-NSPPortfolioIis.ps1" @common @p -Apply:$apply
+        & "$PSScriptRoot\Install-NSPPortfolioIis.ps1" @common @p -ExpectedReleaseManifestHash $expectedReleaseHash -Apply:$apply
     }elseif($op -eq 'InitializeSql'){
         & "$PSScriptRoot\Initialize-NSPPortfolioSql.ps1" -SqlInstance $sql -MigrationFolder "$PSScriptRoot\Sql" -DatabaseCreationPolicy ([string]$request.DatabaseCreationPolicy) -DatabaseCreationDirectory ([string]$request.DatabaseCreationDirectory) -HostingRoot $hosting -DataRoot $data -BackupRoot $backup -Apply:$apply
     }elseif($op -eq 'Activate'){
-        & "$PSScriptRoot\Activate-NSPPortfolioRelease.ps1" -HostingRoot $hosting -HttpHost $hostName -DatabaseProvider $provider -ExpectedActiveProof $expectedActiveProof -Apply:$apply
+        & "$PSScriptRoot\Activate-NSPPortfolioRelease.ps1" -HostingRoot $hosting -HttpHost $hostName -DatabaseProvider $provider -ExpectedActiveProof $expectedActiveProof -ExpectedDataRoot $data -ExpectedBackupRoot $backup -Apply:$apply
     }elseif($op -in @('Update','FastUpdate')){
-        & "$PSScriptRoot\Activate-NSPPortfolioRelease.ps1" -HostingRoot $hosting -HttpHost $hostName -DatabaseProvider $provider -PackageFolder $package -Fast:($op -eq 'FastUpdate') -ExpectedActiveProof $expectedActiveProof -Apply:$apply
+        & "$PSScriptRoot\Activate-NSPPortfolioRelease.ps1" -HostingRoot $hosting -HttpHost $hostName -DatabaseProvider $provider -PackageFolder $package -Fast:($op -eq 'FastUpdate') -ExpectedActiveProof $expectedActiveProof -ExpectedReleaseManifestHash $expectedReleaseHash -ExpectedDataRoot $data -ExpectedBackupRoot $backup -Apply:$apply
     }elseif($op -eq 'Health'){
         $lock=[Threading.Mutex]::new($false,'Global\NSPPortfolioDeploymentV1');$locked=$false
         try {
@@ -59,7 +61,7 @@ try {
             Write-Output ('Verified active HTTP release '+$m.releaseId)
         }finally{if($locked){$lock.ReleaseMutex()};$lock.Dispose()}
     }elseif($op -eq 'Rollback'){
-        & "$PSScriptRoot\Activate-NSPPortfolioRelease.ps1" -HostingRoot $hosting -HttpHost $hostName -DatabaseProvider $provider -ReleaseId ([string]$request.ReleaseId) -ExpectedActiveProof $expectedActiveProof -Apply:$apply
+        & "$PSScriptRoot\Activate-NSPPortfolioRelease.ps1" -HostingRoot $hosting -HttpHost $hostName -DatabaseProvider $provider -ReleaseId ([string]$request.ReleaseId) -ExpectedActiveProof $expectedActiveProof -ExpectedReleaseManifestHash $expectedReleaseHash -ExpectedDataRoot $data -ExpectedBackupRoot $backup -Apply:$apply
     }elseif($op -eq 'Backup'){
         if($provider -ceq 'SQLite'){
             & "$PSScriptRoot\Invoke-NSPPortfolioSqliteRecovery.ps1" @common -Operation Backup -Apply:$apply

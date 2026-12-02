@@ -37,9 +37,9 @@ function Copy-NspSqliteColdFile([string]$Source,[string]$Destination) {
         Assert-NspSqliteColdFile $Source
     }finally{$s.Dispose()}
 }
-function Assert-NspSqliteIntegrity([string]$Path) {
+function Assert-NspSqliteIntegrity([string]$Path,[string]$AssetRoot='') {
     Assert-NspSqliteColdFile $Path
-    if(-not ('GwdColdSqliteIntegrityV337' -as [type])){
+    if(-not ('GwdColdSqliteIntegrityV338' -as [type])){
         # Only the Windows system SQLite DLL, never a backup/package binary.
         # Missing DLL or unsupported entrypoint fails closed.
         Add-Type -TypeDefinition @'
@@ -47,8 +47,10 @@ using System;
 using System.IO;
 using System.Text;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-public static class GwdColdSqliteIntegrityV337 {
+public static class GwdColdSqliteIntegrityV338 {
     const string Dll = "winsqlite3.dll";
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
     static extern int sqlite3_open_v2(byte[] path, out IntPtr db, int flags, IntPtr vfs);
@@ -63,9 +65,11 @@ public static class GwdColdSqliteIntegrityV337 {
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
     static extern int sqlite3_column_int(IntPtr stmt, int column);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
+    static extern long sqlite3_column_int64(IntPtr stmt, int column);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
     static extern int sqlite3_finalize(IntPtr stmt);
     static byte[] Utf8(string s) { return Encoding.UTF8.GetBytes(s + "\0"); }
-    static void Check(IntPtr db, string sql, int mode) {
+    static void Check(IntPtr db, string sql, int mode, int expected=0) {
         IntPtr stmt=IntPtr.Zero;
         try {
             if(sqlite3_prepare_v2(db,Utf8(sql),-1,out stmt,IntPtr.Zero)!=0 || stmt==IntPtr.Zero)
@@ -76,11 +80,37 @@ public static class GwdColdSqliteIntegrityV337 {
                     throw new IOException("SQLite integrity_check did not return exactly ok.");
             } else if(mode==1) {
                 if(rc!=101) throw new IOException("SQLite foreign_key_check failed.");
-            } else if(rc!=100 || sqlite3_column_int(stmt,0)<1 || sqlite3_step(stmt)!=101)
-                throw new IOException("SQLite application tables missing.");
+            } else if(rc!=100 || sqlite3_column_int(stmt,0)!=expected || sqlite3_step(stmt)!=101)
+                throw new IOException("SQLite Schema 3 contract verification failed.");
         } finally { if(stmt!=IntPtr.Zero) sqlite3_finalize(stmt); }
     }
-    public static void Verify(string path) {
+    static void CheckAssets(IntPtr db,string assetRoot) {
+        IntPtr stmt=IntPtr.Zero;
+        try {
+            if(sqlite3_prepare_v2(db,Utf8("SELECT Sha256,MediaType,Bytes FROM PB_Asset"),-1,out stmt,IntPtr.Zero)!=0 || stmt==IntPtr.Zero)
+                throw new IOException("SQLite asset query failed.");
+            int rc;
+            while((rc=sqlite3_step(stmt))==100) {
+                string hash=Marshal.PtrToStringAnsi(sqlite3_column_text(stmt,0));
+                string media=Marshal.PtrToStringAnsi(sqlite3_column_text(stmt,1));
+                long bytes=sqlite3_column_int64(stmt,2);
+                string ext=media=="image/png"?"png":media=="image/jpeg"?"jpg":media=="image/webp"?"webp":media=="image/gif"?"gif":null;
+                if(hash==null || !Regex.IsMatch(hash,@"\A[a-f0-9]{64}\z") || ext==null || bytes<=0)
+                    throw new IOException("Invalid SQLite asset identity.");
+                string folder=Path.Combine(assetRoot,hash.Substring(0,2));
+                string file=Path.Combine(folder,hash+"."+ext);
+                if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0 || (File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)
+                    throw new IOException("Unsafe SQLite asset path.");
+                using(var stream=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read))
+                using(var sha=SHA256.Create()) {
+                    if(stream.Length!=bytes || BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant()!=hash)
+                        throw new IOException("SQLite referenced asset missing or corrupt.");
+                }
+            }
+            if(rc!=101) throw new IOException("SQLite asset enumeration failed.");
+        } finally { if(stmt!=IntPtr.Zero) sqlite3_finalize(stmt); }
+    }
+    public static void Verify(string path,string assetRoot) {
         IntPtr db=IntPtr.Zero;
         string uri=new Uri(Path.GetFullPath(path)).AbsoluteUri+"?mode=ro&immutable=1";
         try {
@@ -88,41 +118,29 @@ public static class GwdColdSqliteIntegrityV337 {
                 throw new IOException("SQLite snapshot could not be opened read-only.");
             Check(db,"PRAGMA integrity_check",0);
             Check(db,"PRAGMA foreign_key_check",1);
-            Check(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",2);
+            Check(db,"PRAGMA application_id",2,1314082896);
+            Check(db,"PRAGMA user_version",2,3);
+            Check(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('PB_Schema','PB_Workspace','PB_Project','PB_Portfolio','PB_Page','PB_Asset','PB_ProjectAsset','PB_Backup')",2,8);
+            Check(db,"SELECT CASE WHEN count(*)=3 AND sum(CASE WHEN Version IN (1,2,3) THEN 1 ELSE 0 END)=3 THEN 1 ELSE 0 END FROM PB_Schema",2,1);
+            if(!String.IsNullOrEmpty(assetRoot)) CheckAssets(db,assetRoot);
         } finally { if(db!=IntPtr.Zero) sqlite3_close(db); }
     }
 }
 '@ -ErrorAction Stop
     }
     $hash=(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
-    [GwdColdSqliteIntegrityV337]::Verify($Path)
+    if($AssetRoot){$AssetRoot=Get-SafeLocalPath $AssetRoot;[void]@(Get-SafeTreeFiles $AssetRoot)}
+    [GwdColdSqliteIntegrityV338]::Verify($Path,$AssetRoot)
     Assert-NspSqliteColdFile $Path
     if((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -cne $hash){throw 'SQLite integrity check changed snapshot bytes.'}
 }
 function Copy-NspSqliteAssets([string]$Source,[string]$Target) {
-    $Source=Get-SafeLocalPath $Source
-    [void](Get-SafeLocalPath $Target)
-    if(Test-Path -LiteralPath $Target){throw 'Asset destination already exists.'}
-    [void](New-Item -ItemType Directory -Path $Target)
-    foreach($f in Get-SafeTreeFiles $Source){
-        $relative=$f.FullName.Substring($Source.Length+1).Replace('\','/')
-        if($relative -match '(^|/)\.health-[a-f0-9]+$' -or $relative -match '\.tmp$'){continue}
-        if($relative -cnotmatch '^([a-f0-9]{2})/([a-f0-9]{64})\.(png|jpg|webp|gif)$' -or $Matches[1] -cne $Matches[2].Substring(0,2)){throw ('Unexpected asset path: '+$relative)}
-        $digest=$Matches[2]
-        if((Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $digest){throw 'Source asset digest mismatch.'}
-        $out=Join-Path $Target $relative
-        [void](New-Item -ItemType Directory -Path (Split-Path -Parent $out) -Force)
-        [IO.File]::Copy($f.FullName,$out,$false)
-        if((Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant() -cne $digest){throw 'Copied asset digest mismatch.'}
-    }
+    Copy-NspVerifiedAssets $Source $Target
 }
 function Read-NspSqliteBackup([string]$Root,[string]$ExpectedHash='') {
     $Root=Get-SafeLocalPath $Root
     $manifestPath=Join-Path $Root 'backup-manifest.json'
-    $item=Get-Item -LiteralPath $manifestPath
-    if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 1 -or $item.Length -gt 16777216){throw 'Unsafe SQLite backup manifest.'}
-    if($ExpectedHash -and (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash -ine $ExpectedHash){throw 'Approved SQLite backup manifest changed; plan again.'}
-    $m=Get-Content -LiteralPath $manifestPath -Raw|ConvertFrom-Json
+    $m=Read-NspVerifiedManifest $manifestPath $ExpectedHash
     if($m.contract -ne 1 -or $m.provider -cne 'SQLite' -or $m.database -cne 'NSPPortfolio' -or $m.schema -ne 3){throw 'Wrong SQLite backup contract/provider.'}
     Assert-NspInventory $Root $m.files 'backup-manifest.json'
     if(@($m.files|Where-Object {$_.path -ceq 'database/Portfolio.db'}).Count -ne 1){throw 'Canonical SQLite database missing.'}
@@ -132,7 +150,7 @@ function Read-NspSqliteBackup([string]$Root,[string]$ExpectedHash='') {
             throw 'Unexpected backup asset identity.'
         }
     }
-    Assert-NspSqliteIntegrity (Join-Path $Root 'database/Portfolio.db')
     if(-not(Test-Path -LiteralPath (Join-Path $Root 'assets') -PathType Container)){throw 'Backup assets directory missing.'}
+    Assert-NspSqliteIntegrity (Join-Path $Root 'database/Portfolio.db') (Join-Path $Root 'assets')
     return $m
 }

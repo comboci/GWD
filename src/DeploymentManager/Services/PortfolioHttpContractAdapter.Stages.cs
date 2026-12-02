@@ -167,12 +167,13 @@ internal sealed partial class PortfolioHttpContractAdapter
         {
             ValidateStage(route,p,5);ValidateStage(route,p,6);
         }
-        string packageProof="",recoveryProof="";
+        string packageProof="",recoveryProof="",releaseManifestHash="";
         if(choice.RequiresPackage)
         {
             var package=ValidatePackage(request.PackageFolder,ct);
             if(sqlite&&!package.SupportsSQLite)throw new IOException("Selected package does not support the selected provider.");
-            packageProof=package.ReleaseId+"|"+package.Commit+"|"+WorkspaceSynchronizer.Hash(Path.Combine(request.PackageFolder,ReleaseManifest));
+            releaseManifestHash=WorkspaceSynchronizer.Hash(Path.Combine(request.PackageFolder,ReleaseManifest));
+            packageProof=package.ReleaseId+"|"+package.Commit+"|"+releaseManifestHash;
         }
         if(request.Operation=="Rollback")
         {
@@ -181,6 +182,7 @@ internal sealed partial class PortfolioHttpContractAdapter
             if(identity.ReleaseId!=request.ReleaseId||sqlite&&!identity.SupportsSQLite)
                 throw new IOException("Retained release does not match rollback selection.");
             recoveryProof=WorkspaceSynchronizer.Hash(Path.Combine(retained,ReleaseManifest));
+            releaseManifestHash=recoveryProof;
         }
         if(request.Operation=="RestoreDrill")
         {
@@ -199,34 +201,12 @@ internal sealed partial class PortfolioHttpContractAdapter
         var detail=choice.Detail+(packageProof.Length==0?"":" Package: "+packageProof.Split('|')[0])+
             (request.Operation=="Install"&&sqlite?" New database: "+p.DatabaseFilePath:"")+
             (request.Operation=="InitializeSql"?" Storage: "+request.DatabaseCreationPolicy+" "+request.DatabaseCreationDirectory:"");
+        var requiresActive=request.Operation is "Activate" or "Update" or "FastUpdate" or "Rollback";
         return new(fingerprint,request.Operation,choice.CanApply,detail,
-            async (apply,proof,progress)=>{
-                if(apply&&!choice.CanApply)throw new InvalidOperationException("This operation is read-only or Fast Local Test is selected. Select a deployment build mode before applying.");
-                var requiresActive=request.Operation is "Activate" or "Update" or "FastUpdate" or "Rollback";
-                if(apply&&requiresActive&&!PortfolioDeployment.ValidActiveProof(proof))
-                    throw new IOException("Apply requires the observed active site/release/state from Check / Plan.");
-                var collector=new ActiveProofProgress(progress);
-                await PortfolioDeployment.RunAsync(request with{Apply=apply,ExpectedActiveProof=apply&&requiresActive?proof:"",
-                    ExpectedBackupManifestHash=apply&&request.Operation=="RestoreDrill"?recoveryProof:""},collector);
-                if(!apply&&requiresActive)
-                {
-                    var found=collector.Proofs.ToArray();
-                    if(found.Length!=1||!PortfolioDeployment.ValidActiveProof(found[0]))
-                        throw new IOException("No unique active release proof was produced by the plan.");
-                    return found[0];
-                }
-                return "";
-            });
-    }
-
-    private sealed class ActiveProofProgress(IProgress<string> progress):IProgress<string>
-    {
-        internal readonly System.Collections.Concurrent.ConcurrentQueue<string> Proofs=new();
-        public void Report(string value)
-        {
-            const string prefix="GWD_ACTIVE_PROOF=";
-            if(value.StartsWith(prefix,StringComparison.Ordinal))Proofs.Enqueue(value[prefix.Length..]);
-            progress.Report(value);
-        }
+            (apply,proof,progress)=>ContractOperationExecution.RunAsync(choice.CanApply,apply,proof,"GWD_ACTIVE_PROOF=",
+                requiresActive?PortfolioDeployment.ValidActiveProof:null,progress,collector=>
+                    PortfolioDeployment.RunAsync(request with{Apply=apply,ExpectedActiveProof=apply&&requiresActive?proof:"",
+                        ExpectedBackupManifestHash=apply&&request.Operation=="RestoreDrill"?recoveryProof:"",
+                        ExpectedReleaseManifestHash=request.Operation is ("Install" or "Update" or "FastUpdate" or "Rollback")?releaseManifestHash:""},collector)));
     }
 }

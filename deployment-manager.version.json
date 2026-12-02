@@ -1,6 +1,6 @@
 {
-  "version": "337.0.0",
+  "version": "338.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V337 candidate — provider-specific cold SQLite recovery in shared operations, restore proof and path guards; NOT ACCEPTED"
+  "commitNote": "V338 candidate — shared execution evidence, locked release manifest proof, full isolated SQL assets and SQLite Schema 3 verification; NOT ACCEPTED"
 }

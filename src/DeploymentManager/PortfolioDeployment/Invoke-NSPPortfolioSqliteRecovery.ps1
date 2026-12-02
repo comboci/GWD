@@ -43,21 +43,7 @@ try {
         if($Operation -eq 'Backup'){
             Assert-NspColdTarget $sm
         }else{
-            Assert-OtherSitePaths $sm @($RestoreRoot,$BackupFolder)
-            # Restore drill must work even when production DB is missing.
-            if(($null -eq $site) -ne ($null -eq $pool)){throw 'Incomplete dedicated IIS target; manual review required.'}
-            if($null -ne $site){
-                foreach($app in $site.Applications){foreach($vdir in $app.VirtualDirectories){
-                    $live=[Environment]::ExpandEnvironmentVariables($vdir.PhysicalPath)
-                    Assert-SeparatePaths @($RestoreRoot,$live)
-                    Assert-SeparatePaths @($BackupFolder,$live)
-                }}
-                $entry=@($pool.GetCollection('environmentVariables')|Where-Object {$_.GetAttributeValue('name') -eq 'Portfolio__DataRoot'})
-                if($entry.Count -ne 1){throw 'Cannot determine configured production data root.'}
-                $liveData=Get-SafeLocalPath ([string]$entry[0].GetAttributeValue('value'))
-                Assert-SeparatePaths @($RestoreRoot,$liveData)
-                Assert-SeparatePaths @($BackupFolder,$liveData)
-            }
+            Assert-NspIsolatedRecoveryPaths $sm $RestoreRoot $BackupFolder
         }
     }finally{$sm.Dispose()}
 
@@ -75,6 +61,7 @@ try {
         Copy-NspSqliteColdFile $source (Join-Path $dest 'database/Portfolio.db')
         Assert-NspSqliteIntegrity (Join-Path $dest 'database/Portfolio.db')
         Copy-NspSqliteAssets $assets (Join-Path $dest 'assets')
+        Assert-NspSqliteIntegrity (Join-Path $dest 'database/Portfolio.db') (Join-Path $dest 'assets')
         $sm=Open-NspIis
         try{Assert-NspColdTarget $sm}finally{$sm.Dispose()}
         $manifest=[ordered]@{contract=1;provider='SQLite';database='NSPPortfolio';schema=3;id=$id;createdUtc=[DateTime]::UtcNow.ToString('O');files=@(Get-NspInventory $dest 'backup-manifest.json')}
@@ -93,7 +80,7 @@ try {
         Copy-NspSqliteColdFile (Join-Path $BackupFolder 'database/Portfolio.db') (Join-Path $RestoreRoot 'database/Portfolio.db')
         Copy-NspSqliteAssets (Join-Path $BackupFolder 'assets') (Join-Path $RestoreRoot 'assets')
         Assert-NspInventory $RestoreRoot $manifest.files
-        Assert-NspSqliteIntegrity (Join-Path $RestoreRoot 'database/Portfolio.db')
+        Assert-NspSqliteIntegrity (Join-Path $RestoreRoot 'database/Portfolio.db') (Join-Path $RestoreRoot 'assets')
         Write-Output ('SQLite restore drill verified in isolated data root: '+$RestoreRoot+'; no production cutover.')
     }
 }finally{if($locked){$lock.ReleaseMutex()};$lock.Dispose()}

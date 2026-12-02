@@ -39,6 +39,10 @@ internal static class PortfolioDeploymentTests
         Reject(()=>PortfolioDeployment.ValidateRequest(sqliteRecovery with{Operation="RestoreDrill",Apply=true,ExpectedBackupManifestHash="bad"}),"malformed restore proof rejected");
         Reject(()=>PortfolioDeployment.ValidateRequest(sqliteRecovery with{Operation="Backup",Apply=true,ExpectedBackupManifestHash=new string('a',64)}),"restore proof cannot authorize backup");
         Reject(()=>PortfolioDeployment.ValidateRequest(sqliteRecovery with{Operation="RestoreDrill",ExpectedBackupManifestHash=new string('a',64)}),"restore proof not accepted for read-only plan");
+        Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Backup",ExpectedReleaseManifestHash=new string('a',64)}),"release proof cannot authorize backup");
+        Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Rollback",ExpectedReleaseManifestHash="invalid"}),"malformed release proof rejected");
+        PortfolioDeployment.ValidateRequest(new(){Operation="Rollback",HttpHost="localhost",ReleaseId="0.4.3-0123456789ab",ExpectedReleaseManifestHash=new string('a',64)});
+        Check(true,"valid release proof accepted for rollback plan");
         const string proof="123|0.4.3-0123456789ab|Started|Stopped";
         Check(PortfolioDeployment.ValidActiveProof(proof)&&!PortfolioDeployment.ValidActiveProof("123|0.4.3-0123456789ab|Starting|Stopped"),
             "Active plan proof binds exact stable site/pool states and release identity");

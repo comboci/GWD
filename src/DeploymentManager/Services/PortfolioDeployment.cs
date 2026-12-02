@@ -35,6 +35,8 @@ public sealed record PortfolioDeploymentRequest
     public string ExpectedActiveProof { get; init; } = "";
     // Bind the approved RestoreDrill to the exact manifest at execution.
     public string ExpectedBackupManifestHash { get; init; } = "";
+    // Bind Install/Update/FastUpdate/Rollback to the exact approved release manifest.
+    public string ExpectedReleaseManifestHash { get; init; } = "";
 }
 
 public static class PortfolioDeployment
@@ -74,6 +76,10 @@ public static class PortfolioDeployment
         if(!string.IsNullOrEmpty(request.ExpectedBackupManifestHash)&&(!request.Apply||request.Operation!="RestoreDrill"||
             !System.Text.RegularExpressions.Regex.IsMatch(request.ExpectedBackupManifestHash,@"\A[0-9A-Fa-f]{64}\z")))
             throw new ArgumentException("Invalid expected restore manifest hash.");
+        if(!string.IsNullOrEmpty(request.ExpectedReleaseManifestHash)&&(
+            request.Operation is not ("Install" or "Update" or "FastUpdate" or "Rollback")||
+            !System.Text.RegularExpressions.Regex.IsMatch(request.ExpectedReleaseManifestHash,@"\A[0-9A-Fa-f]{64}\z")))
+            throw new ArgumentException("Invalid expected release manifest hash.");
         if(request.Operation is ("Validate" or "Health") && request.Apply)throw new ArgumentException("Validate and Health are read-only.");
         if(!string.IsNullOrEmpty(request.ExpectedActiveProof)&&(!request.Apply||
             request.Operation is not ("Activate" or "Update" or "FastUpdate" or "Rollback")||

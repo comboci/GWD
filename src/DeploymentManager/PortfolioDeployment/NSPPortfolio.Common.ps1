@@ -87,6 +87,24 @@ function Assert-NspInventory([string]$Root,$Expected,[string]$Exclude='') {
         }
     }
 }
+# Read and hash the same locked bytes. Reject links and oversized manifests.
+function Read-NspVerifiedManifest([string]$Path,[string]$ExpectedHash='') {
+    [void](Get-SafeLocalPath (Split-Path -Parent $Path))
+    $item=Get-Item -LiteralPath $Path
+    if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 1 -or $item.Length -gt 16777216){throw 'Unsafe or oversized manifest.'}
+    if($ExpectedHash -and $ExpectedHash -notmatch '^[a-fA-F0-9]{64}$'){throw 'Invalid expected manifest proof.'}
+    $stream=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try{
+        if($stream.Length -lt 1 -or $stream.Length -gt 16777216){throw 'Invalid manifest size.'}
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try{$hash=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')}finally{$sha.Dispose()}
+        if($ExpectedHash -and $hash -ine $ExpectedHash){throw 'Approved manifest changed; plan again.'}
+        $stream.Position=0
+        $reader=[IO.StreamReader]::new($stream,[Text.Encoding]::UTF8,$true)
+        try{return ($reader.ReadToEnd()|ConvertFrom-Json)}finally{$reader.Dispose()}
+    }finally{$stream.Dispose()}
+}
+
 function Assert-NspPublishLayout([string]$Root) {
     foreach ($file in @('NSP.Portfolio.Server.dll','NSP.Portfolio.Server.deps.json','NSP.Portfolio.Server.runtimeconfig.json','web.config',
         'EditorSource/index.html','EditorSource/Portfolio Instruction/feature.js','EditorSource/Portfolio Instruction/feature.json',
@@ -97,10 +115,10 @@ function Assert-NspPublishLayout([string]$Root) {
     $ancm=$web.SelectSingleNode('//aspNetCore')
     if ($null -eq $ancm -or $ancm.GetAttribute('hostingModel') -ine 'inprocess') { throw 'Expected in-process ASP.NET Core web.config.' }
 }
-function Read-NspRelease([string]$Root) {
+function Read-NspRelease([string]$Root,[string]$ExpectedManifestHash='') {
     $rootPath=Get-SafeLocalPath $Root
     Assert-NspPublishLayout $rootPath
-    $m=Get-Content -LiteralPath (Join-Path $rootPath $script:NspManifest) -Raw | ConvertFrom-Json
+    $m=Read-NspVerifiedManifest (Join-Path $rootPath $script:NspManifest) $ExpectedManifestHash
     if ($m.contract -ne 2 -or $m.protocol -cne 'http' -or $m.sqlSchema -ne 3 -or $m.browserVersion -ne 348 -or
         [string]$m.commit -notmatch '^[a-f0-9]{40}$' -or [string]$m.releaseId -notmatch '^0\.4\.[0-9]+-[a-f0-9]{12}$' -or
         [version]$m.serverVersion -lt [version]'0.4.3' -or $m.releaseId -cne ($m.serverVersion+'-'+$m.commit.Substring(0,12))) {
@@ -130,13 +148,13 @@ function Get-NspConfiguredProvider($Pool) {
 function Assert-NspDatabaseProvider($Pool,[string]$Expected) {
     if((Get-NspConfiguredProvider $Pool) -cne $Expected){throw 'Installed database provider differs from request. No implicit data conversion is allowed.'}
 }
-function Copy-NspRelease([string]$Source,[string]$HostingRoot) {
-    $m=Read-NspRelease $Source
+function Copy-NspRelease([string]$Source,[string]$HostingRoot,[string]$ExpectedManifestHash='') {
+    $m=Read-NspRelease $Source $ExpectedManifestHash
     $releases=Join-Path (Get-SafeLocalPath $HostingRoot) 'releases'
     $dest=Join-Path $releases $m.releaseId
     Assert-SeparatePaths @($Source,$dest)
     if (Test-Path -LiteralPath $dest) {
-        $existing=Read-NspRelease $dest
+        $existing=Read-NspRelease $dest $ExpectedManifestHash
         if ($existing.commit -cne $m.commit) { throw 'Existing release identity mismatch.' }
         Assert-NspInventory $dest $m.files $script:NspManifest
         return $dest
@@ -147,10 +165,53 @@ function Copy-NspRelease([string]$Source,[string]$HostingRoot) {
         $relative=$f.FullName.Substring((Get-SafeLocalPath $Source).Length+1)
         $target=Join-Path $dest $relative
         [void](New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force)
-        Copy-Item -LiteralPath $f.FullName -Destination $target -ErrorAction Stop
+        [IO.File]::Copy($f.FullName,$target,$false)
     }
-    [void](Read-NspRelease $dest)
+    [void](Read-NspRelease $dest $ExpectedManifestHash)
+    Assert-NspInventory $dest $m.files $script:NspManifest
     return $dest
+}
+function Copy-NspVerifiedAssets([string]$Source,[string]$Target) {
+    $Source=Get-SafeLocalPath $Source
+    [void](Get-SafeLocalPath $Target)
+    if(Test-Path -LiteralPath $Target){throw 'Asset destination already exists.'}
+    [void](New-Item -ItemType Directory -Path $Target)
+    foreach($f in Get-SafeTreeFiles $Source){
+        $relative=$f.FullName.Substring($Source.Length+1).Replace('\','/')
+        if($relative -match '(^|/)\.health-[a-f0-9]+$' -or $relative -match '\.tmp$'){continue}
+        if($relative -cnotmatch '^([a-f0-9]{2})/([a-f0-9]{64})\.(png|jpg|webp|gif)$' -or $Matches[1] -cne $Matches[2].Substring(0,2)){throw ('Unexpected asset path: '+$relative)}
+        $digest=$Matches[2]
+        if((Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $digest){throw 'Source asset digest mismatch.'}
+        $out=Join-Path $Target $relative
+        [void](New-Item -ItemType Directory -Path (Split-Path -Parent $out) -Force)
+        [IO.File]::Copy($f.FullName,$out,$false)
+        if((Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant() -cne $digest){throw 'Copied asset digest mismatch.'}
+    }
+}
+function Assert-NspRestoredAssetInventory([string]$Root,$ManifestFiles) {
+    $expected=@($ManifestFiles|Where-Object {$_.path.StartsWith('assets/',[StringComparison]::Ordinal)}|ForEach-Object{
+        [pscustomobject]@{path=$_.path.Substring(7);bytes=[long]$_.bytes;sha256=$_.sha256}
+    })
+    $actual=@(Get-NspInventory $Root)
+    if($actual.Count -ne $expected.Count){throw 'Restored asset count differs from backup manifest.'}
+    if($expected.Count -gt 0){Assert-NspInventory $Root $expected}
+}
+function Assert-NspIsolatedRecoveryPaths($Manager,[string]$RestoreRoot,[string]$BackupFolder) {
+    Assert-OtherSitePaths $Manager @($RestoreRoot,$BackupFolder)
+    $site=$Manager.Sites[$script:NspSite];$pool=$Manager.ApplicationPools[$script:NspPool]
+    if(($null -eq $site) -ne ($null -eq $pool)){throw 'Incomplete dedicated IIS target; manual review required.'}
+    if($null -ne $site){
+        foreach($app in $site.Applications){foreach($vdir in $app.VirtualDirectories){
+            $live=[Environment]::ExpandEnvironmentVariables($vdir.PhysicalPath)
+            Assert-SeparatePaths @($RestoreRoot,$live)
+            Assert-SeparatePaths @($BackupFolder,$live)
+        }}
+        $entry=@($pool.GetCollection('environmentVariables')|Where-Object {$_.GetAttributeValue('name') -eq 'Portfolio__DataRoot'})
+        if($entry.Count -ne 1){throw 'Cannot determine configured production data root.'}
+        $liveData=Get-SafeLocalPath ([string]$entry[0].GetAttributeValue('value'))
+        Assert-SeparatePaths @($RestoreRoot,$liveData)
+        Assert-SeparatePaths @($BackupFolder,$liveData)
+    }
 }
 function Open-NspIis {
     $dll=Join-Path $env:windir 'System32\inetsrv\Microsoft.Web.Administration.dll'

@@ -1,0 +1,33 @@
+{
+  "version": "V338.0.0",
+  "parent": "0120d43de6bfd0261bc4229f9c03bb501576d9cb",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Extract shared ContractOperationExecution plan/apply evidence gate from Portfolio adapter. Preserve adapter-specific execution and existing wizard approval.",
+    "Bind exact approved release manifest SHA256 through Install, Update, FastUpdate and Rollback into locked script checks and copied release verification; reject package overlap with live persistent data and backup roots; preserve activation journal, active proof and no-op checks.",
+    "Share no-overwrite verified asset copying, live-target isolation and same-stream locked manifest parsing between SQL Server and SQLite. SQL Backup and Restore plans perform real read-only target/schema or backup header preflight; SQL Restore copies and verifies assets in the new isolated directory before SQL restore, checks restored references against copied files.",
+    "SQLite snapshot validation checks real Portfolio Schema 3 application_id, user_version, required tables and PB_Schema receipts; verify every PB_Asset file length/hash in backup and restored destination. Update Windows fixture with real Schema 3 synthetic DB and missing/corrupt asset regressions."
+  ],
+  "sourceEvidence": {
+    "portfolioSchemaCommit": "f4fe846fb246cca59d1c1af32aa66f8119a37015",
+    "path": "server/Sqlite/schema3.sql"
+  },
+  "limitations": [
+    "Cold SQLite only, requires stopped dedicated IIS site/pool; no online WAL backup or automatic production data restore.",
+    "Common operation gate and recovery primitives generalized; execution remains Portfolio Schema 3 adapter-specific. Other arbitrary projects/providers not qualified.",
+    "Windows PowerShell, .NET build, real IIS/SQL Server, installed winsqlite3.dll and real Portfolio browser acceptance not run. External administrators/filesystem writers are not serialized by the adapter mutex; no distributed transaction.",
+    "SQL restore now requires actual backup header access on Plan. Legacy SQL backup manifests without provider remain supported. Partial destinations are retained for manual inspection."
+  ],
+  "validation": {
+    "staticAnchors": "PASS (25 in-memory source assertions before commit)",
+    "sqliteFixtureV337": "PASS (Linux sqlite3 native integrity_check on original synthetic fixture)",
+    "sqliteNativeQueries": "PASS 8/8 (Linux Python sqlite3 harness using actual Portfolio schema: valid database/asset, wrong app ID/version, missing receipt/table, orphan FK, missing/wrong asset)",
+    "windowsBuild": "NOT_RUN",
+    "powershellRuntime": "NOT_RUN",
+    "windowsSqliteFixture": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "sourceGuardNode": "NOT_RUN"
+  }
+}

@@ -12,13 +12,14 @@ param(
     [string[]]$ManagerGroups=@(),
     [string[]]$ReaderUsers=@(),
     [string[]]$ReaderGroups=@(),
+    [string]$ExpectedReleaseManifestHash='',
     [switch]$Apply
 )
 . "$PSScriptRoot\NSPPortfolio.Common.ps1"
 $HostingRoot=Get-SafeLocalPath $HostingRoot;$DataRoot=Get-SafeLocalPath $DataRoot;$BackupRoot=Get-SafeLocalPath $BackupRoot
 $PackageFolder=Get-SafeLocalPath $PackageFolder
 Assert-SeparatePaths @($PackageFolder,$HostingRoot,$DataRoot,$BackupRoot)
-$m=Read-NspRelease $PackageFolder
+$m=Read-NspRelease $PackageFolder $ExpectedReleaseManifestHash
 if($DatabaseProvider -ceq 'SQLite'){
     if(-not(Test-NspPackageSupportsSqlite $PackageFolder)){throw 'Package does not support server-only SQLite.'}
     if([IO.DriveInfo]::new([IO.Path]::GetPathRoot($DataRoot)).DriveType -ne [IO.DriveType]::Fixed){throw 'SQLite DataRoot must be on a fixed local drive.'}
@@ -49,6 +50,7 @@ $locked=$false
 try {
     $locked=$lock.WaitOne(0)
     if (-not $locked) { throw 'Another Portfolio deployment is active.' }
+    $m=Read-NspRelease $PackageFolder $ExpectedReleaseManifestHash
     $sm=Open-NspIis
     try {
         if ($null -ne $sm.Sites[$script:NspSite] -or $null -ne $sm.ApplicationPools[$script:NspPool]) {
@@ -75,7 +77,7 @@ try {
             & icacls.exe $p /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
             if ($LASTEXITCODE -ne 0) { throw ('ACL setup failed: '+$p) }
         }
-        $release=Copy-NspRelease $PackageFolder $HostingRoot
+        $release=Copy-NspRelease $PackageFolder $HostingRoot $ExpectedReleaseManifestHash
         if($DatabaseProvider -ceq 'SQLite'){
             # Use only the verified application's one-time schema initializer. No SQL Server connection.
             $dotnet=Join-Path $env:ProgramFiles 'dotnet/dotnet.exe'

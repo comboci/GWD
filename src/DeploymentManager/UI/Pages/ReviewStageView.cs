@@ -17,6 +17,9 @@ internal sealed class ReviewStageView : UserControl
     private readonly Label _statusBanner;
     private ReviewStageActions? _actions;
     private readonly Color _defaultElapsedColor;
+    internal Button BackupNow { get; }
+    internal Button OpenRecoveryPoints { get; }
+    internal Button RestoreDrill { get; }
 
     internal ReviewStageView(ReviewStageState state, Control sharedLog)
     {
@@ -51,16 +54,22 @@ internal sealed class ReviewStageView : UserControl
         top.Controls.Add(modeHelp);
 
         var protection = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Padding = new Padding(8, 2, 8, 2) };
-        var backup = new CheckBox { Text = "Create Backup Before Deployment", AutoSize = true, Checked = state.Backup, Enabled = !state.OperationRunning };
+        var backup = new CheckBox { Text = "Backup application + selected database before deploy", AutoSize = true, Checked = state.Backup, Enabled = !state.OperationRunning };
         var keep = new CheckBox { Text = "Keep Previous Deployment for Rollback", AutoSize = true, Checked = state.KeepPrevious, Enabled = !state.OperationRunning };
         var count = new NumericUpDown { Minimum = 1, Maximum = 20, Value = Math.Clamp(state.KeepCount, 1, 20), Width = 55, Enabled = keep.Checked && !state.OperationRunning };
         protection.Controls.Add(backup);
         protection.Controls.Add(keep);
         protection.Controls.Add(new Label { Text = "Keep count:", AutoSize = true, Padding = new Padding(8, 4, 0, 0) });
         protection.Controls.Add(count);
-        protection.Controls.Add(new Label { Text = "Old releases are removed only after explicit confirmation in Deployment Cleanup.", AutoSize = true, MaximumSize = new Size(550, 0),
+        protection.Controls.Add(new Label { Text = "File rollback does not restore database data. Recovery points are retained separately; restore drill creates a new copy.", AutoSize = true, MaximumSize = new Size(550, 0),
             ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : Color.DarkOrange });
         top.Controls.Add(protection);
+        var recoveryActions=new FlowLayoutPanel {AutoSize=true,WrapContents=true,Padding=new Padding(8,0,8,2)};
+        BackupNow=new Button{Name="BackupNow",Text="Create recovery point now",AutoSize=true,Enabled=!state.OperationRunning};
+        OpenRecoveryPoints=new Button{Name="OpenRecoveryPoints",Text="Open recovery points",AutoSize=true,Enabled=!state.OperationRunning};
+        RestoreDrill=new Button{Name="RestoreDrill",Text="Restore to new test copy",AutoSize=true,Enabled=!state.OperationRunning};
+        recoveryActions.Controls.AddRange(new Control[]{BackupNow,OpenRecoveryPoints,RestoreDrill});
+        top.Controls.Add(recoveryActions);
         root.Controls.Add(top, 0, 0);
 
         var recoveryWarning = state.Status.Contains("UNSUCCESSFUL", StringComparison.OrdinalIgnoreCase)

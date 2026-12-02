@@ -4419,6 +4419,16 @@ public sealed partial class DeploymentService
         if (Directory.Exists(backupRoot))
             foreach (var directory in Directory.EnumerateDirectories(backupRoot, "*", SearchOption.TopDirectoryOnly))
                 candidates.Add((directory, "Application backup"));
+        // New recovery points and drill artifacts can be the only coherent
+        // database copy. They are never eligible for generic cleanup.
+        var recoveryRoot=RecoveryPointContract.Root(profile);
+        if(Directory.Exists(recoveryRoot))
+            foreach(var directory in Directory.EnumerateDirectories(recoveryRoot,"*",SearchOption.TopDirectoryOnly))
+                candidates.Add((directory,"Recovery point (retained)"));
+        var drillRoot=RecoveryPointContract.DrillRoot(profile);
+        if(Directory.Exists(drillRoot))
+            foreach(var directory in Directory.EnumerateDirectories(drillRoot,"*",SearchOption.TopDirectoryOnly))
+                candidates.Add((directory,"Restore drill (retained)"));
         var output = new List<CleanupCandidate>
         {
             new(active, Directory.GetLastWriteTimeUtc(active), 0, true, "ACTIVE IIS — protected")
@@ -4440,7 +4450,8 @@ public sealed partial class DeploymentService
                 "Application backup" => File.Exists(path + ".complete.json"),
                 _ => false
             };
-            bool protectedCandidate = isActive || !verifiedOwnership;
+            bool protectedCandidate = isActive || !verifiedOwnership ||
+                item.Kind is "Recovery point (retained)" or "Restore drill (retained)";
             long size = 0;
             if (!isActive)
                 foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))

@@ -261,6 +261,15 @@ internal static class GenericSourceDiscoveryTests
         recoveryBlocked=false;
         try{RecoveryPointContract.CopyExclusiveFileDatabase(accessFile,Path.Combine(recovery,"copy.accdb"),"Access");}catch(IOException){recoveryBlocked=true;}
         Check(recoveryBlocked,"Access lock sidecar blocks physical backup");
+        var recoveryProfile=new DeploymentProfile {DatabaseMode=DatabaseContract.None,DatabaseProvider="",ConnectionStringName="",
+            DatabaseName="",SqlInstance="",DatabaseFilePath=""};
+        var binding=RecoveryPointContract.DatabaseBinding(recoveryProfile);
+        Check(binding.Length==64,"No-database recovery point has deterministic nonsecret selection binding");
+        recoveryProfile.SqlPassword="synthetic-secret";
+        Check(RecoveryPointContract.DatabaseBinding(recoveryProfile)==binding,"Recovery receipt selection hash never uses SQL credentials");
+        recoveryProfile.DatabaseMode=DatabaseContract.SqlServer;recoveryProfile.DatabaseProvider="SqlServer";
+        recoveryProfile.ConnectionStringName="Main";recoveryProfile.SqlInstance="localhost";recoveryProfile.DatabaseName="Fixture";
+        Check(RecoveryPointContract.DatabaseBinding(recoveryProfile)!=binding,"Recovery point rejects changed database selection");
         Console.WriteLine("Generic source discovery, technology package and recovery file tests complete; no actual build, IIS, SQL or scripts executed.");
     }
 }

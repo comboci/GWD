@@ -1,6 +1,6 @@
 {
-  "version": "333.0.0",
+  "version": "334.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V333 candidate — coordinated application/database recovery points and isolated restore drill; NOT ACCEPTED"
+  "commitNote": "V334 candidate — common Review recovery controls and retained snapshot safeguards; NOT ACCEPTED"
 }

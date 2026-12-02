@@ -38,7 +38,7 @@ public sealed partial class DeploymentService
         catch{await connection.DisposeAsync();throw;}
     }
 
-    private static async Task<RecoverySqlIdentity> InspectRecoverySqlAsync(SqlConnection c,string name,string backupRoot,CancellationToken ct)
+    private static async Task<RecoverySqlIdentity> InspectRecoverySqlAsync(SqlConnection c,string name,string backupRoot,CancellationToken ct,DeploymentProfile? profile=null)
     {
         _=SqlRecoveryIdentifier(name);
         string server;string guid="";bool exists;long bytes=0;
@@ -75,6 +75,13 @@ LEFT JOIN sys.database_recovery_status r ON r.database_id=d.database_id;
                 if(r.GetByte(2) is not (0 or 1))throw new IOException("SQL backup/restore drill currently accepts ordinary data/log files only.");
                 var physical=DeploymentPathSafety.Normalize(r.GetString(0));
                 DeploymentPathSafety.RequireSeparate(backupRoot,physical);
+                if(profile is not null)
+                    foreach(var protectedTree in new[]{profile.HostingRoot,profile.SourceFolder,profile.ReadyPublishFolder,profile.WorkspaceRoot,
+                        profile.DeploymentRepositoryFolder,Path.Combine(profile.DeploymentRoot,"Staging"),
+                        Path.Combine(profile.DeploymentRoot,"BuildPackages"),Path.Combine(profile.DeploymentRoot,"Backups"),
+                        RecoveryPointContract.Root(profile),RecoveryPointContract.DrillRoot(profile)}
+                        .Where(x=>!string.IsNullOrWhiteSpace(x)))
+                        DeploymentPathSafety.RequireSeparate(protectedTree,physical);
                 bytes=checked(bytes+r.GetInt64(1));files++;
             }
             if(files==0||bytes<=0)throw new IOException("SQL physical file inventory unavailable.");
@@ -114,7 +121,7 @@ LEFT JOIN sys.database_recovery_status r ON r.database_id=d.database_id;
     private async Task<RecoveryDatabaseSnapshot> CaptureSqlRecoveryAsync(DeploymentProfile p,string payload,CancellationToken ct)
     {
         await using var c=await OpenRecoveryMasterAsync(p,ct);
-        var prior=await InspectRecoverySqlAsync(c,p.DatabaseName,payload,ct);
+        var prior=await InspectRecoverySqlAsync(c,p.DatabaseName,payload,ct,p);
         if(!prior.Exists)
         {
             SqlServerService.RequireCreationSelection(p);
@@ -135,7 +142,7 @@ LEFT JOIN sys.database_recovery_status r ON r.database_id=d.database_id;
         DeploymentPathSafety.Normalize(path);
         if(!File.Exists(path)||new FileInfo(path).Length==0)throw new IOException("SQL service backup file is not locally readable.");
         var id=await VerifyRecoverySqlBackupAsync(c,path,p.DatabaseName,prior.Server,null,ct);
-        var after=await InspectRecoverySqlAsync(c,p.DatabaseName,payload,ct);
+        var after=await InspectRecoverySqlAsync(c,p.DatabaseName,payload,ct,p);
         if(!after.Exists||after.DatabaseGuid!=prior.DatabaseGuid||after.Server!=prior.Server)
             throw new IOException("SQL database identity changed during backup; artifact retained but not completed.");
         return new("SqlServer","SqlServer","database/database.bak",prior.Server,p.DatabaseName,id,prior.DatabaseGuid);
@@ -144,13 +151,13 @@ LEFT JOIN sys.database_recovery_status r ON r.database_id=d.database_id;
     private async Task RequireRecoverySqlIdentityAsync(DeploymentProfile p,RecoveryDatabaseSnapshot snapshot,string payload,CancellationToken ct)
     {
         await using var c=await OpenRecoveryMasterAsync(p,ct);
-        var actual=await InspectRecoverySqlAsync(c,p.DatabaseName,payload,ct);
+        var actual=await InspectRecoverySqlAsync(c,p.DatabaseName,payload,ct,p);
         if(actual.Server!=snapshot.SqlServer||actual.Exists!=(snapshot.State=="SqlServer")||
             actual.Exists&&actual.DatabaseGuid!=snapshot.DatabaseGuid)
             throw new IOException("SQL database identity/absence changed after the recovery point. Do not adopt a newly created or replaced database.");
     }
 
-    private async Task<string> RestoreSqlDrillAsync(DeploymentProfile p,RecoveryDatabaseSnapshot snapshot,string payload,string drill,CancellationToken ct)
+    private async Task<string> RestoreSqlDrillAsync(DeploymentProfile p,RecoveryDatabaseSnapshot snapshot,string payload,string drill,string expectedBackupSha,CancellationToken ct)
     {
         await using var c=await OpenRecoveryMasterAsync(p,ct);
         await using(var q=c.CreateCommand())
@@ -162,6 +169,11 @@ LEFT JOIN sys.database_recovery_status r ON r.database_id=d.database_id;
                 throw new IOException("SQL restore drill requires sysadmin on the same verified local instance. No production database is replaced.");
         }
         var backup=DeploymentPathSafety.RelativeFile(payload,snapshot.File);
+        // Share read only with the verified local SQL instance; no concurrent
+        // write, rename or replacement of this backup file during RESTORE.
+        using var backupLease=new FileStream(backup,FileMode.Open,FileAccess.Read,FileShare.Read);
+        if(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(backupLease))!=expectedBackupSha)
+            throw new IOException("SQL backup changed after recovery receipt inspection.");
         _=await VerifyRecoverySqlBackupAsync(c,backup,snapshot.Database,snapshot.SqlServer,snapshot.BackupSetId,ct);
         var files=new List<RecoverySqlFile>();
         await using(var q=c.CreateCommand())

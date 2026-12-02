@@ -75,6 +75,49 @@ public sealed partial class WizardForm
             ratio => _reviewSplitRatio = ratio,
             () => OpenSiteWithBrowser(siteUrl, new BrowserChoice("System Default", null)),
             () => OpenTarget(folder!)));
+        view.BackupNow.Click+=async(_,_)=>await BusyAsync(view.BackupNow,async()=>
+        {
+            if(BlocksGenericWorkflow||IsRemoteTarget)throw new IOException("Recovery points require the standard local deployment workflow.");
+            var snapshot=_profile.SnapshotForHealth();
+            if(MessageBox.Show(this,
+                $"Create a complete recovery point for '{snapshot.ApplicationName}'?\r\nThe selected IIS site and app pool will be stopped during backup, then their original states restored. The source and live database will not be overwritten. Backup folder: {snapshot.BackupRoot}\r\nContinue?",
+                "Confirm recovery point",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            CancelBackgroundVerification();
+            var point=await Task.Run(()=>_deployment.CreateRecoveryPointNowAsync(snapshot));
+            AppendLog("[RECOVERY] Completed recovery point: "+point);
+            if(!view.IsDisposed)MessageBox.Show(this,"Recovery point completed; original IIS states restored. HTTP health was not checked.\r\n"+point,
+                "Backup completed",MessageBoxButtons.OK,MessageBoxIcon.Information);
+        });
+        view.OpenRecoveryPoints.Click+=async(_,_)=>await BusyAsync(view.OpenRecoveryPoints,async()=>
+        {
+            var snapshot=_profile.SnapshotForHealth();
+            var root=await Task.Run(()=>RecoveryPointContract.Root(snapshot));
+            if(!Directory.Exists(root))throw new IOException("No recovery point folder exists for the selected project yet.");
+            OpenTarget(root);
+        });
+        view.RestoreDrill.Click+=async(_,_)=>await BusyAsync(view.RestoreDrill,async()=>
+        {
+            if(BlocksGenericWorkflow||IsRemoteTarget)throw new IOException("Restore drill requires the standard local workflow.");
+            var snapshot=_profile.SnapshotForHealth();
+            var root=await Task.Run(()=>RecoveryPointContract.Root(snapshot));
+            if(!Directory.Exists(root))throw new IOException("No recovery point folder exists for this project.");
+            using var picker=new FolderBrowserDialog{Description="Choose a completed recovery point folder (not its payload)",SelectedPath=root,ShowNewFolderButton=false};
+            if(picker.ShowDialog(this)!=DialogResult.OK)return;
+            var point=picker.SelectedPath;
+            var manifest=await Task.Run(()=>_deployment.InspectRecoveryPoint(snapshot,point));
+            var consequence=manifest.Database.State=="SqlServer"
+                ?"A NEW restricted SQL database will be restored on the same local instance "+manifest.Database.SqlServer+". It consumes disk space and is not automatically deleted. This is not a security-isolated SQL instance."
+                :"Files will be restored only to a new test folder; no existing database file is replaced.";
+            if(MessageBox.Show(this,
+                $"Restore recovery point {manifest.Id} created {manifest.CreatedUtc:u}?\r\n{consequence}\r\nNo IIS site will be started or reconfigured; production data is not restored over its original location.",
+                "Confirm restore drill",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            CancelBackgroundVerification();
+            var restored=await Task.Run(()=>_deployment.RestoreRecoveryPointAsync(snapshot,point));
+            AppendLog("[RECOVERY] "+restored.Detail+" "+restored.Folder);
+            if(!view.IsDisposed)MessageBox.Show(this,restored.Detail+"\r\n"+restored.Folder+
+                (restored.RestoredSqlDatabase.Length>0?"\r\nNew SQL database: "+restored.RestoredSqlDatabase:""),
+                "Restore drill completed",MessageBoxButtons.OK,MessageBoxIcon.Information);
+        });
     }
 
     private Color ReviewElapsedColor() => CurrentProjectResult switch
@@ -85,6 +128,6 @@ public sealed partial class WizardForm
         _ => Color.RoyalBlue
     };
 
-    private string DescribeReview() => $"Application: {_profile.ApplicationName}\r\nBuild mode (selected on Project Source): {_profile.BuildMode}\r\nHosted website action: {(_profile.BuildMode == "Fast Local Test" ? "UNCHANGED — compile only" : "UPDATE after successful build")}\r\nDependency mode: {_profile.DependencyResolutionMode}\r\nOffline build: {_profile.OfflineBuild}\r\nTarget mode: {_profile.TargetMode}\r\nTarget: {_profile.TargetHost}\r\nDeployment Repository: {_profile.DeploymentRepositoryFolder}\r\nStable Build Workspace: {_profile.WorkspaceRoot}\r\nIncoming Source: {_profile.SourceFolder}\r\nReady publish folder: {_profile.ReadyPublishFolder}\r\nAPI project: {_profile.ApiProjectPath}\r\nBuild strategy: {_standardBuildStrategy}\r\nTarget runtime: {(BrowserWorkflow?"IIS Static Content / No Managed Code":ClassicWorkflow?"Classic .NET Framework / CLR v4 x64 Integrated":".NET "+_profile.TargetFrameworkMajor)}\r\nNode required: {_profile.RequiresNode}\r\nSQL: {_profile.SqlInstance}\r\nDatabase type: {_profile.DatabaseMode}\r\nDatabase: {_profile.DatabaseName}\r\nConnection key: {_profile.ConnectionStringName}\r\nDatabase file: {_profile.DatabaseFilePath}\r\nFirst SQL storage: {_profile.DatabaseCreationPolicy} {_profile.DatabaseCreationDirectory}\r\nHosted site folder: {_profile.HostingRoot}\r\nDeployment layout: {_profile.DeploymentLayout}\r\nDefault IIS website: {_profile.UseDefaultIisWebsite}\r\nPersistent data root: {_profile.DeploymentRoot}\r\nIIS site: {_profile.SiteName}\r\nApp pool: {_profile.AppPoolName}\r\nPort: {_profile.HttpPort}\r\nHealth: {_profile.HealthPath}";
+    private string DescribeReview() => $"Application: {_profile.ApplicationName}\r\nBuild mode (selected on Project Source): {_profile.BuildMode}\r\nHosted website action: {(_profile.BuildMode == "Fast Local Test" ? "UNCHANGED — compile only" : "UPDATE after successful build")}\r\nDependency mode: {_profile.DependencyResolutionMode}\r\nOffline build: {_profile.OfflineBuild}\r\nTarget mode: {_profile.TargetMode}\r\nTarget: {_profile.TargetHost}\r\nDeployment Repository: {_profile.DeploymentRepositoryFolder}\r\nStable Build Workspace: {_profile.WorkspaceRoot}\r\nIncoming Source: {_profile.SourceFolder}\r\nReady publish folder: {_profile.ReadyPublishFolder}\r\nAPI project: {_profile.ApiProjectPath}\r\nBuild strategy: {_standardBuildStrategy}\r\nTarget runtime: {(BrowserWorkflow?"IIS Static Content / No Managed Code":ClassicWorkflow?"Classic .NET Framework / CLR v4 x64 Integrated":".NET "+_profile.TargetFrameworkMajor)}\r\nNode required: {_profile.RequiresNode}\r\nSQL: {_profile.SqlInstance}\r\nDatabase type: {_profile.DatabaseMode}\r\nDatabase: {_profile.DatabaseName}\r\nConnection key: {_profile.ConnectionStringName}\r\nDatabase file: {_profile.DatabaseFilePath}\r\nFirst SQL storage: {_profile.DatabaseCreationPolicy} {_profile.DatabaseCreationDirectory}\r\nHosted site folder: {_profile.HostingRoot}\r\nDeployment layout: {_profile.DeploymentLayout}\r\nDefault IIS website: {_profile.UseDefaultIisWebsite}\r\nPersistent data root: {_profile.DeploymentRoot}\r\nRecovery point root: {_profile.BackupRoot}\r\nDatabase rollback: explicit restore drill only; production data never overwritten automatically\r\nIIS site: {_profile.SiteName}\r\nApp pool: {_profile.AppPoolName}\r\nPort: {_profile.HttpPort}\r\nHealth: {_profile.HealthPath}";
 
 }

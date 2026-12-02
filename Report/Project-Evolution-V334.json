@@ -1,0 +1,26 @@
+{
+  "version": "V334.0.0",
+  "parent": "923b42c60fa8f7f1ddb4a1fd5539ea0f059503a4",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Review page exposes existing predeploy backup option with explicit database scope, manual recovery point creation (confirmed stopped IIS interval with original states restored), open recovery folder and explicitly confirmed new-copy restore drill. No dedicated wizard.",
+    "Scope and receipt validation before file reads; restore application/file artifacts checked against completed receipt, not just transient source inventory. SQL backup read lease during restore; exact source and relocated DB file identities checked.",
+    "Recovery/drill roots checked outside all IIS virtual directory paths, and obvious public/application-pool ACLs rejected. SQL original data files must be outside replaceable trees. Local file DB bytes rechecked before provisioning.",
+    "Generic cleanup lists recovery points and restore drills as protected, never deletes them. File rollback logs separate database-data-not-restored status.",
+    "Additional synthetic tests for database selection binding and credential exclusion."
+  ],
+  "limitations": [
+    "Source-authored candidate; no Windows build/runtime/SQL/IIS tests, source-guard execution or GitHub Actions performed. ACL checks reject common broad identities, not an exhaustive audit; SQL service permissions and private root must be configured by administrator.",
+    "SQL only verified literal local instance; requires native backup/restore privileges and disk space, same-instance SQL drill creates a new restricted DB (not security isolation). No automatic SQL database deletion, production restore over existing database, or distributed snapshot. SQLite/Access require clean exclusive file and no sidecars; byte verification, not provider/schema integrity.",
+    "Historical application restore drill is non-activated. Existing file/IIS rollback remains in place; automatic database data rollback and production coordinated restore remain intentionally blocked pending separately authorized recovery procedure. Manual backup restores original IIS states but does not check HTTP health.",
+    "Portfolio adapter remains separate, remote SQL backup and remote IIS unsupported."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

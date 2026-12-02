@@ -64,12 +64,19 @@ public static class RecoveryPointContract
         File.Move(temporary,path);
     }
 
-    internal static void VerifyIdentity(DeploymentProfile p,string folder,RecoveryPointManifest m)
+    public static string RequirePointFolder(DeploymentProfile p,string folder)
     {
         var root=Root(p);
         var full=DeploymentPathSafety.Normalize(folder);
-        if(!Paths.Equals(Path.GetDirectoryName(full),root)||!Guid.TryParseExact(Path.GetFileName(full),"N",out _)||
-            m.SchemaVersion!=1||m.Id!=Path.GetFileName(full)||string.IsNullOrWhiteSpace(m.Attempt)||
+        if(!Paths.Equals(Path.GetDirectoryName(full),root)||!Guid.TryParseExact(Path.GetFileName(full),"N",out _))
+            throw new IOException("Select a recovery point directly inside the current project's recovery folder.");
+        return full;
+    }
+
+    internal static void VerifyIdentity(DeploymentProfile p,string folder,RecoveryPointManifest m)
+    {
+        var full=RequirePointFolder(p,folder);
+        if(m.SchemaVersion!=1||m.Id!=Path.GetFileName(full)||string.IsNullOrWhiteSpace(m.Attempt)||
             !Paths.Equals(m.Project,p.ApplicationName)||!Paths.Equals(m.Site,p.SiteName)||!Paths.Equals(m.Pool,p.AppPoolName)||
             !Paths.Equals(DeploymentPathSafety.Normalize(m.HostingRoot),DeploymentPathSafety.Normalize(p.HostingRoot))||
             m.DatabaseBinding!=DatabaseBinding(p)||m.Database is null||m.Inventory is null)
@@ -88,10 +95,33 @@ public static class RecoveryPointContract
             _=>false
         };
         if(!valid)throw new IOException("Unsupported or mismatched database snapshot receipt.");
-        if(!m.Inventory.ContainsKey("D:application")&&!m.Inventory.ContainsKey("D:application"+Path.DirectorySeparatorChar))
+        var previous=DeploymentPathSafety.Normalize(m.PreviousPhysicalPath);
+        if(!DeploymentPathSafety.Contains(DeploymentPathSafety.Normalize(p.HostingRoot),previous))
+            throw new IOException("Recovery point previous payload is outside the project hosting root.");
+        if(!m.Inventory.ContainsKey("D:application"))
             throw new IOException("Recovery point application inventory is missing.");
         if(db.File.Length>0&&!m.Inventory.Keys.Any(x=>Paths.Equals(x,"F:"+db.File.Replace('/',Path.DirectorySeparatorChar))))
             throw new IOException("Recovery point database artifact is missing.");
+    }
+
+    internal static Dictionary<string,string> ApplicationInventory(RecoveryPointManifest manifest)
+    {
+        var result=new Dictionary<string,string>(Paths){{"D:.",""}};
+        var prefix="application"+Path.DirectorySeparatorChar;
+        foreach(var (key,hash) in manifest.Inventory)
+        {
+            if(key.Length>2&&key[2..].StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
+                result.Add(key[..2]+key[(2+prefix.Length)..],hash);
+        }
+        return result;
+    }
+
+    internal static string DatabaseArtifactHash(RecoveryPointManifest manifest)
+    {
+        var key="F:"+manifest.Database.File.Replace('/',Path.DirectorySeparatorChar);
+        var matches=manifest.Inventory.Where(x=>Paths.Equals(x.Key,key)).ToArray();
+        if(matches.Length!=1)throw new IOException("Recovery database artifact SHA256 is missing or ambiguous.");
+        return matches[0].Value;
     }
 
     // File DB copies require exclusive read access and no pending WAL, rollback

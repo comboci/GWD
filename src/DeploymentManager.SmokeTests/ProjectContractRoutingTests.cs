@@ -62,6 +62,20 @@ internal static class ProjectContractRoutingTests
         var before = Directory.GetFiles(source, "*", SearchOption.AllDirectories).OrderBy(x => x).Select(x => (x, WorkspaceSynchronizer.Hash(x))).ToArray();
         var route = Detect(source);
         Check(Property(route,"AdapterId") as string == "portfolio-http-schema3" && Property(route,"Blocked") is false && Property(route,"Version") as string == "0.4.3", "Renamed root and project filename detected from manifest and structure");
+        var router = assembly.GetType("GenericWeb.DeploymentManager.Services.ProjectDeploymentRouter")!;
+        var defaults = router.GetMethod("ApplySourceDefaults", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var detectedProfile = new DeploymentProfile();
+        defaults.Invoke(null, new object?[] { route, detectedProfile, source });
+        Check(detectedProfile.DatabaseProvider == "SqlServer" && detectedProfile.ConnectionStringName == "Portfolio" &&
+            detectedProfile.HttpPort == 5088 && detectedProfile.TargetFrameworkMajor == 10 && !detectedProfile.RequiresNode,
+            "Common source contract applies detected SQL, framework, port and dependency requirements");
+        var snapshot = router.GetMethod("CapturePackagePreparation", BindingFlags.Static | BindingFlags.NonPublic)!
+            .Invoke(null, new object?[] { route, detectedProfile });
+        var originalHosting = detectedProfile.HostingRoot;
+        detectedProfile.HostingRoot = "changed";
+        Check(Property(snapshot,"HostingRoot") as string == originalHosting &&
+            Property(snapshot,"DatabaseProvider") as string == "SqlServer",
+            "Package preparation captures an immutable profile snapshot");
         Check(before.SequenceEqual(Directory.GetFiles(source,"*",SearchOption.AllDirectories).OrderBy(x=>x).Select(x=>(x,WorkspaceSynchronizer.Hash(x)))), "Detection is read-only");
         Check(Property(Detect(Path.Combine(source,"server")),"Blocked") is true, "Selecting server subfolder cannot bypass adapter");
         var renamedProfile = new DeploymentProfile { SourceFolder = source, ApplicationName = "UnrelatedName", SiteName = "UnrelatedSite", DatabaseName = "UnrelatedDb" };
@@ -86,6 +100,18 @@ internal static class ProjectContractRoutingTests
         Write(source,"server/Program.cs","// --initialize-sqlite");
         var dual=Detect(source);
         Check(Property(dual,"Blocked") is false && Property(dual,"SupportsSQLite") is true,"Dual-provider server-only source selects SQLite-capable adapter");
+        var dualProfile = new DeploymentProfile();
+        defaults.Invoke(null, new object?[] { dual, dualProfile, source });
+        Check(dualProfile.DatabaseProvider == "SQLite" && dualProfile.DatabaseMode == DatabaseContract.Local,
+            "Common source contract recognizes SQLite support");
+        dualProfile.DatabaseProvider = "SqlServer";
+        defaults.Invoke(null, new object?[] { dual, dualProfile, source });
+        Check(dualProfile.DatabaseProvider == "SqlServer" && dualProfile.DatabaseMode == DatabaseContract.SqlServer,
+            "Explicit SQL selection survives source recheck");
+        var blockedDefaults = false;
+        try { defaults.Invoke(null, new object?[] { Detect(Path.Combine(source,"server")), dualProfile, source }); }
+        catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException) { blockedDefaults = true; }
+        Check(blockedDefaults, "Invalid source contract cannot apply profile defaults");
         Write(source,project,dualProject.Replace("Microsoft.Data.Sqlite","Unknown.Database"));
         Check(Property(Detect(source),"Blocked") is true,"Unexpected additional provider still rejected");
         Write(source,project,dualProject);

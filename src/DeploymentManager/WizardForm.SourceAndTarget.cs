@@ -254,6 +254,7 @@ public sealed partial class WizardForm
             if(prepared||!preserveIdentity)SetStartupChoices(null);
             var input = prepared ? selectedPrepared : selectedSource;
             ClearProjectContract(pending: input.Length > 0);
+            view.PrepareVerifiedPackage.Enabled = false;
             var expected = (App: app.Text, Site: site.Text, Pool: pool.Text, Db: database.Text);
             preparedPublish.Enabled = browsePreparedPublish.Enabled = prepared;
             view.SetPreparedMode(prepared);
@@ -312,48 +313,18 @@ public sealed partial class WizardForm
                     SetStartupChoices(result.Discovery);
                     if (result.Contract is { } contract)
                     {
-                        if (!contract.Blocked && contract.AdapterId == PortfolioHttpContractAdapter.ContractId)
+                        if (!contract.Blocked)
                         {
-                            var keepSql = _profile.DatabaseSelectionSource == input && _profile.DatabaseProvider == "SqlServer";
-                            var sqlite = contract.SupportsSQLite && !keepSql;
-                            _profile.DatabaseMode = sqlite ? DatabaseContract.Local : DatabaseContract.SqlServer;
-                            _profile.DatabaseProvider = sqlite ? "SQLite" : "SqlServer";
-                            _profile.ConnectionStringName = "Portfolio";
-                            _profile.DatabaseSelectionSource = input;
-                            _profile.DatabaseName = sqlite ? "" : PortfolioDeployment.Site;
-                            if(sqlite)
-                            {
-                                _profile.SqlInstance = "";
-                                _profile.DatabaseCreationDirectory = "";
-                                _profile.DatabaseCreationInstance = _profile.DatabaseCreationName = "";
-                                _profile.DatabaseCreationPolicy = "Application initializes";
-                            }
-                            else
-                            {
-                                _profile.DatabaseFilePath="";
-                                if(string.IsNullOrWhiteSpace(_profile.SqlInstance)) _profile.SqlInstance="localhost";
-                            }
-                            _profile.HttpPort = PortfolioDeployment.Port;
-                            _profile.HostHeader = "";
-                            _profile.HealthPath = "/api/health";
-                            _profile.UseDefaultIisWebsite = false;
-                            _profile.TargetMode = "Local Server";
-                            _profile.ApiProjectPath = contract.ProjectFile ?? "";
-                            _profile.RequiresNode = false;
-                            _profile.TargetFrameworkMajor = 10;
-                            if(!string.Equals(_profile.ApplicationName,PortfolioHttpContractAdapter.AssemblyName,StringComparison.Ordinal))
-                            {
-                                _profile.HostingRoot=@"D:\NSPPortfolio";_profile.BackupRoot=@"D:\NSPPortfolioBackups";
-                                _profile.PortfolioAssetRoot=@"D:\NSPPortfolioData";
-                            }
-                            app.Text = PortfolioHttpContractAdapter.AssemblyName;
-                            site.Text = PortfolioDeployment.Site;
-                            pool.Text = PortfolioDeployment.Pool;
-                            if(sqlite) _profile.DatabaseFilePath=Path.Combine(_profile.PortfolioAssetRoot,"database","Portfolio.db");
+                            var status = ProjectDeploymentRouter.ApplySourceDefaults(contract, _profile, input);
+                            app.Text = _profile.ApplicationName;
+                            site.Text = _profile.SiteName;
+                            pool.Text = _profile.AppPoolName;
                             database.Text = _profile.DatabaseName;
+                            targetMode.SelectedItem = _profile.TargetMode;
                             app.ReadOnly = site.ReadOnly = pool.ReadOnly = true;
-                            ShowDatabaseStatus(sqlite ? "SQLite / Schema 3 / HTTP 5088 — choose new database location in Install plan; existing file not required" : "SQL Schema 3 / HTTP 5088");
+                            ShowDatabaseStatus(status);
                         }
+                        view.PrepareVerifiedPackage.Enabled = !contract.Blocked && !prepared && contract.ProjectFile is not null;
                         detectedRoot.Text = contract.Root;
                         detectedRoot.ForeColor = contract.Blocked ? Color.Firebrick : Color.ForestGreen;
                         sourceTestResult.Text = string.Join(Environment.NewLine, result.Lines);
@@ -526,6 +497,40 @@ public sealed partial class WizardForm
             UpdateNavigationState();
         };
         buildMode.SelectedIndexChanged += (_, _) => { SelectBuildMode(buildMode.SelectedItem?.ToString() ?? "Fast Local Test"); InvalidateEnvironmentEvidence(); RefreshModeMeaning(); InvalidateDependencyReadiness("Build mode changed; dependency readiness must be rechecked if required."); if (_profile.BuildMode == "Prepared IIS Publish") CommitAndValidatePreparedPublish(); else RunSourcePreflight(); };
+        // Package preparation belongs to Project Source. Only trusted, fresh source
+        // evidence enables it. A verified package is not a successful deployment.
+        view.PrepareVerifiedPackage.Click += async (_, _) =>
+        {
+            if (!CanNavigateInteractively() || !presenterFresh() ||
+                CurrentProjectContract is not { Blocked: false, ProjectFile: not null } contract ||
+                _profile.BuildMode == "Prepared IIS Publish") return;
+            if (MessageBox.Show(this,
+                "Build a verified package from the trusted selected source using the current dependency policy? No IIS or database deployment will be performed.",
+                "Confirm source build", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            var key = NavigationSourceKey();
+            var owner = _profile;
+            var request = ProjectDeploymentRouter.CapturePackagePreparation(contract, owner);
+            await BusyAsync(view.PrepareVerifiedPackage, async () =>
+            {
+                var progress = new Progress<string>(line => { if (!IsDisposed && !Disposing) AppendLog(line); });
+                var package = await Task.Run(() => ProjectDeploymentRouter.PreparePackageAsync(contract, request, progress));
+                if (IsDisposed || Disposing) return;
+                AppendLog("[SOURCE][PACKAGE] Verified package (not deployed): " + package);
+                if (view.IsDisposed || view.Disposing || !ReferenceEquals(owner, _profile) ||
+                    key != NavigationSourceKey() || CurrentProjectContract != contract || !presenterFresh())
+                {
+                    AppendLog("[SOURCE][PACKAGE] Source selection changed; package was not adopted into the profile.");
+                    return;
+                }
+                preparedPublish.Text = package;
+                sourceTestResult.Text = "Verified package ready (not deployed): " + package;
+                sourceTestResult.ForeColor = Color.ForestGreen;
+            });
+            if (!view.IsDisposed && !view.Disposing)
+                view.PrepareVerifiedPackage.Enabled = presenterFresh() &&
+                    CurrentProjectContract is { Blocked: false, ProjectFile: not null } &&
+                    _profile.BuildMode != "Prepared IIS Publish";
+        };
         recheckSource.Click += (_, _) =>
         {
             if (!CanNavigateInteractively()) return;

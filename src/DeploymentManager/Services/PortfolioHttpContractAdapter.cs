@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using GenericWeb.DeploymentManager.Models;
 
 namespace GenericWeb.DeploymentManager.Services;
 
@@ -206,6 +207,73 @@ internal sealed class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
         Need(wanted.Count > 0 && inventory.Length == wanted.Count && inventory.All(f => wanted.TryGetValue(f.path, out var row) && row == f), "Release SHA256 inventory mismatch.");
         return new(version!, commit!, id!, PackageSupportsSQLite(root));
     }
-    public Form CreateWorkflow(ProjectDeploymentRoute route, string workspace, string repository, string dependencyMode) =>
-        new PortfolioDeploymentForm(route, workspace, repository, dependencyMode);
+    // Legacy ABI defaults belong to the validated source adapter, not to the standard UI.
+    public string ApplySourceDefaults(ProjectDeploymentRoute route, DeploymentProfile profile, string selection)
+    {
+        var keepSql = profile.DatabaseSelectionSource == selection && profile.DatabaseProvider == "SqlServer";
+        var sqlite = route.SupportsSQLite && !keepSql;
+        profile.DatabaseMode = sqlite ? DatabaseContract.Local : DatabaseContract.SqlServer;
+        profile.DatabaseProvider = sqlite ? "SQLite" : "SqlServer";
+        profile.ConnectionStringName = "Portfolio";
+        profile.DatabaseSelectionSource = selection;
+        profile.DatabaseName = sqlite ? "" : PortfolioDeployment.Site;
+        if (sqlite)
+        {
+            profile.SqlInstance = "";
+            profile.DatabaseCreationDirectory = "";
+            profile.DatabaseCreationInstance = profile.DatabaseCreationName = "";
+            profile.DatabaseCreationPolicy = "Application initializes";
+        }
+        else
+        {
+            profile.DatabaseFilePath = "";
+            if (string.IsNullOrWhiteSpace(profile.SqlInstance)) profile.SqlInstance = "localhost";
+        }
+        profile.HttpPort = PortfolioDeployment.Port;
+        profile.HostHeader = "";
+        profile.HealthPath = "/api/health";
+        profile.UseDefaultIisWebsite = false;
+        profile.TargetMode = "Local Server";
+        profile.ApiProjectPath = route.ProjectFile ?? "";
+        profile.RequiresNode = false;
+        profile.TargetFrameworkMajor = 10;
+        if (!string.Equals(profile.ApplicationName, AssemblyName, StringComparison.Ordinal))
+        {
+            profile.HostingRoot = @"D:\NSPPortfolio";
+            profile.BackupRoot = @"D:\NSPPortfolioBackups";
+            profile.PortfolioAssetRoot = @"D:\NSPPortfolioData";
+        }
+        profile.ApplicationName = AssemblyName;
+        profile.SiteName = PortfolioDeployment.Site;
+        profile.AppPoolName = PortfolioDeployment.Pool;
+        if (sqlite) profile.DatabaseFilePath = Path.Combine(profile.PortfolioAssetRoot, "database", "Portfolio.db");
+        return sqlite ? "SQLite / Schema 3 / HTTP 5088 — database creation requires explicit Install consent" : "SQL Schema 3 / HTTP 5088";
+    }
+
+    public ProjectPackagePreparation CapturePackagePreparation(DeploymentProfile profile) =>
+        new(profile.WorkspaceRoot, profile.DeploymentRepositoryFolder, profile.DependencyResolutionMode,
+            profile.HostingRoot, profile.PortfolioAssetRoot, profile.BackupRoot, profile.DatabaseProvider);
+
+    public Task<string> PreparePackageAsync(ProjectDeploymentRoute route, ProjectPackagePreparation request,
+        IProgress<string> progress, CancellationToken ct)
+    {
+        if (request.DatabaseProvider is not ("SQLite" or "SqlServer") ||
+            (request.DatabaseProvider == "SQLite" && !route.SupportsSQLite))
+            throw new InvalidOperationException("Selected database provider is not supported by the validated source.");
+        return PortfolioSourceBuilder.PrepareAsync(route, request.WorkspaceRoot, request.RepositoryRoot,
+            request.DependencyMode, new PortfolioDeploymentRequest
+            {
+                Operation = "Validate", Apply = false, HostingRoot = request.HostingRoot,
+                DataRoot = request.PersistentDataRoot, BackupRoot = request.BackupRoot,
+                DatabaseProvider = request.DatabaseProvider
+            }, progress, ct);
+    }
+
+    public Form CreateWorkflow(ProjectDeploymentRoute route, string workspace, string repository, string dependencyMode,
+        DeploymentProfile? profile, Func<Task<bool>>? saveProfile)
+    {
+        var form = new PortfolioDeploymentForm(route, workspace, repository, dependencyMode);
+        if (profile is not null && saveProfile is not null) form.BindProjectProfile(profile, saveProfile);
+        return form;
+    }
 }

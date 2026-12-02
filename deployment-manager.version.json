@@ -1,6 +1,6 @@
 {
-  "version": "319.0.0",
+  "version": "320.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V319 candidate — generic database discovery and standard database placement; NOT ACCEPTED"
+  "commitNote": "V320 candidate — standard Project Source package preparation and UI-neutral contract discovery; NOT ACCEPTED"
 }

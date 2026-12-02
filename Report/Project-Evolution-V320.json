@@ -1,0 +1,25 @@
+{
+  "version": "V320.0.0",
+  "parent": "afd6a6002de34c41f209839a3c45a34da463d6f6",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Validated source defaults and capability-specific profile mapping are behind the common project contract router; standard Project Source no longer tests Portfolio adapter identity or contains product-specific source defaults.",
+    "A single generic Prepare verified package action on existing Project Source uses an immutable settings snapshot and existing verified clean-HEAD build, workspace, inventory and manifest checks; no deploy or SQL/IIS mutation.",
+    "Compatibility form shares the package-preparation API; standard Wizard no longer downcasts to a product-specific form.",
+    "Regression scenarios added for source defaults, immutable preparation snapshot, SQL/SQLite detection and rejection of blocked contracts."
+  ],
+  "limitations": [
+    "Legacy modal deployment still exists only for installation/activation/update/health/rollback/backup/restore until shared stage parity is implemented. No new product-specific window created.",
+    "Legacy target reservation and fail-closed routing intentionally retained. Full deployment integration, database/authentication lifecycle, physical backup/restore and HTTP 404 remain open.",
+    "Windows build, C# smoke tests, runtime, IIS and SQL not run. No GitHub Actions dispatch."
+  ],
+  "ownerEnvironmentChanged": false,
+  "validation": {
+    "sourceChecks": "Structural assertions at commit creation; C# build/runtime not executed.",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "Manual only; no dispatch",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

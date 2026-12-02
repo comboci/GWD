@@ -176,7 +176,9 @@ public sealed class PortfolioDeploymentForm : Form
         try
         {
             var progress=new Progress<string>(line=>output.AppendText(line+Environment.NewLine));
-            var package=await Task.Run(()=>PortfolioSourceBuilder.PrepareAsync(contract,workspaceRoot,repositoryRoot,mode,target,progress));
+            var request = new ProjectPackagePreparation(workspaceRoot, repositoryRoot, mode,
+                target.HostingRoot, target.DataRoot, target.BackupRoot, target.DatabaseProvider);
+            var package=await Task.Run(()=>ProjectDeploymentRouter.PreparePackageAsync(contract,request,progress));
             fields["PackageFolder"].Text=package;
             operation.SelectedItem="Validate";
             status.Text="Verified package ready. Choose an operation and run Check / Plan.";

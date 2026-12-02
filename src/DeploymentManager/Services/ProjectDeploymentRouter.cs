@@ -8,11 +8,21 @@ namespace GenericWeb.DeploymentManager.Services;
 internal sealed record ProjectDeploymentRoute(string AdapterId, string Root,
     string? ProjectFile, string? PackageFolder, string? Version, string Detail, bool Blocked = false, bool SupportsSQLite = false);
 
+// A UI-neutral, immutable snapshot of the inputs needed for a verified package build.
+// No product identity, modal form, IIS mutation or database creation is implied.
+internal sealed record ProjectPackagePreparation(string WorkspaceRoot, string RepositoryRoot, string DependencyMode,
+    string HostingRoot, string PersistentDataRoot, string BackupRoot, string DatabaseProvider);
+
 internal interface IProjectDeploymentAdapter
 {
     string Id { get; }
     ProjectDeploymentRoute? Probe(string root, bool explicitlyClaimed, CancellationToken ct);
-    Form CreateWorkflow(ProjectDeploymentRoute route, string workspace, string repository, string dependencyMode);
+    string ApplySourceDefaults(ProjectDeploymentRoute route, DeploymentProfile profile, string selection);
+    ProjectPackagePreparation CapturePackagePreparation(DeploymentProfile profile);
+    Task<string> PreparePackageAsync(ProjectDeploymentRoute route, ProjectPackagePreparation request, IProgress<string> progress, CancellationToken ct);
+    // Transitional compatibility only: remove after the standard deployment stages have parity.
+    Form CreateWorkflow(ProjectDeploymentRoute route, string workspace, string repository, string dependencyMode,
+        DeploymentProfile? profile, Func<Task<bool>>? saveProfile);
 }
 
 internal static class ProjectDeploymentRouter
@@ -73,9 +83,30 @@ internal static class ProjectDeploymentRouter
             throw new InvalidOperationException("SOURCE_CONTRACT_ROUTE_REQUIRED: " + route.Detail + ". Use Project Source > Open deployment workflow.");
     }
 
-    internal static Form CreateWorkflow(ProjectDeploymentRoute route, string workspace, string repository, string dependencyMode)
+    private static IProjectDeploymentAdapter RequireAdapter(ProjectDeploymentRoute route)
     {
         if (route.Blocked) throw new InvalidOperationException(route.Detail);
-        return Adapters.Single(a => a.Id == route.AdapterId).CreateWorkflow(route, workspace, repository, dependencyMode);
+        return Adapters.Single(a => a.Id == route.AdapterId);
     }
+
+    internal static string ApplySourceDefaults(ProjectDeploymentRoute route, DeploymentProfile profile, string selection) =>
+        RequireAdapter(route).ApplySourceDefaults(route, profile, selection);
+
+    internal static ProjectPackagePreparation CapturePackagePreparation(ProjectDeploymentRoute route, DeploymentProfile profile) =>
+        RequireAdapter(route).CapturePackagePreparation(profile);
+
+    internal static Task<string> PreparePackageAsync(ProjectDeploymentRoute route, ProjectPackagePreparation request,
+        IProgress<string> progress, CancellationToken ct = default)
+    {
+        var adapter = RequireAdapter(route);
+        ct.ThrowIfCancellationRequested();
+        if (route.ProjectFile is null) throw new InvalidOperationException("Select validated project source, not a prepared package.");
+        if (!BuildDependencyModes.Choices.Contains(request.DependencyMode))
+            throw new InvalidOperationException("Select a supported dependency policy.");
+        return adapter.PreparePackageAsync(route, request, progress, ct);
+    }
+
+    internal static Form CreateWorkflow(ProjectDeploymentRoute route, string workspace, string repository, string dependencyMode,
+        DeploymentProfile? profile = null, Func<Task<bool>>? saveProfile = null) =>
+        RequireAdapter(route).CreateWorkflow(route, workspace, repository, dependencyMode, profile, saveProfile);
 }

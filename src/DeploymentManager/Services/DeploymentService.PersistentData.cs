@@ -96,6 +96,11 @@ public sealed partial class DeploymentService
         if (!ExistsRegularFile(file)) throw new IOException("Prepared recovery requires a release integrity manifest.");
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
         var root = doc.RootElement;
+        if(IsServerHostedRelease(root))
+        {
+            RequireServerHostedIntegrity(staging,root);
+            return;
+        }
         string Read(string name) => root.TryGetProperty(name, out var value) &&
             value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() ?? "" : "";
         if (string.IsNullOrWhiteSpace(Read("releaseId")) ||

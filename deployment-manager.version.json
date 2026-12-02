@@ -1,6 +1,6 @@
 {
-  "version": "315.0.0",
+  "version": "316.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V315 candidate — single source-page dependency policy, Neutral, regression fixture alignment; NOT ACCEPTED"
+  "commitNote": "V316 candidate — generic ANCM publish discovery and server-hosted resource integrity; NOT ACCEPTED"
 }

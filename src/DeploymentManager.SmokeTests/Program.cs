@@ -14,6 +14,11 @@ internal static class Program
 
         try
         {
+            if(args.Contains("--generic-publish-contract"))
+            {
+                GenericPublishContractTests.Run(testRoot);
+                return 0;
+            }
             if(args.Contains("--generic-source-discovery"))
             {
                 GenericSourceDiscoveryTests.Run(testRoot);

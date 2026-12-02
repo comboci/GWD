@@ -182,34 +182,33 @@ public sealed partial class DeploymentService
 
     public BuildPerformanceTrace? LastPerformanceSnapshot { get; private set; }
 
-    public sealed record PreparedPublishValidation(bool Ok, string Detail, string? ApplicationBinary = null, bool MetadataPresent = false);
+    public sealed record PreparedPublishValidation(bool Ok, string Detail, string? ApplicationBinary = null, bool MetadataPresent = false, int FrameworkMajor=0);
 
     public static PreparedPublishValidation ValidatePreparedPublish(string folder)
     {
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return new(false, "Prepared Publish: INVALID — folder does not exist.");
-        var webConfig = Path.Combine(folder, "web.config");
-        if (!File.Exists(webConfig)) return new(false, "Prepared Publish: INVALID — web.config is missing.");
-        var wwwroot = Path.Combine(folder, "wwwroot");
-        if (!Directory.Exists(wwwroot)) return new(false, "Prepared Publish: INVALID — wwwroot is missing.");
-        var binaries = Directory.EnumerateFiles(folder, "*.dll", SearchOption.TopDirectoryOnly)
-            .Concat(Directory.EnumerateFiles(folder, "*.exe", SearchOption.TopDirectoryOnly))
-            .Where(f => !Path.GetFileName(f).StartsWith("apphost", StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (binaries.Length == 0) return new(false, "Prepared Publish: INVALID — no primary application DLL/EXE was found.");
-        var metadata = Path.Combine(folder, "BUILD-METADATA.json");
-        if (File.Exists(metadata))
+        try
         {
-            try
+            var entry=PublishedWebApplication.Inspect(folder);
+            var metadata=Path.Combine(folder,"BUILD-METADATA.json");
+            if(File.Exists(metadata))
             {
-                var node = JsonNode.Parse(File.ReadAllText(metadata));
-                string Read(string key) => node?[key]?.ToString()?.Trim() ?? string.Empty;
-                foreach (var key in new[] { "build", "publish", "iis_validation" })
-                    if (!string.Equals(Read(key), "PASS", StringComparison.OrdinalIgnoreCase))
-                        return new(false, $"Prepared Publish: INVALID — BUILD-METADATA.json requires {key}=PASS (actual: {Read(key)}).", Path.GetFileName(binaries[0]), true);
+                if(new FileInfo(metadata).Length>1024*1024)return new(false,"Prepared Publish: INVALID — build metadata is oversized.");
+                using var doc=JsonDocument.Parse(File.ReadAllText(metadata));
+                foreach(var key in new[]{"build","publish","iis_validation"})
+                    if(!doc.RootElement.TryGetProperty(key,out var value)||value.ValueKind!=JsonValueKind.String||
+                        !string.Equals(value.GetString(),"PASS",StringComparison.OrdinalIgnoreCase))
+                        return new(false,"Prepared Publish: INVALID — BUILD-METADATA.json requires "+key+"=PASS.",entry.ApplicationBinary,true,entry.FrameworkMajor);
             }
-            catch (Exception ex) { try { InternalDiagnostics.Record(ex, "Validate BUILD-METADATA.json"); } catch { } return new(false, "Prepared Publish: INVALID — BUILD-METADATA.json could not be parsed: " + ex.Message, Path.GetFileName(binaries[0]), true); }
+            return new(true,$"Prepared Publish: VALID — Application: {entry.ApplicationBinary}; Runtime: {(entry.FrameworkMajor>0?".NET "+entry.FrameworkMajor:"self-contained / not independently established")}; Static root: {(entry.HasStaticRoot?"present":"not required by ANCM")}; Source Build Required: NO; Frontend Build Required: NO; .NET Publish Required: NO; Metadata: {(File.Exists(metadata)?"PASS":"not present")}",
+                entry.ApplicationBinary,File.Exists(metadata),entry.FrameworkMajor);
         }
-        return new(true, $"Prepared Publish: VALID — Application: {Path.GetFileName(binaries[0])}; Source Build Required: NO; Frontend Build Required: NO; .NET Publish Required: NO; Metadata: {(File.Exists(metadata) ? "PASS" : "not present")}", Path.GetFileName(binaries[0]), File.Exists(metadata));
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or JsonException or System.Xml.XmlException)
+        {
+            return new(false,"Prepared Publish: INVALID — "+SecretRedactor.Redact(ex.Message));
+        }
     }
+
 
     private sealed record SmartDeployState(
         string FrontendHash,
@@ -1559,6 +1558,7 @@ public sealed partial class DeploymentService
             }
         }
         WriteConnectionString(output, profile);
+        if(!profile.RequiresNode)WriteServerHostedReleaseManifest(profile,output);
         var finalFrontendOutputHash = trace.Measure("Frontend output hash", () => HashDirectory(Path.Combine(output, "wwwroot")), "Hashes staged wwwroot for stale-UI protection.");
         var finalState = trace.Measure("Final fingerprint scan", () => ComputeSmartState(profile, finalFrontendOutputHash) with { DependenciesValidated = fastDependenciesValidated || !profile.OfflineBuild }, "Recomputes source fingerprints for the successful staging output.");
         trace.Measure("Write build state", () => WriteSmartState(output, finalState), "Writes staging Fast Build state manifest.");
@@ -2451,6 +2451,8 @@ public sealed partial class DeploymentService
         await ValidateIisPreflightAsync(profile, ct);
         // Validate the new staging payload and persistent paths before STOP.
         // Recovery never uses an incremental hosted baseline.
+        VerifyServerHostedStagingIfDeclared(stagingFolder,profile);
+        if(profile.BuildMode=="Prepared IIS Publish")ValidatePreparedRecoveryIntegrity(stagingFolder);
         if (_iisAttempt is { RequiresFullRedeploy: true })
         {
             if (profile.BuildMode is not ("Full IIS Deploy" or "Prepared IIS Publish"))
@@ -2589,6 +2591,7 @@ public sealed partial class DeploymentService
                     _runner.Report("[CONFIG] Preserved production file: " + relative);
                 }
                 PreparePersistentKeyringConfiguration(profile, preparedRelease);
+                VerifyServerHostedStagingIfDeclared(preparedRelease,profile);
                 // Old data/configuration may not change executable or frontend
                 // release bytes. Revalidate the actual replacement before the swap.
                 if (!string.Equals(HashPublishedApiPayload(stagingFolder), HashPublishedApiPayload(preparedRelease), StringComparison.Ordinal) ||
@@ -2900,6 +2903,16 @@ public sealed partial class DeploymentService
                 return (false, "RELEASE_INTEGRITY: Activated deployment is missing release integrity manifest.");
             using var integrityDoc = JsonDocument.Parse(File.ReadAllText(integrityPath));
             var integrity = integrityDoc.RootElement;
+            if(IsServerHostedRelease(integrity))
+            {
+                if(profile.RequiresNode||IsStrictUiVersionMode(profile))
+                    return(false,"SERVER_HOSTED_INTEGRITY: Independent frontend requirement conflicts with the published contract.");
+                RequireServerHostedIntegrity(publishFolder,integrity);
+                if(!integrity.TryGetProperty("sourceVersion",out var declaredVersion)||declaredVersion.ValueKind!=JsonValueKind.String||
+                    !string.Equals(declaredVersion.GetString()??"",state.SourceVersion??"",StringComparison.Ordinal))
+                    return(false,"SERVER_HOSTED_INTEGRITY: Source version differs from the verified build state.");
+                return(true,"Server-hosted release: startup binary, immutable server resources and source fingerprints verified.");
+            }
             if (!integrity.TryGetProperty("frontendSha256", out var hashProperty) ||
                 hashProperty.ValueKind != JsonValueKind.String ||
                 string.IsNullOrWhiteSpace(hashProperty.GetString()))
@@ -2972,7 +2985,9 @@ public sealed partial class DeploymentService
                 return (false, "RELEASE_VERSION: Strict mode requires a valid expected API version.");
             var expected = hasExpectedVersion ? expectedValue.GetString()!.Trim() : "";
             var host = string.IsNullOrWhiteSpace(profile.HostHeader) ? "localhost" : profile.HostHeader;
-            var url = $"http://{host}:{profile.HttpPort}/api/v1/health";
+            var path=string.IsNullOrWhiteSpace(profile.HealthPath)?"/":profile.HealthPath;
+            if(!path.StartsWith('/'))path="/"+path;
+            var url = $"http://{host}:{profile.HttpPort}{path}";
             using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(12) };
             using var response = await client.GetAsync(url, ct);
             if (!response.IsSuccessStatusCode)
@@ -3017,6 +3032,14 @@ public sealed partial class DeploymentService
                 return (false, "FRONTEND_RELEASE: Integrity manifest missing.");
             using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(manifestPath, ct));
             var root = manifest.RootElement;
+            if(IsServerHostedRelease(root))
+            {
+                if(profile.RequiresNode||IsStrictUiVersionMode(profile))
+                    return(false,"FRONTEND_RELEASE: Independent frontend identity is required but the package declares server-hosted rendering.");
+                RequireServerHostedIntegrity(publishFolder,root);
+                _runner.Report("[FRONTEND_RELEASE] NOT_APPLICABLE: no separately built frontend; immutable server resources verified. Live API identity is checked independently.");
+                return(true,"No independent frontend release marker applies; server content integrity verified. Live API identity remains a separate check.");
+            }
             if (!root.TryGetProperty("releaseId", out var releaseId) ||
                 releaseId.ValueKind != JsonValueKind.String ||
                 string.IsNullOrWhiteSpace(releaseId.GetString()))

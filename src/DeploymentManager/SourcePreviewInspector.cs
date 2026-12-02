@@ -37,7 +37,7 @@ public sealed partial class WizardForm
             if (app is not null && app.EndsWith(".Api", StringComparison.OrdinalIgnoreCase)) app = app[..^4];
             return new(validation.Ok, validation.Detail,
                 [validation.Ok ? "PASS — " + validation.Detail : "FAIL — " + validation.Detail], validation.Ok ? 0 : 1,
-                SuggestedIdentity: app, CanWatch: Directory.Exists(folder), Database: DatabaseContract.Detect(folder,null));
+                SuggestedIdentity: app, FrameworkMajor:validation.FrameworkMajor, CanWatch: Directory.Exists(folder), Database: DatabaseContract.Detect(folder,null));
         }
 
         var discovery=GenericSourceDiscovery.Inspect(folder,preferredProject,ct);

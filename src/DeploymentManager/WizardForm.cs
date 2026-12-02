@@ -1465,7 +1465,7 @@ public sealed partial class WizardForm : Form
             {
                 var prepared = DeploymentService.ValidatePreparedPublish(publish);
                 if (!prepared.Ok) throw new InvalidOperationException(prepared.Detail);
-                return (Project: (string?)null, Major: 0, Node: false);
+                return (Project: (string?)null, Major: prepared.FrameworkMajor, Node: false);
             }
             if (!Directory.Exists(source)) throw new InvalidOperationException("Source folder does not exist.");
             var discovery=GenericSourceDiscovery.Inspect(source,_profile.ApiProjectPath,ct);
@@ -1475,11 +1475,8 @@ public sealed partial class WizardForm : Form
         ct.ThrowIfCancellationRequested();
         if (mode != _profile.BuildMode || source != _profile.SourceFolder || publish != _profile.ReadyPublishFolder)
             throw new OperationCanceledException("Source changed during validation.");
-        if (validated.Project is not null)
-        {
-            _profile.ApiProjectPath = validated.Project;
-            _profile.TargetFrameworkMajor = validated.Major;
-        }
+        if (validated.Project is not null)_profile.ApiProjectPath = validated.Project;
+        if(validated.Major>0)_profile.TargetFrameworkMajor=validated.Major;
         _profile.RequiresNode = validated.Node;
     }
 

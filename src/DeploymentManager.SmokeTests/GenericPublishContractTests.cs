@@ -1,0 +1,55 @@
+using System.Reflection;
+using System.Text.Json;
+using GenericWeb.DeploymentManager.Models;
+using GenericWeb.DeploymentManager.Services;
+
+namespace GenericWeb.DeploymentManager.SmokeTests;
+
+internal static class GenericPublishContractTests
+{
+    internal static void Run(string root)
+    {
+        void Check(bool ok,string detail){if(!ok)throw new InvalidOperationException(detail);Console.WriteLine("PASS: "+detail);}
+        void Write(string dir,string rel,string content){var path=Path.Combine(dir,rel);Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,content);}
+        string WebConfig(string entry)=>"<configuration><system.webServer><aspNetCore processPath=\"dotnet\" arguments=\""+entry+"\" hostingModel=\"inprocess\" /></system.webServer></configuration>";
+        var published=Path.Combine(root,"server-rendered-different-name");
+        Write(published,"web.config",WebConfig(".\\Actual.Web.dll"));
+        Write(published,"AAA.Dependency.dll","synthetic dependency");
+        Write(published,"Actual.Web.dll","synthetic startup");
+        Write(published,"Actual.Web.deps.json","{}");
+        Write(published,"Actual.Web.runtimeconfig.json","{\"runtimeOptions\":{\"tfm\":\"net10.0\"}}");
+        Write(published,"InternalViews/editor.html.in","server-served resource");
+        Write(published,"appsettings.json","{}");
+        var entry=DeploymentService.ValidatePreparedPublish(published);
+        Check(entry.Ok&&entry.ApplicationBinary=="Actual.Web.dll"&&entry.FrameworkMajor==10&&!Directory.Exists(Path.Combine(published,"wwwroot")),"ANCM entry detected; decoy dependency DLL ignored; no wwwroot required");
+        Write(published,"web.config",WebConfig("..\\escape.dll"));
+        Check(!DeploymentService.ValidatePreparedPublish(published).Ok,"Traversal hosting entry rejected");
+        Write(published,"web.config",WebConfig(".\\Missing.dll"));
+        Check(!DeploymentService.ValidatePreparedPublish(published).Ok,"Missing declared startup blocked despite other DLLs");
+        Write(published,"web.config","<!DOCTYPE configuration [<!ENTITY x SYSTEM 'file:///secret'>]><configuration>&x;</configuration>");
+        Check(!DeploymentService.ValidatePreparedPublish(published).Ok,"Unsafe XML rejected");
+        Write(published,"web.config",WebConfig(".\\Actual.Web.dll"));
+        var source=Path.Combine(root,"source-unrelated-name");
+        Write(source,"Actual.Web.csproj","<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+        Write(source,"deployment.manifest.json","{\"schemaVersion\":1,\"version\":\"1.0.0\",\"backend\":{\"project\":\"Actual.Web.csproj\"}}");
+        var p=new DeploymentProfile{SourceFolder=source,ApiProjectPath=Path.Combine(source,"Actual.Web.csproj"),RequiresNode=false};
+        var type=typeof(DeploymentService);
+        var write=type.GetMethod("WriteServerHostedReleaseManifest",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var verify=type.GetMethod("RequireServerHostedIntegrity",BindingFlags.Static|BindingFlags.NonPublic)!;
+        write.Invoke(null,[p,published]);
+        using var manifest=JsonDocument.Parse(File.ReadAllText(Path.Combine(published,"gwd-release-integrity.json")));
+        verify.Invoke(null,[published,manifest.RootElement]);
+        Check(manifest.RootElement.GetProperty("frontendMode").GetString()=="ServerHosted","Explicit server-hosted integrity manifest generated without frontend marker");
+        Write(published,"appsettings.Production.json","{\"Runtime\":\"target-specific\"}");
+        verify.Invoke(null,[published,manifest.RootElement]);
+        Check(true,"Mutable production settings do not invalidate immutable resource digest");
+        Write(published,"InternalViews/editor.html.in","unexpected changed resource");
+        bool rejected=false;
+        try{verify.Invoke(null,[published,manifest.RootElement]);}catch(TargetInvocationException ex) when(ex.InnerException is IOException){rejected=true;}
+        Check(rejected,"Server-served resources outside wwwroot are verified and tampering is blocked");
+        p.RequiresNode=true;rejected=false;
+        try{write.Invoke(null,[p,published]);}catch(TargetInvocationException ex) when(ex.InnerException is InvalidOperationException){rejected=true;}
+        Check(rejected,"Independent frontend cannot opt out of marker verification");
+        Console.WriteLine("Generic publish contract fixtures passed; no actual compiled application or IIS mutation in these tests.");
+    }
+}

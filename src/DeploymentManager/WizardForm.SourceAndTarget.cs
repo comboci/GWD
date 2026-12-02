@@ -370,6 +370,7 @@ public sealed partial class WizardForm
                         preparedValidation.Text = result.Detail;
                         preparedValidation.ForeColor = result.Ready ? Color.ForestGreen : Color.Firebrick;
                         _profile.RequiresNode = false;
+                        if(result.FrameworkMajor>0)_profile.TargetFrameworkMajor=result.FrameworkMajor;
                     }
                     else
                     {

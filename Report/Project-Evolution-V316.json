@@ -1,0 +1,17 @@
+{
+  "version": "V316.0.0",
+  "parent": "a76054f0e951e54faa271a27385ccc6fbb2fd1e6",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Generic ANCM entry/runtime discovery and prepared publish validation",
+    "Server-hosted content integrity in standard publish, activation and verification",
+    "Configured health endpoint used for API release verification"
+  ],
+  "limitations": [
+    "Specialized Portfolio route remains until generic lifecycle and access-policy parity",
+    "Persistent data/logs outside server-hosted payload required",
+    "Self-contained runtime without external metadata is not inferred",
+    "No actual owner-host deployment; CI pending"
+  ],
+  "ownerEnvironmentChanged": false
+}

@@ -45,6 +45,8 @@ public sealed partial class WizardForm
             var nodePackage = _prereq.Node();
             var sqlPackage = _prereq.Sql(_profile.SqlExpressVersion);
 
+            if(UsesModernDotNet)
+            {
             list.Controls.Add(InstallerCard(hostingPackage, () => _profile.HostingBundleInstallerPath, x => _profile.HostingBundleInstallerPath = x,
                 _hostingState, required: true, installAction: async path =>
                 {
@@ -60,11 +62,21 @@ public sealed partial class WizardForm
                     _sdkState = await _environment.CheckDotNetSdkAsync(_profile.TargetFrameworkMajor);
                 }));
 
+            }
+            else
+            {
+                list.Controls.Add(new Label { AutoSize=true,MaximumSize=new Size(780,0),
+                    Text=BrowserWorkflow?"Browser-only hosting: no .NET SDK or Hosting Bundle required. "+_hostingState.Detail:
+                    "Classic ASP.NET build tools: "+_sdkState.Detail+" Install the required Visual Studio Web Build Tools / Framework targeting pack manually if missing." });
+            }
+
+            if(UsesModernDotNet||_profile.RequiresNode)
             list.Controls.Add(InstallerCard(nodePackage, () => _profile.NodeInstallerPath, x => _profile.NodeInstallerPath = x,
                 _nodeState, required: _profile.BuildMode != "Prepared IIS Publish" && _profile.RequiresNode, installAction: async path =>
                 {
                     await _prereq.InstallNodeAsync(path);
-                    _nodeState = await _environment.CheckNodeAsync(_profile.RequiresNode);
+                    _nodeState = _standardBuildStrategy==TechnologyBuildStrategy.NpmBrowserBuild
+                        ?await _deployment.CheckBrowserNodeToolchainAsync(_profile.SourceFolder):await _environment.CheckNodeAsync(_profile.RequiresNode);
                 }));
 
             var sqlState = _sqlAdminConnectionVerified
@@ -105,8 +117,8 @@ public sealed partial class WizardForm
         {
             await RefreshRuntimeStatesAsync();
             var packages = new List<(InstallerDescriptor pkg, Func<string> get, Action<string> set, bool needed)> {
-                (_prereq.HostingBundle(_profile.TargetFrameworkMajor), () => _profile.HostingBundleInstallerPath, x => _profile.HostingBundleInstallerPath=x, !_hostingState.Installed),
-                (_prereq.DotNetSdk(_profile.TargetFrameworkMajor), () => _profile.DotNetSdkInstallerPath, x => _profile.DotNetSdkInstallerPath=x, _profile.BuildMode != "Prepared IIS Publish" && !_sdkState.Installed),
+                (_prereq.HostingBundle(_profile.TargetFrameworkMajor), () => _profile.HostingBundleInstallerPath, x => _profile.HostingBundleInstallerPath=x, UsesModernDotNet&&!_hostingState.Installed),
+                (_prereq.DotNetSdk(_profile.TargetFrameworkMajor), () => _profile.DotNetSdkInstallerPath, x => _profile.DotNetSdkInstallerPath=x, UsesModernDotNet&&_profile.BuildMode != "Prepared IIS Publish" && !_sdkState.Installed),
                 (_prereq.Node(), () => _profile.NodeInstallerPath, x => _profile.NodeInstallerPath=x, _profile.BuildMode != "Prepared IIS Publish" && _profile.RequiresNode && !_nodeState.Installed),
                 (_prereq.Sql(_profile.SqlExpressVersion), () => _profile.SqlInstallerPath, x => _profile.SqlInstallerPath=x, DatabaseContract.NeedsSql(_profile) && !_sqlAdminConnectionVerified && _sqlInstances.Count==0)
             };
@@ -203,8 +215,11 @@ public sealed partial class WizardForm
     private void AutoLocateCachedInstallers()
     {
         Directory.CreateDirectory(_profile.InstallerCacheFolder);
-        _profile.HostingBundleInstallerPath = ExistingOrCached(_profile.HostingBundleInstallerPath, _prereq.HostingBundle(_profile.TargetFrameworkMajor));
-        _profile.DotNetSdkInstallerPath = ExistingOrCached(_profile.DotNetSdkInstallerPath, _prereq.DotNetSdk(_profile.TargetFrameworkMajor));
+        if(UsesModernDotNet)
+        {
+            _profile.HostingBundleInstallerPath = ExistingOrCached(_profile.HostingBundleInstallerPath, _prereq.HostingBundle(_profile.TargetFrameworkMajor));
+            _profile.DotNetSdkInstallerPath = ExistingOrCached(_profile.DotNetSdkInstallerPath, _prereq.DotNetSdk(_profile.TargetFrameworkMajor));
+        }
         _profile.NodeInstallerPath = ExistingOrCached(_profile.NodeInstallerPath, _prereq.Node());
         _profile.SqlInstallerPath = ExistingOrCached(_profile.SqlInstallerPath, _prereq.Sql(_profile.SqlExpressVersion));
     }

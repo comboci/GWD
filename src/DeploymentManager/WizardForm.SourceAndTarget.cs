@@ -251,6 +251,7 @@ public sealed partial class WizardForm
             var input = prepared ? selectedPrepared : selectedSource;
             ClearProjectContract(pending: input.Length > 0);
             acceptedPackagePlan = null;
+            _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
             view.PrepareVerifiedPackage.Enabled = false;
             var expected = (App: app.Text, Site: site.Text, Pool: pool.Text, Db: database.Text);
             preparedPublish.Enabled = browsePreparedPublish.Enabled = prepared;
@@ -304,10 +305,11 @@ public sealed partial class WizardForm
                         await InstallWatcherAsync(input, prepared, request.Token);
                         if (!Current()) return;
                     }
-                    var result = await InspectSourcePreviewAsync(prepared, input, request.Token, preferredProject);
+                    var result = await InspectSourcePreviewAsync(prepared, input, request.Token, preferredProject,mode);
                     if (!Current()) return;
                     AcceptProjectContract(result.Contract, prepared, input);
                     SetStartupChoices(result.Discovery);
+                    ApplyWorkflowTechnology(result);
                     if (result.Contract is { } contract)
                     {
                         if (!contract.Blocked)
@@ -371,8 +373,7 @@ public sealed partial class WizardForm
                     sourceTestResult.ForeColor = result.Failures == 0 ? Color.ForestGreen : Color.Firebrick;
                     acceptedStamp = scannedStamp;
                     RememberNavigationSourceReadiness(prepared, input, result.Ready);
-                    if(!prepared&&result.Discovery is { } discovery)
-                        acceptedPackagePlan=DeploymentService.GetTechnologyPackagePlan(discovery);
+                    if(!prepared)acceptedPackagePlan=result.PackagePlan;
                     view.PrepareVerifiedPackage.Enabled=acceptedPackagePlan?.CanPrepare==true;
                     UpdateNavigationState();
                     if (!prepared) AppendLog($"Source preflight completed: {Math.Max(0, result.Lines.Length - result.Failures)} passed, {result.Failures} failed.");

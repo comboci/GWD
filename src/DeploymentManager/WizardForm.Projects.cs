@@ -189,6 +189,7 @@ public sealed partial class WizardForm
         previous.SqlCredentialConfigured = false;
         previous.RemotePassword = "";
         _profile = next;
+        _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
         _sourceLocked = locked;
         _selectedProjectPath = null;
         _savedProfileFingerprint = null;

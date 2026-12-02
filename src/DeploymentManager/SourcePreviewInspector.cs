@@ -5,7 +5,7 @@ namespace GenericWeb.DeploymentManager;
 public sealed partial class WizardForm
 {
     private sealed record SourcePreview(bool Ready, string Detail, string[] Lines, int Failures, string? ProjectFile = null,
-        string? SourceRoot = null, string? SuggestedIdentity = null, int FrameworkMajor = 0, bool RequiresNode = false, bool CanWatch = false, ProjectDeploymentRoute? Contract = null, DatabaseContract.Detection? Database = null, SourceDiscoveryResult? Discovery = null);
+        string? SourceRoot = null, string? SuggestedIdentity = null, int FrameworkMajor = 0, bool RequiresNode = false, bool CanWatch = false, ProjectDeploymentRoute? Contract = null, DatabaseContract.Detection? Database = null, SourceDiscoveryResult? Discovery = null, TechnologyPackagePlan? PackagePlan = null);
 
     // Preview never substitutes for the deployment engine's full validation.
     private static readonly HashSet<string> PreviewIgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
@@ -20,7 +20,7 @@ public sealed partial class WizardForm
             segments.Take(Math.Max(0, segments.Length - 1)).Any(PreviewIgnoredDirectories.Contains);
     }
 
-    private static SourcePreview InspectSourcePreview(EnvironmentService environment, bool prepared, string folder, CancellationToken ct, string? preferredProject = null)
+    private static SourcePreview InspectSourcePreview(EnvironmentService environment, bool prepared, string folder, CancellationToken ct, string? preferredProject = null, string buildMode = "Fast Local Test")
     {
         ct.ThrowIfCancellationRequested();
         if (ProjectDeploymentRouter.Detect(folder, ct) is { } contract)
@@ -66,23 +66,46 @@ public sealed partial class WizardForm
         lines.AddRange(technology.Findings);
         var packagePlan=DeploymentService.GetTechnologyPackagePlan(discovery);
         lines.Add((packagePlan.CanPrepare?"PACKAGE PLAN — ":"PACKAGE BLOCKED — ")+packagePlan.Detail);
+        var alternativeReady=packagePlan.SupportsStandardWorkflow(buildMode);
+        var ready=discovery.Ready||alternativeReady;
+        var workflowDetail=alternativeReady
+            ? packagePlan.IsBrowser
+                ? "Standard browser workflow available; local IIS activation requires dedicated compatible pool and verified rollback protection."
+                : "Standard Fast Local Test available; classic IIS activation is blocked."
+            : discovery.Detail;
         if(discovery.StartupProject is not { } api)
         {
-            lines.Add("BLOCKED — "+discovery.Detail);
-            return new(false,discovery.Detail,lines.ToArray(),1,SourceRoot:technology.EntryRoot,CanWatch:Directory.Exists(folder),
-                Database:technology.Kind==WebTechnologyKind.AspNetWebsite&&technology.EntryRoot is not null?DatabaseContract.Detect(technology.EntryRoot,null):null,
-                Discovery:discovery);
+            DatabaseContract.Detection? database=null;
+            if(technology.EntryRoot is not null&&(packagePlan.IsBrowser||technology.Kind==WebTechnologyKind.AspNetWebsite))
+            {
+                database=DatabaseContract.Detect(discovery.Root,null);
+                if(database.Mode==DatabaseContract.Unknown&&!string.Equals(discovery.Root,technology.EntryRoot,StringComparison.OrdinalIgnoreCase))
+                    database=DatabaseContract.Detect(technology.EntryRoot,null);
+                // Browser-only hosting never provisions its remote API's database.
+                // Absence of configuration is sufficient only in this positive
+                // browser technology classification, not a generic .NET source.
+                if(packagePlan.IsBrowser&&database.Mode==DatabaseContract.Unknown&&
+                    database.Detail.StartsWith("No authoritative database declaration;",StringComparison.Ordinal)&&
+                    discovery.Evidence.TryGetValue("Configuration",out var configuration)&&configuration.Length==0&&
+                    discovery.Evidence.TryGetValue("Migrations",out var migrations)&&migrations.Length==0)
+                    database=new(DatabaseContract.None,"","","","","Browser-only hosting; no local database configuration detected.");
+            }
+            lines.Add((ready?"PASS — ":"BLOCKED — ")+workflowDetail);
+            return new(ready,workflowDetail,lines.ToArray(),ready?0:1,SourceRoot:technology.EntryRoot,
+                SuggestedIdentity:technology.EntryRoot is null?null:Path.GetFileName(technology.EntryRoot),
+                RequiresNode:packagePlan.CanPrepare?packagePlan.RequiresNode:discovery.RequiresNode,
+                CanWatch:Directory.Exists(folder),Database:database,Discovery:discovery,PackagePlan:packagePlan);
         }
         var sourceRoot=technology.Kind==WebTechnologyKind.AspNetCore?DeploymentService.ResolveCanonicalSourceRoot(folder,api):discovery.Root;
         var name=technology.Kind==WebTechnologyKind.AspNetCore?InferApplicationName(folder,api):Path.GetFileNameWithoutExtension(api);
         lines.Add("Detected web project: "+api);
         if(discovery.FrameworkMajor>0)lines.Add($"Declared modern .NET major: {discovery.FrameworkMajor}");
         else if(technology.Frameworks.Length==0)lines.Add("Target framework requires further evaluation.");
-        lines.Add(discovery.Ready?"PASS — "+discovery.Detail:"BLOCKED — "+discovery.Detail);
+        lines.Add((ready?"PASS — ":"BLOCKED — ")+workflowDetail);
         if(discovery.FrontendRoot is not null)lines.Add("Frontend root: "+discovery.FrontendRoot);
         lines.Add("PASS — Source access/readability (metadata inventory; deployment validation is separate).");
-        return new(discovery.Ready,discovery.Detail,lines.ToArray(),discovery.Ready?0:1,api,sourceRoot,name,
-            discovery.FrameworkMajor,discovery.RequiresNode,CanWatch:true,Database:DatabaseContract.Detect(sourceRoot,api),Discovery:discovery);
+        return new(ready,workflowDetail,lines.ToArray(),ready?0:1,api,sourceRoot,name,
+            discovery.FrameworkMajor,discovery.RequiresNode,CanWatch:true,Database:DatabaseContract.Detect(sourceRoot,api),Discovery:discovery,PackagePlan:packagePlan);
     }
 
 
@@ -102,10 +125,10 @@ public sealed partial class WizardForm
     private readonly SemaphoreSlim _sourcePreviewSlots = new(1, 1);
     private readonly SemaphoreSlim _browseFolderLookupSlot = new(1, 1);
 
-    private async Task<SourcePreview> InspectSourcePreviewAsync(bool prepared, string folder, CancellationToken token, string? preferredProject = null)
+    private async Task<SourcePreview> InspectSourcePreviewAsync(bool prepared, string folder, CancellationToken token, string? preferredProject = null, string buildMode = "Fast Local Test")
     {
         await _sourcePreviewSlots.WaitAsync(token);
-        try { return await Task.Run(() => InspectSourcePreview(_environment, prepared, folder, token, preferredProject), token); }
+        try { return await Task.Run(() => InspectSourcePreview(_environment, prepared, folder, token, preferredProject,buildMode), token); }
         finally { _sourcePreviewSlots.Release(); }
     }
 

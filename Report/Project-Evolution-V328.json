@@ -1,0 +1,26 @@
+{
+  "version": "V328.0.0",
+  "parent": "5a8f3c39e16ac0d017bf557c2b4fad5cc91d31f9",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Existing standard source page computes package plan off UI thread, accepts browser standard modes and classic Fast Local Test; Next/Auto Deploy and final validation recheck technology. No new window.",
+    "Runtime/environment key includes detected strategy; browser checks Static Content/Default Document, classic checks MSBuild/WPP or aspnet_compiler; skip .NET SDK/Hosting Bundle installer for non-Core. Browser npm checks node plus npm CLI directly.",
+    "Positive browser-only detection without database configuration skips database page; incompatible database selection blocks browser IIS mode before deployment. Review shows actual technology and IIS page explains required pool.",
+    "Existing background workers retained; alternative package builds use fresh verified workspace; old Core prefetch/dependency-sync not applied to alternate types.",
+    "Runtime and prior target inventory rechecked after STOP; protected conventional persistent-data directories blocked; current browser proof required even if manifest disappears."
+  ],
+  "limitations": [
+    "Browser deployment is a candidate for local dedicated, preprovisioned No Managed Code / Integrated Single Folder targets with backup/rollback; no automatic site or pool creation/conversion, custom web.config/SPA rewrite, remote IIS, strict version/Git modes, or interrupted full recovery.",
+    "Classic ASP.NET Framework/Web Site standard Fast Local Test only; actual CLR v4 IIS activation, classic database rewrite/provisioning and recovery remain open.",
+    "Unsupported old Core/Blazor WASM, SSR/non-npm and Portfolio specialized route remain open; CLI and alternative offline dependency center not integrated.",
+    "No Windows build, smoke execution, source guards, Actions, live IIS or SQL operations performed. Source anchors only."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

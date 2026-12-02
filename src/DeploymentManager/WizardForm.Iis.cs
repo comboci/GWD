@@ -10,7 +10,9 @@ public sealed partial class WizardForm
     private void BuildIisPage()
     {
         _pageTitle.Text = "IIS Web Server";
-        _pageDescription.Text = "Detect/enable IIS and, when needed, manage test sites directly. Advanced IIS Management can start, stop, or completely remove selected IIS sites and their physical files.";
+        _pageDescription.Text = BrowserWorkflow
+            ?"Browser hosting requires an existing dedicated No Managed Code / Integrated application pool and IIS Static Content / Default Document. GWD verifies these settings before activation; it never converts an existing pool."
+            :"Detect/enable IIS and, when needed, manage test sites directly. Advanced IIS Management can start, stop, or completely remove selected IIS sites and their physical files.";
         var view = new IisManagementView(_iisState.Installed, _iisState.Detail, _profile.UseDefaultIisWebsite,
             _profile.HttpPort, _profile.HostHeader, _profile.HealthPath, _profile.HostingRoot, _profile.SiteName, _profile.AppPoolName);
         var install = view.Install;

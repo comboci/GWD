@@ -233,9 +233,10 @@ public sealed partial class WizardForm
                 {
                     ct.ThrowIfCancellationRequested();
                     if (!Directory.Exists(folder)) throw new InvalidOperationException("Select a valid source folder first.");
-                    var project = _environment.DetectApiProject(folder) ?? throw new InvalidOperationException("No ASP.NET Core Web .csproj was found under the selected source folder.");
-                    return (Project: project, Major: _environment.DetectTargetFrameworkMajor(project),
-                        Node: _environment.DetectNodeRequirement(folder, project));
+                    var discovery=GenericSourceDiscovery.Inspect(folder,_profile.ApiProjectPath,ct);
+                    if(!discovery.Ready||discovery.StartupProject is null)
+                        throw new InvalidOperationException("Standalone technology packages use the selected dependency policy during package preparation. The legacy Core dependency-sync command is not qualified for this source.");
+                    return (Project: discovery.StartupProject, Major: discovery.FrameworkMajor, Node: discovery.RequiresNode);
                 }, ct);
                 ct.ThrowIfCancellationRequested();
                 _profile.ApiProjectPath = found.Project;

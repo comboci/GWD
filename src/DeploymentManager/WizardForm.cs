@@ -72,6 +72,19 @@ public sealed partial class WizardForm : Form
 
     private CheckBox? _lockSourceAction;
     private bool _sourceLocked;
+    private TechnologyBuildStrategy _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
+    private bool BrowserWorkflow => _standardBuildStrategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild;
+    private bool ClassicWorkflow => _standardBuildStrategy is TechnologyBuildStrategy.ClassicMsBuild or TechnologyBuildStrategy.ClassicWebSiteCompiler;
+    private bool UsesModernDotNet => !BrowserWorkflow&&!ClassicWorkflow;
+    private bool StandardModeAllowed => UsesModernDotNet||
+        (BrowserWorkflow&&_profile.BuildMode is ("Fast Local Test" or "Full IIS Deploy" or "Fast IIS Update"))||
+        (ClassicWorkflow&&_profile.BuildMode=="Fast Local Test");
+    private bool BrowserDatabaseAllowed => !BrowserWorkflow||_profile.BuildMode=="Fast Local Test"||_profile.DatabaseMode==DatabaseContract.None;
+    private void ApplyWorkflowTechnology(SourcePreview preview)
+    {
+        _standardBuildStrategy=preview.PackagePlan is {CanPrepare:true} plan
+            ?plan.Strategy:TechnologyBuildStrategy.DotNetPublish;
+    }
     private int _pageIndex;
     private int _renderedPageIndex = -1;
     private bool _navigationInProgress;
@@ -118,9 +131,9 @@ public sealed partial class WizardForm : Form
     private bool FreshLocation => _deploymentLocationAutoVerified && _verifiedLocation == CurrentLocationKey() &&
         Environment.TickCount64 - _locationCheckedAt < 120000;
     private long _environmentCheckedAt;
-    private sealed record EnvironmentCheckKey(string Mode, string Source, string Prepared, string TargetMode, string TargetHost, int Major, bool Node, string DatabaseMode);
+    private sealed record EnvironmentCheckKey(string Mode, string Source, string Prepared, string TargetMode, string TargetHost, int Major, bool Node, string DatabaseMode,TechnologyBuildStrategy Strategy);
     private EnvironmentCheckKey CurrentEnvironmentKey() => new(_profile.BuildMode, _profile.SourceFolder,
-        _profile.ReadyPublishFolder, _profile.TargetMode, _profile.TargetHost, _profile.TargetFrameworkMajor, _profile.RequiresNode, _profile.DatabaseMode);
+        _profile.ReadyPublishFolder, _profile.TargetMode, _profile.TargetHost, _profile.TargetFrameworkMajor, _profile.RequiresNode, _profile.DatabaseMode,_standardBuildStrategy);
     // Navigation consumes only the latest source readiness snapshot. Actual deploy
     // and Next validation still perform their original authoritative checks.
     private (bool Prepared, string Folder)? _navigationSourceKey;
@@ -794,6 +807,7 @@ public sealed partial class WizardForm : Form
         // Keep the selected project so Start Over returns to Project Source ready for confirmation/change.
         _profile.ReadyPublishFolder = string.Empty;
         _profile.BuildMode = "Fast Local Test";
+        _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
         _sourceLocked = false;
         _profile.DependencyResolutionMode = _dependencyModes.ForBuild(_profile.BuildMode);
         _profile.OfflineBuild = string.Equals(_profile.DependencyResolutionMode, "Offline Only", StringComparison.OrdinalIgnoreCase);
@@ -957,16 +971,17 @@ public sealed partial class WizardForm : Form
         try
         {
             await Task.Delay(200, request.Token);
-            var result = await InspectSourcePreviewAsync(key.Prepared, key.Folder, request.Token);
+            var mode=_profile.BuildMode;
+            var preferred=_profile.ApiProjectPath;
+            var result = await InspectSourcePreviewAsync(key.Prepared, key.Folder, request.Token,preferred,mode);
+            if(mode!=_profile.BuildMode||preferred!=_profile.ApiProjectPath)return;
             ready = result.Ready;
             if (ready && !request.IsCancellationRequested && ReferenceEquals(_navigationProbeCts, request) &&
                 !IsDisposed && !Disposing && NavigationSourceKey() == key && !_operationRunning && !_autoDeployRunning)
             {
-                if (result.ProjectFile is not null)
-                {
-                    _profile.ApiProjectPath = result.ProjectFile;
-                    _profile.TargetFrameworkMajor = result.FrameworkMajor;
-                }
+                ApplyWorkflowTechnology(result);
+                if(!key.Prepared)_profile.ApiProjectPath=result.ProjectFile??"";
+                if(result.FrameworkMajor>0)_profile.TargetFrameworkMajor=result.FrameworkMajor;
                 _profile.RequiresNode = !key.Prepared && result.RequiresNode;
             }
         }
@@ -1000,12 +1015,12 @@ public sealed partial class WizardForm : Form
         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         bool canNext = _pageIndex switch
         {
-            0 => navigationSourceReady && !string.IsNullOrWhiteSpace(_profile.ApplicationName),
+            0 => navigationSourceReady && StandardModeAllowed && !string.IsNullOrWhiteSpace(_profile.ApplicationName),
             1 => CanLeaveTargetPage(),
             2 => FreshEnvironment || _environmentScanTask is { IsCompleted: false },
             3 => localOnly || _iisState.Installed,
             4 => InstallersPageReady(),
-            5 => _profile.DatabaseMode != DatabaseContract.Unknown && (localOnly || IsRemoteTarget || _profile.DatabaseMode == DatabaseContract.None || _profile.DatabaseMode == DatabaseContract.Local || (DatabaseContract.NeedsSql(_profile) && !string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified)),
+            5 => BrowserDatabaseAllowed && _profile.DatabaseMode != DatabaseContract.Unknown && (localOnly || IsRemoteTarget || _profile.DatabaseMode == DatabaseContract.None || _profile.DatabaseMode == DatabaseContract.Local || (DatabaseContract.NeedsSql(_profile) && !string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified)),
             6 => localOnly || !string.IsNullOrWhiteSpace(_profile.HostingRoot),
             7 => true,
             _ => false
@@ -1068,7 +1083,7 @@ public sealed partial class WizardForm : Form
         return EnsureNavigationSourceReadiness();
     }
 
-    private bool CanAutoDeployStart() => _profile.DatabaseMode != DatabaseContract.Unknown && EnsureNavigationSourceReadiness();
+    private bool CanAutoDeployStart() => StandardModeAllowed && BrowserDatabaseAllowed && _profile.DatabaseMode != DatabaseContract.Unknown && EnsureNavigationSourceReadiness();
 
     private static string NormalizeDependencyMode(string? mode)
     {
@@ -1111,8 +1126,8 @@ public sealed partial class WizardForm : Form
 
     private bool InstallersPageReady()
     {
-        var needsSdk = _profile.BuildMode != "Prepared IIS Publish";
-        var needsNode = needsSdk && _profile.RequiresNode;
+        var needsSdk = _profile.BuildMode != "Prepared IIS Publish" && !BrowserWorkflow;
+        var needsNode = _profile.BuildMode != "Prepared IIS Publish" && _profile.RequiresNode;
         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         var runtimeOk = (localOnly || _hostingState.Installed)
             && (!needsSdk || _sdkState.Installed)
@@ -1188,8 +1203,8 @@ public sealed partial class WizardForm : Form
 
                     case 4:
                         await ScanEnvironmentAsync(ct);
-                        var needsSdk = _profile.BuildMode != "Prepared IIS Publish";
-                        var needsNode = needsSdk && _profile.RequiresNode;
+                        var needsSdk = _profile.BuildMode != "Prepared IIS Publish" && !BrowserWorkflow;
+                        var needsNode = _profile.BuildMode != "Prepared IIS Publish" && _profile.RequiresNode;
                         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
                         if ((!localOnly && !_hostingState.Installed) || (needsSdk && !_sdkState.Installed) || (needsNode && !_nodeState.Installed))
                             throw new InvalidOperationException("One or more required runtimes/build prerequisites are missing. Automatic deployment stopped on Installers & Runtimes. Prepare/install the missing prerequisite, then run Auto Deploy again.");
@@ -1198,6 +1213,7 @@ public sealed partial class WizardForm : Form
                         break;
 
                     case 5:
+                        if(!BrowserDatabaseAllowed)throw new InvalidOperationException("Browser-only IIS hosting requires No Database; a separate API's database is not provisioned here.");
                         DatabaseContract.RequireSelection(_profile);
                         if (_profile.DatabaseMode == DatabaseContract.None || IsRemoteTarget || string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
                         if (_profile.DatabaseMode == DatabaseContract.Local)
@@ -1350,8 +1366,8 @@ public sealed partial class WizardForm : Form
                     break;
                 case 4:
                     await ScanEnvironmentAsync();
-                    var needsSdk = _profile.BuildMode != "Prepared IIS Publish";
-                    var needsNode = needsSdk && _profile.RequiresNode;
+                    var needsSdk = _profile.BuildMode != "Prepared IIS Publish" && !BrowserWorkflow;
+                    var needsNode = _profile.BuildMode != "Prepared IIS Publish" && _profile.RequiresNode;
                     var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
                     if ((!localOnly && !_hostingState.Installed) || (needsSdk && !_sdkState.Installed) || (needsNode && !_nodeState.Installed))
                         throw new InvalidOperationException("Install all prerequisites required by the selected build mode before continuing.");
@@ -1359,6 +1375,7 @@ public sealed partial class WizardForm : Form
                         throw new InvalidOperationException("No SQL Server engine is installed. Download or choose a SQL Server Express installer before continuing.");
                     break;
                 case 5:
+                    if(!BrowserDatabaseAllowed)throw new InvalidOperationException("Browser-only IIS hosting requires No Database; correct the provider on this page.");
                     DatabaseContract.RequireSelection(_profile);
                     if (_profile.DatabaseMode == DatabaseContract.None || IsRemoteTarget || string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
                     if (_profile.DatabaseMode == DatabaseContract.Local)
@@ -1444,7 +1461,8 @@ public sealed partial class WizardForm : Form
         // still invokes authoritative source and target validation.
         if (_navigationSourceReady && _navigationSourceKey == NavigationSourceKey() &&
             (_pageIndex != 0 || _sourcePresenterFresh?.Invoke() == true) &&
-            (_profile.BuildMode == "Prepared IIS Publish" || !string.IsNullOrWhiteSpace(_profile.ApiProjectPath)))
+            StandardModeAllowed &&
+            (_profile.BuildMode == "Prepared IIS Publish" || !UsesModernDotNet || !string.IsNullOrWhiteSpace(_profile.ApiProjectPath)))
         {
             ValidateSourceIdentity();
             if (!IsRemoteTarget) ValidateTargetIdentity();
@@ -1486,19 +1504,25 @@ public sealed partial class WizardForm : Form
             {
                 var prepared = DeploymentService.ValidatePreparedPublish(publish);
                 if (!prepared.Ok) throw new InvalidOperationException(prepared.Detail);
-                return (Project: (string?)null, Major: prepared.FrameworkMajor, Node: false);
+                return (Project: (string?)null, Major: prepared.FrameworkMajor, Node: false,Strategy:TechnologyBuildStrategy.DotNetPublish);
             }
             if (!Directory.Exists(source)) throw new InvalidOperationException("Source folder does not exist.");
             var discovery=GenericSourceDiscovery.Inspect(source,_profile.ApiProjectPath,ct);
-            if(!discovery.Ready||discovery.StartupProject is null)throw new InvalidOperationException(discovery.Detail);
-            return (Project: discovery.StartupProject, Major: discovery.FrameworkMajor, Node: discovery.RequiresNode);
+            if(discovery.Ready&&discovery.StartupProject is not null)
+                return (Project: discovery.StartupProject, Major: discovery.FrameworkMajor, Node: discovery.RequiresNode,Strategy:TechnologyBuildStrategy.DotNetPublish);
+            var plan=DeploymentService.GetTechnologyPackagePlan(discovery);
+            if(!plan.SupportsStandardWorkflow(mode))throw new InvalidOperationException(plan.Detail+" Selected mode is not qualified for this technology.");
+            if(requireDatabase&&plan.IsBrowser&&mode!="Fast Local Test"&&_profile.DatabaseMode!=DatabaseContract.None)
+                throw new InvalidOperationException("Browser-only IIS hosting requires No Database.");
+            return (Project: discovery.StartupProject, Major: discovery.FrameworkMajor, Node: plan.RequiresNode,Strategy:plan.Strategy);
         }, ct);
         ct.ThrowIfCancellationRequested();
         if (mode != _profile.BuildMode || source != _profile.SourceFolder || publish != _profile.ReadyPublishFolder)
             throw new OperationCanceledException("Source changed during validation.");
-        if (validated.Project is not null)_profile.ApiProjectPath = validated.Project;
+        if(mode!="Prepared IIS Publish")_profile.ApiProjectPath=validated.Project??"";
         if(validated.Major>0)_profile.TargetFrameworkMajor=validated.Major;
         _profile.RequiresNode = validated.Node;
+        _standardBuildStrategy=validated.Strategy;
     }
 
     private void InvalidateEnvironmentEvidence()
@@ -1557,7 +1581,7 @@ public sealed partial class WizardForm : Form
             _profile.TargetMode == "Remote IIS Server") return;
         // Start after accepted source preview, before the independent environment
         // prefetch de-duplication. No source/target writes or build commands.
-        if (_profile.BuildMode is "Fast IIS Update" or "Fast Local Test")
+        if (UsesModernDotNet&&(_profile.BuildMode is "Fast IIS Update" or "Fast Local Test"))
             _deployment.StartSourceInventoryPrefetch(_profile.SourceFolder, _profile.ApiProjectPath);
         else _deployment.CancelSourceInventoryPrefetch();
         var key = CurrentLaterKey();
@@ -1690,8 +1714,9 @@ public sealed partial class WizardForm : Form
                     ct.ThrowIfCancellationRequested();
                     string Locate(string current, InstallerDescriptor package) => File.Exists(current) ? current :
                         _prereq.FindCached(probe.InstallerCacheFolder, package) ?? "";
-                    return (Hosting: Locate(probe.HostingBundleInstallerPath, _prereq.HostingBundle(probe.TargetFrameworkMajor)),
-                        Sdk: Locate(probe.DotNetSdkInstallerPath, _prereq.DotNetSdk(probe.TargetFrameworkMajor)),
+                    var modern=captured.Environment.Strategy==TechnologyBuildStrategy.DotNetPublish;
+                    return (Hosting: modern?Locate(probe.HostingBundleInstallerPath, _prereq.HostingBundle(probe.TargetFrameworkMajor)):probe.HostingBundleInstallerPath,
+                        Sdk: modern?Locate(probe.DotNetSdkInstallerPath, _prereq.DotNetSdk(probe.TargetFrameworkMajor)):probe.DotNetSdkInstallerPath,
                         Node: Locate(probe.NodeInstallerPath, _prereq.Node()),
                         Sql: Locate(probe.SqlInstallerPath, _prereq.Sql(probe.SqlExpressVersion)));
                 }, ct);
@@ -1731,8 +1756,8 @@ public sealed partial class WizardForm : Form
     [
         new("Windows", _environment.GetWindowsDescription(), true),
         new("IIS Web Server", _iisState.Detail, _iisState.Installed),
-        new($"ASP.NET Core Hosting Bundle (.NET {_profile.TargetFrameworkMajor})", _hostingState.Detail, _hostingState.Installed),
-        new($".NET {_profile.TargetFrameworkMajor} SDK", _sdkState.Detail, _sdkState.Installed),
+        new(BrowserWorkflow?"IIS Static Content / Default Document":ClassicWorkflow?"Classic ASP.NET (build only)":$"ASP.NET Core Hosting Bundle (.NET {_profile.TargetFrameworkMajor})", _hostingState.Detail, _hostingState.Installed),
+        new(BrowserWorkflow?"Compiler (not required)":ClassicWorkflow?"Classic ASP.NET build tools":$".NET {_profile.TargetFrameworkMajor} SDK", _sdkState.Detail, _sdkState.Installed),
         new("Node.js / npm", _nodeState.Detail, _nodeState.Installed),
         new("Database", !DatabaseContract.NeedsSql(_profile) ? _profile.DatabaseMode+" — SQL Server not required" : _sqlInstances.Count > 0 ? string.Join("\r\n", _sqlInstances) :
             _scanCompleted ? "No SQL Server Database Engine instance detected." : "Not scanned", !DatabaseContract.NeedsSql(_profile) || _sqlInstances.Count > 0)
@@ -1794,11 +1819,15 @@ public sealed partial class WizardForm : Form
             var requiresNode = key.Node;
             // Independent, read-only checks run concurrently off the UI thread.
             var iisTask = Task.Run(() => _environment.CheckIisAsync(), ct);
-            var hostingTask = Task.Run(() => _environment.CheckHostingBundleAsync(major, ct), ct);
-            var sdkTask = readyPublish ? Task.FromResult(new PrerequisiteState(true, "Not required — prepared publish.")) :
-                Task.Run(() => _environment.CheckDotNetSdkAsync(major), ct);
+            var browser=key.Strategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild;
+            var classic=key.Strategy is TechnologyBuildStrategy.ClassicMsBuild or TechnologyBuildStrategy.ClassicWebSiteCompiler;
+            var hostingTask = browser
+                ? key.Mode=="Fast Local Test"?Task.FromResult(new PrerequisiteState(true,"Not required — package-only test.")):Task.Run(()=>_deployment.CheckBrowserIisFeaturesAsync(ct),ct)
+                : classic?Task.FromResult(new PrerequisiteState(true,"Not required — classic package build only. IIS activation blocked.")):Task.Run(() => _environment.CheckHostingBundleAsync(major, ct), ct);
+            var sdkTask = readyPublish||browser ? Task.FromResult(new PrerequisiteState(true, browser?"Not required — browser-only build.":"Not required — prepared publish.")) :
+                classic?Task.Run(()=>_deployment.CheckClassicBuildToolchainAsync(key.Strategy,key.Source,ct),ct):Task.Run(() => _environment.CheckDotNetSdkAsync(major), ct);
             var nodeTask = readyPublish ? Task.FromResult(new PrerequisiteState(true, "Not required — prepared publish.")) :
-                Task.Run(() => _environment.CheckNodeAsync(requiresNode), ct);
+                key.Strategy==TechnologyBuildStrategy.NpmBrowserBuild?Task.Run(()=>_deployment.CheckBrowserNodeToolchainAsync(key.Source,ct),ct):Task.Run(() => _environment.CheckNodeAsync(requiresNode), ct);
             var sqlTask = key.DatabaseMode == DatabaseContract.SqlServer ? Task.Run(() => _sql.DetectInstancesAsync(ct), ct) : Task.FromResult(new List<SqlInstanceInfo>());
             await Task.WhenAll(iisTask, hostingTask, sdkTask, nodeTask, sqlTask);
             var iisState = await iisTask;
@@ -1814,8 +1843,8 @@ public sealed partial class WizardForm : Form
             _iisState = iisState; _hostingState = hostingState; _sdkState = sdkState; _nodeState = nodeState; _sqlInstances = sqlInstances;
             // Local observations must not be used to certify a remote target.
             _iisAutoVerified = key.TargetMode != "Remote IIS Server" && _iisState.Installed;
-            var needsSdk = !readyPublish;
-            var needsNode = needsSdk && requiresNode;
+            var needsSdk = !readyPublish&&!browser;
+            var needsNode = !readyPublish&&requiresNode;
             _runtimesAutoVerified = key.TargetMode != "Remote IIS Server" && _hostingState.Installed &&
                 (!needsSdk || _sdkState.Installed) && (!needsNode || _nodeState.Installed);
             _environmentCheckedAt = Environment.TickCount64;
@@ -1936,6 +1965,8 @@ public sealed partial class WizardForm : Form
         var profile = _profile.SnapshotForHealth();
         var port = await Task.Run(() => new IisPortSafety(_runner).InspectAsync(profile,ct),ct);
         if(port.BlocksDeployment)throw new InvalidOperationException(port.Detail);
+        if(BrowserWorkflow)
+            await Task.Run(()=>_deployment.RequireBrowserPoolAsync(profile,ct),ct);
     }
 
     private async Task ShowDeploymentCleanupAsync()
@@ -2050,6 +2081,7 @@ public sealed partial class WizardForm : Form
         if (BlocksGenericWorkflow) throw new InvalidOperationException("Open the detected deployment workflow instead of generic Deploy.");
         RequireSavedProjectProfile();
         await Task.Run(() => PortfolioDeployment.RequireGenericTarget(_profile));
+        if(!StandardModeAllowed||!BrowserDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible.");
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         if (!isFastLocalTest && (_profile.UseDefaultIisWebsite ||

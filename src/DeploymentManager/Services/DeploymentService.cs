@@ -2465,7 +2465,7 @@ public sealed partial class DeploymentService
         if(File.Exists(Path.Combine(stagingFolder,TechnologyPackageOnlyMarker)))
             throw new IOException("Package-only output cannot be activated by the current IIS deployment engine.");
         await ValidateIisPreflightAsync(profile, ct);
-        var browser = File.Exists(Path.Combine(stagingFolder,BrowserReleaseManifest));
+        var browser = _browserActivation is not null||File.Exists(Path.Combine(stagingFolder,BrowserReleaseManifest));
         if(browser)
         {
             RequireCurrentBrowserRelease(profile,stagingFolder,staging:true,ct);
@@ -2546,6 +2546,7 @@ public sealed partial class DeploymentService
         // restore the original IIS states rather than leaving the site offline.
         try
         {
+        if(browser)await RequireBrowserTargetAsync(profile,ct); // recheck previous inventory after STOP
         Directory.CreateDirectory(Path.GetDirectoryName(target) ?? profile.HostingRoot);
         if (profile.CreateBackupBeforeDeployment && string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) && Directory.Exists(target))
         {
@@ -2907,7 +2908,7 @@ public sealed partial class DeploymentService
     {
         try
         {
-            if(File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
+            if(_browserActivation is not null||File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
             {
                 RequireCurrentBrowserRelease(profile,publishFolder,staging:false,CancellationToken.None);
                 return(true,"Browser release: complete activated file inventory and current attempt identity verified.");
@@ -3317,7 +3318,7 @@ public sealed partial class DeploymentService
         var iis = Iis();
         var states = await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
         if (states.Site != "Stopped" || states.Pool != "Stopped") throw new IOException("CONFIGURE blocked: site and pool must both be verified Stopped.");
-        if(File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
+        if(_browserActivation is not null||File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
         {
             RequireCurrentBrowserRelease(profile,publishFolder,staging:false,ct);
             await RequireBrowserPoolAsync(profile,ct);
@@ -3796,7 +3797,7 @@ public sealed partial class DeploymentService
     {
         if(File.Exists(Path.Combine(publishFolder,TechnologyPackageOnlyMarker)))
             throw new IOException("Package-only output cannot be marked as a successful deployment.");
-        if(File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
+        if(_browserActivation is not null||File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
         {
             if(_browserActivation is not { } browser||!_browserLiveVerified||_iisAttempt is not {IsDisposed:false,Resolved:false}||
                 _iisAttempt.Id!=browser.Attempt||!PathsEqual(publishFolder,browser.Target)||

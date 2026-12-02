@@ -64,7 +64,8 @@ public sealed partial class DeploymentService
         {
             var segments=relative.Split('/');
             if(segments.Any(x=>x.StartsWith(".",StringComparison.Ordinal)||
-                new[]{"App_Data","App_Code","bin"}.Contains(x,StringComparer.OrdinalIgnoreCase))||
+                new[]{"App_Data","App_Code","bin"}.Contains(x,StringComparer.OrdinalIgnoreCase)||
+                ConventionalPersistentDirectories.Contains(x,StringComparer.OrdinalIgnoreCase))||
                 new[]{"web.config",BrowserReleaseManifest,"gwd-release-integrity.json","gwd-frontend-release.json"}.Contains(segments[^1],StringComparer.OrdinalIgnoreCase))
                 throw new IOException("Browser IIS promotion requires a plain immutable browser payload without custom server configuration or release markers.");
             RequireBrowserAsset(DeploymentPathSafety.RelativeFile(payload,relative));
@@ -135,7 +136,7 @@ public sealed partial class DeploymentService
         if(profile.TargetMode!="Local Server"||!string.Equals(profile.DeploymentLayout,"Single Folder",StringComparison.OrdinalIgnoreCase)||
             profile.UseDefaultIisWebsite||profile.DatabaseMode!=DatabaseContract.None||
             !profile.CreateBackupBeforeDeployment||!profile.KeepPreviousDeploymentForRollback||
-            profile.ApiVersionContractMode=="Strict"||profile.UiVersionContractMode=="Strict"||
+            string.Equals(profile.ApiVersionContractMode,"Strict",StringComparison.OrdinalIgnoreCase)||string.Equals(profile.UiVersionContractMode,"Strict",StringComparison.OrdinalIgnoreCase)||
             !string.IsNullOrWhiteSpace(profile.DataProtectionKeyRingPath)||profile.DataProtectionRequiresUserProfile||
             (profile.PreserveProductionDirectories??[]).Any(x=>!string.IsNullOrWhiteSpace(x))||
             (profile.PreserveProductionFiles??[]).Any(x=>!string.IsNullOrWhiteSpace(x)&&
@@ -154,12 +155,59 @@ public sealed partial class DeploymentService
         var pipeline=await iis.CheckedAsync($"list apppool /name:\"{profile.AppPoolName}\" /text:managedPipelineMode",ct);
         if(!string.IsNullOrWhiteSpace(runtime.Output)||!pipeline.Output.Trim().Equals("Integrated",StringComparison.OrdinalIgnoreCase))
             throw new IOException("Browser IIS target must use No Managed Code and Integrated pipeline. Existing pool configuration is not changed automatically.");
-        foreach(var feature in new[]{"IIS-StaticContent","IIS-DefaultDocument"})
+        var features=await CheckBrowserIisFeaturesAsync(ct);
+        if(!features.Installed)throw new IOException(features.Detail);
+    }
+
+    internal async Task<PrerequisiteState> CheckBrowserIisFeaturesAsync(CancellationToken ct=default)
+    {
+        try
         {
-            var result=await _runner.RunAsync("dism.exe","/Online /Get-FeatureInfo /FeatureName:"+feature+" /English",ct:ct,timeout:TimeSpan.FromSeconds(60));
-            if(result.ExitCode!=0||!result.Output.Contains("State : Enabled",StringComparison.OrdinalIgnoreCase))
-                throw new IOException("Required IIS feature not verified: "+feature);
+            foreach(var feature in new[]{"IIS-StaticContent","IIS-DefaultDocument"})
+            {
+                var result=await _runner.RunAsync("dism.exe","/Online /Get-FeatureInfo /FeatureName:"+feature+" /English",ct:ct,timeout:TimeSpan.FromSeconds(60));
+                if(result.ExitCode!=0||!result.Output.Contains("State : Enabled",StringComparison.OrdinalIgnoreCase))
+                    return new(false,"Required IIS feature not verified: "+feature+". Enable it using the IIS setup page.");
+            }
+            return new(true,"IIS Static Content and Default Document enabled.");
         }
+        catch(Exception ex) when(ex is not OperationCanceledException)
+        {return new(false,"IIS browser feature check unavailable: "+SecretRedactor.Redact(ex.Message));}
+    }
+
+    internal async Task<PrerequisiteState> CheckClassicBuildToolchainAsync(TechnologyBuildStrategy strategy,string source,CancellationToken ct=default)
+    {
+        try
+        {
+            if(strategy==TechnologyBuildStrategy.ClassicMsBuild)
+            {
+                var tool=await FindClassicMsBuildAsync(source,source,ct);
+                return new(true,"Visual Studio MSBuild and Web Application targets detected; exact targeting pack is validated during restore/build. "+tool);
+            }
+            if(strategy==TechnologyBuildStrategy.ClassicWebSiteCompiler)
+            {
+                var compiler=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Microsoft.NET","Framework64","v4.0.30319","aspnet_compiler.exe");
+                return File.Exists(compiler)?new(true,"ASP.NET Framework v4 x64 compiler detected."):new(false,"ASP.NET Framework v4 x64 compiler missing.");
+            }
+            return new(false,"Unsupported classic build toolchain.");
+        }
+        catch(Exception ex) when(ex is not OperationCanceledException)
+        {return new(false,SecretRedactor.Redact(ex.Message));}
+    }
+
+    internal async Task<PrerequisiteState> CheckBrowserNodeToolchainAsync(string source,CancellationToken ct=default)
+    {
+        try
+        {
+            var node=FindPackageTool("node.exe",source,source,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe"));
+            var npm=Path.Combine(Path.GetDirectoryName(node)!,"node_modules","npm","bin","npm-cli.js");
+            if(!File.Exists(npm))return new(false,"npm CLI missing beside installed Node.js.");
+            var n=await _runner.RunCheckedAsync(node,"--version",ct:ct,timeout:TimeSpan.FromSeconds(30));
+            var m=await _runner.RunCheckedAsync(node,$"\"{npm}\" --version",ct:ct,timeout:TimeSpan.FromSeconds(30));
+            return new(true,"Node "+n.Output.Trim()+" / npm "+m.Output.Trim()+" detected.");
+        }
+        catch(Exception ex) when(ex is not OperationCanceledException)
+        {return new(false,SecretRedactor.Redact(ex.Message));}
     }
 
     private async Task RequireBrowserTargetAsync(DeploymentProfile profile,CancellationToken ct)
@@ -188,6 +236,9 @@ public sealed partial class DeploymentService
     private static BrowserRelease ReadBrowserRelease(string root,CancellationToken ct)
     {
         DeploymentPathSafety.RequirePlainTree(root);
+        if(Directory.EnumerateDirectories(root,"*",SearchOption.AllDirectories).Any(x=>
+            ConventionalPersistentDirectories.Contains(Path.GetFileName(x),StringComparer.OrdinalIgnoreCase)))
+            throw new IOException("Browser target contains potentially persistent data; migration/recovery review required.");
         var path=DeploymentPathSafety.RelativeFile(root,BrowserReleaseManifest);
         if(!File.Exists(path)||new FileInfo(path).Length is <1 or >16*1024*1024)throw new IOException("Browser release manifest missing or oversized.");
         var release=JsonSerializer.Deserialize<BrowserRelease>(File.ReadAllText(path),new JsonSerializerOptions{MaxDepth=12})

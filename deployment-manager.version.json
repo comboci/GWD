@@ -1,6 +1,6 @@
 {
-  "version": "327.0.0",
+  "version": "328.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V327 candidate — browser-only IIS engine integration and classic build-only routing; NOT ACCEPTED"
+  "commitNote": "V328 candidate — standard Next/Auto Deploy technology routing and runtime verification; NOT ACCEPTED"
 }

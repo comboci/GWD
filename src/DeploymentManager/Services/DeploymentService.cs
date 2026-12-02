@@ -1888,6 +1888,7 @@ public sealed partial class DeploymentService
         {
             _runner.Report(mode == "Hybrid"
                 ? "[FRONTEND] Hybrid npm: local repository/system cache first; Internet registry fallback enabled."
+                : mode=="Neutral" ? "[FRONTEND] Neutral npm: project/toolchain configuration; no GWD cache or network policy override."
                 : "[FRONTEND] Online npm: standard Internet registry resolution; offline flags are disabled.");
             try
             {
@@ -1905,7 +1906,7 @@ public sealed partial class DeploymentService
                     throw new InvalidOperationException("Frontend dependency processing ran out of Node.js memory while using the adaptive, system-safe heap limit. Close other memory-heavy applications and retry. This is not an Internet/cache dependency failure.", ex);
                 throw new InvalidOperationException("Hybrid dependency resolution exhausted local caches and the online registry fallback failed. Check Internet/registry access and the requested package version. " + ex.Message, ex);
             }
-            catch (Exception ex) when (mode == "Online" && ex is not OperationCanceledException && LooksLikeBrokenNativeFrontendBinary(ex.ToString()))
+            catch (Exception ex) when ((mode is "Online" or "Neutral") && ex is not OperationCanceledException && LooksLikeBrokenNativeFrontendBinary(ex.ToString()))
             {
                 await RepairBrokenEsbuildAndRetryAsync(npm, arguments, clientFolder, ct, null);
                 _runner.Report("[FRONTEND] npm dependency restore/repair completed after native esbuild repair.");
@@ -1944,6 +1945,7 @@ public sealed partial class DeploymentService
     private static string NormalizeDependencyMode(string? mode)
     {
         if (string.IsNullOrWhiteSpace(mode)) return "Hybrid";
+        if (string.Equals(mode, "Neutral", StringComparison.OrdinalIgnoreCase)) return "Neutral";
         if (string.Equals(mode, "Offline Only", StringComparison.OrdinalIgnoreCase)) return "Offline Only";
         if (string.Equals(mode, "Hybrid", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "Local First", StringComparison.OrdinalIgnoreCase)) return "Hybrid";
         if (string.Equals(mode, "Online", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "Online / Normal", StringComparison.OrdinalIgnoreCase)) return "Online";
@@ -1978,6 +1980,11 @@ public sealed partial class DeploymentService
         if (offlineOnly && string.IsNullOrWhiteSpace(config))
             throw new InvalidOperationException("Offline restore requires an explicit local-only NuGet configuration.");
         var configuration = profile.BuildMode == "Fast Local Test" ? "Debug" : "Release";
+        if(!offlineOnly && NormalizeDependencyMode(profile.DependencyResolutionMode)=="Neutral")
+        {
+            if(!string.IsNullOrWhiteSpace(config))throw new InvalidOperationException("Neutral restore cannot inject a GWD NuGet configuration.");
+            return $"restore \"{profile.ApiProjectPath}\" -p:Configuration={configuration} -p:SkipClientBuild=true --verbosity minimal";
+        }
         var args = $"restore \"{profile.ApiProjectPath}\" --packages \"{packages}\" -p:Configuration={configuration} -p:SkipClientBuild=true --verbosity minimal";
         if (!string.IsNullOrWhiteSpace(config)) args += $" --configfile \"{config}\"";
         if (offlineOnly) args += " --no-http-cache";
@@ -2069,6 +2076,11 @@ public sealed partial class DeploymentService
             var mode = NormalizeDependencyMode(profile.DependencyResolutionMode);
             _runner.Report("[DEPENDENCY]");
             _runner.Report($"Mode: {mode}");
+            if(mode=="Neutral")
+            {
+                _runner.Report("GWD offline repository override: skipped; project/toolchain configuration controls restore.");
+                return;
+            }
             if (mode == "Online")
             {
                 _runner.Report("Offline Repository: Skipped");
@@ -2186,6 +2198,8 @@ public sealed partial class DeploymentService
         PortfolioDeployment.RequireGenericTarget(profile);
         if (NormalizeDependencyMode(profile.DependencyResolutionMode) == "Online")
             return new(true, "Online mode: offline repository preparation skipped.");
+        if (NormalizeDependencyMode(profile.DependencyResolutionMode) == "Neutral")
+            return new(false, "Neutral uses project-defined dependency settings; choose an explicit cache policy to prepare an offline repository.");
         if (profile.BuildMode == "Prepared IIS Publish") return new(true, "Prepared publish mode does not require source dependency caches.");
         if (!File.Exists(profile.ApiProjectPath)) return new(false, "ASP.NET Core project was not detected.");
         var paths = GetOfflinePaths(profile);

@@ -22,15 +22,14 @@ public sealed class PortfolioDeploymentForm : Form
     private GenericWeb.DeploymentManager.Models.DeploymentProfile? projectProfile;
     private Func<Task<bool>>? saveProfile;
     private readonly Button preparePackage = new(){Text="Prepare package from source",AutoSize=true};
-    private readonly ComboBox dependencyPolicy = new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=150};
+    private readonly string dependencyPolicy;
 
     public PortfolioDeploymentForm() : this(null,"","","Hybrid") { }
 
     internal PortfolioDeploymentForm(ProjectDeploymentRoute? contract,string workspace,string repository,string dependencyMode)
     {
         sourceContract=contract;workspaceRoot=workspace;repositoryRoot=repository;
-        dependencyPolicy.Items.AddRange(new object[]{"Offline Only","Hybrid","Online"});
-        dependencyPolicy.SelectedItem=dependencyPolicy.Items.Contains(dependencyMode)?dependencyMode:"Hybrid";
+        dependencyPolicy=GenericWeb.DeploymentManager.Models.BuildDependencyModes.Choices.Contains(dependencyMode)?dependencyMode:"Offline Only";
         Text="NSP Portfolio — HTTP only / port 5088";
         StartPosition=FormStartPosition.CenterParent;Width=960;Height=830;
         MinimumSize=new Size(780,600);GwdUi.ConfigureForm(this);
@@ -72,10 +71,9 @@ public sealed class PortfolioDeploymentForm : Form
         if(sourceContract?.ProjectFile is not null)
         {
             Row("Detected source",new Label{Text=sourceContract.Root,AutoSize=true,MaximumSize=new Size(650,0)});
-            Row("Build dependency policy",dependencyPolicy);
+            Row("Build dependency policy (Project Source)",new Label{Text=dependencyPolicy,AutoSize=true});
             Row("Build from trusted HEAD",preparePackage);
             preparePackage.Click+=async(_,_)=>await PrepareSourcePackageAsync();
-            dependencyPolicy.SelectedIndexChanged+=(_,_)=>InvalidatePlan();
         }
         Field("PackageFolder","Verified publish folder",sourceContract?.PackageFolder??"",true);
         Field("HostingRoot","Hosting root",@"D:\NSPPortfolio");
@@ -162,7 +160,7 @@ public sealed class PortfolioDeploymentForm : Form
         p.PortfolioIPAddress=request.IPAddress;p.PortfolioHttpHost=request.HttpHost;
         p.PortfolioManagerUsers=string.Join(";",request.ManagerUsers);p.PortfolioManagerGroups=string.Join(";",request.ManagerGroups);
         p.PortfolioReaderUsers=string.Join(";",request.ReaderUsers);p.PortfolioReaderGroups=string.Join(";",request.ReaderGroups);
-        p.ReadyPublishFolder=request.PackageFolder;p.DependencyResolutionMode=dependencyPolicy.Text;p.OfflineBuild=p.DependencyResolutionMode=="Offline Only";
+        p.ReadyPublishFolder=request.PackageFolder; // Source-page dependency policy remains authoritative.
     }
 
     private async Task PrepareSourcePackageAsync()
@@ -171,8 +169,8 @@ public sealed class PortfolioDeploymentForm : Form
         if(busy || contract?.ProjectFile is null)return;
         if(MessageBox.Show(this,"Build the exact clean Git HEAD of this trusted source? This runs its normal .NET build in an isolated GWD workspace; it does not deploy or change IIS/SQL. The source must be trusted.","Confirm source build",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         var target=CaptureRequest(false);
-        var mode=(string)dependencyPolicy.SelectedItem!;
-        InvalidatePlan();busy=true;plan.Enabled=apply.Enabled=operation.Enabled=preparePackage.Enabled=dependencyPolicy.Enabled=provider.Enabled=false;
+        var mode=dependencyPolicy;
+        InvalidatePlan();busy=true;plan.Enabled=apply.Enabled=operation.Enabled=preparePackage.Enabled=provider.Enabled=false;
         foreach(var f in fields.Values)f.ReadOnly=true;
         status.Text="Preparing verified HTTP package (no IIS/SQL action)...";
         try
@@ -186,7 +184,7 @@ public sealed class PortfolioDeploymentForm : Form
         catch(Exception ex){status.Text="Package preparation failed — no deployment performed.";output.AppendText(SecretRedactor.Redact(ex.Message)+Environment.NewLine);}
         finally
         {
-            busy=false;plan.Enabled=operation.Enabled=preparePackage.Enabled=dependencyPolicy.Enabled=provider.Enabled=true;
+            busy=false;plan.Enabled=operation.Enabled=preparePackage.Enabled=provider.Enabled=true;
             foreach(var f in fields.Values)f.ReadOnly=false;
         }
     }
@@ -246,7 +244,7 @@ public sealed class PortfolioDeploymentForm : Form
             if(request.Operation=="InitializeSql"&&MessageBox.Show(this,"For a missing database, use "+(request.DatabaseCreationDirectory.Length==0?"the SQL Server default MDF/LDF location":request.DatabaseCreationDirectory)+"? Existing database files are never relocated.","First database placement",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             if(MessageBox.Show(this,"Apply "+request.Operation+" to the dedicated Portfolio target? No changes to NSPOffice are intended.","Confirm Portfolio operation",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         }
-        approved=null;busy=true;plan.Enabled=apply.Enabled=preparePackage.Enabled=dependencyPolicy.Enabled=provider.Enabled=false;operation.Enabled=false;
+        approved=null;busy=true;plan.Enabled=apply.Enabled=preparePackage.Enabled=provider.Enabled=false;operation.Enabled=false;
         foreach(var f in fields.Values)f.ReadOnly=true;
         status.Text="Running "+request.Operation+(execute?" (Apply)":" (read-only plan)");
         output.AppendText(Environment.NewLine+"=== "+status.Text+" ==="+Environment.NewLine);
@@ -259,7 +257,7 @@ public sealed class PortfolioDeploymentForm : Form
         catch(Exception e){status.Text="Failed — review output.";output.AppendText(SecretRedactor.Redact(e.Message)+Environment.NewLine);}
         finally
         {
-            busy=false;operation.Enabled=true;plan.Enabled=true;preparePackage.Enabled=dependencyPolicy.Enabled=provider.Enabled=true;apply.Enabled=approved!=null;
+            busy=false;operation.Enabled=true;plan.Enabled=true;preparePackage.Enabled=provider.Enabled=true;apply.Enabled=approved!=null;
             foreach(var f in fields.Values)f.ReadOnly=false;
         }
     }

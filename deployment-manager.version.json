@@ -1,6 +1,6 @@
 {
-  "version": "314.0.0",
+  "version": "315.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V314 candidate — generic architecture phase A: source inventory, explicit startup, frontend association, database evidence; NOT ACCEPTED"
+  "commitNote": "V315 candidate — single source-page dependency policy, Neutral, regression fixture alignment; NOT ACCEPTED"
 }

@@ -4,8 +4,11 @@ namespace GenericWeb.DeploymentManager.Models;
 public sealed record BuildDependencyModes(string FastLocalTest = "Hybrid", string FastIisUpdate = "Offline Only",
     string FullIisDeploy = "Hybrid", string VisualStudioPrepared = "Hybrid")
 {
+    public static readonly string[] Choices=["Offline Only","Hybrid","Online","Neutral"];
+    // Neutral leaves package-source and cache selection to the project's normal tools.
     private static string Valid(string? value, string fallback)
     {
+        if (string.Equals(value, "Neutral", StringComparison.OrdinalIgnoreCase)) return "Neutral";
         if (string.Equals(value, "Offline Only", StringComparison.OrdinalIgnoreCase)) return "Offline Only";
         if (string.Equals(value, "Hybrid", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "Local First", StringComparison.OrdinalIgnoreCase)) return "Hybrid";
         if (string.Equals(value, "Online", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "Online / Normal", StringComparison.OrdinalIgnoreCase)) return "Online";

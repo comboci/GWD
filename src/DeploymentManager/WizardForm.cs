@@ -1077,6 +1077,7 @@ public sealed partial class WizardForm : Form
     private static string NormalizeDependencyMode(string? mode)
     {
         if (string.IsNullOrWhiteSpace(mode)) return "Hybrid";
+        if (string.Equals(mode, "Neutral", StringComparison.OrdinalIgnoreCase)) return "Neutral";
         if (string.Equals(mode, "Offline Only", StringComparison.OrdinalIgnoreCase)) return "Offline Only";
         if (string.Equals(mode, "Hybrid", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "Local First", StringComparison.OrdinalIgnoreCase)) return "Hybrid";
         if (string.Equals(mode, "Online", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "Online / Normal", StringComparison.OrdinalIgnoreCase)) return "Online";

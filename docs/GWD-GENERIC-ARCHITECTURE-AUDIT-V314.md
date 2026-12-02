@@ -34,3 +34,10 @@ No production server, project data, or SQL instance touched. This is a staged ca
 
 ## V314 follow-up — owner requires direct Main development
 Initial V314 Windows build and new generic source discovery tests passed. The older V300 source guard failed because it asserted the superseded source-scanning implementation. The guard now verifies the same archive exclusion, traversal and reparse-point requirements through GenericSourceDiscovery, not the old method calls. Runtime regression remains mandatory. Owner explicitly requested all further work directly on main, so the next commit includes V314 in main ancestry without force push. The dedicated deployment path remains a safety gate until generic deployment parity.
+
+## V315 — single dependency policy and Neutral
+- Source page owns the selected project dependency policy. Project Settings and the legacy specialized dialog only display it; the latter cannot alter it or request it again. Global per-build defaults remain independent.
+- Neutral was not implemented by V313; define it as project/toolchain-owned dependency source/cache configuration, not as Offline Only or Hybrid. No GWD NuGet config or --packages injection for normal Neutral restore. Existing npm standard flags remain; no forced offline/prefer-offline/cache flag in Neutral. Explicit cache preparation is disabled in this mode.
+- Preserve Offline Only, Hybrid, Online; do not change Fast artifact eligibility. Existing project policy is preserved on load; selecting a different build mode applies the configured default as before.
+- Fix the synthetic WorkspaceSync fixture to provide its intended real net9.0 metadata and no unrelated Node frontend; do not bypass the pre-mutation source contract check. Previous Main CI build and source guard checks passed but this old fixture failed at the newly introduced gate (run 46883283751).
+- Main development authorized; full generic IIS/provider lifecycle, elimination of the legacy application-specific window, and real deployment acceptance still open.

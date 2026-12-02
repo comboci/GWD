@@ -200,8 +200,7 @@ public sealed partial class WizardForm
         var port=Add("HTTP port",_profile.HttpPort.ToString());var host=Add("Host Header",_profile.HostHeader);var health=Add("Health endpoint",_profile.HealthPath);
         var hosting=Add("Hosting folder",_profile.HostingRoot);var deployment=Add("Persistent deployment root",_profile.DeploymentRoot);var backup=Add("Backup root",_profile.BackupRoot);
         var repo=Add("Dependency repository",_profile.DeploymentRepositoryFolder);var work=Add("Build workspace",_profile.WorkspaceRoot);
-        var mode=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};mode.Items.AddRange(["Offline Only","Hybrid","Online"]);mode.SelectedItem=NormalizeDependencyMode(_profile.DependencyResolutionMode);
-        var n=grid.RowCount++;grid.Controls.Add(new Label{Text="Project dependency override",AutoSize=true},0,n);grid.Controls.Add(mode,1,n);
+        var n=grid.RowCount++;grid.Controls.Add(new Label{Text="Dependency policy (Project Source)",AutoSize=true},0,n);grid.Controls.Add(new Label{Text=NormalizeDependencyMode(_profile.DependencyResolutionMode),AutoSize=true},1,n);
         var database=new Button{Text="Database / Connection Settings...",AutoSize=true};
         var staged=_profile.SnapshotForHealth();
         database.Click+=(_,_)=>{EditDatabaseConfiguration(staged,form);};
@@ -217,7 +216,6 @@ public sealed partial class WizardForm
         _profile.HostingRoot=hosting.Text.Trim();_profile.DeploymentRoot=deployment.Text.Trim();_profile.BackupRoot=backup.Text.Trim();
         _profile.DeploymentRepositoryFolder=repo.Text.Trim();_profile.WorkspaceRoot=work.Text.Trim();_profile.InstallerCacheFolder=Path.Combine(_profile.DeploymentRepositoryFolder,"Installers");
         DatabaseContract.CopySelection(staged,_profile);
-        RememberExplicitDependencyMode(mode.Text);
         InvalidateEnvironmentEvidence();InvalidateDependencyReadiness("Project settings changed; recheck required.");
         RebuildCurrentPage();UpdateNavigationState();
     }

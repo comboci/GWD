@@ -1,0 +1,16 @@
+{
+  "version": "V315.0.0",
+  "parent": "8292f520fc39724a5b86b97902da3f8ff3bc62ab",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Single editable per-project dependency policy on Project Source; no duplicate selection in legacy dedicated workflow",
+    "Add Neutral using project/toolchain source/cache configuration; preserve existing modes",
+    "Align old synthetic workspace fixture with mandatory source metadata"
+  ],
+  "limitations": [
+    "Generic lifecycle parity and removal of Portfolio form not complete",
+    "IIS live acceptance unresolved",
+    "Neutral semantics chosen as project-native restore; owner can review"
+  ],
+  "ownerEnvironmentChanged": false
+}

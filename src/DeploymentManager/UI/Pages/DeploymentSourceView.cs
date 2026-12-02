@@ -22,6 +22,7 @@ internal sealed class DeploymentSourceView : UserControl
     internal Button BrowsePreparedPublish { get; }
     internal Label PreparedValidation { get; }
     internal Label DependencySummary { get; }
+    internal ComboBox DependencyPolicy { get; }
     internal Button OpenDependencies { get; }
     private readonly TableLayoutPanel _form;
     private readonly int _preparedFolderRow;
@@ -70,6 +71,9 @@ internal sealed class DeploymentSourceView : UserControl
         PreparedValidation = new Label { AutoSize = true, MaximumSize = new Size(800, 0), ForeColor = Color.DimGray, Text = "Select Prepared IIS Publish mode to validate a prebuilt IIS artifact." };
 
         DependencySummary = new Label { AutoSize = true, MaximumSize = new Size(720, 0), Text = selectedDependencyMode };
+        DependencyPolicy = new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=180};
+        DependencyPolicy.Items.AddRange(GenericWeb.DeploymentManager.Models.BuildDependencyModes.Choices.Cast<object>().ToArray());
+        DependencyPolicy.SelectedItem=selectedDependencyMode;
         OpenDependencies = new Button { Text = "Dependency settings...", AutoSize = true };
 
         AddRow(form, "Source folder", sourceRow);
@@ -88,7 +92,7 @@ internal sealed class DeploymentSourceView : UserControl
         AddRow(form, "Prepared publish folder", preparedPublishRow);
         _preparedValidationRow = form.RowCount;
         AddRow(form, "Prepared publish validation", PreparedValidation);
-        AddRow(form, "Dependencies", Wrap(DependencySummary, OpenDependencies));
+        AddRow(form, "Dependency policy", Wrap(DependencyPolicy, DependencySummary, OpenDependencies));
         SourceTestResult = new Label { AutoSize = true, MaximumSize = new Size(800, 0), ForeColor = Color.DimGray, Text = "Automatic source preflight starts as soon as a valid source folder is selected." };
         RecheckSource = new Button { Text = "Re-check source / publish", AutoSize = true };
         var preflightPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };

@@ -69,6 +69,14 @@ public sealed partial class WizardForm
         _lockSourceAction = lockSource;
         _content.Controls.Add(view);
         view.OpenDependencies.Click += (_, _) => OpenDependencyCenter();
+        view.DependencyPolicy.SelectedIndexChanged+=(_,_)=>{
+            if(view.DependencyPolicy.SelectedItem is not string selected || selected==NormalizeDependencyMode(_profile.DependencyResolutionMode) ||
+                !CanNavigateInteractively() || !DependencySourceBuild)return;
+            _deployment.CancelSourceInventoryPrefetch();
+            RememberExplicitDependencyMode(selected);
+            InvalidateDependencyReadiness("Dependency policy changed on Project Source.");
+            UpdateNavigationState();
+        };
 
         CancellationTokenSource? sourcePreflightCts = null;
         long sourcePreflightGeneration = 0;

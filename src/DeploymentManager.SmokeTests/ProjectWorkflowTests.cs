@@ -30,6 +30,12 @@ internal static class ProjectWorkflowTests
               policies.ForBuild("Full IIS Deploy") == "Online" &&
               policies.ForBuild("Visual Studio prepared") == "Offline Only",
             "each build mode has its own dependency policy");
+        var neutral=new BuildDependencyModes("Neutral","Offline Only","Neutral","Hybrid").Normalized();
+        Check(neutral.ForBuild("Fast Local Test")=="Neutral" && neutral.ForBuild("Full IIS Deploy")=="Neutral","Neutral survives policy normalization and per-mode selection");
+        var restore=typeof(DeploymentService).GetMethod("BuildSourceRestoreArguments",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var neutralProfile=new DeploymentProfile{ApiProjectPath=Path.Combine(root,"Test.csproj"),BuildMode="Full IIS Deploy",DependencyResolutionMode="Neutral"};
+        var args=(string)restore.Invoke(null,[neutralProfile,Path.Combine(root,"cache"),null,false])!;
+        Check(!args.Contains("--packages")&&!args.Contains("--configfile")&&!args.Contains("--no-http-cache")&&args.Contains("-p:Configuration=Release"),"Neutral uses native NuGet configuration, no forced GWD cache or feed");
         var data = new AppDataService();
         data.SaveBuildDependencyModes(policies);
         Check(new AppDataService().GetBuildDependencyModes() == policies, "independent policies persist across service instances");

@@ -40,7 +40,7 @@ public sealed partial class WizardForm
         ComboBox Pick(string caption, string value)
         {
             var choice = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
-            choice.Items.AddRange(new object[] { "Offline Only", "Hybrid", "Online" });
+            choice.Items.AddRange(BuildDependencyModes.Choices.Cast<object>().ToArray());
             choice.SelectedItem = value;
             AddRow(grid, caption, choice);
             return choice;
@@ -51,7 +51,7 @@ public sealed partial class WizardForm
         var visual = Pick("Visual Studio Prepared", _dependencyModes.VisualStudioPrepared);
         AddRow(grid, "Prepared IIS Publish", new Label { Text = "Not applicable — no restore/build", AutoSize = true });
         AddRow(grid, "Behavior", new Label { AutoSize = true, MaximumSize = new Size(460, 0),
-            Text = "Offline Only: no Internet restore. Hybrid: cache first, Internet if needed. Online: standard restore. Fast artifact reuse still requires Offline Only." });
+            Text = "Offline Only: no Internet restore. Hybrid: cache first, Internet if needed. Online: standard restore. Neutral: project/toolchain settings, no forced GWD cache or feed. Fast artifact reuse still requires Offline Only." });
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
         scroll.Controls.Add(grid);
         var actions = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
@@ -104,7 +104,7 @@ public sealed partial class WizardForm
         var mode = NormalizeDependencyMode(_profile.DependencyResolutionMode);
         if (_dependencySyncRunning) return mode + " — operation running";
         if (_offlineDependenciesReady) return mode + " — offline repository ready";
-        return mode == "Online" ? "Online — Internet restore allowed" : mode + " — offline readiness not verified";
+        return mode=="Neutral"?"Neutral — project/toolchain restore policy":mode == "Online" ? "Online — Internet restore allowed" : mode + " — offline readiness not verified";
     }
 
     private void RefreshDependencySummary()
@@ -114,6 +114,9 @@ public sealed partial class WizardForm
         if (view is not { IsDisposed: false, Disposing: false }) return;
         var summary = DependencySummaryText();
         if (view.DependencySummary.Text != summary) view.DependencySummary.Text = summary;
+        view.DependencyPolicy.Enabled=DependencySourceBuild;
+        var selected=NormalizeDependencyMode(_profile.DependencyResolutionMode);
+        if(view.DependencyPolicy.SelectedItem as string!=selected)view.DependencyPolicy.SelectedItem=selected;
     }
 
     private void OpenManagerSettings(Form owner)
@@ -151,7 +154,7 @@ public sealed partial class WizardForm
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
         var grid = FormGrid();
         var mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
-        mode.Items.AddRange(new object[] { "Offline Only", "Hybrid", "Online" });
+        mode.Items.AddRange(BuildDependencyModes.Choices.Cast<object>().ToArray());
         mode.SelectedItem = NormalizeDependencyMode(_profile.DependencyResolutionMode);
         var source = new TextBox { ReadOnly = true, Dock = DockStyle.Fill, Text = _profile.SourceFolder };
         var repository = new TextBox { ReadOnly = true, Dock = DockStyle.Fill, Text = _profile.DeploymentRepositoryFolder };
@@ -167,7 +170,7 @@ public sealed partial class WizardForm
         AddRow(grid, "Build mode", new Label { Text = _profile.BuildMode, AutoSize = true });
         AddRow(grid, "Dependency mode", mode);
         AddRow(grid, "Mode policy", new Label { AutoSize = true, MaximumSize = new Size(640, 0),
-            Text = "Read-only project policy. Edit overrides in Project Settings and defaults in File > Settings. Offline Only never falls back to the Internet." });
+            Text = "Read-only project policy. Edit the override on Project Source and defaults in File > Settings. Offline Only never falls back to the Internet." });
         AddRow(grid, "Shared Dependency Repository", repository);
         AddRow(grid, "Stable Build Workspace", workspace);
         AddRow(grid, "Dependency actions", Wrap(sync, test));
@@ -185,8 +188,8 @@ public sealed partial class WizardForm
         {
             if (window.IsDisposed || window.Disposing) return;
             var running = active is not null;
-            mode.Enabled = false; // The project override is edited only in Project Settings.
-            sync.Enabled = !running && DependencySourceBuild && _profile.DependencyResolutionMode != "Online" && !string.IsNullOrWhiteSpace(_profile.SourceFolder);
+            mode.Enabled = false; // The project override is edited only on Project Source.
+            sync.Enabled = !running && DependencySourceBuild && _profile.DependencyResolutionMode is ("Offline Only" or "Hybrid") && !string.IsNullOrWhiteSpace(_profile.SourceFolder);
             test.Enabled = !running && DependencySourceBuild && _profile.DependencyResolutionMode == "Offline Only" && !string.IsNullOrWhiteSpace(_profile.SourceFolder);
             repository.Text = _profile.DeploymentRepositoryFolder;
             workspace.Text = _profile.WorkspaceRoot;
@@ -198,7 +201,7 @@ public sealed partial class WizardForm
                 status.Text = DependencySummaryText() + Environment.NewLine +
                     (_offlineDependenciesReady ? _offlineDependenciesDetail :
                         !DependencySourceBuild ? "Package restore and sync are bypassed." :
-                        _profile.DependencyResolutionMode == "Online" ? "Offline readiness is not required." : _offlineDependenciesDetail);
+                        _profile.DependencyResolutionMode is ("Online" or "Neutral") ? "Offline readiness is not required." : _offlineDependenciesDetail);
             }
         }
 

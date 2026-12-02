@@ -28,7 +28,7 @@ internal static class WorkspaceSyncTests
         var old = routes + routes;
         var fresh = routes.PadRight(old.Length, ' ');
         Write(incoming, relative, fresh);
-        Write(incoming, "src/NSPOffice.Api/NSPOffice.Api.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />");
+        Write(incoming, "src/NSPOffice.Api/NSPOffice.Api.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>");
         Write(incoming, "Directory.Build.props", "<Project />");
         Write(incoming, "global.json", "{}");
         Write(incoming, "package-lock.json", "{}");
@@ -49,7 +49,7 @@ internal static class WorkspaceSyncTests
         var runner = new CommandRunner(); runner.Output += Console.WriteLine;
         var deployment = new DeploymentService(runner, new SqlServerService(runner, new PrerequisiteService(runner)), new AppDataService());
         var profile = new DeploymentProfile { SourceFolder = incoming, WorkspaceRoot = workspaceRoot, ApplicationName = "NSPOffice",
-            ApiProjectPath = Path.Combine(incoming, "src/NSPOffice.Api/NSPOffice.Api.csproj") };
+            ApiProjectPath = Path.Combine(incoming, "src/NSPOffice.Api/NSPOffice.Api.csproj"), TargetFrameworkMajor=9, RequiresNode=false };
         var result = typeof(DeploymentService).GetMethod("PrepareStableWorkspace", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(deployment, new object[] { profile, CancellationToken.None })!;
         var builtProfile = (DeploymentProfile)result.GetType().GetProperty("Profile")!.GetValue(result)!;

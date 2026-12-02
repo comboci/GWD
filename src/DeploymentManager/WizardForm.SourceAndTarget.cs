@@ -326,7 +326,7 @@ public sealed partial class WizardForm
                             if(sqlite) _profile.DatabaseFilePath=Path.Combine(_profile.PortfolioAssetRoot,"database","Portfolio.db");
                             database.Text = _profile.DatabaseName;
                             app.ReadOnly = site.ReadOnly = pool.ReadOnly = true;
-                            ShowDatabaseStatus(sqlite ? "SQLite (server-local Portfolio.db) / Schema 3 / HTTP 5088" : "SQL Schema 3 / HTTP 5088");
+                            ShowDatabaseStatus(sqlite ? "SQLite / Schema 3 / HTTP 5088 — choose new database location in Install plan; existing file not required" : "SQL Schema 3 / HTTP 5088");
                         }
                         detectedRoot.Text = contract.Root;
                         detectedRoot.ForeColor = contract.Blocked ? Color.Firebrick : Color.ForestGreen;

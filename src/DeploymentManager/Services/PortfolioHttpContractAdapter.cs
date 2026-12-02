@@ -21,6 +21,11 @@ internal sealed class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
     public string Id => ContractId;
     private const string ServerEditorInput = "Editor/portfolio-editor.html.in";
     private const string SqliteSchemaInput = "Sqlite/schema3.sql";
+    // Repository paths and publish paths are distinct. A server-only source has
+    // no root HTML entry point; its internal editor is published under EditorSource.
+    internal static IEnumerable<string> RequiredSourceInputs(bool sqlite) =>
+        EditorInputs.Where(p=>!sqlite || p!="index.html")
+        .Concat(sqlite ? new[]{"server/"+ServerEditorInput,"server/"+SqliteSchemaInput,"server/PortfolioDatabase.cs"} : Array.Empty<string>());
     private static bool SourceSupportsSQLite(string projectFile) => Xml(projectFile).Root!
         .Elements("ItemGroup").Elements("PackageReference").Any(e => (string?)e.Attribute("Include") == "Microsoft.Data.Sqlite");
     internal static bool PackageSupportsSQLite(string root)
@@ -125,10 +130,13 @@ internal sealed class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
             Need(resources.Count(e=>(string?)e.Attribute("Include")==SqliteSchemaInput &&
                 (string?)e.Attribute("LogicalName")==AssemblyName+".sqlite-schema3.sql" && e.Attributes().Count()==2)==1, "SQLite Schema 3 resource mismatch.");
             var editor=Text(Path.Combine(server,ServerEditorInput),4*1024*1024);
-            var launcher=Text(Path.Combine(root,"index.html"));
-            Need(!Regex.IsMatch(launcher,@"<script\b",RegexOptions.IgnoreCase) &&
-                !Regex.IsMatch(editor,@"indexedDB\s*\.\s*open\s*\(|showDirectoryPicker\s*\(|showSaveFilePicker\s*\(",RegexOptions.IgnoreCase) &&
-                editor.Contains("SERVER_TRANSPORT_REQUIRED",StringComparison.Ordinal), "Server-only editor or root launcher contract mismatch.");
+            // Older migration checkpoints had an inert root notice. Accept that
+            // checkpoint for compatibility but never require or publish its notice.
+            var launcherPath=Path.Combine(root,"index.html");
+            if(Exists(launcherPath))
+                Need(!Regex.IsMatch(Text(launcherPath),@"<script\b|\bon[a-z]+\s*=|<iframe\b|<object\b|<embed\b",RegexOptions.IgnoreCase), "Executable standalone root is not supported.");
+            Need(!Regex.IsMatch(editor,@"indexedDB\s*\.\s*open\s*\(|showDirectoryPicker\s*\(|showSaveFilePicker\s*\(",RegexOptions.IgnoreCase) &&
+                editor.Contains("SERVER_TRANSPORT_REQUIRED",StringComparison.Ordinal), "Server-only editor contract mismatch.");
             Need(Text(Path.Combine(server,SqliteSchemaInput)).Contains("PRAGMA user_version=3;",StringComparison.Ordinal), "SQLite schema version mismatch.");
             Need(Text(Path.Combine(server,"PortfolioDatabase.cs")).Contains("InitializeSqliteAsync",StringComparison.Ordinal) &&
                 Text(Path.Combine(server,"Program.cs")).Contains("--initialize-sqlite",StringComparison.Ordinal), "Explicit SQLite initialization contract missing.");
@@ -137,7 +145,7 @@ internal sealed class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
         foreach (var dir in new[] { root, server })
             foreach (var name in new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "NuGet.Config", "nuget.config", "global.json", "Directory.Build.rsp", "MSBuild.rsp" })
                 Need(!Exists(Path.Combine(dir, name)), "Additional build configuration requires a reviewed adapter revision: " + name);
-        foreach (var file in EditorInputs.Select(p => Path.Combine(root, p)).Concat(EmbeddedEditor.Select(p => Path.Combine(server, p))))
+        foreach (var file in RequiredSourceInputs(sqlite).Select(p => Path.Combine(root, p)).Concat(EmbeddedEditor.Select(p => Path.Combine(server, p))))
         {
             ct.ThrowIfCancellationRequested();
             DeploymentPathSafety.Normalize(file);

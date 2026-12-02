@@ -1,0 +1,17 @@
+{
+  "version": "V313.0.0",
+  "parent": "309887d4c25d21b3bbfbaea0eedabf35df5ffef0",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Separate source and publish editor path contracts; no root index.html required for server-only source.",
+    "Retain old SQL-only source support and inert notice checkpoint compatibility; reject executable standalone root.",
+    "Verify committed internal editor and SQLite schema in the exact Git inventory.",
+    "First SQLite Install Check / Plan explicitly asks for a new server-local storage root and shows the future database file; Apply confirms creation before profile save. No database or directory created during detection/plan."
+  ],
+  "limitations": [
+    "V312 Windows build and contract checks passed, isolated IIS activation fixture failed HTTP 404; V313 runtime acceptance pending.",
+    "Physical SQLite backup/restore still not qualified.",
+    "Existing dedicated site or data root is never silently adopted or removed."
+  ],
+  "ownerEnvironmentChanged": false
+}

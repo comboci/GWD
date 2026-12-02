@@ -1,6 +1,6 @@
 {
-  "version": "312.0.0",
+  "version": "313.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V312 candidate — Portfolio dual-provider contract, server-only editor source, explicit SQLite fresh provisioning; NOT ACCEPTED"
+  "commitNote": "V313 candidate — rootless Portfolio source contract and explicit first SQLite database placement; NOT ACCEPTED"
 }

@@ -7,6 +7,7 @@ namespace GenericWeb.DeploymentManager;
 public sealed class PortfolioDeploymentForm : Form
 {
     private readonly Dictionary<string,TextBox> fields=new();
+    private readonly Label sqliteLocation=new(){AutoSize=true,MaximumSize=new Size(650,0)};
     private readonly ComboBox provider=new(){DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};
     private readonly ComboBox operation=new(){DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};
     private readonly Button plan=new(){Text="Check / Plan",AutoSize=true};
@@ -78,7 +79,8 @@ public sealed class PortfolioDeploymentForm : Form
         }
         Field("PackageFolder","Verified publish folder",sourceContract?.PackageFolder??"",true);
         Field("HostingRoot","Hosting root",@"D:\NSPPortfolio");
-        Field("DataRoot","Persistent data / asset root",@"D:\NSPPortfolioData");
+        Field("DataRoot","Persistent data / asset root",@"D:\NSPPortfolioData",true);
+        Row("SQLite database file",sqliteLocation);
         Field("BackupRoot","Backup root",@"D:\NSPPortfolioBackups");
         Field("SqlInstance","Local SQL instance","localhost");
         Field("DatabaseCreationDirectory","SQL MDF/LDF folder (blank = server default)","",true);
@@ -96,8 +98,18 @@ public sealed class PortfolioDeploymentForm : Form
         actions.Controls.Add(plan);actions.Controls.Add(apply);actions.Controls.Add(status);root.Controls.Add(actions,0,2);
         root.Controls.Add(output,0,3);Controls.Add(root);
         operation.SelectedIndexChanged+=(_,_)=>InvalidatePlan();
+        void RefreshSqliteLocation()
+        {
+            if(provider.Text!="SQLite"){sqliteLocation.Text="Not applicable (SQL Server selected).";return;}
+            var rootPath=fields["DataRoot"].Text.Trim();
+            sqliteLocation.Text=Path.IsPathFullyQualified(rootPath)
+                ? Path.Combine(rootPath,"database","Portfolio.db")+" — creation on explicit fresh Install; not an existing database verification."
+                : "Choose the intended absolute server-local data root.";
+        }
+        fields["DataRoot"].TextChanged+=(_,_)=>RefreshSqliteLocation();
         void RefreshProvider()
         {
+            RefreshSqliteLocation();
             var sqlite=provider.Text=="SQLite";
             fields["SqlInstance"].Enabled=fields["DatabaseCreationDirectory"].Enabled=!sqlite;
             var old=operation.Text;
@@ -178,14 +190,54 @@ public sealed class PortfolioDeploymentForm : Form
             foreach(var f in fields.Values)f.ReadOnly=false;
         }
     }
+    // The operator explicitly chooses the future SQLite storage root before
+    // the first install plan. Nothing is created by this dialog or the plan.
+    private bool ChooseFreshSqliteRoot()
+    {
+        using var dialog=new Form{Text="First SQLite installation — database location",StartPosition=FormStartPosition.CenterParent,
+            Width=760,Height=245,MinimizeBox=false,MaximizeBox=false};
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=4};
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.Controls.Add(new Label{AutoSize=true,MaximumSize=new Size(700,0),Text="No pre-existing database is required. Choose a NEW dedicated local data folder. Install will initialize Portfolio.db; Check / Plan creates nothing. Do not select an existing data folder."},0,0);
+        var path=new TextBox{Dock=DockStyle.Top,Text=fields["DataRoot"].Text.Trim()};
+        layout.Controls.Add(path,0,1);
+        var preview=new Label{AutoSize=true,MaximumSize=new Size(700,0)};
+        layout.Controls.Add(preview,0,2);
+        var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,FlowDirection=FlowDirection.RightToLeft};
+        var cancel=new Button{Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel};
+        var ok=new Button{Text="Confirm location",AutoSize=true};
+        buttons.Controls.Add(cancel);buttons.Controls.Add(ok);layout.Controls.Add(buttons,0,3);
+        dialog.Controls.Add(layout);dialog.CancelButton=cancel;
+        void Preview()
+        {
+            var value=path.Text.Trim();ok.Enabled=Path.IsPathFullyQualified(value);
+            preview.Text=ok.Enabled?"Database file: "+Path.Combine(value,"database","Portfolio.db"):"Enter an absolute path, e.g. D:\\NSPPortfolioData";
+        }
+        path.TextChanged+=(_,_)=>Preview();Preview();
+        ok.Click+=(_,_)=>{
+            try{
+                var rootPath=DeploymentPathSafety.RequireExclusiveLocalTarget(path.Text.Trim());
+                if(new DriveInfo(Path.GetPathRoot(rootPath)!).DriveType!=DriveType.Fixed)throw new IOException("Choose a fixed local drive.");
+                if(File.Exists(rootPath)||Directory.Exists(rootPath))throw new IOException("Choose a NEW dedicated folder that does not exist. Existing data will not be overwritten.");
+                fields["DataRoot"].Text=rootPath;dialog.DialogResult=DialogResult.OK;dialog.Close();
+            }catch(Exception ex){MessageBox.Show(dialog,SecretRedactor.Redact(ex.Message),"Database location",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+        };
+        return dialog.ShowDialog(this)==DialogResult.OK;
+    }
+
     private async Task Execute(bool execute)
     {
         if(busy)return;
+        if(!execute&&provider.Text=="SQLite"&&operation.Text=="Install"&&!ChooseFreshSqliteRoot())return;
         var request=CaptureRequest(execute);
         if(execute)
         {
             if(approved==null||System.Text.Json.JsonSerializer.Serialize(approved)!=System.Text.Json.JsonSerializer.Serialize(request with{Apply=false}))
             {InvalidatePlan();return;}
+            if(request.Operation=="Install"&&request.DatabaseProvider=="SQLite"&&MessageBox.Show(this,
+                "Create a NEW SQLite database at "+Path.Combine(request.DataRoot,"database","Portfolio.db")+"? Existing data will not be replaced.",
+                "Confirm first SQLite database",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             if(projectProfile is not null && saveProfile is not null)
             {
                 StoreProjectSettings(request);

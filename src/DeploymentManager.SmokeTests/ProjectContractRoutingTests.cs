@@ -96,6 +96,8 @@ internal static class ProjectContractRoutingTests
         try{PortfolioDeployment.ValidateRequest(new(){Operation="InitializeSql",DatabaseProvider="SQLite"});}catch(ArgumentException){sqliteSqlBlocked=true;}
         Check(sqliteSqlBlocked,"SQLite cannot execute SQL provisioning");
         File.Delete(Path.Combine(source,"index.html"));
+        Check(Property(Detect(source),"Blocked") is false && Property(Detect(source),"SupportsSQLite") is true, "Server-only repository requires no root index.html");
+        File.Delete(Path.Combine(source,"server","Editor","portfolio-editor.html.in"));
         Check(Property(Detect(source),"Blocked") is true, "Explicit descriptor alone cannot authorize an incomplete source");
         var badPackage = Path.Combine(root,"invalid-package");
         Write(badPackage,"nsp-portfolio-release.json","{\"protocol\":\"https\"}");

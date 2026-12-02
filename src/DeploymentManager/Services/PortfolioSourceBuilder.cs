@@ -38,7 +38,8 @@ internal static class PortfolioSourceBuilder
         return await stdout;
     }
 
-    private static string[] Paths(string source) => ["server", .. PortfolioHttpContractAdapter.EditorInputs,
+    private static string[] Paths(string source, bool sqlite) => ["server",
+        .. PortfolioHttpContractAdapter.EditorInputs.Where(p=>p!="index.html" || !sqlite || File.Exists(Path.Combine(source,p))),
         .. (File.Exists(Path.Combine(source, "gwd-deployment.json")) ? new[] { "gwd-deployment.json" } : Array.Empty<string>())];
 
     private static async Task<string> RequireCleanHeadAsync(string source, string[] paths, CancellationToken ct)
@@ -59,7 +60,7 @@ internal static class PortfolioSourceBuilder
         return head;
     }
 
-    private static async Task<Dictionary<string, GitFile>> ReadTreeAsync(string source, string head, string[] paths, CancellationToken ct)
+    private static async Task<Dictionary<string, GitFile>> ReadTreeAsync(string source, string head, string[] paths, bool sqlite, CancellationToken ct)
     {
         var raw = await GitAsync(source, ct, ["ls-tree", "-r", "-z", "--full-tree", head, "--", .. paths]);
         var result = new Dictionary<string, GitFile>(StringComparer.OrdinalIgnoreCase);
@@ -72,7 +73,7 @@ internal static class PortfolioSourceBuilder
                 !result.TryAdd(path, new(path, meta[2])))
                 throw new IOException("Unsupported Git input (link, submodule, generated tracked output or ambiguous path): " + path);
         }
-        if (result.Count == 0 || !PortfolioHttpContractAdapter.EditorInputs.All(p => result.ContainsKey(p)))
+        if (result.Count == 0 || !PortfolioHttpContractAdapter.RequiredSourceInputs(sqlite).All(p => result.ContainsKey(p)))
             throw new IOException("Committed source inventory is incomplete.");
         return result;
     }
@@ -120,7 +121,7 @@ internal static class PortfolioSourceBuilder
         if (route.ProjectFile is null || route.Blocked) throw new IOException("A recognized source contract is required.");
         var source = DeploymentPathSafety.Normalize(route.Root);
         var checkedRoute = ProjectDeploymentRouter.Detect(source, ct);
-        if (checkedRoute is not { Blocked: false, ProjectFile: not null } || checkedRoute.AdapterId != PortfolioHttpContractAdapter.ContractId || checkedRoute.Version != route.Version ||
+        if (checkedRoute is not { Blocked: false, ProjectFile: not null } || checkedRoute.AdapterId != PortfolioHttpContractAdapter.ContractId || checkedRoute.Version != route.Version || checkedRoute.SupportsSQLite != route.SupportsSQLite ||
             !string.Equals(checkedRoute.ProjectFile, route.ProjectFile, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Source contract changed. Return to Project Source and reselect the folder.");
         var workspace = DeploymentPathSafety.RequireApplicationDirectory(workspaceRoot);
@@ -133,9 +134,9 @@ internal static class PortfolioSourceBuilder
             DeploymentPathSafety.RequireSeparate(path, repo);
         }
         var total = Stopwatch.StartNew(); var phase = Stopwatch.StartNew();
-        var paths = Paths(source);
+        var paths = Paths(source, checkedRoute.SupportsSQLite);
         var head = await RequireCleanHeadAsync(source, paths, ct);
-        var expected = await ReadTreeAsync(source, head, paths, ct);
+        var expected = await ReadTreeAsync(source, head, paths, checkedRoute.SupportsSQLite, ct);
         progress.Report($"[CONTRACT][SOURCE] Exact HEAD {head}; selected committed build inputs={expected.Count}; no npm or unrelated research/archive files. elapsedMs={phase.ElapsedMilliseconds}");
         var scope = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source.ToUpperInvariant()))).ToLowerInvariant();
         var owner = Path.Combine(workspace, "gwd-contract-workspaces", PortfolioHttpContractAdapter.ContractId, scope);

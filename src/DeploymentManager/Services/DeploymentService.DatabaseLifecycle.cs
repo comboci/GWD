@@ -23,6 +23,11 @@ public sealed partial class DeploymentService
         await RequireObservedSiteIdentityAsync(profile,ct);
         if(await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct)!=("Stopped","Stopped"))
             throw new IOException("IIS state changed during recovery verification; database preparation blocked.");
+        await Iis().RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
+        var rechecked=await GetSitePhysicalPathAsync(profile,ct);
+        if(_configuredPublishFolder is null||!PathsEqual(_configuredPublishFolder,publishFolder)||
+            string.IsNullOrWhiteSpace(rechecked)||!PathsEqual(rechecked,publishFolder))
+            throw new IOException("IIS physical path changed during recovery verification; database preparation blocked.");
         if(_classicActivation is not null||File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
         {
             RequireCurrentClassicRelease(profile,publishFolder,staging:false,ct);

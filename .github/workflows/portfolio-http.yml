@@ -49,6 +49,15 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'V310 workflow regression failed'}
           dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --v311-profile-catalog
           if($LASTEXITCODE -ne 0){throw 'V311 profile catalog regression failed'}
+      - name: Isolated recovery and journal regression (no live IIS or SQL)
+        shell: powershell
+        run: |
+          dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --full-redeploy-recovery
+          if($LASTEXITCODE -ne 0){throw 'Generic recovery regression failed'}
+          node tests/verify-v293-recovery.cjs
+          if($LASTEXITCODE -ne 0){throw 'Recovery source guard failed'}
+          & ./tests/Test-V343ActivationJournal.ps1
+          & ./tests/Test-V337SqliteRecovery.ps1
       - name: Synthetic workspace benchmark
         shell: pwsh
         run: |

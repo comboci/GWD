@@ -2954,6 +2954,9 @@ public sealed partial class DeploymentService
         }
         attempt.BeginMutation();
         await iis.TransitionAsync("site", profile.SiteName, "Stopped", ct);
+        await RequireObservedSiteIdentityAsync(profile,ct);
+        await iis.RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
+        RequireOwnedIisTarget(profile,requireMutation:true);
         await iis.TransitionAsync("apppool", profile.AppPoolName, "Stopped", ct);
     }
 
@@ -2973,7 +2976,13 @@ public sealed partial class DeploymentService
         // Stop a previously stopped site before changing its pool. Start a running site last.
         async Task Restore(string kind, string name, string state)
         {
-            try { await iis.TransitionAsync(kind, name, state, CancellationToken.None); }
+            try
+            {
+                RequireOwnedIisTarget(profile,requireMutation:true);
+                await RequireObservedSiteIdentityAsync(profile,CancellationToken.None);
+                await iis.RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,CancellationToken.None);
+                await iis.TransitionAsync(kind, name, state, CancellationToken.None);
+            }
             catch (Exception ex) { failures.Add(new IOException($"Restore original {kind} state {state} failed.", ex)); }
         }
         if (original.Site == "Stopped") await Restore("site", profile.SiteName, original.Site);

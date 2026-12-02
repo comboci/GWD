@@ -1,0 +1,33 @@
+{
+  "version": "V343.0.0",
+  "parent": "6258bb81df4c4b797e806c9a8af7ba19c393622b",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Fix V342 first-install compensation regression by recording verified site ID at creation; recheck site and pool between STOP/compensation transitions, and exact configured physical path after recovery before database preparation.",
+    "Harden Portfolio Install/Update/FastUpdate/Rollback activation journal semantics: durable write-ahead and terminal no-overwrite receipts, validated journal/result correlation and terminal states, readback of prior release hash and exact target after copying; prevent blind mutation of substituted targets. Verified stopped rollback distinguished from unresolved failure; mixed stable site/pool states refused.",
+    "Pin Portfolio SQL backup bytes through restore, require full checksummed COPY_ONLY header, restore restricted new database and verify relocated file inventory.",
+    "Add Windows synthetic activation journal and portable policy regressions; include previously authored recovery/SQLite tests in manual-only Windows workflow."
+  ],
+  "validation": {
+    "nativeV339": "PASS 8/8; actual Linux test; blob e59e12e99779987468cd3a37744c51e06c517b94",
+    "nativeV340": "PASS 8/8; actual Linux test; blob c9b8c5321aba93c49cf5d95eb66d8e5653c0062d",
+    "portableV341": "PASS 12/12; actual Linux test; blob ba146585c552537cb0f3fc1eb4d533c473f8edbf",
+    "portableV342": "PASS 12/12; actual Linux test; blob c046ae3c3844b01862568d12310828fe588b69c8",
+    "portableV343": "PASS 12/12; filesystem oracle, not Windows PowerShell; executed blob 2ba679a6bcf956ef533d088bae22fff678e97e95",
+    "sourceReadback": "PASS 17/17 targeted candidate Git-blob assertions; full V293 (18/18) and V309 (55/55) guard expressions evaluated on exact candidate source blobs in JavaScript, not a local Node checkout invocation.",
+    "windowsBuild": "NOT_RUN",
+    "windowsSmoke": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sqlServer": "NOT_RUN",
+    "powershellRuntime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "portableTotal": "PASS 52/52: all five test files actually executed in Linux container, each git hash-object verified equal to candidate blob. SQLite 3.46.1; portable models are not Windows runtime tests.",
+    "startedAtLocal": "2026-12-02T22:44:00+03:30",
+    "fullNodeSuite": "NOT_RUN (only V293 and V309 expression evaluation)"
+  },
+  "limitations": [
+    ".NET SDK, Windows PowerShell, IIS and SQL Server unavailable in this session. No compiled tests, GUI or server mutation. Portable models do not prove actual GWD acceptance.",
+    "Conservative fail-closed decisions: unresolved NOT_ACCEPTED or malformed activation evidence blocks subsequent Portfolio operations; mixed initial site/pool states refused. Previously verified successful journal pairs remain supported. Manual operator review required for uncertain failures.",
+    "No distributed transaction against external administrators. Generic application-specific schema and effective connection identity remain outside generic database-only backup qualification. SQL restore restricted access and file sharing require real Windows SQL acceptance."
+  ]
+}

@@ -20,12 +20,18 @@ $bak=Join-Path $BackupFolder 'NSPPortfolio.bak'
 if(-not(Test-Path -LiteralPath $bak -PathType Leaf)){throw 'Backup SQL file missing.'}
 if(Test-Path -LiteralPath $RestoreRoot){throw 'Use a new empty isolated restore directory (no overwriting existing files).'}
 if($Apply){Assert-Administrator}
-$lock=[Threading.Mutex]::new($false,'Global\NSPPortfolioDeploymentV1');$locked=$false
+$lock=[Threading.Mutex]::new($false,'Global\NSPPortfolioDeploymentV1');$locked=$false;$backupLease=$null
 try{
     $locked=$lock.WaitOne(0);if(-not $locked){throw 'Another Portfolio deployment is active.'}
     $m=Read-NspVerifiedManifest $manifestPath $ExpectedBackupManifestHash
     if(($null -ne $m.PSObject.Properties['provider'] -and $m.provider -cne 'SqlServer') -or $m.contract -ne 1 -or $m.database -cne 'NSPPortfolio' -or $m.schema -ne 3){throw 'Wrong SQL backup contract/provider.'}
     Assert-NspInventory $BackupFolder $m.files 'backup-manifest.json'
+    $entry=@($m.files|Where-Object {$_.path -ceq 'NSPPortfolio.bak'})
+    if($entry.Count -ne 1){throw 'Canonical SQL backup entry missing or ambiguous.'}
+    $backupLease=[IO.File]::Open($bak,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{$actualHash=[BitConverter]::ToString($sha.ComputeHash($backupLease)).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+    if($actualHash -cne $entry[0].sha256 -or $backupLease.Length -ne [long]$entry[0].bytes){throw 'SQL backup changed after receipt validation.'}
     if(Test-Path -LiteralPath $RestoreRoot){throw 'Restore directory is no longer new.'}
     $sm=Open-NspIis
     try{Assert-NspIsolatedRecoveryPaths $sm $RestoreRoot $BackupFolder}finally{$sm.Dispose()}
@@ -39,7 +45,8 @@ try{
         Invoke-NspSql $db 'RESTORE VERIFYONLY FROM DISK=@file WITH CHECKSUM;' @{'@file'=$bak} 3600
         $header=Get-NspSqlTable $db 'RESTORE HEADERONLY FROM DISK=@file;' @{'@file'=$bak}
         if($header.Rows.Count -ne 1 -or [string]$header.Rows[0].DatabaseName -cne 'NSPPortfolio' -or
-           [int]$header.Rows[0].BackupType -ne 1){throw 'Unexpected backup source or backup type.'}
+           [int]$header.Rows[0].BackupType -ne 1 -or [int]$header.Rows[0].Position -ne 1 -or
+           -not [bool]$header.Rows[0].HasBackupChecksums -or -not [bool]$header.Rows[0].IsCopyOnly){throw 'Unexpected backup source or backup type.'}
         $list=Get-NspSqlTable $db 'RESTORE FILELISTONLY FROM DISK=@file;' @{'@file'=$bak}
         if($list.Rows.Count -lt 2){throw 'Unexpected SQL file list.'}
         if(@($list.Rows|Where-Object {[string]$_.Type -notin @('D','L')}).Count){throw 'Unsupported SQL file type; manual restore required.'}
@@ -49,7 +56,7 @@ try{
         Grant-NspSqlServiceDirectory $SqlInstance $RestoreRoot
         Copy-NspVerifiedAssets (Join-Path $BackupFolder 'assets') (Join-Path $RestoreRoot 'assets')
         Assert-NspRestoredAssetInventory (Join-Path $RestoreRoot 'assets') $m.files
-        $moves=@();$i=0
+        $moves=@();$expectedPaths=@();$i=0
         foreach($row in $list.Rows){
             $kind=[string]$row.Type
             if($kind -notin @('D','L')){throw 'Unsupported SQL file type; manual restore required.'}
@@ -57,11 +64,21 @@ try{
             $physical=Join-Path $RestoreRoot ('file-'+$i+$ext)
             if(Test-Path -LiteralPath $physical){throw 'Restore file already exists.'}
             $moves+='MOVE '+(Quote-NspSqlString ([string]$row.LogicalName))+' TO '+(Quote-NspSqlString $physical)
+            $expectedPaths+=$physical
             $i++
         }
         # Validated generated database identifier; no REPLACE, no production DB.
-        $statement='RESTORE DATABASE ['+$database+'] FROM DISK=@file WITH CHECKSUM,RECOVERY,'+($moves -join ',')+';'
+        $statement='RESTORE DATABASE ['+$database+'] FROM DISK=@file WITH FILE=1,CHECKSUM,RECOVERY,RESTRICTED_USER,'+($moves -join ',')+';'
         Invoke-NspSql $db $statement @{'@file'=$bak} 3600
+        $relocated=Get-NspSqlTable $db 'SELECT d.state_desc,d.user_access_desc,f.physical_name FROM sys.databases d JOIN sys.master_files f ON d.database_id=f.database_id WHERE d.name=@db;' @{'@db'=$database}
+        if($relocated.Rows.Count -ne $expectedPaths.Count){throw 'Restored SQL file inventory differs from plan.'}
+        $seen=@{}
+        foreach($row in $relocated.Rows){
+            $physical=[IO.Path]::GetFullPath([string]$row.physical_name)
+            if([string]$row.state_desc -cne 'ONLINE' -or [string]$row.user_access_desc -cne 'RESTRICTED_USER' -or
+                $physical -notin $expectedPaths -or $seen.ContainsKey($physical)){throw 'Restored SQL isolation or physical file placement differs from plan.'}
+            $seen[$physical]=$true
+        }
     }finally{$db.Dispose()}
     $restored=Open-NspSql $SqlInstance $database
     try{
@@ -79,4 +96,4 @@ try{
         Assert-NspRestoredAssetInventory (Join-Path $RestoreRoot 'assets') $m.files
         Write-Output ('Restore drill PASS: '+$database+' / '+$assets.Rows.Count+' asset records. Retained for inspection; no production cutover or DROP performed.')
     }finally{$restored.Dispose()}
-}finally{if($locked){$lock.ReleaseMutex()};$lock.Dispose()}
+}finally{if($null -ne $backupLease){$backupLease.Dispose()};if($locked){$lock.ReleaseMutex()};$lock.Dispose()}

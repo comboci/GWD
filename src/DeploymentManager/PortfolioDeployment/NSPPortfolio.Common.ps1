@@ -354,10 +354,17 @@ function Assert-NspPoolStopped {
     }
     throw 'Dedicated site/pool did not stop; release path not changed.'
 }
-function Stop-NspOnly([string]$HostingRoot) {
+function Assert-NspOperationIdentity($Manager,[string]$HostingRoot,[long]$ExpectedSiteId=0,[string]$ExpectedPath='',[string]$Provider='',[string]$DataRoot='',[string]$BackupRoot='',[string]$SqlInstance='') {
+    $actual=Assert-NspSite $Manager $HostingRoot
+    if($ExpectedSiteId -gt 0 -and [long]$Manager.Sites[$script:NspSite].Id -ne $ExpectedSiteId){throw 'IIS site ID changed; mutation refused.'}
+    if($ExpectedPath -and $actual -ine $ExpectedPath){throw 'IIS active path changed; mutation refused.'}
+    if($Provider){[void](Assert-NspTargetProfile $Manager $HostingRoot $Provider $DataRoot $BackupRoot $SqlInstance)}
+    return $actual
+}
+function Stop-NspOnly([string]$HostingRoot,[long]$ExpectedSiteId=0,[string]$ExpectedPath='',[string]$Provider='',[string]$DataRoot='',[string]$BackupRoot='',[string]$SqlInstance='') {
     $sm=Open-NspIis
     try {
-        [void](Assert-NspSite $sm $HostingRoot)
+        [void](Assert-NspOperationIdentity $sm $HostingRoot $ExpectedSiteId $ExpectedPath $Provider $DataRoot $BackupRoot $SqlInstance)
         $site=$sm.Sites[$script:NspSite];$pool=$sm.ApplicationPools[$script:NspPool]
         if ($null -eq $site -or $null -eq $pool) { throw 'Dedicated target not found.' }
         if ([string]$site.State -ne 'Stopped') { [void]$site.Stop() }
@@ -365,20 +372,20 @@ function Stop-NspOnly([string]$HostingRoot) {
     } finally { $sm.Dispose() }
     Assert-NspPoolStopped
 }
-function Start-NspOnly([string]$HostingRoot) {
+function Start-NspOnly([string]$HostingRoot,[long]$ExpectedSiteId=0,[string]$ExpectedPath='',[string]$Provider='',[string]$DataRoot='',[string]$BackupRoot='',[string]$SqlInstance='') {
     $sm=Open-NspIis
     try {
-        [void](Assert-NspSite $sm $HostingRoot)
+        [void](Assert-NspOperationIdentity $sm $HostingRoot $ExpectedSiteId $ExpectedPath $Provider $DataRoot $BackupRoot $SqlInstance)
         $site=$sm.Sites[$script:NspSite];$pool=$sm.ApplicationPools[$script:NspPool]
         if ($null -eq $site -or $null -eq $pool) { throw 'Dedicated target not found.' }
         if ([string]$pool.State -ne 'Started') { [void]$pool.Start() }
         if ([string]$site.State -ne 'Started') { [void]$site.Start() }
     } finally { $sm.Dispose() }
 }
-function Set-NspReleasePath([string]$HostingRoot,[string]$Expected,[string]$Next) {
+function Set-NspReleasePath([string]$HostingRoot,[string]$Expected,[string]$Next,[long]$ExpectedSiteId=0,[string]$Provider='',[string]$DataRoot='',[string]$BackupRoot='',[string]$SqlInstance='') {
     $sm=Open-NspIis
     try {
-        $actual=Assert-NspSite $sm $HostingRoot
+        $actual=Assert-NspOperationIdentity $sm $HostingRoot $ExpectedSiteId $Expected $Provider $DataRoot $BackupRoot $SqlInstance
         if ($actual -ine $Expected -or [string]$sm.Sites[$script:NspSite].State -ne 'Stopped' -or
             [string]$sm.ApplicationPools[$script:NspPool].State -ne 'Stopped') { throw 'IIS changed concurrently or is not stopped.' }
         $sm.Sites[$script:NspSite].Applications['/'].VirtualDirectories['/'].PhysicalPath=$Next
@@ -386,19 +393,57 @@ function Set-NspReleasePath([string]$HostingRoot,[string]$Expected,[string]$Next
     } finally { $sm.Dispose() }
 }
 
-function Assert-NspActiveRelease([string]$HostingRoot,[string]$ExpectedPath,[string]$ExpectedId) {
+function Assert-NspActiveRelease([string]$HostingRoot,[string]$ExpectedPath,[string]$ExpectedId,[long]$ExpectedSiteId=0,[string]$Provider='',[string]$DataRoot='',[string]$BackupRoot='',[string]$SqlInstance='') {
     $sm=Open-NspIis
     try {
-        $actual=Assert-NspSite $sm $HostingRoot
+        $actual=Assert-NspOperationIdentity $sm $HostingRoot $ExpectedSiteId $ExpectedPath $Provider $DataRoot $BackupRoot $SqlInstance
         if($actual -ine $ExpectedPath -or (Read-NspRelease $actual).releaseId -cne $ExpectedId){
             throw 'IIS physical path or release identity differs from the intended version.'
         }
     }finally{$sm.Dispose()}
 }
-function Assert-NspNoInterruptedActivation([string]$HostingRoot) {
-    foreach($journal in Get-ChildItem -LiteralPath $HostingRoot -Filter 'activation-*.json' -File){
-        if(-not(Test-Path -LiteralPath ($journal.FullName+'.result') -PathType Leaf)){
-            throw ('Unresolved activation journal: '+$journal.FullName+'. Inspect IIS and retain all releases before manual recovery.')
+# A result filename alone does not establish a safe terminal outcome.
+# Retain compatibility with legacy HEALTHY and ROLLED_BACK_HEALTHY pairs.
+function Assert-NspActivationJournalPair([string]$HostingRoot,[string]$JournalPath) {
+    $journal=Read-NspVerifiedManifest $JournalPath
+    $result=Read-NspVerifiedManifest ($JournalPath+'.result')
+    if($journal.status -cne 'PREPARED' -or $result.status -cnotin @('HEALTHY','ROLLED_BACK_HEALTHY','ROLLED_BACK_STOPPED')){
+        throw 'Activation journal has no verified terminal result.'
+    }
+    $releaseRoot=Get-SafeLocalPath (Join-Path $HostingRoot 'releases')
+    foreach($path in @([string]$journal.old,[string]$journal.next)){
+        $safe=Get-SafeLocalPath $path
+        if((Split-Path -Parent $safe) -ine $releaseRoot){throw 'Activation journal path outside retained releases.'}
+    }
+    if([string]$result.old -ine [string]$journal.old){throw 'Activation result old path differs from journal.'}
+    if($result.status -ceq 'HEALTHY'){
+        if([string]$result.next -ine [string]$journal.next){throw 'Activation result next path differs from journal.'}
+    }else{
+        if([string]$result.attempted -ine [string]$journal.next){throw 'Rollback result attempted path differs from journal.'}
+        if($result.status -ceq 'ROLLED_BACK_STOPPED' -and ($journal.priorRunning -isnot [bool] -or $journal.priorRunning)){throw 'Stopped rollback contradicts prior state.'}
+        if($result.status -ceq 'ROLLED_BACK_HEALTHY' -and ($journal.priorRunning -isnot [bool] -or -not $journal.priorRunning)){throw 'Healthy rollback contradicts prior state.'}
+    }
+    if($null -ne $journal.PSObject.Properties['activationId']){
+        if([string]$journal.activationId -cnotmatch '^[a-f0-9]{32}$' -or [long]$journal.siteId -le 0 -or
+            $null -eq $result.PSObject.Properties['activationId'] -or $result.activationId -cne $journal.activationId -or
+            $null -eq $result.PSObject.Properties['siteId'] -or [long]$result.siteId -ne [long]$journal.siteId){
+            throw 'Activation receipt identity mismatch.'
         }
+    }
+}
+function Write-NspActivationReceipt([string]$Path,$Value) {
+    $pending=$Path+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+    $bytes=[Text.Encoding]::UTF8.GetBytes(($Value|ConvertTo-Json -Depth 6))
+    $stream=[IO.File]::Open($pending,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+    [IO.File]::Move($pending,$Path)
+}
+function Assert-NspNoInterruptedActivation([string]$HostingRoot) {
+    foreach($journal in Get-ChildItem -LiteralPath $HostingRoot -Filter 'activation-*.json' -Force){
+        if($journal.Name -notlike 'activation-*.json'){continue}
+        try {
+            if($journal.PSIsContainer -or ($journal.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unsafe activation journal.'}
+            Assert-NspActivationJournalPair $HostingRoot $journal.FullName
+        } catch {throw ('Unresolved activation journal: '+$journal.FullName+'. '+$_.Exception.Message+' Inspect IIS and retain all releases before manual recovery.')}
     }
 }

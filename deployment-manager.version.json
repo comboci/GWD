@@ -1,6 +1,6 @@
 {
-  "version": "342.0.0",
+  "version": "343.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V342 candidate — receipt-pinned CLI rollback, live-data preservation, IIS ownership and completion guards, recovery integrity; NOT ACCEPTED"
+  "commitNote": "V343 candidate — first-install compensation identity, Portfolio activation journal validation and pinned isolated SQL restore; NOT ACCEPTED"
 }

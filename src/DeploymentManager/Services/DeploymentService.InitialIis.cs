@@ -230,6 +230,9 @@ public sealed partial class DeploymentService
         _initialProvisionSiteId=createdId;
         await VerifyOwnedInitialTargetAsync(profile,plan,createdId,autostart:false,requireStopped:true,ct);
         RequireEmptyInitialFolder(plan.Root);
+        // A verified creation is already a mutation: retain its numeric site
+        // identity even if the first STOP never runs.
+        _initialIisSiteId=createdId;
         _initialIisStates=("Stopped","Stopped");
         _initialProvisionVerified=true;
         _iisAttempt.Observe("INITIAL_TARGET_CREATED_AND_VERIFIED siteId="+createdId+"; stopped; autostart=false");

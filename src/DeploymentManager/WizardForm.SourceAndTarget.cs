@@ -45,7 +45,7 @@ public sealed partial class WizardForm
         var database = view.Database;
         void ShowDatabaseStatus(string detail = "")
         {
-            view.DatabaseStatus.Text = _profile.DatabaseMode + (detail.Length == 0 ? "" : " — " + detail);
+            view.DatabaseStatus.Text = DatabaseTypeChoice() + (detail.Length == 0 ? "" : " — " + detail);
             database.ReadOnly = true;
             // No-database projects skip the page normally; explicit review can reopen it.
             view.DatabaseSettings.Visible = CurrentProjectContract is null && _profile.DatabaseMode == DatabaseContract.None;

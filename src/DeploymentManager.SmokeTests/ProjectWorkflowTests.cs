@@ -119,6 +119,16 @@ internal static class ProjectWorkflowTests
         var selector = Descendants(form).OfType<ComboBox>().Single(c=>c.Name=="DatabaseTypeOverride");
         var endpoint = Descendants(form).OfType<TextBox>().Single(c=>c.Name=="DatabaseServer");
         Check(selector.Text=="SQL Server" && endpoint.Text=="OldServer", "database page preselects provider and preserves detected non-local SQL endpoint");
+        current.TargetMode = "Remote IIS Server";
+        current.SqlInstance = ""; current.SqlPassword = "";
+        Method("RebuildCurrentPage", Instance).Invoke(form, null);
+        var remoteEndpoint = Descendants(form).OfType<TextBox>().Single(c=>c.Name=="DatabaseServer");
+        var installRadio = Descendants(form).OfType<RadioButton>().Single(c=>c.Text=="Install SQL Server Express");
+        Check(remoteEndpoint.Enabled && !installRadio.Enabled, "remote target with no discovered endpoint allows manual SQL server entry, not local installation");
+        remoteEndpoint.Text = "sql.example.invalid";
+        Check(current.SqlInstance == "sql.example.invalid", "remote endpoint entry updates selected profile without executing SQL");
+        current.TargetMode = "Local Server";
+        current.SqlInstance = "OldServer"; current.SqlPassword = "old-test";
         Method("ApplyDatabaseTypeOverride", Instance).Invoke(form, ["SQLite"]);
         Check(current.DatabaseMode == DatabaseContract.Local && current.DatabaseProvider == "SQLite" && current.SqlInstance == "" && current.DatabaseName == "" && current.SqlPassword == "" && !current.SqlCredentialConfigured, "provider override clears incompatible credentials and placement");
         Method("RebuildCurrentPage", Instance).Invoke(form, null);

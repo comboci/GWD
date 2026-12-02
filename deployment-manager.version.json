@@ -1,6 +1,6 @@
 {
-  "version": "322.0.0",
+  "version": "323.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V322 candidate — database settings second in standard workflow; Windows acceptance pending"
+  "commitNote": "V323 candidate — V322 database stage regression guard and endpoint safety corrections; NOT ACCEPTED"
 }

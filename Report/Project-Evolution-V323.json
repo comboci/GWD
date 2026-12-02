@@ -1,0 +1,25 @@
+{
+  "version": "V323.0.0",
+  "parent": "f725576d4786fc97caa1ee2b9647a9f1dd314bce",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Retain V322 common second database stage; repair stale V299/V310 source guards to assert new order and no-database rules.",
+    "Remote target with empty SQL inventory can enter an endpoint; disable local install and guard SQL repair/reset/recovery handlers at execution.",
+    "Do not auto-select unrelated SQL instance after installer cannot establish exact requested instance.",
+    "Show actual provider in source status; explicit confirmation before selecting No Database.",
+    "Restore candidate acceptance marker expected by existing release source guards; author remote UI regression fixture."
+  ],
+  "limitations": [
+    "Windows compilation, runtime smoke and source guard execution NOT_RUN; only anchored static checks.",
+    "Remote IIS actual deployment remains blocked; no target or database modified.",
+    "Portfolio dedicated workflow and broader technology support remain open."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

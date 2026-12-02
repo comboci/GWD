@@ -91,6 +91,13 @@ public sealed partial class WizardForm
         mode.SelectionChangeCommitted += (_, _) =>
         {
             if (!CanNavigateInteractively() || mode.SelectedItem is not string choice || choice == DatabaseTypeChoice()) return;
+            if (choice == "No Database" && MessageBox.Show(this,
+                "Confirm that the selected application needs no database. This only changes the deployment profile; it does not migrate or remove a database.",
+                "Confirm no database", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                mode.SelectedItem = DatabaseTypeChoice();
+                return;
+            }
             ApplyDatabaseTypeOverride(choice);
             RebuildCurrentPage();
         };

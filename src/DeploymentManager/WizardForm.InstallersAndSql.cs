@@ -305,7 +305,8 @@ public sealed partial class WizardForm
         var serverRow = Wrap(new Label { Text = "SQL server / instance", AutoSize = true }, server);
         body.Controls.Add(keyRow); body.Controls.SetChildIndex(keyRow, 1);
         body.Controls.Add(serverRow); body.Controls.SetChildIndex(serverRow, 2);
-        if (!string.IsNullOrWhiteSpace(server.Text))
+        // A remote SQL endpoint can be entered even when local inventory is empty.
+        if (IsRemoteTarget || !string.IsNullOrWhiteSpace(server.Text))
         {
             existing.SelectedIndex = _sqlInstances.FindIndex(x => string.Equals(x.ServerName, server.Text, StringComparison.OrdinalIgnoreCase));
             existingRadio.Checked = true; installRadio.Checked = false;
@@ -360,6 +361,7 @@ public sealed partial class WizardForm
         void SyncSelection()
         {
             existing.Enabled = server.Enabled = existingRadio.Checked;
+            installRadio.Enabled = !IsRemoteTarget;
             installer.Enabled = browse.Enabled = instanceName.Enabled = install.Enabled = !IsRemoteTarget && installRadio.Checked;
             if (existingRadio.Checked && existing.SelectedItem is SqlInstanceInfo info)
             {
@@ -486,6 +488,10 @@ public sealed partial class WizardForm
         {
             if (string.IsNullOrWhiteSpace(_profile.SqlInstance))
                 throw new InvalidOperationException("Select an existing SQL Server instance first.");
+            if (IsRemoteTarget || existing.SelectedItem is not SqlInstanceInfo selected ||
+                !string.Equals(selected.ServerName, _profile.SqlInstance, StringComparison.OrdinalIgnoreCase) ||
+                SqlServerService.LocalSaRecoveryInstance(_profile.SqlInstance) is null)
+                throw new InvalidOperationException("Local repair requires an explicitly selected local SQL instance.");
             AppendLog("Repairing selected local SQL service/TCP/Browser configuration...");
             await _sql.RepairLocalConnectivityAsync(_profile.SqlInstance, profile: _profile);
             await RefreshDiagnosticsAsync();
@@ -512,14 +518,14 @@ public sealed partial class WizardForm
                 existingRadio.Checked = true;
                 _profile.SqlInstance = match.ServerName;
             }
-            else if (_sqlInstances.Count > 0)
-            {
-                existing.SelectedIndex = 0;
-                existingRadio.Checked = true;
-            }
             else
             {
-                MessageBox.Show(this, "No SQL Server instance was detected after installation. Re-scan after the SQL service is running.", "SQL Server", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                // A failed exact match must not silently select a different database server.
+                existing.SelectedIndex = -1;
+                existingRadio.Checked = true;
+                ShowServer("");
+                _profile.SqlInstance = "";
+                MessageBox.Show(this, "The requested SQL instance was not detected after installation. Re-scan and select the intended instance.", "SQL Server", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             SyncSelection();
         });
@@ -528,6 +534,10 @@ public sealed partial class WizardForm
         {
             if (string.IsNullOrWhiteSpace(_profile.SqlInstance))
                 throw new InvalidOperationException("Select an existing SQL Server instance first.");
+            if (IsRemoteTarget || existing.SelectedItem is not SqlInstanceInfo selected ||
+                !string.Equals(selected.ServerName, _profile.SqlInstance, StringComparison.OrdinalIgnoreCase) ||
+                SqlServerService.LocalSaRecoveryInstance(_profile.SqlInstance) is null)
+                throw new InvalidOperationException("SA reset requires an explicitly selected local SQL instance.");
             _profile.SqlUserName = "sa";
             user.Text = "sa";
             _profile.SqlPassword = password.Text;
@@ -551,6 +561,10 @@ public sealed partial class WizardForm
             if (string.IsNullOrWhiteSpace(_profile.SqlInstance))
                 throw new InvalidOperationException("Select an existing SQL Server instance first.");
 
+            if (IsRemoteTarget || existing.SelectedItem is not SqlInstanceInfo selected ||
+                !string.Equals(selected.ServerName, _profile.SqlInstance, StringComparison.OrdinalIgnoreCase) ||
+                SqlServerService.LocalSaRecoveryInstance(_profile.SqlInstance) is null)
+                throw new InvalidOperationException("Emergency recovery requires an explicitly selected local SQL instance.");
             var answer = MessageBox.Show(
                 this,
                 "Emergency recovery will temporarily stop the selected local SQL Server service, start it in restricted single-user mode, grant the current Windows account SQL sysadmin, reset/enable sa, and restart SQL normally.\r\n\r\nClose SSMS, Visual Studio database tools, and other SQL clients first. Continue?",

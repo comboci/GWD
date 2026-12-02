@@ -11,6 +11,14 @@ public sealed record TechnologyPackagePlan(TechnologyBuildStrategy Strategy, boo
     string Detail, string EntryRelative, string ProjectRelative, string FrontendRelative,
     string FrontendOutput, bool RequiresNode, int FrameworkMajor)
 {
+    public bool IsBrowser => Strategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild;
+    public bool IsClassic => Strategy is TechnologyBuildStrategy.ClassicMsBuild or TechnologyBuildStrategy.ClassicWebSiteCompiler;
+    // The existing ASP.NET Core deployment engine remains authoritative.
+    // Classic packages can be built through Fast Local Test, not activated.
+    public bool SupportsStandardWorkflow(string mode) => CanPrepare &&
+        (IsBrowser && (mode is "Fast Local Test" or "Full IIS Deploy" or "Fast IIS Update") ||
+         IsClassic && mode == "Fast Local Test");
+
     internal static TechnologyPackagePlan Inspect(SourceDiscoveryResult source)
     {
         TechnologyPackagePlan Block(string detail) => new(TechnologyBuildStrategy.Unsupported,false,detail,"","","","",false,0);

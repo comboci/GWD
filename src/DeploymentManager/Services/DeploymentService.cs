@@ -44,6 +44,8 @@ public sealed partial class DeploymentService
         _effectiveKeyringPath = null;
         _effectiveKeyringRequiresUserProfile = false;
         _initialIisStates = null;
+        _browserActivation = null;
+        _browserLiveVerified = false;
         _iisAttempt = new IisDeploymentAttempt(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GenericWeb.DeploymentManager", "TargetLocks"),
             Path.Combine(_appData.Root, "IisAttempts"),
@@ -1031,6 +1033,16 @@ public sealed partial class DeploymentService
         if(profile.BuildMode!="Prepared IIS Publish")
         {
             var source=GenericSourceDiscovery.Inspect(profile.SourceFolder,profile.ApiProjectPath,ct);
+            if(!source.Ready)
+            {
+                var technology=GetTechnologyPackagePlan(source);
+                if(technology.SupportsStandardWorkflow(profile.BuildMode))
+                {
+                    DatabaseContract.RequireSelection(profile);
+                    _lastPreparedState=null;_pendingFastArtifact=null;_fastArtifactReused=false;_fastFullFallback=false;
+                    return await PublishTechnologyWorkflowAsync(profile,source,technology,ct);
+                }
+            }
             if(!source.Ready||source.StartupProject is null||source.RequiresNode!=profile.RequiresNode||source.FrameworkMajor!=profile.TargetFrameworkMajor)
                 throw new IOException("Source contract changed or incomplete; recheck source selection. "+source.Detail);
         }
@@ -2453,6 +2465,14 @@ public sealed partial class DeploymentService
         if(File.Exists(Path.Combine(stagingFolder,TechnologyPackageOnlyMarker)))
             throw new IOException("Package-only output cannot be activated by the current IIS deployment engine.");
         await ValidateIisPreflightAsync(profile, ct);
+        var browser = File.Exists(Path.Combine(stagingFolder,BrowserReleaseManifest));
+        if(browser)
+        {
+            RequireCurrentBrowserRelease(profile,stagingFolder,staging:true,ct);
+            await RequireBrowserTargetAsync(profile,ct);
+        }
+        else if(File.Exists(Path.Combine(profile.HostingRoot,BrowserReleaseManifest)))
+            throw new IOException("Technology switch from a verified browser target requires an explicit migration and recovery plan.");
         // Validate the new staging payload and persistent paths before STOP.
         // Recovery never uses an incremental hosted baseline.
         VerifyServerHostedStagingIfDeclared(stagingFolder,profile);
@@ -2476,7 +2496,9 @@ public sealed partial class DeploymentService
         DeploymentPathSafety.RequireSeparate(stagingFolder, target);
         foreach (var relative in profile.PreserveProductionFiles ?? Array.Empty<string>())
             if (!string.IsNullOrWhiteSpace(relative)) DeploymentPathSafety.RelativeFile(target, relative);
-        var persistentDirectories = GetPersistentDirectories(profile, target);
+        // A browser release has a complete immutable asset inventory; no server
+        // data or application configuration may be overlaid into that inventory.
+        var persistentDirectories = browser ? Array.Empty<string>() : GetPersistentDirectories(profile, target);
         if (persistentDirectories.Length > 0)
         {
             profile.CreateBackupBeforeDeployment = true;
@@ -2582,7 +2604,7 @@ public sealed partial class DeploymentService
                 await WaitForAppPoolStoppedAsync(profile, ct);
                 DeploymentPathSafety.RequirePlainTree(fullTarget);
                 DeploymentPathSafety.RequirePlainTree(preparedRelease);
-                PreservePersistentDirectories(profile, fullTarget, preparedRelease, ct);
+                if(!browser) PreservePersistentDirectories(profile, fullTarget, preparedRelease, ct);
                 // Copy old configuration before swapping, never after activation.
                 foreach (var relative in profile.PreserveProductionFiles ?? Array.Empty<string>())
                 {
@@ -2598,7 +2620,14 @@ public sealed partial class DeploymentService
                 VerifyServerHostedStagingIfDeclared(preparedRelease,profile);
                 // Old data/configuration may not change executable or frontend
                 // release bytes. Revalidate the actual replacement before the swap.
-                if (!string.Equals(HashPublishedApiPayload(stagingFolder), HashPublishedApiPayload(preparedRelease), StringComparison.Ordinal) ||
+                if(browser)
+                {
+                    var proof=ReadBrowserRelease(preparedRelease,ct);
+                    if(_browserActivation is null||proof.ReleaseId!=_browserActivation.ReleaseId||
+                        WorkspaceSynchronizer.Hash(Path.Combine(preparedRelease,BrowserReleaseManifest))!=_browserActivation.ManifestSha)
+                        throw new IOException("Browser replacement differs from verified staging; original live payload retained.");
+                }
+                else if (!string.Equals(HashPublishedApiPayload(stagingFolder), HashPublishedApiPayload(preparedRelease), StringComparison.Ordinal) ||
                     !string.Equals(HashDirectory(Path.Combine(stagingFolder, "wwwroot")), HashDirectory(Path.Combine(preparedRelease, "wwwroot")), StringComparison.Ordinal))
                     throw new IOException("Preserved data overlaps executable/frontend integrity; original live payload retained.");
                 if (_iisAttempt is { RequiresFullRedeploy: true }) await RequireExclusivePhysicalTargetAsync(profile, ct);
@@ -2878,6 +2907,11 @@ public sealed partial class DeploymentService
     {
         try
         {
+            if(File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
+            {
+                RequireCurrentBrowserRelease(profile,publishFolder,staging:false,CancellationToken.None);
+                return(true,"Browser release: complete activated file inventory and current attempt identity verified.");
+            }
             if (string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase))
             {
                 var prepared = ValidatePreparedPublish(publishFolder);
@@ -2973,6 +3007,12 @@ public sealed partial class DeploymentService
     {
         try
         {
+            if(File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
+            {
+                if(profile.DatabaseMode!=DatabaseContract.None)return(false,"Browser hosting cannot provision an application database.");
+                _=ReadBrowserRelease(publishFolder,ct);
+                return(true,"API release identity NOT_APPLICABLE for an immutable browser-only release.");
+            }
             // Prepared packages must carry the same release identity contract as source builds.
             // Never turn missing identity evidence into a successful deployment.
 
@@ -3029,6 +3069,15 @@ public sealed partial class DeploymentService
     {
         try
         {
+            if(File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
+            {
+                var release=ReadBrowserRelease(publishFolder,ct);
+                var result=await VerifyBrowserHttpAsync(profile,publishFolder,release,ct);
+                if(result.Ok&&_browserActivation is { } proof&&release.ReleaseId==proof.ReleaseId&&
+                    PathsEqual(publishFolder,proof.Target)&&WorkspaceSynchronizer.Hash(Path.Combine(publishFolder,BrowserReleaseManifest))==proof.ManifestSha)
+                    _browserLiveVerified=true;
+                return(result.Ok,result.Detail);
+            }
             // Prepared publish is not exempt from live frontend release verification.
 
             var manifestPath = Path.Combine(publishFolder, "gwd-release-integrity.json");
@@ -3268,6 +3317,16 @@ public sealed partial class DeploymentService
         var iis = Iis();
         var states = await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
         if (states.Site != "Stopped" || states.Pool != "Stopped") throw new IOException("CONFIGURE blocked: site and pool must both be verified Stopped.");
+        if(File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
+        {
+            RequireCurrentBrowserRelease(profile,publishFolder,staging:false,ct);
+            await RequireBrowserPoolAsync(profile,ct);
+            var active=await GetSitePhysicalPathAsync(profile,ct);
+            if(string.IsNullOrWhiteSpace(active)||!PathsEqual(active,publishFolder))
+                throw new IOException("Browser IIS path changed; no pool or binding will be reconfigured.");
+            _runner.Report("[IIS] Browser release: compatible existing No Managed Code pool retained; no server data ACL or keyring mutation.");
+            return;
+        }
         // Upgrade existing sites in place. Never delete a site or take over a binding.
         await iis.CheckedAsync($"set vdir /vdir.name:\"{profile.SiteName}/\" /physicalPath:\"{publishFolder}\"", ct);
         var dataFolder = Path.Combine(profile.DeploymentRoot, "Data");
@@ -3578,7 +3637,7 @@ public sealed partial class DeploymentService
             if (!recoveredHealth.Ok)
                 throw new IOException("FILES_RESTORED / IIS_UNHEALTHY: " + recoveredHealth.Detail);
             var recoveredManifest = Path.Combine(target, "gwd-release-integrity.json");
-            if (File.Exists(recoveredManifest))
+            if (File.Exists(recoveredManifest)||File.Exists(Path.Combine(target,BrowserReleaseManifest)))
             {
                 var api = await VerifyRunningApiReleaseAsync(profile, target, recoveryToken);
                 if (!api.Ok) throw new IOException("Rollback API identity verification failed: " + api.Detail);
@@ -3737,6 +3796,14 @@ public sealed partial class DeploymentService
     {
         if(File.Exists(Path.Combine(publishFolder,TechnologyPackageOnlyMarker)))
             throw new IOException("Package-only output cannot be marked as a successful deployment.");
+        if(File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
+        {
+            if(_browserActivation is not { } browser||!_browserLiveVerified||_iisAttempt is not {IsDisposed:false,Resolved:false}||
+                _iisAttempt.Id!=browser.Attempt||!PathsEqual(publishFolder,browser.Target)||
+                WorkspaceSynchronizer.Hash(Path.Combine(publishFolder,BrowserReleaseManifest))!=browser.ManifestSha||
+                ReadBrowserRelease(publishFolder,CancellationToken.None).ReleaseId!=browser.ReleaseId)
+                throw new IOException("Browser deployment success requires current attempt, disk and live HTTP release proof.");
+        }
         if (_iisAttempt is { RequiresFullRedeploy: true })
         {
             if (!HasIncompletePayload(publishFolder))
@@ -3804,6 +3871,24 @@ public sealed partial class DeploymentService
             if (pool != "Started") return new(false, "IIS app pool is " + pool, "IIS_APPPOOL_DOWN");
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return new(false, ex.Message, "IIS_MANAGEMENT_FAILURE"); }
+
+        if(File.Exists(Path.Combine(profile.HostingRoot,BrowserReleaseManifest)))
+        {
+            try
+            {
+                var release=ReadBrowserRelease(profile.HostingRoot,ct);
+                HealthCheckResult? result=null;
+                for(var retry=0;retry<4;retry++)
+                {
+                    result=await VerifyBrowserHttpAsync(profile,profile.HostingRoot,release,ct);
+                    if(result.Ok)return result;
+                    if(retry<3)await Task.Delay(TimeSpan.FromSeconds(2*(retry+1)),ct);
+                }
+                return result!;
+            }
+            catch(Exception ex) when(ex is not OperationCanceledException)
+            {return new(false,SecretRedactor.Redact(ex.Message),"BROWSER_RELEASE_INVALID");}
+        }
 
         var host = string.IsNullOrWhiteSpace(profile.HostHeader) ? "localhost" : profile.HostHeader;
         var path = string.IsNullOrWhiteSpace(profile.HealthPath) ? "/" : profile.HealthPath;

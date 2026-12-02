@@ -1,6 +1,6 @@
 {
-  "version": "326.0.0",
+  "version": "327.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V326 candidate — package-only boundary, regression visibility and SSR corrections; NOT ACCEPTED"
+  "commitNote": "V327 candidate — browser-only IIS engine integration and classic build-only routing; NOT ACCEPTED"
 }

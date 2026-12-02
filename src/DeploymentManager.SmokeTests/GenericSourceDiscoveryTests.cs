@@ -172,6 +172,19 @@ internal static class GenericSourceDiscoveryTests
         bool phpRejected=false;try{DeploymentService.ValidateTechnologyPayload(TechnologyBuildStrategy.StaticCopy,staticPayload);}catch(IOException){phpRejected=true;}
         Check(phpRejected,"Generated PHP payload rejected");
         File.Delete(Path.Combine(staticPayload,"test.php"));
+        var staticPlan=DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(staticSite));
+        Check(staticPlan.SupportsStandardWorkflow("Full IIS Deploy")&&staticPlan.SupportsStandardWorkflow("Fast IIS Update")&&
+            staticPlan.SupportsStandardWorkflow("Fast Local Test")&&!staticPlan.SupportsStandardWorkflow("Prepared IIS Publish"),
+            "Browser package has explicit standard source workflow modes only");
+        var classicPlan=DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(classic,Path.Combine(classic,"Legacy.vbproj")));
+        Check(classicPlan.SupportsStandardWorkflow("Fast Local Test")&&!classicPlan.SupportsStandardWorkflow("Full IIS Deploy"),
+            "Classic package build allowed, classic IIS activation fails closed");
+        Check(DeploymentService.SelectBrowserEntry(new[]{"home.htm","css/site.css"})=="home.htm"&&
+            DeploymentService.SelectBrowserEntry(new[]{"other.html","index.html"})=="index.html",
+            "Static default document supports non-index and conventional index entry");
+        bool multipleEntriesRejected=false;
+        try{DeploymentService.SelectBrowserEntry(new[]{"one.htm","two.htm"});}catch(IOException){multipleEntriesRejected=true;}
+        Check(multipleEntriesRejected,"Ambiguous nonstandard root entry rejected");
         Write(staticPayload,DeploymentService.TechnologyPackageOnlyMarker,"package only");
         Check(!DeploymentService.ValidatePreparedPublish(staticPayload).Ok,"Package-only artifact cannot enter old ANCM deployment engine");
         Console.WriteLine("Generic source discovery and technology package plan tests complete; no actual build, IIS, SQL or scripts executed.");

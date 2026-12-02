@@ -1,0 +1,25 @@
+{
+  "version": "V327.0.0",
+  "parent": "bb333456a673123f4c5e45782c70c6ce721e1c7e",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Route new browser and classic source plans through PublishAsync; classic only Fast Local Test, browser full/fresh fast update.",
+    "Promote only current invocation package receipt into fresh staging with independent manifest, generated default document, per-file SHA256, current attempt lock and target identity. Package-only artifacts remain blocked.",
+    "Browser IIS requires local exclusive preprovisioned No Managed Code Integrated pool, StaticContent and DefaultDocument Windows features, immutable no-database Single Folder and backup/rollback. Only empty stopped target or previously verified completed browser release eligible.",
+    "Reuse existing STOP, verified backup, atomic swap, rollback, start and journal; browser verification checks full disk inventory, live HTTP marker and default document bytes without requiring DLL/API.",
+    "Existing Core pipeline unchanged except blocking unsafe technology switch from existing browser release. PHP, SSR, custom web.config, strict Git/version, existing mutable data and classic IIS remain fail-closed."
+  ],
+  "limitations": [
+    "GUI Next/Auto Deploy source and runtime wiring follow in next commit; this commit is engine integration.",
+    "No automatic site provisioning, pool runtime mutation, custom SPA rewrite, remote IIS, classic IIS/database or interrupted browser full recovery qualification.",
+    "No Windows build or actual IIS/SQL/CLI/runtime tests executed. CLI publish without IIS attempt intentionally cannot promote browser payload."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

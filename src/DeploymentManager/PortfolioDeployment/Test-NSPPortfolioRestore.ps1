@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string]$BackupFolder,
     [Parameter(Mandatory)][string]$RestoreRoot,
     [string]$SqlInstance='localhost',
+    [string]$ExpectedBackupManifestHash='',
     [switch]$Apply
 )
 . "$PSScriptRoot\NSPPortfolio.Common.ps1"
@@ -10,7 +11,11 @@ param(
 Assert-NspLocalSql $SqlInstance
 $BackupFolder=Get-SafeLocalPath $BackupFolder;$RestoreRoot=Get-SafeLocalPath $RestoreRoot
 Assert-SeparatePaths @($BackupFolder,$RestoreRoot)
-$m=Get-Content -LiteralPath (Join-Path $BackupFolder 'backup-manifest.json') -Raw|ConvertFrom-Json
+$manifestPath=Join-Path $BackupFolder 'backup-manifest.json'
+$manifestItem=Get-Item -LiteralPath $manifestPath
+if($manifestItem.PSIsContainer -or ($manifestItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unsafe backup manifest.'}
+$m=Get-Content -LiteralPath $manifestPath -Raw|ConvertFrom-Json
+if($null -ne $m.PSObject.Properties['provider'] -and $m.provider -cne 'SqlServer'){throw 'Backup provider is not SQL Server.'}
 if($m.contract -ne 1 -or $m.database -cne 'NSPPortfolio' -or $m.schema -ne 3){throw 'Invalid Portfolio backup manifest.'}
 Assert-NspInventory $BackupFolder $m.files 'backup-manifest.json'
 $bak=Join-Path $BackupFolder 'NSPPortfolio.bak'
@@ -21,6 +26,9 @@ Assert-Administrator
 $lock=[Threading.Mutex]::new($false,'Global\NSPPortfolioDeploymentV1');$locked=$false
 try{
     $locked=$lock.WaitOne(0);if(-not $locked){throw 'Another Portfolio deployment is active.'}
+    if($ExpectedBackupManifestHash -and (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash -ine $ExpectedBackupManifestHash){throw 'Approved restore manifest changed; plan again.'}
+    Assert-NspInventory $BackupFolder $m.files 'backup-manifest.json'
+    if(Test-Path -LiteralPath $RestoreRoot){throw 'Restore directory is no longer new.'}
     $sm=Open-NspIis
     try{Assert-OtherSitePaths $sm @($RestoreRoot,$BackupFolder)
         $s=$sm.Sites[$script:NspSite]

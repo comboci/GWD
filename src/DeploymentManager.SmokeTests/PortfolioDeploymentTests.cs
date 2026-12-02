@@ -29,6 +29,16 @@ internal static class PortfolioDeploymentTests
             new DeploymentProfile{DatabaseName="NSPPortfolio"}})
             Reject(()=>PortfolioDeployment.RequireGenericTarget(p),"reserved Portfolio identity cannot use generic deployment");
         Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="DeployOther"}),"unknown operation rejected");
+        var sqliteRecovery=new PortfolioDeploymentRequest{DatabaseProvider="SQLite",HostingRoot=Path.Combine(root,"sqlite-host"),
+            DataRoot=Path.Combine(root,"sqlite-data"),BackupRoot=Path.Combine(root,"sqlite-backup"),BackupFolder=Path.Combine(root,"sqlite-backup","snapshot"),
+            RestoreRoot=Path.Combine(root,"sqlite-restore"),SqlInstance=""};
+        PortfolioDeployment.ValidateRequest(sqliteRecovery with{Operation="Backup"});
+        PortfolioDeployment.ValidateRequest(sqliteRecovery with{Operation="RestoreDrill"});
+        Check(true,"SQLite recovery routes accepted by provider validation");
+        Reject(()=>PortfolioDeployment.ValidateRequest(sqliteRecovery with{Operation="InitializeSql"}),"SQLite cannot initialize SQL");
+        Reject(()=>PortfolioDeployment.ValidateRequest(sqliteRecovery with{Operation="RestoreDrill",Apply=true,ExpectedBackupManifestHash="bad"}),"malformed restore proof rejected");
+        Reject(()=>PortfolioDeployment.ValidateRequest(sqliteRecovery with{Operation="Backup",Apply=true,ExpectedBackupManifestHash=new string('a',64)}),"restore proof cannot authorize backup");
+        Reject(()=>PortfolioDeployment.ValidateRequest(sqliteRecovery with{Operation="RestoreDrill",ExpectedBackupManifestHash=new string('a',64)}),"restore proof not accepted for read-only plan");
         const string proof="123|0.4.3-0123456789ab|Started|Stopped";
         Check(PortfolioDeployment.ValidActiveProof(proof)&&!PortfolioDeployment.ValidActiveProof("123|0.4.3-0123456789ab|Starting|Stopped"),
             "Active plan proof binds exact stable site/pool states and release identity");
@@ -40,6 +50,7 @@ internal static class PortfolioDeploymentTests
         Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Rollback",HttpHost="localhost",ReleaseId="..\\other"}),"rollback traversal rejected");
         var embedded=Path.Combine(root,"embedded");
         var runner=PortfolioDeployment.WriteEmbeddedScripts(embedded);
+        Check(File.Exists(Path.Combine(embedded,"NSPPortfolio.SQLite.ps1"))&&File.Exists(Path.Combine(embedded,"Invoke-NSPPortfolioSqliteRecovery.ps1")),"embedded SQLite recovery components extracted");
         Check(File.Exists(runner)&&File.Exists(Path.Combine(embedded,"Sql","003_page_assets.sql")),"embedded scripts and migrations extracted");
         Check(!File.ReadAllText(Path.Combine(embedded,"Install-NSPPortfolioIis.ps1")).Contains("'https',"),"HTTP-only embedded binding");
         var package=Environment.GetEnvironmentVariable("GWD_PORTFOLIO_FIXTURE_A")??throw new InvalidOperationException("Fixture A missing.");

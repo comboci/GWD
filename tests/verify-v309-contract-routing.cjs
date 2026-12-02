@@ -7,6 +7,7 @@ const view=read(app+'WizardForm.ContractRouting.cs'),pre=read(app+'SourcePreview
 const deploy=read(svc+'DeploymentService.cs'),remote=read(svc+'RemoteDeploymentService.cs'),engine=read(svc+'PortfolioDeployment.cs');
 const invoke=read(ps+'Invoke-PortfolioOperation.ps1'),activate=read(ps+'Activate-NSPPortfolioRelease.ps1'),install=read(ps+'Install-NSPPortfolioIis.ps1'),common=read(ps+'NSPPortfolio.Common.ps1');
 const test=read('src/DeploymentManager.SmokeTests/PortfolioSqlIisAcceptance.cs');
+const stages=read(svc+'PortfolioHttpContractAdapter.Stages.cs'),sqlite=read(ps+'NSPPortfolio.SQLite.ps1'),recovery=read(ps+'Invoke-NSPPortfolioSqliteRecovery.ps1');
 const ordered=(s,...a)=>{let i=-1;for(const x of a){i=s.indexOf(x,i+1);if(i<0)return false;}return true;};
 const checks=[
  ['registry dispatches on contract, not selected folder name',router.includes('IProjectDeploymentAdapter')&&router.includes('Adapters.Single(a => a.Id == route.AdapterId)')&&!router.includes('NSP-Portfolio-Builder')],
@@ -23,6 +24,11 @@ const checks=[
  ['same-release fast no-op requires verified inventory and live HTTP before any stop',ordered(activate,'if($Fast -and','Assert-NspInventory $previous $new.files','Test-NspHttpHealth','Assert-NspActiveRelease','FAST_NOOP','Stop-NspOnly')],
  ['HTTP 5088 and exact health location retained',common.includes("$script:NspPort = 5088")&&install.includes("@('/api/health','/api/v1/health')")&&install.includes("$healthAnonymous.SetAttributeValue('userName','')")&&!install.includes(".Add($script:NspSite,'https'")],
  ['real SQL/IIS harness refuses non-disposable or occupied database',test.includes('GWD_ISOLATED_SQL_IIS_CONFIRM')&&test.includes('database_id > 4')&&test.includes('TrustServerCertificate"]=false')&&test.includes('InitializeSql",true')&&test.includes('RestoreDrill",true')],
+ ['SQLite recovery is routed separately from SQL initialization',stages.includes('x!="InitializeSql"')&&engine.includes('request.Operation=="InitializeSql"')&&invoke.includes('Invoke-NSPPortfolioSqliteRecovery.ps1')&&invoke.includes('Backup-NSPPortfolio.ps1')],
+ ['SQLite cold backup excludes sidecars, uses exclusive source and CreateNew destination',ordered(sqlite,'Assert-NspSqliteColdFile $Source','[IO.FileShare]::None','[IO.FileMode]::CreateNew')&&sqlite.includes("@('-wal','-shm','-journal')")],
+ ['SQLite backup verifies integrity before completing manifest',ordered(recovery,'$lock.WaitOne(0)','Copy-NspSqliteColdFile $source','Assert-NspSqliteIntegrity','Copy-NspSqliteAssets','Assert-NspInventory $dest','[IO.File]::Move($pending')],
+ ['SQLite restore isolated and verified without cutover',recovery.includes('Assert-SeparatePaths @($HostingRoot,$DataRoot,$BackupRoot,$RestoreRoot)')&&ordered(recovery,'$manifest=Read-NspSqliteBackup','if(-not $Apply)','New-Item -ItemType Directory -Path $RestoreRoot','Assert-NspInventory $RestoreRoot','Assert-NspSqliteIntegrity')&&!recovery.includes('Stop-NspOnly')&&!recovery.includes('Set-NspReleasePath')],
+ ['restore proof propagated and native verification read-only',stages.includes('ExpectedBackupManifestHash=apply&&request.Operation=="RestoreDrill"?recoveryProof:""')&&sqlite.includes('Approved SQLite backup manifest changed')&&sqlite.includes('mode=ro&immutable=1')&&sqlite.includes('PRAGMA integrity_check')&&sqlite.includes('PRAGMA foreign_key_check')],
  ['successor candidate retains explicit acceptance status',Number(JSON.parse(read('deployment-manager.version.json')).version.split('.')[0])>=309&&read('deployment-manager.version.json').includes('NOT ACCEPTED')]
 ];
 for(const [name,ok] of checks){assert.ok(ok,name);console.log('PASS: '+name)}

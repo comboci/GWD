@@ -33,6 +33,8 @@ public sealed record PortfolioDeploymentRequest
     // Optional for direct script/test callers; the common UI requires it for
     // activation operations and validates it under the adapter mutex.
     public string ExpectedActiveProof { get; init; } = "";
+    // Bind the approved RestoreDrill to the exact manifest at execution.
+    public string ExpectedBackupManifestHash { get; init; } = "";
 }
 
 public static class PortfolioDeployment
@@ -46,6 +48,7 @@ public static class PortfolioDeployment
         "Invoke-PortfolioOperation.ps1","NSPPortfolio.Common.ps1","NSPPortfolio.Sql.ps1",
         "Install-NSPPortfolioIis.ps1","Initialize-NSPPortfolioSql.ps1","Activate-NSPPortfolioRelease.ps1",
         "Backup-NSPPortfolio.ps1","Test-NSPPortfolioRestore.ps1",
+        "NSPPortfolio.SQLite.ps1","Invoke-NSPPortfolioSqliteRecovery.ps1",
         "Sql/001_baseline.sql","Sql/002_workspace_receipts.sql","Sql/003_page_assets.sql"];
     public static bool IsReservedTarget(DeploymentProfile profile) =>
         string.Equals(profile.ApplicationName,Site,StringComparison.OrdinalIgnoreCase) ||
@@ -66,8 +69,11 @@ public static class PortfolioDeployment
     {
         if(!Operations.Contains(request.Operation,StringComparer.Ordinal))throw new ArgumentException("Unsupported Portfolio operation.");
         if(request.DatabaseProvider is not ("SQLite" or "SqlServer"))throw new ArgumentException("Unsupported Portfolio database provider.");
-        if(request.DatabaseProvider=="SQLite" && request.Operation is ("InitializeSql" or "Backup" or "RestoreDrill"))
-            throw new ArgumentException("This operation is not available for SQLite. SQL scripts must not be used on SQLite; physical backup/restore remains unqualified.");
+        if(request.DatabaseProvider=="SQLite" && request.Operation=="InitializeSql")
+            throw new ArgumentException("SQL initialization is not available for SQLite.");
+        if(!string.IsNullOrEmpty(request.ExpectedBackupManifestHash)&&(!request.Apply||request.Operation!="RestoreDrill"||
+            !System.Text.RegularExpressions.Regex.IsMatch(request.ExpectedBackupManifestHash,@"\A[0-9A-Fa-f]{64}\z")))
+            throw new ArgumentException("Invalid expected restore manifest hash.");
         if(request.Operation is ("Validate" or "Health") && request.Apply)throw new ArgumentException("Validate and Health are read-only.");
         if(!string.IsNullOrEmpty(request.ExpectedActiveProof)&&(!request.Apply||
             request.Operation is not ("Activate" or "Update" or "FastUpdate" or "Rollback")||

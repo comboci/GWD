@@ -20,6 +20,7 @@ try{
     $sm=Open-NspIis
     try {
         [void](Assert-NspSite $sm $HostingRoot)
+        Assert-NspDatabaseProvider $sm.ApplicationPools[$script:NspPool] 'SqlServer'
         Assert-OtherSitePaths $sm @($DataRoot,$BackupRoot)
         $vars=$sm.ApplicationPools[$script:NspPool].GetCollection('environmentVariables')
         $dataEntry=@($vars|Where-Object {$_.GetAttributeValue('name') -eq 'Portfolio__DataRoot'})

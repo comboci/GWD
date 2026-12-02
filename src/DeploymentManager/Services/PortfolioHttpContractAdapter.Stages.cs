@@ -128,7 +128,7 @@ internal sealed partial class PortfolioHttpContractAdapter
     }
 
     public ContractOperationChoice[] Operations(ProjectDeploymentRoute route,DeploymentProfile p)
-        =>PortfolioDeployment.Operations.Where(x=>p.DatabaseProvider!="SQLite"||x is not ("InitializeSql" or "Backup" or "RestoreDrill"))
+        =>PortfolioDeployment.Operations.Where(x=>p.DatabaseProvider!="SQLite"||x!="InitializeSql")
             .Select(x=>new ContractOperationChoice(x,x is "Validate" or "Install" or "Update" or "FastUpdate",
                 x is not ("Validate" or "Health")&&p.BuildMode!="Fast Local Test",x switch
                 {
@@ -140,8 +140,8 @@ internal sealed partial class PortfolioHttpContractAdapter
                     "FastUpdate"=>"Verified identical-release no-op or guarded release switch.",
                     "Health"=>"Read-only active release and HTTP identity verification.",
                     "Rollback"=>"Select a retained release ID; data is not rolled back.",
-                    "Backup"=>"Native SQL backup and verified persistent assets.",
-                    _=>"Restore SQL and assets to a new isolated test destination."
+                    "Backup"=>p.DatabaseProvider=="SQLite"?"Cold SQLite snapshot and verified assets. Dedicated site and pool must already be stopped; no automatic stop/start.":"Native SQL backup and verified persistent assets.",
+                    _=>p.DatabaseProvider=="SQLite"?"Verify and copy SQLite database and assets to a NEW isolated data root. No production cutover.":"Restore SQL to a new isolated test destination and verify referenced assets."
                 })).ToArray();
 
     public ContractOperationPlan CaptureOperation(ProjectDeploymentRoute route,DeploymentProfile p,ContractOperationInput input,CancellationToken ct)
@@ -206,7 +206,8 @@ internal sealed partial class PortfolioHttpContractAdapter
                 if(apply&&requiresActive&&!PortfolioDeployment.ValidActiveProof(proof))
                     throw new IOException("Apply requires the observed active site/release/state from Check / Plan.");
                 var collector=new ActiveProofProgress(progress);
-                await PortfolioDeployment.RunAsync(request with{Apply=apply,ExpectedActiveProof=apply&&requiresActive?proof:""},collector);
+                await PortfolioDeployment.RunAsync(request with{Apply=apply,ExpectedActiveProof=apply&&requiresActive?proof:"",
+                    ExpectedBackupManifestHash=apply&&request.Operation=="RestoreDrill"?recoveryProof:""},collector);
                 if(!apply&&requiresActive)
                 {
                     var found=collector.Proofs.ToArray();

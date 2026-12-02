@@ -1,6 +1,6 @@
 {
-  "version": "336.0.0",
+  "version": "337.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V336 candidate — active release plan proof, shared field refresh and contract cleanup isolation; NOT ACCEPTED"
+  "commitNote": "V337 candidate — provider-specific cold SQLite recovery in shared operations, restore proof and path guards; NOT ACCEPTED"
 }

@@ -1,6 +1,6 @@
 {
-  "version": "303.0.0",
+  "version": "304.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V303 — explicit deployment manifest source version, conservative build metadata reconciliation and Fast fallback diagnostics; Windows acceptance pending"
+  "commitNote": "V304 — dedicated HTTP-only NSP Portfolio workflow on V303; embedded deployment scripts and release identity gate; existing profiles unchanged"
 }

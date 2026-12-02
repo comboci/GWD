@@ -1,0 +1,104 @@
+name: GWD V304 Portfolio HTTP integration
+on:
+  push:
+    paths:
+      - 'src/DeploymentManager/**'
+      - 'src/DeploymentManager.SmokeTests/**'
+      - 'tests/**'
+      - 'Directory.Build.props'
+      - '.github/workflows/portfolio-http.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-build-and-contract:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build GWD and existing workflow tests
+        shell: pwsh
+        run: |
+          dotnet build DeploymentManager.sln -c Release -warnaserror
+          if($LASTEXITCODE -ne 0){throw 'GWD build failed'}
+          node tests/verify-v299-project-workflow.cjs
+          if($LASTEXITCODE -ne 0){throw 'V299 source guard failed'}
+          dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --project-workflow
+          if($LASTEXITCODE -ne 0){throw 'Project workflow regression failed'}
+          dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --fast-artifact-plan
+          if($LASTEXITCODE -ne 0){throw 'Fast artifact regression failed'}
+      - name: Prepare isolated publish fixtures
+        shell: pwsh
+        run: |
+          & ./tests/Prepare-PortfolioIisFixture.ps1 -Root $env:RUNNER_TEMP
+      - name: Test embedded adapter, manifest and guard contracts
+        shell: pwsh
+        run: |
+          dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --portfolio-deployment
+          if($LASTEXITCODE -ne 0){throw 'Portfolio adapter tests failed'}
+      - name: Publish GWD V304 GUI
+        shell: pwsh
+        run: |
+          dotnet publish src/DeploymentManager/DeploymentManager.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "$env:RUNNER_TEMP/gwd-v304"
+          if($LASTEXITCODE -ne 0){throw 'GWD publish failed'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GWD-V304-Windows-x64
+          path: ${{ runner.temp }}/gwd-v304
+          if-no-files-found: error
+  isolated-iis-fixture:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Prepare IIS on isolated Windows runner
+        shell: powershell
+        run: |
+          Install-WindowsFeature Web-Server,Web-Windows-Auth,Web-Mgmt-Tools | Out-Host
+          $manager = Join-Path $env:windir 'System32\inetsrv\appcmd.exe'
+          if(-not(Test-Path $manager)){throw 'IIS unavailable'}
+          $module=Join-Path $env:ProgramFiles 'IIS\Asp.Net Core Module\V2\aspnetcorev2.dll'
+          if(-not(Test-Path $module)){
+            # Official .NET release metadata; verify hosting bundle SHA512.
+            $metadata=Invoke-RestMethod 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json'
+            $file=@($metadata.releases | ForEach-Object { $_.'aspnetcore-runtime'.files } | Where-Object { $_.name -eq 'dotnet-hosting-win.exe' } | Select-Object -First 1)
+            if($file.Count -ne 1 -or $file[0].url -notmatch '^https://(builds\.dotnet\.microsoft\.com|download\.visualstudio\.microsoft\.com)/' -or $file[0].hash -notmatch '^[a-fA-F0-9]{128}$'){throw 'Verified .NET hosting bundle not found'}
+            $installer=Join-Path $env:RUNNER_TEMP 'dotnet-hosting.exe'
+            Invoke-WebRequest -UseBasicParsing -Uri $file[0].url -OutFile $installer
+            if((Get-FileHash $installer -Algorithm SHA512).Hash -ine $file[0].hash){throw 'Hosting bundle SHA512 mismatch'}
+            $p=Start-Process $installer -ArgumentList '/install','/quiet','/norestart' -Wait -PassThru
+            if($p.ExitCode -notin @(0,3010)){throw "Hosting bundle install failed: $($p.ExitCode)"}
+          }
+          if(-not(Test-Path $module)){throw 'ASP.NET Core Module unavailable'}
+          Start-Service WAS
+          Start-Service W3SVC
+          & $manager list site /xml | Out-File "$env:RUNNER_TEMP/iis-before.xml" -Encoding utf8
+      - name: Build fixture and adapter
+        shell: pwsh
+        run: |
+          dotnet build src/DeploymentManager.SmokeTests -c Release
+          if($LASTEXITCODE -ne 0){throw 'Build failed'}
+          & ./tests/Prepare-PortfolioIisFixture.ps1 -Root $env:RUNNER_TEMP
+      - name: Real isolated IIS HTTP install update rollback fixture
+        shell: pwsh
+        env:
+          GWD_PORTFOLIO_IIS_TEST: '1'
+        run: |
+          dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --portfolio-iis-fixture
+          if($LASTEXITCODE -ne 0){throw 'IIS fixture failed'}
+          $manager = Join-Path $env:windir 'System32\inetsrv\appcmd.exe'
+          [xml]$before=Get-Content "$env:RUNNER_TEMP/iis-before.xml" -Raw
+          [xml]$after=(& $manager list site /xml | Out-String)
+          $old=@($before.appcmd.SITE | ForEach-Object {$_.OuterXml})
+          $new=@($after.appcmd.SITE | Where-Object {$_.'SITE.NAME' -ne 'NSPPortfolio'} | ForEach-Object {$_.OuterXml})
+          if(Compare-Object $old $new){throw 'Existing IIS site metadata changed'}
+          Write-Host 'PASS existing IIS site inventory unchanged; Portfolio fixture HTTP only.'

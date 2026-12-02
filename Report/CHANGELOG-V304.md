@@ -1,0 +1,3 @@
+# V304 — NSP Portfolio HTTP deployment
+
+Dedicated File > NSP Portfolio HTTP (5088) workflow on V303. Embedded release/SQL scripts synced from NSP-Portfolio-Builder 88c8ef9dc7eb680bf5785f19f6ae8a14c5c13743; package 0.4.3+ only. Plan then explicit Apply, verified release identity, immutable update/rollback, external SQL/assets, least privilege. Generic deploy and generic db_owner provisioning reject only reserved Portfolio identities. Existing NSPOffice profiles and default HTTP behavior unchanged. CI builds Windows GUI, runs legacy workflow and fast-plan regression, package/process tests, and an isolated actual IIS fixture for install/update/rollback; fixture deliberately has no actual SQL and does not establish owner deployment or full Portfolio acceptance.

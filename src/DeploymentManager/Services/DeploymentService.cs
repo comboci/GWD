@@ -3895,6 +3895,7 @@ public sealed partial class DeploymentService
 
     private static void ValidateDeploymentPaths(DeploymentProfile profile)
     {
+        PortfolioDeployment.RequireGenericTarget(profile);
         DeploymentPathSafety.RequireApplicationDirectory(profile.HostingRoot);
         var staging = Path.Combine(DeploymentPathSafety.RequireApplicationDirectory(profile.DeploymentRoot), "Staging");
         var backup = GetRollbackRoot(profile);

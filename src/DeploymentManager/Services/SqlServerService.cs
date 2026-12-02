@@ -460,6 +460,7 @@ END;";
 
     public async Task CreateDatabaseAndAppPoolLoginAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
+        PortfolioDeployment.RequireGenericTarget(profile);
         var fingerprint = Connections.Fingerprint(profile);
         try { await PrepareDatabaseAsync(profile, ct); }
         catch (OperationCanceledException) { throw; }

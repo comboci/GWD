@@ -1,0 +1,279 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$script:NspSite = 'NSPPortfolio'
+$script:NspPool = 'NSPPortfolioPool'
+$script:NspPort = 5088
+$script:NspDatabase = 'NSPPortfolio'
+$script:NspManifest = 'nsp-portfolio-release.json'
+
+function Assert-Administrator {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($id)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Run this script in elevated Windows PowerShell.'
+    }
+}
+function Get-SafeLocalPath([string]$Path) {
+    if ($Path -notmatch '^[A-Za-z]:[\\/]') { throw 'A fully qualified local drive path is required.' }
+    $full = [IO.Path]::GetFullPath($Path)
+    if ($full.TrimEnd('\','/') -eq [IO.Path]::GetPathRoot($full).TrimEnd('\','/')) { throw 'Drive root is not an allowed target.' }
+    $full = $full.TrimEnd('\','/')
+    $dir = [IO.DirectoryInfo]::new($full)
+    while ($null -ne $dir) {
+        if ($dir.Exists -and ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw ('Reparse point is not allowed: ' + $dir.FullName)
+        }
+        $dir = $dir.Parent
+    }
+    return $full
+}
+function Test-PathContains([string]$Parent,[string]$Child) {
+    return $Child.Equals($Parent,[StringComparison]::OrdinalIgnoreCase) -or
+        $Child.StartsWith($Parent.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)
+}
+function Assert-SeparatePaths([string[]]$Paths) {
+    $safe = @($Paths | ForEach-Object { Get-SafeLocalPath $_ })
+    for ($i=0; $i -lt $safe.Count; $i++) {
+        for ($j=$i+1; $j -lt $safe.Count; $j++) {
+            if ((Test-PathContains $safe[$i] $safe[$j]) -or (Test-PathContains $safe[$j] $safe[$i])) {
+                throw ('Overlapping application/data/backup paths: ' + $safe[$i] + ' and ' + $safe[$j])
+            }
+        }
+    }
+}
+function Get-SafeTreeFiles([string]$Root) {
+    $rootPath=Get-SafeLocalPath $Root
+    if (-not [IO.Directory]::Exists($rootPath)) { throw ('Directory not found: '+$rootPath) }
+    $pending = [Collections.Generic.Stack[string]]::new()
+    $pending.Push($rootPath)
+    while ($pending.Count -gt 0) {
+        $dir=$pending.Pop()
+        foreach ($item in Get-ChildItem -LiteralPath $dir -Force) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('Reparse entry: '+$item.FullName) }
+            if ($item.PSIsContainer) { $pending.Push($item.FullName) }
+            else { $item }
+        }
+    }
+}
+function Get-NspInventory([string]$Root,[string]$Exclude='') {
+    $rootPath=Get-SafeLocalPath $Root
+    @(
+        Get-SafeTreeFiles $rootPath | ForEach-Object {
+            $rel=$_.FullName.Substring($rootPath.Length+1).Replace('\','/')
+            if ($rel -ne $Exclude) {
+                [pscustomobject]@{path=$rel;bytes=[long]$_.Length;sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+            }
+        } | Sort-Object path
+    )
+}
+function Assert-NspInventory([string]$Root,$Expected,[string]$Exclude='') {
+    $actual=@(Get-NspInventory $Root $Exclude)
+    $wanted=@($Expected)
+    if ($actual.Count -ne $wanted.Count -or $wanted.Count -eq 0) { throw 'Manifest file count mismatch.' }
+    $map=@{}
+    foreach ($row in $wanted) {
+        $rel=[string]$row.path
+        if ([string]::IsNullOrWhiteSpace($rel) -or $rel.StartsWith('/') -or $rel.Contains('\') -or $rel.Contains(':') -or
+            ($rel.Split('/') | Where-Object { $_ -eq '' -or $_ -eq '.' -or $_ -eq '..' }) -or
+            [string]$row.sha256 -notmatch '^[a-f0-9]{64}$' -or [long]$row.bytes -lt 0 -or $map.ContainsKey($rel)) {
+            throw 'Invalid or duplicate manifest entry.'
+        }
+        $map.Add($rel,$row)
+    }
+    foreach ($row in $actual) {
+        if (-not $map.ContainsKey($row.path) -or $map[$row.path].path -cne $row.path -or
+            [long]$map[$row.path].bytes -ne $row.bytes -or $map[$row.path].sha256 -cne $row.sha256) {
+            throw ('Manifest hash or identity mismatch: '+$row.path)
+        }
+    }
+}
+function Assert-NspPublishLayout([string]$Root) {
+    foreach ($file in @('NSP.Portfolio.Server.dll','NSP.Portfolio.Server.deps.json','NSP.Portfolio.Server.runtimeconfig.json','web.config',
+        'EditorSource/index.html','EditorSource/Portfolio Instruction/feature.js','EditorSource/Portfolio Instruction/feature.json',
+        'EditorSource/Portfolio Instruction/SECTIONS_STRUCTURE.json')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Root $file) -PathType Leaf)) { throw ('Missing publish file: '+$file) }
+    }
+    [xml]$web=Get-Content -LiteralPath (Join-Path $Root 'web.config') -Raw
+    $ancm=$web.SelectSingleNode('//aspNetCore')
+    if ($null -eq $ancm -or $ancm.GetAttribute('hostingModel') -ine 'inprocess') { throw 'Expected in-process ASP.NET Core web.config.' }
+}
+function Read-NspRelease([string]$Root) {
+    $rootPath=Get-SafeLocalPath $Root
+    Assert-NspPublishLayout $rootPath
+    $m=Get-Content -LiteralPath (Join-Path $rootPath $script:NspManifest) -Raw | ConvertFrom-Json
+    if ($m.contract -ne 2 -or $m.protocol -cne 'http' -or $m.sqlSchema -ne 3 -or $m.browserVersion -ne 348 -or
+        [string]$m.commit -notmatch '^[a-f0-9]{40}$' -or [string]$m.releaseId -notmatch '^0\.4\.[0-9]+-[a-f0-9]{12}$' -or
+        [version]$m.serverVersion -lt [version]'0.4.3' -or $m.releaseId -cne ($m.serverVersion+'-'+$m.commit.Substring(0,12))) {
+        throw 'Release is not a compatible hardened Schema 3 package.'
+    }
+    $actualVersion=[Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $rootPath 'NSP.Portfolio.Server.dll')).FileVersion
+    if ([version]$actualVersion -ne [version]($m.serverVersion+'.0')) { throw 'Manifest and DLL file version differ.' }
+    Assert-NspInventory $rootPath $m.files $script:NspManifest
+    return $m
+}
+function Copy-NspRelease([string]$Source,[string]$HostingRoot) {
+    $m=Read-NspRelease $Source
+    $releases=Join-Path (Get-SafeLocalPath $HostingRoot) 'releases'
+    $dest=Join-Path $releases $m.releaseId
+    Assert-SeparatePaths @($Source,$dest)
+    if (Test-Path -LiteralPath $dest) {
+        $existing=Read-NspRelease $dest
+        if ($existing.commit -cne $m.commit) { throw 'Existing release identity mismatch.' }
+        Assert-NspInventory $dest $m.files $script:NspManifest
+        return $dest
+    }
+    [void](New-Item -ItemType Directory -Path $dest -Force)
+    # Copy only to a new release. No recursive deletion, mirroring or overwrite.
+    foreach ($f in Get-SafeTreeFiles $Source) {
+        $relative=$f.FullName.Substring((Get-SafeLocalPath $Source).Length+1)
+        $target=Join-Path $dest $relative
+        [void](New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force)
+        Copy-Item -LiteralPath $f.FullName -Destination $target -ErrorAction Stop
+    }
+    [void](Read-NspRelease $dest)
+    return $dest
+}
+function Open-NspIis {
+    $dll=Join-Path $env:windir 'System32\inetsrv\Microsoft.Web.Administration.dll'
+    if (-not (Test-Path -LiteralPath $dll)) { throw 'Install IIS and ASP.NET Core Hosting Bundle first. No global installation attempted.' }
+    Add-Type -Path $dll
+    return [Microsoft.Web.Administration.ServerManager]::new()
+}
+function Assert-OtherSitePaths($Manager,[string[]]$Paths) {
+    foreach ($site in $Manager.Sites) {
+        if ($site.Name -eq $script:NspSite) { continue }
+        foreach ($app in $site.Applications) {
+            if ($app.ApplicationPoolName -eq $script:NspPool) { throw 'Portfolio pool is shared by another site.' }
+            foreach ($vdir in $app.VirtualDirectories) {
+                $other=[Environment]::ExpandEnvironmentVariables($vdir.PhysicalPath)
+                if (-not [string]::IsNullOrWhiteSpace($other)) {
+                    $other=[IO.Path]::GetFullPath($other).TrimEnd('\','/')
+                    foreach ($p in $Paths) {
+                        if ((Test-PathContains $other $p) -or (Test-PathContains $p $other)) { throw ('Target overlaps other IIS site: '+$site.Name) }
+                    }
+                }
+            }
+        }
+        foreach ($binding in $site.Bindings) {
+            if ($binding.BindingInformation -match ':5088:') { throw ('Port 5088 is already used by '+$site.Name) }
+        }
+    }
+}
+function Assert-NspSite($Manager,[string]$HostingRoot) {
+    $site=$Manager.Sites[$script:NspSite];$pool=$Manager.ApplicationPools[$script:NspPool]
+    if ($null -eq $site -or $null -eq $pool) { throw 'Dedicated Portfolio site and pool must exist.' }
+    if ($site.Applications.Count -ne 1 -or $site.Applications['/'].VirtualDirectories.Count -ne 1 -or
+        $site.Applications['/'].ApplicationPoolName -ne $script:NspPool -or $site.Bindings.Count -ne 1 -or
+        $site.Bindings[0].Protocol -ne 'http' -or $site.Bindings[0].BindingInformation -notmatch '^[0-9.]+:5088:$' -or
+        $pool.ManagedRuntimeVersion -ne '' -or [string]$pool.ProcessModel.IdentityType -ne 'ApplicationPoolIdentity' -or
+        $pool.ProcessModel.MaxProcesses -ne 1) { throw 'Existing site or pool is not the expected exclusive HTTP target.' }
+    $p=Get-SafeLocalPath $site.Applications['/'].VirtualDirectories['/'].PhysicalPath
+    $releaseRoot=Get-SafeLocalPath (Join-Path $HostingRoot 'releases')
+    if (-not (Test-PathContains $releaseRoot $p) -or $releaseRoot -eq $p -or (Split-Path -Parent $p) -ine $releaseRoot) {
+        throw 'Existing Portfolio physical path is not a direct verified release directory.'
+    }
+    $vars=$pool.GetCollection('environmentVariables')
+    $map=@{}
+    foreach($entry in $vars){$map[[string]$entry.GetAttributeValue('name')]=[string]$entry.GetAttributeValue('value')}
+    if($map['ASPNETCORE_ENVIRONMENT'] -cne 'Production' -or $map['DOTNET_ENVIRONMENT'] -cne 'Production' -or
+       $map['Portfolio__AllowAnonymousLoopback'] -ne 'false'){
+        throw 'Production HTTP/access policy drift detected.'
+    }
+    $data=Get-SafeLocalPath $map['Portfolio__DataRoot']
+    Assert-SeparatePaths @($HostingRoot,$data)
+    $conn=[System.Data.SqlClient.SqlConnectionStringBuilder]::new($map['ConnectionStrings__Portfolio'])
+    if($conn.InitialCatalog -ne 'NSPPortfolio' -or -not $conn.IntegratedSecurity -or -not $conn.Encrypt -or $conn.TrustServerCertificate){
+        throw 'Unexpected production SQL identity or encryption policy.'
+    }
+    $cfg=$Manager.GetApplicationHostConfiguration()
+    $anon=$cfg.GetSection('system.webServer/security/authentication/anonymousAuthentication',$script:NspSite)
+    $windows=$cfg.GetSection('system.webServer/security/authentication/windowsAuthentication',$script:NspSite)
+    $ssl=$cfg.GetSection('system.webServer/security/access',$script:NspSite)
+    if([bool]$anon.GetAttributeValue('enabled') -or -not [bool]$windows.GetAttributeValue('enabled') -or
+       [int]$ssl.GetAttributeValue('sslFlags') -ne 0){
+        throw 'Unexpected IIS authentication or HTTP-only policy.'
+    }
+    Assert-OtherSitePaths $Manager @((Get-SafeLocalPath $HostingRoot),$data)
+    return $p
+}
+function Assert-NspHttpHost([string]$HttpHost,[string]$Ip) {
+    if ($HttpHost -notmatch '^[A-Za-z0-9.-]+$') { throw 'Use an IPv4 address or simple DNS hostname.' }
+    $addresses=@([Net.Dns]::GetHostAddresses($HttpHost) | ForEach-Object {$_.IPAddressToString} | Select-Object -Unique)
+    if ($addresses.Count -ne 1 -or $addresses[0] -ne $Ip) { throw 'HTTP hostname does not resolve uniquely to the selected IPv4 binding.' }
+}
+function Test-NspHttpHealth([string]$HttpHost,[string]$ExpectedReleaseId,[int]$Attempts=12) {
+    if($ExpectedReleaseId -notmatch '^0\.4\.[0-9]+-[a-f0-9]{12}$'){throw 'Expected HTTP release identity is missing.'}
+    $url='http://'+$HttpHost+':5088/api/health'
+    for ($n=1; $n -le $Attempts; $n++) {
+        try {
+            $r=Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 6 -MaximumRedirection 0 -ErrorAction Stop
+            $json=$r.Content | ConvertFrom-Json
+            if ($r.StatusCode -eq 200 -and $json.status -eq 'ready' -and
+               $json.service -eq 'NSP.Portfolio.Server' -and $json.schema -eq 3 -and $json.protocol -ceq 'http' -and
+               $json.browserVersion -eq 348 -and $json.releaseId -ceq $ExpectedReleaseId -and
+               $json.version -ceq $ExpectedReleaseId.Split('-')[0] -and
+               $json.commit -cmatch '^[a-f0-9]{40}$' -and $json.commit.Substring(0,12) -ceq $ExpectedReleaseId.Split('-')[1]) { return $true }
+        } catch { }
+        Start-Sleep -Seconds 1
+    }
+    return $false
+}
+function Assert-NspPoolStopped {
+    param([int]$Attempts=20)
+    for ($n=0;$n -lt $Attempts;$n++) {
+        $sm=Open-NspIis
+        try {
+            if ([string]$sm.Sites[$script:NspSite].State -eq 'Stopped' -and [string]$sm.ApplicationPools[$script:NspPool].State -eq 'Stopped') { return }
+        } finally { $sm.Dispose() }
+        Start-Sleep -Seconds 1
+    }
+    throw 'Dedicated site/pool did not stop; release path not changed.'
+}
+function Stop-NspOnly([string]$HostingRoot) {
+    $sm=Open-NspIis
+    try {
+        [void](Assert-NspSite $sm $HostingRoot)
+        $site=$sm.Sites[$script:NspSite];$pool=$sm.ApplicationPools[$script:NspPool]
+        if ($null -eq $site -or $null -eq $pool) { throw 'Dedicated target not found.' }
+        if ([string]$site.State -ne 'Stopped') { [void]$site.Stop() }
+        if ([string]$pool.State -ne 'Stopped') { [void]$pool.Stop() }
+    } finally { $sm.Dispose() }
+    Assert-NspPoolStopped
+}
+function Start-NspOnly([string]$HostingRoot) {
+    $sm=Open-NspIis
+    try {
+        [void](Assert-NspSite $sm $HostingRoot)
+        $site=$sm.Sites[$script:NspSite];$pool=$sm.ApplicationPools[$script:NspPool]
+        if ($null -eq $site -or $null -eq $pool) { throw 'Dedicated target not found.' }
+        if ([string]$pool.State -ne 'Started') { [void]$pool.Start() }
+        if ([string]$site.State -ne 'Started') { [void]$site.Start() }
+    } finally { $sm.Dispose() }
+}
+function Set-NspReleasePath([string]$HostingRoot,[string]$Expected,[string]$Next) {
+    $sm=Open-NspIis
+    try {
+        $actual=Assert-NspSite $sm $HostingRoot
+        if ($actual -ine $Expected -or [string]$sm.Sites[$script:NspSite].State -ne 'Stopped' -or
+            [string]$sm.ApplicationPools[$script:NspPool].State -ne 'Stopped') { throw 'IIS changed concurrently or is not stopped.' }
+        $sm.Sites[$script:NspSite].Applications['/'].VirtualDirectories['/'].PhysicalPath=$Next
+        $sm.CommitChanges()
+    } finally { $sm.Dispose() }
+}
+
+function Assert-NspActiveRelease([string]$HostingRoot,[string]$ExpectedPath,[string]$ExpectedId) {
+    $sm=Open-NspIis
+    try {
+        $actual=Assert-NspSite $sm $HostingRoot
+        if($actual -ine $ExpectedPath -or (Read-NspRelease $actual).releaseId -cne $ExpectedId){
+            throw 'IIS physical path or release identity differs from the intended version.'
+        }
+    }finally{$sm.Dispose()}
+}
+function Assert-NspNoInterruptedActivation([string]$HostingRoot) {
+    foreach($journal in Get-ChildItem -LiteralPath $HostingRoot -Filter 'activation-*.json' -File){
+        if(-not(Test-Path -LiteralPath ($journal.FullName+'.result') -PathType Leaf)){
+            throw ('Unresolved activation journal: '+$journal.FullName+'. Inspect IIS and retain all releases before manual recovery.')
+        }
+    }
+}

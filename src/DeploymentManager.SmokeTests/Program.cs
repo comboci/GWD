@@ -14,6 +14,11 @@ internal static class Program
 
         try
         {
+            if (args.Contains("--portfolio-deployment") || args.Contains("--portfolio-iis-fixture"))
+            {
+                PortfolioDeploymentTests.Run(testRoot,args.Contains("--portfolio-iis-fixture")).GetAwaiter().GetResult();
+                return 0;
+            }
             if (args.Contains("--gwd-final-remediation-08"))
             {
                 FinalRemediation08Tests.Run(testRoot);
@@ -183,7 +188,7 @@ internal static class Program
         }
         finally
         {
-            try { if (Directory.Exists(testRoot)) Directory.Delete(testRoot, true); } catch (Exception ex) { Console.Error.WriteLine("Smoke cleanup warning: " + ex.Message); }
+            try { if (!args.Contains("--portfolio-iis-fixture") && Directory.Exists(testRoot)) Directory.Delete(testRoot, true); } catch (Exception ex) { Console.Error.WriteLine("Smoke cleanup warning: " + ex.Message); }
         }
     }
 

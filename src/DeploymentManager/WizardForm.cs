@@ -541,6 +541,15 @@ public sealed partial class WizardForm : Form
             dialog.ShowDialog(this);
         };
         fileMenu.DropDownItems.Add(databaseMenu);
+        var portfolioMenu = new ToolStripMenuItem("NSP Portfolio HTTP (5088)...");
+        portfolioMenu.Click += (_, _) =>
+        {
+            if (!CanNavigateInteractively()) return;
+            using var dialog = new PortfolioDeploymentForm();
+            dialog.ShowDialog(this);
+        };
+        fileMenu.DropDownItems.Add(portfolioMenu);
+        fileMenu.DropDownOpening += (_, _) => portfolioMenu.Enabled = CanNavigateInteractively();
         menu.Items.Add(fileMenu);
         var actionsMenu = new ToolStripMenuItem("&Actions");
         var cleanupMenu = new ToolStripMenuItem("Clean Previous Versions");

@@ -31,11 +31,7 @@ public static partial class GenericSourceDiscovery
 
     private static string BoundedText(string path)
     {
-        DeploymentPathSafety.Normalize(path);
-        var info=new FileInfo(path);
-        if(!info.Exists||info.Length>MaxMetadataBytes)
-            throw new IOException("Missing or oversized source metadata: "+Path.GetFileName(path));
-        return File.ReadAllText(path);
+        return SourceMetadata.ReadText(path,MaxMetadataBytes);
     }
 
     private static XElement ProjectXml(string path)
@@ -61,7 +57,7 @@ public static partial class GenericSourceDiscovery
     private static string? ReadDeclaration(string root,string group,string key)
     {
         var path=Path.Combine(root,"deployment.manifest.json");
-        if(!File.Exists(path))return null;
+        if(!SourceMetadata.OptionalFile(path))return null;
         using var doc=ReadJson(path);
         if(!Member(doc.RootElement,"schemaVersion",out var schema)||!schema.TryGetInt32(out int n)||n!=1)
             throw new InvalidDataException("Unsupported deployment manifest schema.");
@@ -89,36 +85,43 @@ public static partial class GenericSourceDiscovery
         ((xml.Attribute("Sdk")?.Value??"").Split(';').Any(v=>Paths.Equals(v.Trim(),sdk))||
         xml.Elements().Any(e=>e.Name.LocalName=="Sdk"&&Paths.Equals((string?)e.Attribute("Name"),sdk)));
 
+    private static bool HasModernFrameworkDeclaration(XElement project)=>
+        project.Descendants().Any(e=>e.Name.LocalName is "TargetFramework" or "TargetFrameworks");
+
     private static string? LiteralFramework(XElement project)
     {
-        var values=project.Elements().Where(e=>e.Name.LocalName=="PropertyGroup"&&!e.HasAttributes)
-            .SelectMany(e=>e.Elements()).Where(e=>e.Name.LocalName is "TargetFramework" or "TargetFrameworks")
-            .Where(e=>!e.HasAttributes&&!e.HasElements).Select(e=>e.Value.Trim()).Distinct(Paths).ToArray();
-        return values.Length==1?values[0]:null;
+        var declarations=project.Descendants().Where(e=>e.Name.LocalName is "TargetFramework" or "TargetFrameworks").ToArray();
+        // Conditional/dynamic or multiple assignments require actual MSBuild
+        // evaluation. Never replace ambiguous local evidence with a parent TFM.
+        if(declarations.Length!=1)return null;
+        var item=declarations[0];
+        if(item.HasAttributes||item.HasElements||item.Parent is not { } group||
+            group.Name.LocalName!="PropertyGroup"||group.HasAttributes||group.Parent!=project)
+            return null;
+        return item.Value.Trim();
+    }
+
+    private static string? ResolveLiteralFramework(string root,string project,XElement xml)
+    {
+        if(HasModernFrameworkDeclaration(xml))return LiteralFramework(xml);
+        for(var directory=Path.GetDirectoryName(project);directory is not null&&DeploymentPathSafety.Contains(root,directory);
+            directory=Path.GetDirectoryName(directory))
+        {
+            var props=Path.Combine(directory,"Directory.Build.props");
+            if(SourceMetadata.OptionalFile(props))return LiteralFramework(ProjectXml(props));
+            if(Paths.Equals(root,directory))break;
+        }
+        return null;
     }
 
     private static int FrameworkMajor(string root,string project)
     {
-        string? value=LiteralFramework(ProjectXml(project));
-        if(value is null)
-        {
-            for(var directory=Path.GetDirectoryName(project);directory is not null&&DeploymentPathSafety.Contains(root,directory);
-                directory=Path.GetDirectoryName(directory))
-            {
-                var props=Path.Combine(directory,"Directory.Build.props");
-                if(File.Exists(props)){value=LiteralFramework(ProjectXml(props));break;}
-                if(Paths.Equals(root,directory))break;
-            }
-        }
-        if(string.IsNullOrWhiteSpace(value))return 0;
-        var majors=new List<int>();
-        foreach(var framework in value.Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries))
-        {
-            var match=Regex.Match(framework,@"\Anet(?<major>[0-9]+)\.[0-9]+(?:-[a-zA-Z0-9.]+)?\z");
-            if(!match.Success||!int.TryParse(match.Groups["major"].Value,out var major)||major<5)return 0;
-            majors.Add(major);
-        }
-        return majors.Distinct().Count()==1?majors[0]:0;
+        var value=ResolveLiteralFramework(root,project,ProjectXml(project));
+        // dotnet publish currently has no explicit --framework selection.
+        // Even same-major multi-targeting must not be reported build-ready.
+        if(string.IsNullOrWhiteSpace(value)||value.Contains(';'))return 0;
+        var match=Regex.Match(value,@"\Anet(?<major>[0-9]+)\.[0-9]+(?:-[a-zA-Z0-9.]+)?\z");
+        return match.Success&&int.TryParse(match.Groups["major"].Value,out var major)&&major>=5?major:0;
     }
 
     private static bool BuildPackage(string file)
@@ -291,13 +294,15 @@ public static partial class GenericSourceDiscovery
         var tech=DescribeProjects(root,projects,selected,info.Kind,info.Label,frontend.Root,package);
         var graphBlocked=tech.Projects.Any(x=>x.RequiredReferenceProblems>0);
         var managerBlocked=package is not null&&package.Managers.Any(x=>x!="npm");
+        var serverBlocked=package?.ServerEvidence==true;
         // Preserve the established C# ASP.NET Core/npm engine boundary. Detection
         // does not imply support for classic MSBuild, other languages, or JS hosts.
-        var ready=info.Language=="C#"&&major>0&&(!frontend.Required||frontend.Root is not null)&&!graphBlocked&&!managerBlocked;
+        var ready=info.Language=="C#"&&major>0&&(!frontend.Required||frontend.Root is not null)&&!graphBlocked&&!managerBlocked&&!serverBlocked;
         var detail=info.Language!="C#"?"Web language recognized; this build engine currently accepts C# web startup projects only.":
             major==0?"Target framework cannot be established as a supported modern .NET target; SDK evaluation or an older-runtime build engine is required.":
             graphBlocked?"A required literal project reference is missing, excluded or outside the selected source. Select the complete source tree.":
-            managerBlocked?"Non-npm or conflicting package-manager evidence detected; the current frontend build engine only supports npm.":frontend.Detail;
+            managerBlocked?"Non-npm or conflicting package-manager evidence detected; the current frontend build engine only supports npm.":
+            serverBlocked?"Associated frontend has Node/SSR server indicators; a separate reviewed runtime contract is required.":frontend.Detail;
         return Result(selected,web,major,frontend.Required,frontend.Root,ready,detail,tech);
     }
 }

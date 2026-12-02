@@ -35,8 +35,9 @@ public sealed partial class DeploymentService
             _runner.Report("[DATABASE] Classic web.config already bound in verified staging; existing database checked without creation, grants or schema mutation.");
             return;
         }
-        // Validate published settings before SQL creation, then reapply them
-        // after SQL provisioning because the verified runtime login can change.
+        // Validate the complete published configuration pair before SQL
+        // creation/grants. Do not write unverified runtime credentials.
+        _=InspectPublishedConnectionSettings(publishFolder,profile);
         if(!DatabaseContract.NeedsSql(profile))WriteConnectionString(publishFolder,profile);
         await DatabaseLifecycle.PrepareAsync(profile,_sql,ct);
         if(DatabaseContract.NeedsSql(profile))WriteConnectionString(publishFolder,profile);

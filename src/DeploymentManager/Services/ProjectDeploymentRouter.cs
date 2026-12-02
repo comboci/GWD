@@ -35,20 +35,22 @@ internal static class ProjectDeploymentRouter
     internal static ProjectDeploymentRoute? Detect(string? folder, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return null;
-        var root = Path.GetFullPath(folder);
+        if (string.IsNullOrWhiteSpace(folder)) return null;
+        var root = folder;
         ProjectDeploymentRoute Block(string id, string detail) => new(id, root, null, null, null, detail, true);
         try
         {
+            root=DeploymentPathSafety.Normalize(Path.GetFullPath(folder));
+            FileAttributes attributes;
+            try{attributes=File.GetAttributes(root);}
+            catch(FileNotFoundException){return null;}
+            catch(DirectoryNotFoundException){return null;}
+            if((attributes&FileAttributes.Directory)==0)return Block("unknown","Selected source is not a directory.");
             var descriptor = Path.Combine(root, Descriptor);
             string? claimed = null;
-            if (File.Exists(descriptor) || Directory.Exists(descriptor))
+            if (SourceMetadata.OptionalFile(descriptor))
             {
-                DeploymentPathSafety.Normalize(descriptor);
-                var info = new FileInfo(descriptor);
-                if (!info.Exists || info.Length is < 2 or > 32768)
-                    return Block("unknown", "Invalid deployment contract descriptor.");
-                using var doc = JsonDocument.Parse(File.ReadAllText(descriptor), new JsonDocumentOptions { MaxDepth = 8 });
+                using var doc = JsonDocument.Parse(SourceMetadata.ReadText(descriptor,32768), new JsonDocumentOptions { MaxDepth = 8 });
                 var value = doc.RootElement;
                 if (value.ValueKind != JsonValueKind.Object || value.EnumerateObject().GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() != 1) ||
                     !value.TryGetProperty("schemaVersion", out var schema) || !schema.TryGetInt32(out var n) || n != 1 ||

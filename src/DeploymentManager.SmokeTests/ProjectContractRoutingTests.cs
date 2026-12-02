@@ -27,6 +27,9 @@ internal static class ProjectContractRoutingTests
         var ordinary = Path.Combine(root, "NSP-Portfolio-Builder-name-only");
         Write(ordinary, "App.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />");
         Check(Detect(ordinary) is null, "Folder name alone never selects the specialized adapter");
+        Directory.CreateDirectory(Path.Combine(ordinary,"gwd-deployment.json"));
+        Check(Property(Detect(ordinary),"Blocked") is true,"Malformed descriptor directory cannot bypass the adapter registry");
+        Directory.Delete(Path.Combine(ordinary,"gwd-deployment.json"));
         var source = Path.Combine(root, "renamed-arbitrary-repository");
         const string project = "server/anything.csproj";
         Write(source, project, """
@@ -125,8 +128,9 @@ internal static class ProjectContractRoutingTests
             "Explicit SQL selection survives source recheck");
         var sqliteOps=((System.Collections.IEnumerable)listOps.Invoke(null,new object?[]{dual,new DeploymentProfile{DatabaseProvider="SQLite"}})!)
             .Cast<object>().Select(x=>(string)Property(x,"Name")!).ToArray();
-        Check(sqliteOps.Length==7&&!sqliteOps.Contains("InitializeSql")&&!sqliteOps.Contains("Backup")&&!sqliteOps.Contains("RestoreDrill"),
-            "SQLite cannot enter SQL-only legacy backup or provisioning operations");
+        Check(sqliteOps.SequenceEqual(PortfolioDeployment.Operations.Where(x=>x!="InitializeSql"))&&
+            sqliteOps.Contains("Backup")&&sqliteOps.Contains("RestoreDrill"),
+            "SQLite retains native backup/restore and all release operations; only SQL provisioning is excluded");
         var blockedDefaults = false;
         try { defaults.Invoke(null, new object?[] { Detect(Path.Combine(source,"server")), dualProfile, source }); }
         catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException) { blockedDefaults = true; }

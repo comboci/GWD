@@ -1,6 +1,6 @@
 {
-  "version": "343.0.0",
+  "version": "344.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V343 candidate — first-install compensation identity, Portfolio activation journal validation and pinned isolated SQL restore; NOT ACCEPTED"
+  "commitNote": "V344 candidate — bounded source metadata, literal framework/provider detection, qualified package plan and complete database settings preflight; NOT ACCEPTED"
 }

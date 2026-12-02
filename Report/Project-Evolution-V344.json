@@ -1,0 +1,35 @@
+{
+  "version": "V344.0.0",
+  "parent": "8143c51f121d94c1385fea37fa2a3d5635c90b78",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Bound source metadata reads for generic discovery, adapter selection and package planning. Invalid descriptors and nonregular metadata fail closed; locked reads use actual bytes rather than a stale length observation.",
+    "Do not inherit parent TFM when local TFM is ambiguous/conditional. Block unsupported same-major multi-target publish and associated Node/SSR. Enforce package strategy (including npm lock) at actual generic build boundary.",
+    "Scope database settings to selected startup; inspect literal reachable provider dependency graph and legacy package metadata instead of comments. Reject malformed production overrides, conflicting mode/provider and missing declared connection keys.",
+    "Preflight complete base/production settings pair before any write and before SQL provisioning. Check SQL template compatibility; preserve named keys case-insensitively and use individual atomic file replacements. Clear stale SQL identity when switching to non-SQL mode.",
+    "Correct stale SQLite smoke fixture and operation-list expectation; extend Windows discovery/routing tests. Record isolated Dot acceptance matrix for generic and Portfolio paths."
+  ],
+  "validation": {
+    "nativeV339": "PASS 8/8 rerun in Linux; executed blob e59e12e99779987468cd3a37744c51e06c517b94.",
+    "nativeV340": "PASS 8/8 rerun; executed blob c9b8c5321aba93c49cf5d95eb66d8e5653c0062d.",
+    "portableV341": "PASS 12/12 rerun; executed blob ba146585c552537cb0f3fc1eb4d533c473f8edbf.",
+    "portableV342": "PASS 12/12 rerun; executed blob c046ae3c3844b01862568d12310828fe588b69c8.",
+    "portableV343": "PASS 12/12 rerun; executed blob 2ba679a6bcf956ef533d088bae22fff678e97e95.",
+    "portableTotal": "PASS 52/52 prior portable/native Linux regression scenarios; not Windows C# or PowerShell execution.",
+    "candidateReadback": "PASS 80/80 source guard expressions evaluated on exact candidate Git blobs: V309 62/62 (including 7 new V344 checks) and V293 18/18. This is JavaScript evaluation of the guard expressions, not execution of a complete local Node checkout suite.",
+    "windowsBuild": "NOT_RUN",
+    "windowsSmoke": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sqlServer": "NOT_RUN",
+    "powershellRuntime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "fullNodeSuite": "NOT_RUN (only V293 and V309 expressions evaluated)",
+    "executedTestBlobIdentity": "PASS 5/5; all five actual Linux regression test files match the candidate Git blob SHA exactly."
+  },
+  "portfolioMain": "f4fe846fb246cca59d1c1af32aa66f8119a37015",
+  "limitations": [
+    "No .NET SDK, Windows PowerShell, IIS or SQL Server in the execution environment. New compiled smoke tests authored but not executed; acceptance requires real Windows.",
+    "Conservative decisions: ambiguous TFMs, SSR frontend, missing lockfile, malformed metadata/configuration and contradictory provider selection fail closed. Explicit unsupported MSBuild imports/conditional references and effective runtime configuration require actual runtime evaluation. Repository-root settings are not assumed to be inherited by nested startup.",
+    "Config replacements are atomic per file, not multi-file transaction; external changes/I/O failures still require normal recovery. Database-only backup does not prove effective runtime binding or capture external assets. No changes to Portfolio repo, no real deployment, no Actions dispatch."
+  ]
+}

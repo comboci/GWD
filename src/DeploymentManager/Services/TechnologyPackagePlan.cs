@@ -53,9 +53,7 @@ public sealed record TechnologyPackagePlan(TechnologyBuildStrategy Strategy, boo
             // not be treated as plain MSBuild web applications.
             if(strategy==TechnologyBuildStrategy.ClassicMsBuild&&source.StartupProject is not null)
             {
-                var info=new FileInfo(source.StartupProject);
-                if(info.Length>2*1024*1024)return Block("Classic project metadata is oversized.");
-                var projectText=File.ReadAllText(info.FullName);
+                var projectText=SourceMetadata.ReadText(source.StartupProject,2*1024*1024);
                 if(new[]{"npm ","pnpm ","yarn ","ClientApp","package.json"}.Any(x=>projectText.Contains(x,StringComparison.OrdinalIgnoreCase)))
                     return Block("Classic project has frontend build integration; a reviewed combined build contract is required.");
             }
@@ -73,7 +71,7 @@ public sealed record TechnologyPackagePlan(TechnologyBuildStrategy Strategy, boo
                     return Block("Node/SSR indicators require a separate reviewed server runtime contract.");
                 if(technology.PackageManagers.Any(x=>x!="npm"))return Block("Only npm locked builds are implemented; other package managers are detected but not executed.");
                 var npmRoot=source.FrontendRoot;
-                if(!File.Exists(Path.Combine(npmRoot,"package-lock.json"))&&!File.Exists(Path.Combine(npmRoot,"npm-shrinkwrap.json")))
+                if(!SourceMetadata.OptionalFile(Path.Combine(npmRoot,"package-lock.json"))&&!SourceMetadata.OptionalFile(Path.Combine(npmRoot,"npm-shrinkwrap.json")))
                     return Block("An npm lockfile is required for a repeatable package build.");
                 var declared=GenericSourceDiscovery.ReadFrontendOutputDeclaration(source.Root);
                 if(declared is not null)

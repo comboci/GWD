@@ -20,6 +20,10 @@ public static class DatabaseContract
         if(p.DatabaseMode is not (SqlServer or Local or None or Unknown))throw new InvalidDataException("Unknown database mode value.");
         if(p.DatabaseProvider is not ("" or "SqlServer" or "SQLite" or "Access"))throw new InvalidDataException("Unsupported database provider.");
         if(p.DatabaseMode==Local && p.DatabaseProvider is not ("SQLite" or "Access"))throw new InvalidDataException("Select SQLite or Access for a local database.");
+        if(p.DatabaseMode==SqlServer&&p.DatabaseProvider is not ("" or "SqlServer"))
+            throw new InvalidDataException("SQL Server mode conflicts with the selected provider.");
+        if(p.DatabaseMode==None&&p.DatabaseProvider!="")
+            throw new InvalidDataException("No Database mode requires an empty provider.");
     }
 
     private static bool Has(JsonElement element,string name,out JsonElement value)
@@ -33,9 +37,8 @@ public static class DatabaseContract
     private static string Read(JsonElement element,string name)=>Has(element,name,out var val)&&val.ValueKind==JsonValueKind.String?val.GetString()??"":"";
     private static JsonDocument ReadJson(string path)
     {
-        DeploymentPathSafety.Normalize(path);
-        if(new FileInfo(path).Length>2*1024*1024)throw new IOException("Configuration too large to inspect.");
-        return JsonDocument.Parse(File.ReadAllText(path),new JsonDocumentOptions{AllowTrailingCommas=true,CommentHandling=JsonCommentHandling.Skip,MaxDepth=32});
+        return JsonDocument.Parse(SourceMetadata.ReadText(path,2*1024*1024),
+            new JsonDocumentOptions{AllowTrailingCommas=true,CommentHandling=JsonCommentHandling.Skip,MaxDepth=32});
     }
     private static string Provider(string value)=>value.Trim().ToLowerInvariant() switch
     {
@@ -61,9 +64,8 @@ public static class DatabaseContract
     private static void ReadWebConnections(string path,Dictionary<string,string> settings,
         Dictionary<string,string> providers)
     {
-        DeploymentPathSafety.Normalize(path);
-        if(new FileInfo(path).Length>2*1024*1024)throw new IOException("Configuration too large to inspect.");
-        using var reader=XmlReader.Create(path,new XmlReaderSettings
+        using var input=new StringReader(SourceMetadata.ReadText(path,2*1024*1024));
+        using var reader=XmlReader.Create(input,new XmlReaderSettings
         {
             DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=2*1024*1024
         });
@@ -102,21 +104,89 @@ public static class DatabaseContract
         }
     }
 
+    // Only literal dependency identities in the selected startup graph.
+    // Never infer a provider from comments, unrelated repository projects,
+    // conditional MSBuild expressions or an external project reference.
+    private static HashSet<string> ReadProviderDependencies(string root,string? startup)
+    {
+        var result=new HashSet<string>(StringComparer.Ordinal);
+        if(string.IsNullOrWhiteSpace(startup))return result;
+        var pending=new Queue<string>();pending.Enqueue(startup);
+        var visited=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string identity)
+        {
+            var id=identity.Split(',')[0].Trim();
+            bool Matches(string prefix)=>id.Equals(prefix,StringComparison.OrdinalIgnoreCase)||
+                id.StartsWith(prefix+".",StringComparison.OrdinalIgnoreCase);
+            if(Matches("Microsoft.EntityFrameworkCore.SqlServer")||Matches("Microsoft.Data.SqlClient")||Matches("System.Data.SqlClient"))
+                result.Add("SqlServer");
+            if(Matches("Microsoft.EntityFrameworkCore.Sqlite")||Matches("Microsoft.Data.Sqlite")||Matches("System.Data.SQLite"))
+                result.Add("SQLite");
+            if(Matches("System.Data.OleDb"))result.Add("Access");
+        }
+        while(pending.TryDequeue(out var path))
+        {
+            if(!visited.Add(path))continue;
+            if(visited.Count>256)throw new IOException("Provider dependency inspection limit reached.");
+            if(!DeploymentPathSafety.Contains(root,path)||!SourceMetadata.OptionalFile(path))
+                throw new IOException("Provider dependency project is outside the selected source or missing.");
+            using var input=new StringReader(SourceMetadata.ReadText(path,2*1024*1024));
+            using var reader=XmlReader.Create(input,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null});
+            var xml=XDocument.Load(reader).Root;
+            if(xml?.Name.LocalName!="Project")throw new InvalidDataException("Invalid provider dependency project metadata.");
+            foreach(var item in xml.Descendants().Where(x=>x.Name.LocalName is "PackageReference" or "Reference" or "ProjectReference"))
+            {
+                if(item.AncestorsAndSelf().Any(x=>x.Attributes().Any(a=>a.Name.LocalName=="Condition")||x.Name.LocalName is "Choose" or "When" or "Otherwise"))
+                    continue;
+                var include=(string?)item.Attribute("Include");
+                if(string.IsNullOrWhiteSpace(include)||include.IndexOfAny(new[]{'$','@','%','*','?',';'})>=0)continue;
+                if(item.Name.LocalName!="ProjectReference"){Add(include);continue;}
+                var relative=include.Replace('\\',Path.DirectorySeparatorChar).Replace('/',Path.DirectorySeparatorChar);
+                if(Path.IsPathRooted(relative)||relative.Contains(':'))continue;
+                var full=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!,relative));
+                if(!DeploymentPathSafety.Contains(root,full)||WorkspaceSynchronizer.IsExcluded(Path.GetRelativePath(root,full)))
+                    continue;
+                if(SourceMetadata.OptionalFile(full))pending.Enqueue(full);
+            }
+            // Legacy NuGet package metadata is literal XML, not an installer.
+            var packages=Path.Combine(Path.GetDirectoryName(path)!,"packages.config");
+            if(SourceMetadata.OptionalFile(packages))
+            {
+                using var packageInput=new StringReader(SourceMetadata.ReadText(packages,2*1024*1024));
+                using var packageReader=XmlReader.Create(packageInput,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null});
+                var packageRoot=XDocument.Load(packageReader).Root;
+                if(packageRoot?.Name.LocalName!="packages")throw new InvalidDataException("Invalid legacy package metadata.");
+                foreach(var package in packageRoot.Elements().Where(x=>x.Name.LocalName=="package"))
+                    Add((string?)package.Attribute("id")??"");
+            }
+        }
+        return result;
+    }
+
     public static Detection Detect(string root,string? project)
     {
         var unknown=new Detection(Unknown,"","","","","No authoritative database declaration; select the database type explicitly. An empty connection string is not proof of no database.");
         if(!Directory.Exists(root))return unknown;
         try
         {
+            root=DeploymentPathSafety.Normalize(Path.GetFullPath(root));
+            if(!string.IsNullOrWhiteSpace(project))
+            {
+                project=Path.GetFullPath(project);
+                if(!DeploymentPathSafety.Contains(root,project)||!SourceMetadata.OptionalFile(project))
+                    return unknown with{Detail="Selected startup project is unavailable or outside the selected source."};
+            }
             string declared="",declaredKey="";
             var manifest=Path.Combine(root,"deployment.manifest.json");
-            if(File.Exists(manifest))
+            if(SourceMetadata.OptionalFile(manifest))
             {
                 using var doc=ReadJson(manifest);
+                if(doc.RootElement.ValueKind!=JsonValueKind.Object||
+                    !Has(doc.RootElement,"schemaVersion",out var schema)||schema.ValueKind!=JsonValueKind.Number||
+                    !schema.TryGetInt32(out var schemaNumber)||schemaNumber!=1)
+                    return unknown with{Detail="Unsupported database manifest schema."};
                 if(Has(doc.RootElement,"database",out var database))
                 {
-                    if(!Has(doc.RootElement,"schemaVersion",out var schema)||!schema.TryGetInt32(out var schemaNumber)||schemaNumber!=1)
-                        return unknown with{Detail="Unsupported database manifest schema."};
                     if(database.ValueKind!=JsonValueKind.Object)return unknown with{Detail="Invalid database manifest."};
                     declared=Provider(Read(database,"provider"));declaredKey=Read(database,"connectionStringName");
                     if(declared.Length==0)return unknown with{Detail="Unrecognized database provider in manifest."};
@@ -125,31 +195,37 @@ public static class DatabaseContract
             var directory=string.IsNullOrWhiteSpace(project)?root:Path.GetDirectoryName(Path.GetFullPath(project))??root;
             var settings=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             var providers=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-            // The selected startup application's configuration is authoritative.
-            // A repository-root configuration is a fallback only when the startup
-            // directory contains neither supported environment configuration file.
-            string[] configNames=["appsettings.json","appsettings.Production.json"];
-            var configDirectory=configNames.Any(name=>File.Exists(Path.Combine(directory,name)))?directory:root;
-            foreach(var dir in new[]{configDirectory})
-                foreach(var name in configNames)
+            // Only inspect the selected startup directory (or selected publish/
+            // website root). Repository-level settings are not automatically
+            // inherited by a nested ASP.NET startup application.
+            foreach(var name in new[]{"appsettings.json","appsettings.Production.json"})
+            {
+                var path=Path.Combine(directory,name);
+                if(!SourceMetadata.OptionalFile(path))continue;
+                using var doc=ReadJson(path);
+                if(doc.RootElement.ValueKind!=JsonValueKind.Object)
+                    return unknown with{Detail="Application settings must be an object."};
+                if(!Has(doc.RootElement,"ConnectionStrings",out var strings))continue;
+                if(strings.ValueKind!=JsonValueKind.Object)
+                    return unknown with{Detail="ConnectionStrings must be an object; production override cannot be inferred."};
+                var entries=strings.EnumerateObject().ToArray();
+                if(entries.GroupBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Any(g=>g.Count()>1))
+                    return unknown with{Detail="Duplicate case-insensitive connection string keys in application settings."};
+                foreach(var property in entries)
                 {
-                    var path=Path.Combine(dir,name);if(!File.Exists(path))continue;
-                    using var doc=ReadJson(path);
-                    if(!Has(doc.RootElement,"ConnectionStrings",out var strings)||strings.ValueKind!=JsonValueKind.Object)continue;
-                    var entries=strings.EnumerateObject().ToArray();
-                    if(entries.GroupBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Any(g=>g.Count()>1))
-                        return unknown with{Detail="Duplicate case-insensitive connection string keys in application settings."};
-                    foreach(var property in entries)
-                        if(property.Value.ValueKind==JsonValueKind.String)settings[property.Name]=property.Value.GetString()??"";
+                    if(property.Value.ValueKind!=JsonValueKind.String)
+                        return unknown with{Detail="Non-string connection setting requires explicit review; base values are not reused."};
+                    settings[property.Name]=property.Value.GetString()??"";
                 }
+            }
             var webConfig=Path.Combine(directory,"web.config");
-            if(!File.Exists(webConfig)&&string.Equals(configDirectory,root,StringComparison.OrdinalIgnoreCase))
-                webConfig=Path.Combine(root,"web.config");
-            if(File.Exists(webConfig))ReadWebConnections(webConfig,settings,providers);
-            var projectText=File.Exists(project)&&new FileInfo(project!).Length<=1024*1024?File.ReadAllText(project!):"";
-            var sqlDependency=projectText.Contains("SqlServer",StringComparison.OrdinalIgnoreCase)||projectText.Contains("SqlClient",StringComparison.OrdinalIgnoreCase);
-            var sqliteDependency=projectText.Contains("Sqlite",StringComparison.OrdinalIgnoreCase);
-            var accessDependency=projectText.Contains("OleDb",StringComparison.OrdinalIgnoreCase);
+            if(SourceMetadata.OptionalFile(webConfig))ReadWebConnections(webConfig,settings,providers);
+            if(declaredKey.Length>0&&settings.Count>0&&!settings.ContainsKey(declaredKey))
+                return unknown with{Detail="Declared connection key is missing from selected startup configuration."};
+            var dependencies=ReadProviderDependencies(root,project);
+            var sqlDependency=dependencies.Contains("SqlServer");
+            var sqliteDependency=dependencies.Contains("SQLite");
+            var accessDependency=dependencies.Contains("Access");
             var found=new List<Detection>();
             var configuredCount=0;
             foreach(var entry in settings)
@@ -219,6 +295,8 @@ public static class DatabaseContract
             // A single provider dependency can guide first installation, but
             // an empty configuration is never proof of an existing database.
             var suggestedKey=settings.Count==1?settings.Keys.Single():"";
+            if(declared.Length>0)
+                return unknown with{Detail="Explicit provider declaration lacks a usable connection key; do not infer a different provider."};
             if(sqlDependency&&!sqliteDependency&&!accessDependency)
                 return new(SqlServer,"SqlServer",suggestedKey,"","","SQL Server dependency detected; connection and database must be established.");
             if(sqliteDependency&&!sqlDependency&&!accessDependency)
@@ -245,7 +323,7 @@ public static class DatabaseContract
             p.SqlUserName=d.SqlUser;
         }
         if(d.Mode==Local&&Path.IsPathFullyQualified(d.SuggestedFile))p.DatabaseFilePath=d.SuggestedFile;
-        if(d.Mode!=SqlServer){p.SqlInstance="";p.DatabaseName="";}
+        if(d.Mode!=SqlServer){p.SqlInstance="";p.DatabaseName="";p.SqlUserName="";p.UseWindowsAuthentication=true;}
     }
     public static void CopySelection(DeploymentProfile from,DeploymentProfile to)
     {
@@ -328,6 +406,22 @@ public static class DatabaseContract
         else if(new FileInfo(file).Length==0)
             throw new IOException("Existing Access database is empty.");
         return file;
+    }
+
+    internal static void RequireSqlConnectionTemplate(string existing)
+    {
+        if(string.IsNullOrWhiteSpace(existing))return; // explicit SQL template for first install
+        try
+        {
+            var generic=new DbConnectionStringBuilder{ConnectionString=existing};
+            var file=DataSource(generic);
+            if((FileExtensionMatches(file,"SQLite")||FileExtensionMatches(file,"Access"))&&
+                !new[]{"Initial Catalog","Database","Integrated Security","Trusted_Connection","User ID","UID","Server"}.Any(generic.ContainsKey))
+                throw new IOException("File-shaped connection cannot be converted to SQL Server.");
+            _=new SqlConnectionStringBuilder(existing);
+        }
+        catch(ArgumentException)
+        {throw new IOException("Published connection is not a compatible SQL Server template; provider conversion is not supported.");}
     }
 
     public static string RewriteLocalConnection(string existing,DeploymentProfile p)

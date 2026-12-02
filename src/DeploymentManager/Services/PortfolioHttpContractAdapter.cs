@@ -42,10 +42,7 @@ internal sealed partial class PortfolioHttpContractAdapter : IProjectDeploymentA
     private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
     private static string Text(string file, int maximum = 1024 * 1024)
     {
-        DeploymentPathSafety.Normalize(file);
-        var info = new FileInfo(file);
-        if (!info.Exists || info.Length > maximum) throw new IOException("Required contract input missing or oversized: " + file);
-        return File.ReadAllText(file);
+        return SourceMetadata.ReadText(file,maximum);
     }
     private static XDocument Xml(string file)
     {

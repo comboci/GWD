@@ -1061,6 +1061,12 @@ public sealed partial class DeploymentService
             }
             if(!source.Ready||source.StartupProject is null||source.RequiresNode!=profile.RequiresNode||source.FrameworkMajor!=profile.TargetFrameworkMajor)
                 throw new IOException("Source contract changed or incomplete; recheck source selection. "+source.Detail);
+            // The source preview describes recognition; qualification of the
+            // actual package builder (including npm lock/runtime policy) must
+            // also hold at the executable build boundary.
+            var qualified=GetTechnologyPackagePlan(source);
+            if(!qualified.CanPrepare||qualified.Strategy!=TechnologyBuildStrategy.DotNetPublish)
+                throw new IOException("Source package plan is not qualified: "+qualified.Detail);
         }
         DatabaseContract.RequireSelection(profile);
         if(profile.DatabaseMode==DatabaseContract.Local && profile.BuildMode!="Fast Local Test")DatabaseContract.RequireLocalFile(profile);
@@ -4408,57 +4414,91 @@ public sealed partial class DeploymentService
         }
     }
 
-    public void WriteConnectionString(string publishFolder, DeploymentProfile profile)
+    // Plan the entire base/Production pair before writing either file or
+    // provisioning SQL. A malformed override cannot leave a partial rewrite.
+    private sealed record ConnectionSettingsPlan(string Path,JsonObject Root,JsonObject Strings,string[] Keys,string Original);
+    private static List<ConnectionSettingsPlan> InspectPublishedConnectionSettings(string publishFolder,DeploymentProfile profile)
     {
         DatabaseContract.RequireSelection(profile);
-        if(profile.DatabaseMode==DatabaseContract.None)return;
+        var plans=new List<ConnectionSettingsPlan>();
+        if(profile.DatabaseMode==DatabaseContract.None)return plans;
         var named=!string.IsNullOrWhiteSpace(profile.ConnectionStringName);
-        var matched=false;
-        foreach (var name in new[] { "appsettings.json", "appsettings.Production.json" })
+        foreach(var name in new[]{"appsettings.json","appsettings.Production.json"})
         {
-            var path = Path.Combine(publishFolder, name);
-            if (!File.Exists(path)) continue;
-            // An empty or JSON-null configuration is not a valid settings object.
-            // Never silently replace it with a new object and discard existing settings.
-            var node = JsonNode.Parse(File.ReadAllText(path)) as JsonObject
-                ?? throw new InvalidDataException("Application settings must contain a JSON object: " + path);
-            if(named)
+            var path=DeploymentPathSafety.RelativeFile(publishFolder,name);
+            if(!SourceMetadata.OptionalFile(path))continue;
+            var original=SourceMetadata.ReadText(path,2*1024*1024);
+            using var doc=JsonDocument.Parse(original,new JsonDocumentOptions{AllowTrailingCommas=true,CommentHandling=JsonCommentHandling.Skip,MaxDepth=32});
+            if(doc.RootElement.ValueKind!=JsonValueKind.Object)
+                throw new IOException("Application settings must contain a JSON object.");
+            var sections=doc.RootElement.EnumerateObject().Where(x=>x.Name.Equals("ConnectionStrings",StringComparison.OrdinalIgnoreCase)).ToArray();
+            if(sections.Length>1)throw new IOException("Ambiguous published ConnectionStrings section.");
+            if(sections.Length==0&&named)continue;
+            if(sections.Length==1&&sections[0].Value.ValueKind!=JsonValueKind.Object)
+                throw new IOException("Published ConnectionStrings override must be an object.");
+            if(sections.Length==1&&sections[0].Value.EnumerateObject().GroupBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Any(g=>g.Count()!=1))
+                throw new IOException("Ambiguous connection key in published settings.");
+            var node=JsonNode.Parse(original,documentOptions:new JsonDocumentOptions{AllowTrailingCommas=true,CommentHandling=JsonCommentHandling.Skip,MaxDepth=32}) as JsonObject
+                ??throw new IOException("Invalid published application settings.");
+            var strings=sections.Length==1?(JsonObject)node[sections[0].Name]!:new JsonObject();
+            if(sections.Length==0)node["ConnectionStrings"]=strings;
+            var keys=named?strings.Select(x=>x.Key).Where(x=>x.Equals(profile.ConnectionStringName,StringComparison.OrdinalIgnoreCase)).ToArray():
+                new[]{"DefaultConnection","NSPOffice"}.Select(k=>strings.Select(x=>x.Key).SingleOrDefault(x=>x.Equals(k,StringComparison.OrdinalIgnoreCase))??k).ToArray();
+            if(keys.Length==0)continue;
+            foreach(var key in keys)
             {
-                if(node["ConnectionStrings"] is not JsonObject strings)continue;
-                var keys=strings.Select(pair=>pair.Key).Where(key=>key.Equals(profile.ConnectionStringName,StringComparison.OrdinalIgnoreCase)).ToArray();
-                if(keys.Length==0)continue;
-                if(keys.Length!=1)throw new IOException("Ambiguous connection key in published settings.");
-                var key=keys[0];
-                strings[key]=profile.DatabaseMode==DatabaseContract.Local
-                    ? DatabaseContract.RewriteLocalConnection(strings[key]?.GetValue<string>()??"",profile)
-                    : _sql.BuildConnectionString(profile);
-                matched=true;
+                if(!strings.ContainsKey(key))continue; // existing legacy aliases only may be added
+                if(strings[key] is not JsonValue val||!val.TryGetValue<string>(out var value)||value is null)
+                    throw new IOException("Selected published connection must be a string.");
+                if(profile.DatabaseMode==DatabaseContract.Local)
+                    _=DatabaseContract.RewriteLocalConnection(value,profile);
+                else DatabaseContract.RequireSqlConnectionTemplate(value);
             }
-            else
-            {
-                // Legacy SQL Server profiles retain their historical aliases.
-                node["ConnectionStrings"] ??= new JsonObject();
-                node["ConnectionStrings"]!["DefaultConnection"] = _sql.BuildConnectionString(profile);
-                node["ConnectionStrings"]!["NSPOffice"] = _sql.BuildConnectionString(profile);
-            }
-            // A failed write must not truncate a live configuration file.
-            // Keep the temporary file beside the target for same-volume atomic replacement.
-            var temporary = path + ".gwd-" + Guid.NewGuid().ToString("N") + ".tmp";
+            plans.Add(new(path,node,strings,keys,original));
+        }
+        if(named&&plans.Count==0)
+            throw new IOException("Selected connection string key was not present in the published settings; no key was fabricated.");
+        return plans;
+    }
+
+    public void WriteConnectionString(string publishFolder, DeploymentProfile profile)
+    {
+        var plans=InspectPublishedConnectionSettings(publishFolder,profile);
+        // Compute all values first; failed provider validation cannot partially
+        // change the base/Production pair. Individual renames are atomic, not
+        // a multi-file transaction; a later I/O failure enters normal recovery.
+        foreach(var plan in plans)
+            foreach(var key in plan.Keys)
+                plan.Strings[key]=profile.DatabaseMode==DatabaseContract.Local
+                    ?DatabaseContract.RewriteLocalConnection(plan.Strings[key]?.GetValue<string>()??"",profile)
+                    :_sql.BuildConnectionString(profile);
+        foreach(var plan in plans)
+            if(SourceMetadata.ReadText(plan.Path,2*1024*1024)!=plan.Original)
+                throw new IOException("Published connection settings changed after inspection.");
+        foreach(var plan in plans)
+        {
+            var temporary=plan.Path+".gwd-"+Guid.NewGuid().ToString("N")+".tmp";
             try
             {
-                File.WriteAllText(temporary, node.ToJsonString(new() { WriteIndented = true }));
-                File.Move(temporary, path, overwrite: true);
+                using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                using(var writer=new StreamWriter(output,new System.Text.UTF8Encoding(false)))
+                {
+                    writer.Write(plan.Root.ToJsonString(new(){WriteIndented=true}));
+                    writer.Flush();output.Flush(true);
+                }
+                if(SourceMetadata.ReadText(plan.Path,2*1024*1024)!=plan.Original)
+                    throw new IOException("Published connection settings changed before replacement.");
+                File.Move(temporary,plan.Path,overwrite:true);
             }
             finally
             {
-                if (File.Exists(temporary))
+                if(File.Exists(temporary))
                 {
-                    try { File.Delete(temporary); }
-                    catch (Exception ex) { try { InternalDiagnostics.Record(ex, "Remove temporary connection settings"); } catch { } }
+                    try{File.Delete(temporary);}
+                    catch(Exception ex){try{InternalDiagnostics.Record(ex,"Remove temporary connection settings");}catch{}}
                 }
             }
         }
-        if(named&&!matched)throw new IOException("Selected connection string key was not present in the published settings; no key was fabricated.");
     }
 
     public sealed record CleanupCandidate(string Path, DateTime ModifiedUtc, long Bytes, bool IsActive, string Kind);

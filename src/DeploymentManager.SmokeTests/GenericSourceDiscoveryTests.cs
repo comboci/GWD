@@ -231,14 +231,70 @@ internal static class GenericSourceDiscoveryTests
         Check(invalidIdentity,"Default IIS identity protected from auto-provisioning");
         Write(staticPayload,DeploymentService.TechnologyPackageOnlyMarker,"package only");
         Check(!DeploymentService.ValidatePreparedPublish(staticPayload).Ok,"Package-only artifact cannot enter old ANCM deployment engine");
-        // Recovery file snapshot fixture: no provider or live database opened.
+        // V344: fail-closed discovery and database settings preflight.
+        var metadata=Path.Combine(root,"v344-metadata");
+        Write(metadata,"Directory.Build.props","<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+        Write(metadata,"Web/Web.csproj","<Project Sdk=\"Microsoft.NET.Sdk.Web\" />");
+        var selected=Path.Combine(metadata,"Web","Web.csproj");
+        Check(GenericSourceDiscovery.Inspect(metadata).Ready,"Single inherited literal TFM accepted");
+        Write(metadata,"Web/Web.csproj","""<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup Condition="'$(Configuration)'=='Release'"><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>""");
+        Check(!GenericSourceDiscovery.Inspect(metadata).Ready,"Conditional local TFM cannot fall back to parent TFM");
+        Write(metadata,"Web/Web.csproj","""<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net9.0</TargetFramework><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+        Check(!GenericSourceDiscovery.Inspect(metadata).Ready,"Conflicting local TFM declarations blocked");
+        Write(metadata,"Web/Web.csproj","""<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFrameworks>net10.0;net10.0-windows</TargetFrameworks></PropertyGroup></Project>""");
+        Check(!GenericSourceDiscovery.Inspect(metadata).Ready,"Same-major multi-target publish requires explicit framework selection");
+        Write(metadata,"Web/Web.csproj",web);
+        Write(metadata,"Web/Client/package.json","""{"scripts":{"build":"next build"},"dependencies":{"next":"15.0.0"}}""");
+        Write(metadata,"Web/Client/package-lock.json","{}");
+        Check(!GenericSourceDiscovery.Inspect(metadata).Ready,"ASP.NET Core with associated SSR frontend is not build-ready");
+        Directory.Delete(Path.Combine(metadata,"Web","Client"),true);
+        Write(metadata,"appsettings.json","""{"ConnectionStrings":{"Unrelated":"Server=localhost;Database=Other;Integrated Security=true"}}""");
+        Check(DatabaseContract.Detect(metadata,selected).Mode==DatabaseContract.Unknown,"Nested startup does not inherit unrelated root configuration");
+        Write(metadata,"Web/appsettings.json","""{"ConnectionStrings":{"Main":"Data Source=local.db"}}""");
+        Write(metadata,"Web/Web.csproj","""<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include="../Data/Data.csproj"/></ItemGroup></Project>""");
+        Write(metadata,"Data/Data.csproj","""<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0"/></ItemGroup></Project>""");
+        Check(DatabaseContract.Detect(metadata,selected).Provider=="SQLite","SQLite dependency from reachable data layer detected");
+        Write(metadata,"Data/Data.csproj","<Project><!-- Microsoft.EntityFrameworkCore.Sqlite --></Project>");
+        Check(DatabaseContract.Detect(metadata,selected).Mode==DatabaseContract.Unknown,"Provider comment is not dependency evidence");
+        Write(metadata,"Web/appsettings.json","""{"ConnectionStrings":{"Main":"Server=localhost;Database=Demo;Integrated Security=true"}}""");
+        Write(metadata,"Web/appsettings.Production.json","""{"ConnectionStrings":{"Main":null}}""");
+        Check(DatabaseContract.Detect(metadata,selected).Mode==DatabaseContract.Unknown,"Malformed production connection does not reuse base value");
+        File.Delete(Path.Combine(metadata,"Web","appsettings.Production.json"));
+        Write(metadata,"deployment.manifest.json","""{"schemaVersion":1,"database":{"provider":"SqlServer","connectionStringName":"Missing"}}""");
+        Check(DatabaseContract.Detect(metadata,selected).Mode==DatabaseContract.Unknown,"Missing declared connection key is not guessed");
+        File.Delete(Path.Combine(metadata,"deployment.manifest.json"));
+        var contradiction=new DeploymentProfile{DatabaseMode=DatabaseContract.SqlServer,DatabaseProvider="SQLite"};
+        bool rejectedProvider=false;try{DatabaseContract.ValidateMode(contradiction);}catch(InvalidDataException){rejectedProvider=true;}
+        Check(rejectedProvider,"Contradictory provider/mode blocked");
+        var outside=Path.Combine(root,"outside-startup.csproj");File.WriteAllText(outside,web);
+        Check(DatabaseContract.Detect(metadata,outside).Mode==DatabaseContract.Unknown,"Startup outside selected root rejected");
+        var sqlProfile=new DeploymentProfile{DatabaseMode=DatabaseContract.SqlServer,DatabaseProvider="SqlServer",
+            DatabaseName="Synthetic",SqlInstance="localhost",ConnectionStringName="Main",UseWindowsAuthentication=true};
+        var preflight=typeof(DeploymentService).GetMethod("InspectPublishedConnectionSettings",
+            System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!;
+        bool RefusedSettings()
+        {
+            try{preflight.Invoke(null,[Path.Combine(metadata,"Web"),sqlProfile]);return false;}
+            catch(System.Reflection.TargetInvocationException ex) when(ex.InnerException is IOException){return true;}
+        }
+        var originalBase=File.ReadAllText(Path.Combine(metadata,"Web","appsettings.json"));
+        Write(metadata,"Web/appsettings.Production.json","""{"ConnectionStrings":{"Main":null}}""");
+        Check(RefusedSettings()&&File.ReadAllText(Path.Combine(metadata,"Web","appsettings.json"))==originalBase,"Published production override refused before any base rewrite");
+        Write(metadata,"Web/appsettings.Production.json","""{"ConnectionStrings":{"Main":"Data Source=local.db;Mode=ReadWrite"}}""");
+        Check(RefusedSettings(),"SQLite template cannot silently become SQL Server");
+        Write(metadata,"Web/appsettings.Production.json","""{"connectionstrings":{"main":"Server=localhost;Database=Demo;Integrated Security=true"}}""");
+        _=preflight.Invoke(null,[Path.Combine(metadata,"Web"),sqlProfile]);
+        Check(File.ReadAllText(Path.Combine(metadata,"Web","appsettings.json"))==originalBase,"Case-insensitive complete settings preflight is read-only");
+        // Recovery file snapshot fixture: native SQLite integrity is required.
         var recovery=Path.Combine(root,"recovery-fixture");
         Directory.CreateDirectory(recovery);
         var databaseFile=Path.Combine(recovery,"source.sqlite");
         var copyFile=Path.Combine(recovery,"copy.sqlite");
-        var sqliteHeader=new byte[512];
-        System.Text.Encoding.ASCII.GetBytes("SQLite format 3\0").CopyTo(sqliteHeader,0);
-        File.WriteAllBytes(databaseFile,sqliteHeader);
+        // Actual SQLite fixture (3 pages), not a header-only invalid database.
+        using(var compressed=new MemoryStream(Convert.FromBase64String("H4sIAAAAAAAC/wsO9MksSVVIyy/KTSxRMGZgYmBkZHBQUGBgYGCGYhhgAmIWJD4jA2HAzKBXVcgL0szoz8C4G0gMb5DFxC4uLs7YaFySmJSTmpyRmZMCJpidg1wdQ1wVQhydfFwVwEIamSkKnn4hru6uQQoBQZ6+jkGRCt6ukToKBYlFqXkl8UjSQa5urkGufs6uwVBJoF5NTWdGNnFJScZksFUQcQjJhGIZXAc22zRBccPI+IcBiEbBCANMjEwMkPj/zQBEo2BkAWZGZgZOAArI4UwABgAA")))
+        using(var gzip=new System.IO.Compression.GZipStream(compressed,System.IO.Compression.CompressionMode.Decompress))
+        using(var output=new FileStream(databaseFile,FileMode.CreateNew))
+            gzip.CopyTo(output);
         RecoveryPointContract.CopyExclusiveFileDatabase(databaseFile,copyFile,"SQLite");
         Check(WorkspaceSynchronizer.Hash(databaseFile)==WorkspaceSynchronizer.Hash(copyFile),"Recovery file snapshot retains exact bytes");
         bool recoveryBlocked=false;

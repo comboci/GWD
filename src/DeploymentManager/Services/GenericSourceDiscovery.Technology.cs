@@ -42,24 +42,14 @@ public static partial class GenericSourceDiscovery
 
     private static string[] FrameworkLabels(string root,string file,XElement xml)
     {
-        var value=LiteralFramework(xml);
-        if(value is null)
-        {
-            var legacy=xml.Elements().Where(e=>e.Name.LocalName=="PropertyGroup"&&!e.HasAttributes)
-                .SelectMany(e=>e.Elements()).Where(e=>e.Name.LocalName=="TargetFrameworkVersion"&&!e.HasAttributes&&!e.HasElements)
-                .Select(e=>e.Value.Trim()).Distinct(Paths).ToArray();
-            if(legacy.Length==1)value=legacy[0];
-        }
-        if(value is null)
-        {
-            for(var directory=Path.GetDirectoryName(file);directory is not null&&DeploymentPathSafety.Contains(root,directory);
-                directory=Path.GetDirectoryName(directory))
-            {
-                var props=Path.Combine(directory,"Directory.Build.props");
-                if(System.IO.File.Exists(props)){value=LiteralFramework(ProjectXml(props));break;}
-                if(Paths.Equals(root,directory))break;
-            }
-        }
+        string? value;
+        var legacy=xml.Descendants().Where(e=>e.Name.LocalName=="TargetFrameworkVersion").ToArray();
+        if(HasModernFrameworkDeclaration(xml))value=legacy.Length==0?LiteralFramework(xml):null;
+        else if(legacy.Length>0)
+            value=legacy.Length==1&&!legacy[0].HasAttributes&&!legacy[0].HasElements&&
+                legacy[0].Parent is { } group&&group.Name.LocalName=="PropertyGroup"&&!group.HasAttributes&&group.Parent==xml
+                ?legacy[0].Value.Trim():null;
+        else value=ResolveLiteralFramework(root,file,xml);
         if(string.IsNullOrWhiteSpace(value))return [];
         // Never show unresolved expressions or arbitrary property content as a TFM.
         return value.Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)

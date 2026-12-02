@@ -298,7 +298,8 @@ public sealed partial class DeploymentService
     private static bool IsGeneratedPath(string rel)
     {
         var p = "/" + rel.Replace('\\','/').Trim('/') + "/";
-        return p.Contains("/node_modules/", StringComparison.OrdinalIgnoreCase)
+        return WorkspaceSynchronizer.IsExcluded(rel.TrimEnd('\\', '/') + "/.source-input") ||
+            p.Contains("/node_modules/", StringComparison.OrdinalIgnoreCase)
             || p.Contains("/bin/", StringComparison.OrdinalIgnoreCase)
             || p.Contains("/obj/", StringComparison.OrdinalIgnoreCase)
             || p.Contains("/.git/", StringComparison.OrdinalIgnoreCase)
@@ -1342,7 +1343,20 @@ public sealed partial class DeploymentService
     private static int RemoveStaleStaticWebAssetMetadata(string sourceRoot)
     {
         var removed = 0;
-        foreach (var obj in Directory.EnumerateDirectories(sourceRoot, "obj", SearchOption.AllDirectories).ToArray())
+        // Do not traverse or modify retained archived outputs while repairing
+        // generated metadata. Only obj directories under included source trees.
+        IEnumerable<string> FindObj(string directory)
+        {
+            foreach (var child in Directory.EnumerateDirectories(directory))
+            {
+                var name = Path.GetFileName(child);
+                if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0) continue;
+                if (name.Equals("obj", StringComparison.OrdinalIgnoreCase)) { yield return child; continue; }
+                if (WorkspaceSynchronizer.IsExcludedDirectoryName(name)) continue;
+                foreach (var nested in FindObj(child)) yield return nested;
+            }
+        }
+        foreach (var obj in FindObj(sourceRoot).ToArray())
         {
             foreach (var path in Directory.EnumerateFileSystemEntries(obj, "*staticwebassets*", SearchOption.AllDirectories).OrderByDescending(x => x.Length).ToArray())
             {
@@ -1414,10 +1428,18 @@ public sealed partial class DeploymentService
         // A release package often wraps the real repository in one versioned directory.
         // Use the nearest ancestor of the detected web project that contains the repository src folder,
         // so the stable workspace receives src/... directly and never the Vxx package wrapper.
-        var api = !string.IsNullOrWhiteSpace(apiProjectPath) && File.Exists(apiProjectPath)
-            ? Path.GetFullPath(apiProjectPath)
-            : Directory.EnumerateFiles(selected, "*.csproj", SearchOption.AllDirectories)
-                .FirstOrDefault(p => File.ReadAllText(p).Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase));
+        string? api = null;
+        if (!string.IsNullOrWhiteSpace(apiProjectPath) && File.Exists(apiProjectPath))
+        {
+            var full = Path.GetFullPath(apiProjectPath);
+            var relative = Path.GetRelativePath(selected, full);
+            if (!Path.IsPathRooted(relative) && relative != ".." &&
+                !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+                !WorkspaceSynchronizer.IsExcluded(relative))
+                api = full;
+        }
+        api ??= WorkspaceSynchronizer.EnumerateSourceManifests(selected, "*.csproj")
+            .FirstOrDefault(p => File.ReadAllText(p).Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase));
         if (api is not null)
         {
             var cursor = Directory.GetParent(api)?.FullName;
@@ -1429,7 +1451,9 @@ public sealed partial class DeploymentService
             }
         }
 
-        var children = Directory.GetDirectories(selected);
+        var children = Directory.GetDirectories(selected)
+            .Where(p => !WorkspaceSynchronizer.IsExcludedDirectoryName(Path.GetFileName(p)) &&
+                (File.GetAttributes(p) & FileAttributes.ReparsePoint) == 0).ToArray();
         if (children.Length == 1 &&
             (Directory.Exists(Path.Combine(children[0], "src")) || Directory.EnumerateFiles(children[0], "*.sln", SearchOption.TopDirectoryOnly).Any()))
             return Path.GetFullPath(children[0]).TrimEnd(Path.DirectorySeparatorChar);

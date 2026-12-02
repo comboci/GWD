@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V299-R",
+  "release": "V300-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -110,9 +110,9 @@
       "file": "src/DeploymentManager/Services/DeploymentService.cs",
       "historicalBlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
       "v289BlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
-      "currentBlobSha": "72b460d6bc510db24dc0b0037344b90cc7815fef",
+      "currentBlobSha": "9a6f239d8c8dcfb3523500d61f107125aae6824a",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V299 exposes read-only path validation for speculative checks; authoritative deployment path/ownership validation remains."
+      "reason": "V300 prunes generated regression/closeout/recovery outputs during source discovery, fingerprint input selection, canonical root fallback and static web asset metadata repair. Existing authoritative SHA256, IIS and recovery protections remain."
     },
     {
       "file": "src/DeploymentManager/Services/EmailNotificationService.cs",
@@ -214,9 +214,9 @@
       "file": "src/DeploymentManager/Services/WorkspaceSynchronizer.cs",
       "historicalBlobSha": "fc9d5f7a0d3b67fbde84271244aabb8a04c5e2bc",
       "v289BlobSha": "fc9d5f7a0d3b67fbde84271244aabb8a04c5e2bc",
-      "currentBlobSha": "95d9b466f45e80a817e13b19ad8912b4081f9063",
+      "currentBlobSha": "73d333d19cfb5a3d4820aefd3f90d698ad74d755",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V297 progress counts, scan-phase timing, and per-chunk cancellation; mandatory full SHA256 verification and exclusions remain."
+      "reason": "V300 reserves generated output directory names and shares the same pruning policy with manifest discovery. All included files still receive full SHA256 sync/verification. Existing archive copies are not deleted."
     }
   ],
   "currentVerifiers": [
@@ -236,7 +236,8 @@
     "tests/verify-v296-fast-artifact.cjs",
     "tests/verify-v297-startup.cjs",
     "tests/verify-v298-sql-timed-reset.cjs",
-    "tests/verify-v299-project-workflow.cjs"
+    "tests/verify-v299-project-workflow.cjs",
+    "tests/verify-v300-source-exclusions.cjs"
   ],
   "anchors": [
     {

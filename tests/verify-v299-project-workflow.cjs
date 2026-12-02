@@ -23,7 +23,7 @@ const checks=[
  ['next and auto reuse checked stages',next.includes('CanSkipVerifiedStage(nextPage)')&&auto.includes('CanSkipVerifiedStage(step)')&&w.includes('if (_backgroundSqlTask is { } task) await task.WaitAsync(ct)')&&w.includes('await existing.WaitAsync(ct)')],
  ['scoped evidence and visible checks',background.includes('ReferenceEquals(owner, _profile)')&&background.includes('TryAdoptSuccessfulVerification(owner, probe, fingerprint, previousEvidence)')&&background.includes('captured.Location != CurrentLocationKey()')&&w.includes('FreshEnvironment')&&w.includes('FreshLocation')&&w.includes('checkedState ? "✓ "')],
  ['one risk confirmation; final lease and validation preserved',deploy.includes('"Confirm deployment"')&&!deploy.includes('new AutoYesConfirmationForm')&&ordered(deploy,'BeginIisAttempt','ValidateIisPreflightAsync','PublishAsync(_profile, ct)','ActivateStagingAsync(_profile')],
- ['release consistent',read('Directory.Build.props').includes('<DeploymentManagerVersion>299.0.0</DeploymentManagerVersion>')&&JSON.parse(read('deployment-manager.version.json')).version==='299.0.0']
+ ['release consistent',read('Directory.Build.props').includes('<DeploymentManagerVersion>'+JSON.parse(read('deployment-manager.version.json')).version+'</DeploymentManagerVersion>')]
 ];
 for(const [name,ok] of checks){assert(ok,name);console.log('PASS: '+name);}
 console.log(checks.length+' source guards; Windows acceptance NOT_RUN.');

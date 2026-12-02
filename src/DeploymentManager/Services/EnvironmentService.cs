@@ -102,7 +102,7 @@ public sealed class EnvironmentService
 
     public bool DetectNodeRequirement(string sourceFolder, string projectPath)
     {
-        if (Directory.Exists(sourceFolder) && Directory.EnumerateFiles(sourceFolder, "package.json", SearchOption.AllDirectories).Any()) return true;
+        if (WorkspaceSynchronizer.EnumerateSourceManifests(sourceFolder, "package.json").Any()) return true;
         if (!File.Exists(projectPath)) return false;
         var text = File.ReadAllText(projectPath);
         return text.Contains("npm ", StringComparison.OrdinalIgnoreCase)
@@ -367,7 +367,7 @@ public sealed class EnvironmentService
     public string? DetectApiProject(string sourceFolder)
     {
         if (!Directory.Exists(sourceFolder)) return null;
-        var projects = Directory.EnumerateFiles(sourceFolder, "*.csproj", SearchOption.AllDirectories).ToList();
+        var projects = WorkspaceSynchronizer.EnumerateSourceManifests(sourceFolder, "*.csproj");
         foreach (var project in projects)
         {
             var text = File.ReadAllText(project);

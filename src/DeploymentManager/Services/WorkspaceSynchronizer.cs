@@ -13,7 +13,35 @@ public static class WorkspaceSynchronizer
     }
     private const string Manifest = ".gwd-workspace-manifest.json";
     private static readonly HashSet<string> ExcludedDirectories = new(StringComparer.OrdinalIgnoreCase)
-        { ".git", ".worktrees", "IIS-Publish", "bin", "obj", "node_modules", ".vs", "dist", "out" };
+        { ".git", ".worktrees", "IIS-Publish", "bin", "obj", "node_modules", ".vs", "dist", "out",
+            // Reserved generated-output directory names, not authored test projects.
+            ".closeout", ".recovery", "TestResults" };
+
+    public static bool IsExcludedDirectoryName(string name) => ExcludedDirectories.Contains(name);
+
+    // Used by source discovery only: prune before descent rather than walking
+    // old copied solutions, npm caches and test results. Sync/Verify remain
+    // authoritative for all included source bytes and linked input rejection.
+    internal static IEnumerable<string> EnumerateSourceManifests(string root, string searchPattern)
+    {
+        if (!Directory.Exists(root)) yield break;
+        var pending = new Queue<string>();
+        pending.Enqueue(root);
+        while (pending.TryDequeue(out var directory))
+        {
+            foreach (var file in Directory.EnumerateFiles(directory, searchPattern, SearchOption.TopDirectoryOnly))
+            {
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0 &&
+                    !IsExcluded(Path.GetRelativePath(root, file))) yield return file;
+            }
+            foreach (var child in Directory.EnumerateDirectories(directory))
+            {
+                if (IsExcludedDirectoryName(Path.GetFileName(child))) continue;
+                if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0) continue;
+                pending.Enqueue(child);
+            }
+        }
+    }
 
     public static bool IsExcluded(string relative) => relative.Replace('\\', '/').Split('/').SkipLast(1).Any(ExcludedDirectories.Contains)
         || relative.Replace('\\', '/') is Manifest or ".gwd-workspace-manifest.json.tmp" or ".gwd-workspace.lock";
@@ -53,7 +81,7 @@ public static class WorkspaceSynchronizer
                 ct.ThrowIfCancellationRequested();
                 var relative = Path.GetRelativePath(root, entry).Replace('\\', '/');
                 var attributes = File.GetAttributes(entry);
-                if (attributes.HasFlag(FileAttributes.Directory) && ExcludedDirectories.Contains(Path.GetFileName(entry))) continue;
+                if (attributes.HasFlag(FileAttributes.Directory) && IsExcludedDirectoryName(Path.GetFileName(entry))) continue;
                 if (IsExcluded(relative)) continue;
                 if (attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("Workspace sync refuses non-excluded links: " + relative);
                 if (attributes.HasFlag(FileAttributes.Directory)) Visit(entry);

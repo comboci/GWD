@@ -60,7 +60,28 @@ internal static class WorkspaceSyncTests
             "Changed build input gets fresh timestamp so incremental compiler cannot trust old source timestamp");
         Check(!File.Exists(Path.Combine(workspace, "src/NSPOffice.Api/Removed.cs")), "Untracked stale .cs removed without relying on manifest");
         Check(new[] { ".git", "IIS-Publish", "bin", "obj", "node_modules", ".vs", "dist", "out" }.All(d => File.ReadAllText(Path.Combine(workspace, d, "excluded.cs")) == "workspace-cache"), "Explicit cache exclusions preserved");
+        // Real source projects inside tests/ stay included; archived copies and
+        // their duplicate Web projects/Node packages never enter the workspace.
+        var archiveFolders = new[] { ".closeout", ".recovery", "TestResults", "tests/Old/TestResults" };
+        foreach (var archive in archiveFolders)
+        {
+            Write(incoming, archive + "/OldApi/OldApi.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />");
+            Write(incoming, archive + "/OldApi/package.json", "{}");
+            Write(workspace, archive + "/retained.txt", "old local evidence");
+        }
+        var env = new EnvironmentService(runner);
+        Check(env.DetectApiProject(incoming) == profile.ApiProjectPath, "Discovery chooses actual API rather than a copied archive project");
+        // Root package-lock.json is not package.json. Only archived folders have npm manifests.
+        Check(!env.DetectNodeRequirement(incoming, profile.ApiProjectPath), "Archived npm manifests do not require Node");
+        Check(DeploymentService.ResolveCanonicalSourceRoot(incoming, Path.Combine(incoming, ".closeout", "OldApi", "OldApi.csproj")) == incoming,
+            "Stale archive project selection cannot change canonical source root");
+        Check(archiveFolders.All(folder => WorkspaceSynchronizer.IsExcluded(folder + "/OldApi/OldApi.csproj")) &&
+            !WorkspaceSynchronizer.IsExcluded("tests/RegressionTests/Fixture.cs") &&
+            !WorkspaceSynchronizer.IsExcluded("src/TestResultsService.cs"), "Generated output exclusions never exclude ordinary test source");
         var repeat = WorkspaceSynchronizer.Sync(incoming, workspace, Console.WriteLine);
+        Check(archiveFolders.All(folder => !File.Exists(Path.Combine(workspace, folder, "OldApi", "OldApi.csproj")) &&
+            File.ReadAllText(Path.Combine(workspace, folder, "retained.txt")) == "old local evidence"),
+            "Old archive payload neither copied nor deleted; existing evidence remains outside the verified inventory");
         Check(repeat.Unchanged == 5 && repeat.Verified == 5 && repeat.Updated == 0, "Unchanged still receives full mandatory hash verification");
         var beforeFailure = File.ReadAllText(Path.Combine(workspace, ".gwd-workspace-manifest.json"));
         bool mutated = false, blocked = false; var logs = new List<string>();

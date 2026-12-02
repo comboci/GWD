@@ -16,7 +16,8 @@ public sealed partial class WizardForm
         // The path supplied by the watcher is fully qualified.
         var relative = Path.GetRelativePath(root, path);
         var segments = relative.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
-        return segments.Take(Math.Max(0, segments.Length - 1)).Any(PreviewIgnoredDirectories.Contains);
+        return WorkspaceSynchronizer.IsExcluded(relative) ||
+            segments.Take(Math.Max(0, segments.Length - 1)).Any(PreviewIgnoredDirectories.Contains);
     }
 
     private static SourcePreview InspectSourcePreview(EnvironmentService environment, bool prepared, string folder, CancellationToken ct)
@@ -63,6 +64,7 @@ public sealed partial class WizardForm
             {
                 ct.ThrowIfCancellationRequested();
                 if (!PreviewIgnoredDirectories.Contains(Path.GetFileName(directory)) &&
+                    !WorkspaceSynchronizer.IsExcludedDirectoryName(Path.GetFileName(directory)) &&
                     (File.GetAttributes(directory) & FileAttributes.ReparsePoint) == 0)
                     pending.Enqueue(directory);
             }

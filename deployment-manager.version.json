@@ -1,6 +1,6 @@
 {
-  "version": "299.0.0",
+  "version": "300.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V299 — global project commands and per-build dependency policies; Windows acceptance pending"
+  "commitNote": "V300 — generated regression-output exclusions and performance benchmark plan; Windows acceptance pending"
 }

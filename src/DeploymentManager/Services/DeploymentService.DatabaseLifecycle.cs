@@ -1,0 +1,34 @@
+using GenericWeb.DeploymentManager.Models;
+
+namespace GenericWeb.DeploymentManager.Services;
+
+public sealed partial class DeploymentService
+{
+    // One preparation entry for GUI and CLI, after activation/configure and
+    // before START. Require the current engine attempt and stopped exclusive
+    // IIS target before invoking any provider mutation.
+    public async Task PrepareDatabaseForActivationAsync(DeploymentProfile profile,string publishFolder,CancellationToken ct=default)
+    {
+        if(_iisAttempt is not {IsDisposed:false,MutationStarted:true,Resolved:false})
+            throw new IOException("Database preparation requires an active deployment attempt.");
+        var states=await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct);
+        if(states.Site!="Stopped"||states.Pool!="Stopped")
+            throw new IOException("Database preparation requires the selected site and pool to be stopped.");
+        await Iis().RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
+        var actual=await GetSitePhysicalPathAsync(profile,ct);
+        if(string.IsNullOrWhiteSpace(actual)||!PathsEqual(actual,publishFolder))
+            throw new IOException("Database preparation target path differs from configured IIS path.");
+        // Validate published settings before SQL creation, then reapply them
+        // after SQL provisioning because the verified runtime login can change.
+        if(!DatabaseContract.NeedsSql(profile))WriteConnectionString(publishFolder,profile);
+        await DatabaseLifecycle.PrepareAsync(profile,_sql,ct);
+        if(DatabaseContract.NeedsSql(profile))WriteConnectionString(publishFolder,profile);
+        _runner.Report("[DATABASE] Preparation completed for selected database mode; schema and live health verification remain separate.");
+    }
+
+    public async Task VerifyDatabaseAfterStartupAsync(DeploymentProfile profile,CancellationToken ct=default)
+    {
+        var detail=await DatabaseLifecycle.VerifyAfterStartupAsync(profile,_sql,ct);
+        _runner.Report("[DATABASE][POST-START] "+detail);
+    }
+}

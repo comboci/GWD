@@ -541,15 +541,8 @@ public sealed partial class WizardForm : Form
             dialog.ShowDialog(this);
         };
         fileMenu.DropDownItems.Add(databaseMenu);
-        var portfolioMenu = new ToolStripMenuItem("NSP Portfolio HTTP (5088)...");
-        portfolioMenu.Click += (_, _) =>
-        {
-            if (!CanNavigateInteractively()) return;
-            using var dialog = new PortfolioDeploymentForm();
-            dialog.ShowDialog(this);
-        };
-        fileMenu.DropDownItems.Add(portfolioMenu);
-        fileMenu.DropDownOpening += (_, _) => portfolioMenu.Enabled = CanNavigateInteractively();
+        // Legacy application-specific UI is reachable only from validated source evidence.
+        // No independent File menu entry can bypass project detection.
         menu.Items.Add(fileMenu);
         var projectMenu = new ToolStripMenuItem("&Project");
         var recentMenu = new ToolStripMenuItem("Recent Projects");
@@ -2181,13 +2174,7 @@ public sealed partial class WizardForm : Form
                 await Task.Run(() => _deployment.ConfigureIisAsync(_profile, publish, ct));
                 _deployment.IisStage("CONFIGURE", "PASS");
                 SetDeploymentWork("Database preparation");
-                if(DatabaseContract.NeedsSql(_profile))
-                {
-                    AppendLog("Preparing database and IIS application-pool login...");
-                    await Task.Run(() => _sql.CreateDatabaseAndAppPoolLoginAsync(_profile, ct));
-                }
-                else AppendLog("[DATABASE] SQL Server provisioning not applicable: "+_profile.DatabaseMode);
-                await Task.Run(() => _deployment.WriteConnectionString(publish, _profile));
+                await Task.Run(() => _deployment.PrepareDatabaseForActivationAsync(_profile, publish, ct));
                 SetDeploymentWork("Starting IIS");
                 _deployment.IisStage("START", "RUNNING");
                 await Task.Run(() => _deployment.RestartAppAsync(_profile, ct));
@@ -2208,6 +2195,7 @@ public sealed partial class WizardForm : Form
                         : $"Post-deploy health failure — {health.Classification}.";
                     throw new InvalidOperationException(summary + " Diagnostics were captured before rollback. Review the diagnostic report and log.");
                 }
+                await Task.Run(() => _deployment.VerifyDatabaseAfterStartupAsync(_profile, ct));
                 var deployVerification = await Task.Run(() => _deployment.VerifyActivatedDeployment(_profile, publish));
                 AppendLog("Post-deploy verification: " + deployVerification.Detail);
                 if (!deployVerification.Ok) throw new InvalidOperationException(deployVerification.Detail);

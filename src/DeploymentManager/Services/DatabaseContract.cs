@@ -209,24 +209,53 @@ public static class DatabaseContract
         if(!FileExtensionMatches(file,p.DatabaseProvider)||Directory.Exists(file))throw new IOException("Database extension or file path is incompatible with its provider.");
         return file;
     }
-    public static string RequireLocalFile(DeploymentProfile p)
+    public static string RequireLocalFile(DeploymentProfile p) => CheckLocalFile(p,allowFirstInitialization:true);
+
+    // HTTP health alone does not establish that the configured file exists.
+    // Read-only structural evidence; schema, integrity and the app's actual
+    // connection still require provider/application acceptance.
+    public static string RequireExistingLocalFile(DeploymentProfile p) => CheckLocalFile(p,allowFirstInitialization:false);
+
+    private static string CheckLocalFile(DeploymentProfile p,bool allowFirstInitialization)
     {
         var file=ValidateLocalFileSelection(p);
-        if(File.Exists(file))
+        FileAttributes attributes;
+        try{attributes=File.GetAttributes(file);}
+        catch(FileNotFoundException)
         {
             if(p.DatabaseProvider=="SQLite")
-            {
-                using var input=File.OpenRead(file);var header=new byte[16];
-                if(input.Read(header,0,header.Length)!=header.Length||!header.SequenceEqual(System.Text.Encoding.ASCII.GetBytes("SQLite format 3\0")))
-                    throw new IOException("Existing file does not have a valid SQLite header.");
-            }
-            // Access format/driver/schema require a real application/provider test.
+                foreach(var suffix in new[]{"-wal","-shm","-journal"})
+                {
+                    var sidecar=DeploymentPathSafety.Normalize(file+suffix);
+                    try{_=File.GetAttributes(sidecar);}
+                    catch(FileNotFoundException){continue;}
+                    throw new IOException("SQLite main database is missing but a sidecar remains. Recovery is required; no new database authorized.");
+                }
+            if(!allowFirstInitialization||p.DatabaseProvider!="SQLite"||p.DatabaseCreationPolicy!="Application initializes")
+                throw new IOException("Database file does not exist. GWD never invents a database schema. An existing Access file or explicit application-owned SQLite initialization is required before startup; after startup the selected file must exist.");
             return file;
         }
-        if(p.DatabaseProvider!="SQLite"||p.DatabaseCreationPolicy!="Application initializes")
-            throw new IOException("Database file does not exist. Select an existing valid Access/MDB file or explicitly confirm that the SQLite application initializes its own schema. GWD never invents a database schema.");
+        // Access denied or missing parent directories are not proof of absence.
+        if((attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
+            throw new IOException("Database path is not a regular file.");
+        if(p.DatabaseProvider=="SQLite")
+        {
+            // The application may have opened a write handle. Reading just the
+            // immutable format signature does not require exclusive access.
+            using var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            var header=new byte[16];
+            if(input.Length<100)
+                throw new IOException("Existing SQLite file has no complete database header.");
+            try{input.ReadExactly(header);}
+            catch(EndOfStreamException ex){throw new IOException("SQLite header could not be read.",ex);}
+            if(!header.SequenceEqual(System.Text.Encoding.ASCII.GetBytes("SQLite format 3\0")))
+                throw new IOException("Existing file does not have a valid SQLite header.");
+        }
+        else if(new FileInfo(file).Length==0)
+            throw new IOException("Existing Access database is empty.");
         return file;
     }
+
     public static string RewriteLocalConnection(string existing,DeploymentProfile p)
     {
         var path=RequireLocalFile(p);

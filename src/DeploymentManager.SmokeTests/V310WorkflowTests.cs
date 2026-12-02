@@ -68,6 +68,17 @@ internal static class V310WorkflowTests
             DatabaseMode=DatabaseContract.Local,DatabaseProvider="SQLite",ConnectionStringName="App",DatabaseName="",SqlInstance="",
             DatabaseFilePath=Path.Combine(data,"app.sqlite"),DatabaseSelectionSource=source,DatabaseCreationPolicy="Application initializes"};
         Check(DatabaseContract.RequireLocalFile(profile)==profile.DatabaseFilePath&&!File.Exists(profile.DatabaseFilePath),"missing SQLite path accepted only with explicit app initialization; no database created by GWD");
+        Reject(()=>DatabaseContract.RequireExistingLocalFile(profile),"HTTP readiness must not substitute for existence of the selected SQLite file after startup");
+        File.WriteAllText(profile.DatabaseFilePath+"-wal","orphan journal fixture");
+        Reject(()=>DatabaseContract.RequireLocalFile(profile),"missing main file with orphan WAL cannot authorize new initialization");
+        File.Delete(profile.DatabaseFilePath+"-wal");
+        File.WriteAllBytes(profile.DatabaseFilePath,new byte[16]);
+        Reject(()=>DatabaseContract.RequireExistingLocalFile(profile),"truncated SQLite header is rejected");
+        var header=new byte[100];
+        System.Text.Encoding.ASCII.GetBytes("SQLite format 3\0").CopyTo(header,0);
+        File.WriteAllBytes(profile.DatabaseFilePath,header);
+        Check(DatabaseContract.RequireExistingLocalFile(profile)==profile.DatabaseFilePath,"readable format signature accepted as structural evidence only");
+        File.Delete(profile.DatabaseFilePath);
         var rewritten=DatabaseContract.RewriteLocalConnection("Data Source=old.sqlite;Mode=ReadWriteCreate",profile);
         Check(new System.Data.Common.DbConnectionStringBuilder{ConnectionString=rewritten}["data source"].ToString()==profile.DatabaseFilePath,"connection string rewrites exact data source path");
         Reject(()=>DatabaseContract.RewriteLocalConnection("Data Source=old.sqlite;Mode=ReadOnly",profile),"missing read-only SQLite file blocks creation");

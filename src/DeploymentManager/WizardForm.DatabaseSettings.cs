@@ -223,33 +223,29 @@ public sealed partial class WizardForm
 
     private async Task<bool> EnsureDatabasePlacementAsync(CancellationToken ct=default)
     {
-        DatabaseContract.RequireSelection(_profile);
-        if(_profile.BuildMode=="Fast Local Test"||_profile.DatabaseMode==DatabaseContract.None)return true;
-        if(_profile.DatabaseMode==DatabaseContract.Local)
-        {
-            ct.ThrowIfCancellationRequested();
-            try { DatabaseContract.RequireLocalFile(_profile); }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
-            { throw new InvalidOperationException("Return to the Database stage: " + SecretRedactor.Redact(ex.Message), ex); }
-            return true;
-        }
-        if(!DatabaseContract.NeedsSql(_profile))return false;
-        // Recheck, never create, relocate or authorize a database during review.
+        // Review uses the same provider placement validation as CLI, with no
+        // duplicate settings dialog. A result for stale profile data is rejected.
         var owner=_profile;
         var snapshot=owner.SnapshotForHealth();
         var fingerprint=_sql.Connections.Fingerprint(owner);
-        var placement=await _sql.InspectDatabasePlacementAsync(snapshot,ct);
-        ct.ThrowIfCancellationRequested();
-        if(!ReferenceEquals(owner,_profile)||fingerprint!=_sql.Connections.Fingerprint(owner))
-            throw new InvalidOperationException("SQL configuration changed; return to the Database stage.");
-        if(placement.Exists)
+        try
         {
-            AppendLog("[DATABASE] Existing database — preserve physical files: "+string.Join("; ",placement.Files));
+            var placement=await DatabaseLifecycle.RequirePlacementAsync(snapshot,_sql,ct);
+            ct.ThrowIfCancellationRequested();
+            if(!ReferenceEquals(owner,_profile)||fingerprint!=_sql.Connections.Fingerprint(owner)||
+                snapshot.DatabaseMode!=owner.DatabaseMode||snapshot.DatabaseProvider!=owner.DatabaseProvider||
+                snapshot.ConnectionStringName!=owner.ConnectionStringName||snapshot.DatabaseFilePath!=owner.DatabaseFilePath||
+                snapshot.DatabaseCreationPolicy!=owner.DatabaseCreationPolicy||
+                snapshot.DatabaseCreationDirectory!=owner.DatabaseCreationDirectory||
+                snapshot.DatabaseCreationName!=owner.DatabaseCreationName||snapshot.DatabaseCreationInstance!=owner.DatabaseCreationInstance)
+                throw new InvalidOperationException("Database selection changed during placement inspection.");
+            AppendLog("[DATABASE] "+placement.Detail);
             return true;
         }
-        try{SqlServerService.RequireCreationSelection(owner);}
         catch(Exception ex) when(ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
-        {throw new InvalidOperationException("Return to the Database stage and confirm first installation storage: "+SecretRedactor.Redact(ex.Message),ex);}
-        return true;
+        {
+            throw new InvalidOperationException("Return to the Database stage and verify storage: "+SecretRedactor.Redact(ex.Message),ex);
+        }
     }
+
 }

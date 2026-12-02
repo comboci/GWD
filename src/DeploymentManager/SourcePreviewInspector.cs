@@ -5,7 +5,7 @@ namespace GenericWeb.DeploymentManager;
 public sealed partial class WizardForm
 {
     private sealed record SourcePreview(bool Ready, string Detail, string[] Lines, int Failures, string? ProjectFile = null,
-        string? SourceRoot = null, string? SuggestedIdentity = null, int FrameworkMajor = 0, bool RequiresNode = false, bool CanWatch = false, ProjectDeploymentRoute? Contract = null, DatabaseContract.Detection? Database = null);
+        string? SourceRoot = null, string? SuggestedIdentity = null, int FrameworkMajor = 0, bool RequiresNode = false, bool CanWatch = false, ProjectDeploymentRoute? Contract = null, DatabaseContract.Detection? Database = null, SourceDiscoveryResult? Discovery = null);
 
     // Preview never substitutes for the deployment engine's full validation.
     private static readonly HashSet<string> PreviewIgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
@@ -20,7 +20,7 @@ public sealed partial class WizardForm
             segments.Take(Math.Max(0, segments.Length - 1)).Any(PreviewIgnoredDirectories.Contains);
     }
 
-    private static SourcePreview InspectSourcePreview(EnvironmentService environment, bool prepared, string folder, CancellationToken ct)
+    private static SourcePreview InspectSourcePreview(EnvironmentService environment, bool prepared, string folder, CancellationToken ct, string? preferredProject = null)
     {
         ct.ThrowIfCancellationRequested();
         if (ProjectDeploymentRouter.Detect(folder, ct) is { } contract)
@@ -40,66 +40,25 @@ public sealed partial class WizardForm
                 SuggestedIdentity: app, CanWatch: Directory.Exists(folder), Database: DatabaseContract.Detect(folder,null));
         }
 
-        if (!Directory.Exists(folder)) return new(false, "Select an existing source folder first.", ["FAIL — Source folder is unavailable."], 1);
-        string? api = null;
-        var packageCount = 0;
-        string? frontendRoot = null;
-        var pending = new Queue<string>();
-        pending.Enqueue(folder);
-        while (pending.TryDequeue(out var current))
+        var discovery=GenericSourceDiscovery.Inspect(folder,preferredProject,ct);
+        var summary=discovery.Evidence.Select(x=>x.Key+": "+x.Value.Length).ToArray();
+        var lines=new List<string>{"Inventory — "+string.Join("; ",summary)};
+        if(discovery.StartupProject is not { } api)
         {
-            ct.ThrowIfCancellationRequested();
-            // Only inspect project and package manifests. Do not enumerate every
-            // source/asset file or require ten packages before accepting a complete preview.
-            if (api is null)
-                foreach (var file in Directory.EnumerateFiles(current, "*.csproj", SearchOption.TopDirectoryOnly))
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if (File.ReadAllText(file).Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase))
-                    { api = file; break; }
-                }
-            if (File.Exists(Path.Combine(current, "package.json")))
-            {
-                packageCount++;
-                if (frontendRoot is null && File.Exists(Path.Combine(current, "index.html")) &&
-                    Directory.EnumerateFiles(current, "vite.config.*", SearchOption.TopDirectoryOnly).Any())
-                    frontendRoot = current;
-            }
-            if (api is not null && frontendRoot is not null) break;
-            foreach (var directory in Directory.EnumerateDirectories(current))
-            {
-                ct.ThrowIfCancellationRequested();
-                if (!PreviewIgnoredDirectories.Contains(Path.GetFileName(directory)) &&
-                    !WorkspaceSynchronizer.IsExcludedDirectoryName(Path.GetFileName(directory)) &&
-                    (File.GetAttributes(directory) & FileAttributes.ReparsePoint) == 0)
-                    pending.Enqueue(directory);
-            }
+            lines.Add("BLOCKED — "+discovery.Detail);
+            return new(false,discovery.Detail,lines.ToArray(),1,CanWatch:Directory.Exists(folder),Discovery:discovery);
         }
-
-        if (api is null)
-        {
-            ct.ThrowIfCancellationRequested();
-            api = environment.DetectApiProject(folder);
-            ct.ThrowIfCancellationRequested();
-            if (api is null)
-                return new(false, "No ASP.NET Core Web project detected in the source preview.",
-                    ["FAIL — ASP.NET Core Web .csproj not found."], 1, CanWatch: true);
-        }
-        ct.ThrowIfCancellationRequested();
-        var content = File.ReadAllText(api);
-        var major = environment.DetectTargetFrameworkMajor(api);
-        var requiresNode = packageCount > 0 || content.Contains("npm ", StringComparison.OrdinalIgnoreCase) ||
-            content.Contains("ClientApp", StringComparison.OrdinalIgnoreCase) || content.Contains("package.json", StringComparison.OrdinalIgnoreCase);
-        var sourceRoot = DeploymentService.ResolveCanonicalSourceRoot(folder, api);
-        var name = InferApplicationName(folder, api);
-        ct.ThrowIfCancellationRequested();
-        var lines = new List<string> { "PASS — Web project structure: " + api, $"PASS — Target framework: .NET {major}",
-            $"PASS — Frontend / Node assets: {(requiresNode ? "detected" : "not required")} ({packageCount} source package.json candidate(s) inspected)",
-            "PASS — Source access/readability" };
-        if (requiresNode) lines.Add(frontendRoot is null ? "FAIL — Frontend detected but no complete source frontend root was found in the preview." : "PASS — Frontend root: " + frontendRoot);
-        return new(true, "Source preview ready.", lines.ToArray(), requiresNode && frontendRoot is null ? 1 : 0,
-            api, sourceRoot, name, major, requiresNode, CanWatch: true, Database: DatabaseContract.Detect(sourceRoot,api));
+        var sourceRoot=DeploymentService.ResolveCanonicalSourceRoot(folder,api);
+        var name=InferApplicationName(folder,api);
+        lines.Add("PASS — Web project structure: "+api);
+        lines.Add(discovery.FrameworkMajor>0?$"PASS — Target framework: .NET {discovery.FrameworkMajor}":"BLOCKED — Target framework is not established.");
+        lines.Add(discovery.Ready?"PASS — "+discovery.Detail:"BLOCKED — "+discovery.Detail);
+        if(discovery.FrontendRoot is not null)lines.Add("Frontend root: "+discovery.FrontendRoot);
+        lines.Add("PASS — Source access/readability (metadata inventory; deployment validation is separate).");
+        return new(discovery.Ready,discovery.Detail,lines.ToArray(),discovery.Ready?0:1,api,sourceRoot,name,
+            discovery.FrameworkMajor,discovery.RequiresNode,CanWatch:true,Database:DatabaseContract.Detect(sourceRoot,api),Discovery:discovery);
     }
+
 
     private static bool IsDegradedPreviewPath(string path)
     {
@@ -117,10 +76,10 @@ public sealed partial class WizardForm
     private readonly SemaphoreSlim _sourcePreviewSlots = new(1, 1);
     private readonly SemaphoreSlim _browseFolderLookupSlot = new(1, 1);
 
-    private async Task<SourcePreview> InspectSourcePreviewAsync(bool prepared, string folder, CancellationToken token)
+    private async Task<SourcePreview> InspectSourcePreviewAsync(bool prepared, string folder, CancellationToken token, string? preferredProject = null)
     {
         await _sourcePreviewSlots.WaitAsync(token);
-        try { return await Task.Run(() => InspectSourcePreview(_environment, prepared, folder, token), token); }
+        try { return await Task.Run(() => InspectSourcePreview(_environment, prepared, folder, token, preferredProject), token); }
         finally { _sourcePreviewSlots.Release(); }
     }
 

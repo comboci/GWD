@@ -1,0 +1,17 @@
+{
+  "version": "V314.0.0",
+  "parent": "a599f1b421aff3507a0f5037a30f01917aa3b83a",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Data-only source discovery and startup selector in standard wizard",
+    "Manifest-based frontend association and engine revalidation",
+    "Nonsecret database endpoint detection and conflict guards"
+  ],
+  "audit": "docs/GWD-GENERIC-ARCHITECTURE-AUDIT-V314.md",
+  "limitations": [
+    "Phase A only; Portfolio-specific deployment workflow retained pending safety parity",
+    "No live IIS/SQL acceptance; full generic lifecycle and neutral mode pending",
+    "No production changes"
+  ],
+  "ownerEnvironmentChanged": false
+}

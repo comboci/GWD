@@ -10,7 +10,7 @@ namespace GenericWeb.DeploymentManager.Services;
 public static class DatabaseContract
 {
     public const string SqlServer="SQL Server", Local="Local Database", None="No Database", Unknown="Unknown";
-    public sealed record Detection(string Mode,string Provider,string Key,string Name,string SuggestedFile,string Detail);
+    public sealed record Detection(string Mode,string Provider,string Key,string Name,string SuggestedFile,string Detail,string SqlInstance="");
     public static bool NeedsSql(DeploymentProfile p)=>p.DatabaseMode==SqlServer;
 
     public static void ValidateMode(DeploymentProfile p)
@@ -81,7 +81,10 @@ public static class DatabaseContract
                     var path=Path.Combine(dir,name);if(!File.Exists(path))continue;
                     using var doc=ReadJson(path);
                     if(!Has(doc.RootElement,"ConnectionStrings",out var strings)||strings.ValueKind!=JsonValueKind.Object)continue;
-                    foreach(var property in strings.EnumerateObject())
+                    var entries=strings.EnumerateObject().ToArray();
+                    if(entries.GroupBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Any(g=>g.Count()>1))
+                        return unknown with{Detail="Duplicate case-insensitive connection string keys in application settings."};
+                    foreach(var property in entries)
                         if(property.Value.ValueKind==JsonValueKind.String)settings[property.Name]=property.Value.GetString()??"";
                 }
             var projectText=File.Exists(project)&&new FileInfo(project!).Length<=1024*1024?File.ReadAllText(project!):"";
@@ -107,7 +110,7 @@ public static class DatabaseContract
                     {
                         var sql=new SqlConnectionStringBuilder(entry.Value);
                         if(!string.IsNullOrWhiteSpace(sql.DataSource))
-                            found.Add(new(SqlServer,"SqlServer",entry.Key,sql.InitialCatalog,"","SQL Server connection detected."));
+                            found.Add(new(SqlServer,"SqlServer",entry.Key,sql.InitialCatalog,"","SQL Server connection detected.",sql.DataSource));
                     }
                     catch(ArgumentException){ }
                 }
@@ -117,6 +120,8 @@ public static class DatabaseContract
                     new(None,"","","","","Explicit manifest declares no database."):unknown with{Detail="No-database declaration conflicts with connection or provider evidence."};
             if(found.Count==1&&(declared.Length==0||found[0].Provider==declared))return found[0];
             if(found.Count>1)return unknown with{Detail="Multiple possible database connections; select the intended connection key explicitly."};
+            if(found.Count==1&&declared.Length>0&&found[0].Provider!=declared)
+                return unknown with{Detail="Declared database provider conflicts with the configured connection; resolve the contradiction."};
             if(declared=="SqlServer"&&declaredKey.Length>0)return new(SqlServer,"SqlServer",declaredKey,"","","SQL Server declared by manifest; connection details must be supplied.");
             if((declared is "SQLite" or "Access")&&declaredKey.Length>0)
                 return new(Local,declared,declaredKey,"","","Local database declared by manifest; select the real database file.");
@@ -134,7 +139,8 @@ public static class DatabaseContract
         p.DatabaseMode=d.Mode;p.DatabaseProvider=d.Provider;p.ConnectionStringName=d.Key;p.DatabaseName=d.Name;
         p.DatabaseFilePath="";p.DatabaseCreationPolicy="";p.DatabaseCreationDirectory="";p.DatabaseCreationInstance="";p.DatabaseCreationName="";
         p.DatabaseSelectionSource=source;
-        if(d.Mode==Local&&Path.IsPathFullyQualified(d.SuggestedFile)&&File.Exists(d.SuggestedFile))p.DatabaseFilePath=d.SuggestedFile;
+        if(d.Mode==SqlServer)p.SqlInstance=d.SqlInstance;
+        if(d.Mode==Local&&Path.IsPathFullyQualified(d.SuggestedFile))p.DatabaseFilePath=d.SuggestedFile;
         if(d.Mode!=SqlServer){p.SqlInstance="";p.DatabaseName="";}
     }
     public static void CopySelection(DeploymentProfile from,DeploymentProfile to)

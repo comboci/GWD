@@ -8,6 +8,7 @@ internal sealed class DeploymentSourceView : UserControl
     internal Button Browse { get; }
     internal CheckBox LockSource { get; }
     internal Label DetectedRoot { get; }
+    internal ComboBox StartupProject { get; }
     internal TextBox App { get; }
     internal TextBox SiteInput { get; }
     internal TextBox ApplicationPool { get; }
@@ -47,6 +48,7 @@ internal sealed class DeploymentSourceView : UserControl
         sourceRow.Controls.Add(Source, 0, 0); sourceRow.Controls.Add(Browse, 1, 0); sourceRow.Controls.Add(LockSource, 2, 0);
 
         DetectedRoot = new Label { AutoSize = true, MaximumSize = new Size(850, 0), ForeColor = Color.DimGray };
+        StartupProject = new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill,Enabled=false };
         App = new TextBox { Text = applicationName, Width = 260 };
         SiteInput = new TextBox { Text = siteName, Width = 260 };
         ApplicationPool = new TextBox { Text = appPoolName, Width = 260 };
@@ -73,6 +75,7 @@ internal sealed class DeploymentSourceView : UserControl
         AddRow(form, "Source folder", sourceRow);
 
         AddRow(form, "Detected source root", DetectedRoot);
+        AddRow(form, "Startup web project", StartupProject);
         AddRow(form, "Application name", App);
         AddRow(form, "IIS site name", SiteInput);
         AddRow(form, "Application pool name", ApplicationPool);

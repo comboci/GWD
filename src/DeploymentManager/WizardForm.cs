@@ -1467,11 +1467,9 @@ public sealed partial class WizardForm : Form
                 return (Project: (string?)null, Major: 0, Node: false);
             }
             if (!Directory.Exists(source)) throw new InvalidOperationException("Source folder does not exist.");
-            var api = _environment.DetectApiProject(source) ?? throw new InvalidOperationException("No ASP.NET Core Web .csproj was found under the selected source folder.");
-            var major = _environment.DetectTargetFrameworkMajor(api);
-            var node = _environment.DetectNodeRequirement(source, api);
-            ct.ThrowIfCancellationRequested();
-            return (Project: (string?)api, Major: major, Node: node);
+            var discovery=GenericSourceDiscovery.Inspect(source,_profile.ApiProjectPath,ct);
+            if(!discovery.Ready||discovery.StartupProject is null)throw new InvalidOperationException(discovery.Detail);
+            return (Project: discovery.StartupProject, Major: discovery.FrameworkMajor, Node: discovery.RequiresNode);
         }, ct);
         ct.ThrowIfCancellationRequested();
         if (mode != _profile.BuildMode || source != _profile.SourceFolder || publish != _profile.ReadyPublishFolder)

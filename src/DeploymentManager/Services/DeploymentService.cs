@@ -1027,6 +1027,12 @@ public sealed partial class DeploymentService
     public async Task<string> PublishAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
         PortfolioDeployment.RequireGenericTarget(profile);
+        if(profile.BuildMode!="Prepared IIS Publish")
+        {
+            var source=GenericSourceDiscovery.Inspect(profile.SourceFolder,profile.ApiProjectPath,ct);
+            if(!source.Ready||source.StartupProject is null||source.RequiresNode!=profile.RequiresNode||source.FrameworkMajor!=profile.TargetFrameworkMajor)
+                throw new IOException("Source contract changed or incomplete; recheck source selection. "+source.Detail);
+        }
         DatabaseContract.RequireSelection(profile);
         if(profile.DatabaseMode==DatabaseContract.Local && profile.BuildMode!="Fast Local Test")DatabaseContract.RequireLocalFile(profile);
         _lastPreparedState = null;
@@ -1464,9 +1470,11 @@ public sealed partial class DeploymentService
             }
             var apiRelative = Path.GetRelativePath(rootIdentity, apiIdentity);
             var clientRelative = Path.GetRelativePath(rootIdentity, clientIdentity);
-            if (!clientRelative.StartsWith(apiRelative + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            if (!PathsEqual(apiIdentity,clientIdentity)&&
+                !clientRelative.StartsWith(apiRelative + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)&&
+                !GenericSourceDiscovery.IsDeclaredFrontend(rootIdentity,profile.ApiProjectPath,clientIdentity))
                 throw new InvalidOperationException("RELEASE_IDENTITY: Frontend does not belong to the selected backend project.");
-            _runner.Report("[RELEASE-IDENTITY] PASS: frontend/backend share the same API project source tree.");
+            _runner.Report("[RELEASE-IDENTITY] PASS: frontend/backend association verified by source tree or explicit deployment manifest.");
         }
 
         // V75: fail closed unless staged frontend equals this build's output.
@@ -1657,6 +1665,7 @@ public sealed partial class DeploymentService
     {
         var selected = Path.GetFullPath(selectedFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         if (!Directory.Exists(selected)) return selected;
+        if(File.Exists(Path.Combine(selected,"deployment.manifest.json")))return selected;
 
         // A release package often wraps the real repository in one versioned directory.
         // Use the nearest ancestor of the detected web project that contains the repository src folder,
@@ -3878,20 +3887,10 @@ public sealed partial class DeploymentService
     // A valid frontend belongs to the same API project tree as the selected backend.
     private static string? FindClientFolder(DeploymentProfile profile)
     {
-        if (!Directory.Exists(profile.SourceFolder) || !File.Exists(profile.ApiProjectPath)) return null;
-        var sourceRoot = Path.GetFullPath(profile.SourceFolder).TrimEnd(Path.DirectorySeparatorChar);
-        var apiRoot = Path.GetDirectoryName(Path.GetFullPath(profile.ApiProjectPath))!;
-        if (!apiRoot.StartsWith(sourceRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("SOURCE_INTEGRITY: API project is outside the selected Source Root.");
-        if (IsGeneratedPath(Path.GetRelativePath(sourceRoot, apiRoot)))
-            throw new InvalidOperationException("SOURCE_INTEGRITY: API project is inside a generated or Git worktree directory.");
-        var expected = Path.Combine(apiRoot, "ClientApp");
-        if (!File.Exists(Path.Combine(expected, "package.json"))) return null;
-        using var package = JsonDocument.Parse(File.ReadAllText(Path.Combine(expected, "package.json")));
-        if (!package.RootElement.TryGetProperty("scripts", out var scripts) ||
-            !scripts.TryGetProperty("build", out var build) || string.IsNullOrWhiteSpace(build.GetString()))
-            throw new InvalidOperationException("SOURCE_INTEGRITY: API ClientApp has no valid build script.");
-        return expected;
+        if(!Directory.Exists(profile.SourceFolder)||!File.Exists(profile.ApiProjectPath))return null;
+        var evidence=GenericSourceDiscovery.FindFrontend(profile.SourceFolder,profile.ApiProjectPath);
+        if(evidence.Required&&evidence.Root is null)throw new InvalidOperationException(evidence.Detail);
+        return evidence.Root;
     }
 
     // V74: Detect a nested repository or stale worktree masquerading as the frontend.
@@ -3902,12 +3901,12 @@ public sealed partial class DeploymentService
         var root = ResolveCanonicalSourceRoot(profile.SourceFolder, profile.ApiProjectPath);
         var api = Path.GetDirectoryName(Path.GetFullPath(profile.ApiProjectPath))
             ?? throw new InvalidOperationException("SOURCE_INTEGRITY: API directory missing.");
-        if (!Path.GetFullPath(api).StartsWith(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        if (!DeploymentPathSafety.Contains(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar),Path.GetFullPath(api)))
             throw new InvalidOperationException("SOURCE_INTEGRITY: Backend outside incoming root.");
         if (IsGeneratedPath(Path.GetRelativePath(root, api)))
             throw new InvalidOperationException("SOURCE_INTEGRITY: Backend is inside an excluded worktree.");
-        var client = Path.Combine(api, "ClientApp");
-        if (Directory.Exists(client) && IsGeneratedPath(Path.GetRelativePath(root, client)))
+        var client = profile.RequiresNode?FindClientFolder(profile):null;
+        if (client is not null && Directory.Exists(client) && IsGeneratedPath(Path.GetRelativePath(root, client)))
             throw new InvalidOperationException("SOURCE_INTEGRITY: Frontend is inside an excluded worktree.");
 
         string? Git(string directory, string args)
@@ -3945,7 +3944,7 @@ public sealed partial class DeploymentService
         var expected = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
         if (!PathsEqual(rootGit, expected))
             throw new InvalidOperationException("SOURCE_INTEGRITY: Incoming source is not the Git repository root.");
-        foreach (var component in new[] { api, client }.Where(Directory.Exists))
+        foreach (var component in new[] { api, client }.OfType<string>().Where(Directory.Exists))
         {
             var actual = Git(component, "rev-parse --show-toplevel");
             if (actual is null || !PathsEqual(actual, expected))
@@ -3966,7 +3965,7 @@ public sealed partial class DeploymentService
             throw new InvalidOperationException("SOURCE_INTEGRITY: Backend project must be inside the canonical Source Root, not a worktree.");
         if (profile.RequiresNode)
         {
-            var frontend = FindClientFolder(profile) ?? throw new InvalidOperationException("SOURCE_INTEGRITY: Expected API ClientApp is missing.");
+            var frontend = FindClientFolder(profile) ?? throw new InvalidOperationException("SOURCE_INTEGRITY: Expected associated frontend project is missing.");
             if (IsGeneratedPath(Path.GetRelativePath(root, frontend)))
                 throw new InvalidOperationException("SOURCE_INTEGRITY: Frontend is inside an excluded or worktree path.");
         }

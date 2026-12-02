@@ -14,6 +14,11 @@ internal static class Program
 
         try
         {
+            if(args.Contains("--generic-source-discovery"))
+            {
+                GenericSourceDiscoveryTests.Run(testRoot);
+                return 0;
+            }
             if(args.Contains("--v311-profile-catalog"))
             {
                 V311ProfileCatalogTests.Run(testRoot);

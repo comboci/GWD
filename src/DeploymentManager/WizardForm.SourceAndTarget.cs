@@ -24,6 +24,21 @@ public sealed partial class WizardForm
         var browse = view.Browse;
         var lockSource = view.LockSource;
         var detectedRoot = view.DetectedRoot;
+        var startupProject = view.StartupProject;
+        bool applyingStartupChoices = false;
+        void SetStartupChoices(SourceDiscoveryResult? discovery)
+        {
+            applyingStartupChoices=true;
+            try
+            {
+                startupProject.Items.Clear();
+                if(discovery is not null)startupProject.Items.AddRange(discovery.WebProjects.Cast<object>().ToArray());
+                if(discovery?.StartupProject is { } selected)startupProject.SelectedItem=selected;
+                else startupProject.SelectedIndex=-1;
+                startupProject.Enabled=startupProject.Items.Count>1;
+            }
+            finally{applyingStartupChoices=false;}
+        }
         var app = view.App;
         var site = view.SiteInput;
         var pool = view.ApplicationPool;
@@ -227,6 +242,8 @@ public sealed partial class WizardForm
             var selectedSource = _profile.SourceFolder = source.Text.Trim();
             var selectedPrepared = _profile.ReadyPublishFolder = preparedPublish.Text.Trim();
             var prepared = string.Equals(mode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase);
+            var preferredProject=prepared||!preserveIdentity?null:_profile.ApiProjectPath;
+            if(prepared||!preserveIdentity)SetStartupChoices(null);
             var input = prepared ? selectedPrepared : selectedSource;
             ClearProjectContract(pending: input.Length > 0);
             var expected = (App: app.Text, Site: site.Text, Pool: pool.Text, Db: database.Text);
@@ -281,9 +298,10 @@ public sealed partial class WizardForm
                         await InstallWatcherAsync(input, prepared, request.Token);
                         if (!Current()) return;
                     }
-                    var result = await InspectSourcePreviewAsync(prepared, input, request.Token);
+                    var result = await InspectSourcePreviewAsync(prepared, input, request.Token, preferredProject);
                     if (!Current()) return;
                     AcceptProjectContract(result.Contract, prepared, input);
+                    SetStartupChoices(result.Discovery);
                     if (result.Contract is { } contract)
                     {
                         if (!contract.Blocked && contract.AdapterId == PortfolioHttpContractAdapter.ContractId)
@@ -398,6 +416,13 @@ public sealed partial class WizardForm
             }
         }
 
+        startupProject.SelectedIndexChanged += (_,_)=>
+        {
+            if(applyingStartupChoices||startupProject.SelectedItem is not string selected||!CanNavigateInteractively())return;
+            _profile.ApiProjectPath=selected;
+            InvalidateNavigationSourceReadiness();InvalidateEnvironmentEvidence();
+            RunSourcePreflight();
+        };
         lockSource.CheckedChanged += (_, _) =>
         {
             // The path is always browse-only; locking also prevents folder changes.

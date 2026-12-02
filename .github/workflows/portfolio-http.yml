@@ -31,6 +31,8 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'V299 source guard failed'}
           dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --project-workflow
           if($LASTEXITCODE -ne 0){throw 'Project workflow regression failed'}
+          dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --generic-source-discovery
+          if($LASTEXITCODE -ne 0){throw 'Generic source discovery regression failed'}
           dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --fast-artifact-plan
           if($LASTEXITCODE -ne 0){throw 'Fast artifact regression failed'}
       - name: Workspace and performance regression

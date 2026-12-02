@@ -102,12 +102,8 @@ public sealed class EnvironmentService
 
     public bool DetectNodeRequirement(string sourceFolder, string projectPath)
     {
-        if (WorkspaceSynchronizer.EnumerateSourceManifests(sourceFolder, "package.json").Any()) return true;
-        if (!File.Exists(projectPath)) return false;
-        var text = File.ReadAllText(projectPath);
-        return text.Contains("npm ", StringComparison.OrdinalIgnoreCase)
-            || text.Contains("ClientApp", StringComparison.OrdinalIgnoreCase)
-            || text.Contains("package.json", StringComparison.OrdinalIgnoreCase);
+        if(!Directory.Exists(sourceFolder)||!File.Exists(projectPath))return false;
+        return GenericSourceDiscovery.FindFrontend(DeploymentService.ResolveCanonicalSourceRoot(sourceFolder,projectPath),projectPath).Required;
     }
 
     public bool IsPortFree(int port) => !IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x => x.Port == port);
@@ -366,14 +362,7 @@ public sealed class EnvironmentService
 
     public string? DetectApiProject(string sourceFolder)
     {
-        if (!Directory.Exists(sourceFolder)) return null;
-        var projects = WorkspaceSynchronizer.EnumerateSourceManifests(sourceFolder, "*.csproj");
-        foreach (var project in projects)
-        {
-            var text = File.ReadAllText(project);
-            if (text.Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase)) return project;
-        }
-        return null;
+        return GenericSourceDiscovery.Inspect(sourceFolder).StartupProject;
     }
 
     public static string ResolveExecutable(string name, params string[] candidates)

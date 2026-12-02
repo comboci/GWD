@@ -1,6 +1,6 @@
 {
-  "version": "313.0.0",
+  "version": "314.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V313 candidate — rootless Portfolio source contract and explicit first SQLite database placement; NOT ACCEPTED"
+  "commitNote": "V314 candidate — generic architecture phase A: source inventory, explicit startup, frontend association, database evidence; NOT ACCEPTED"
 }

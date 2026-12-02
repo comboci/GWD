@@ -37,8 +37,8 @@ public sealed partial class DeploymentService
         if(source.Evidence.TryGetValue("Migrations",out var migrations)&&migrations.Length>0)
             throw new IOException("Browser-only deployment cannot execute or ignore detected database migrations.");
         await ValidateIisPreflightAsync(profile,ct);
-        if(await GetSitePhysicalPathAsync(profile,ct) is not null)await RequireBrowserTargetAsync(profile,ct);
-        else await RequireAuthorizedAbsentTargetAsync(profile,ct);
+        if(_authorizedInitialTarget is not null)await RequireAuthorizedAbsentTargetAsync(profile,ct);
+        else await RequireBrowserTargetAsync(profile,ct);
         _runner.Report("[BROWSER] Fast update uses a fresh full package; no hosted artifact reuse.");
         var payload=await PrepareTechnologyPackageAsync(profile,ct);
         ct.ThrowIfCancellationRequested();
@@ -101,6 +101,7 @@ public sealed partial class DeploymentService
         _browserActivation=new(_iisAttempt!.Id,stage,DeploymentPathSafety.Normalize(profile.HostingRoot),profile.SiteName,profile.AppPoolName,
             profile.HttpPort,profile.HostHeader,release.ReleaseId,WorkspaceSynchronizer.Hash(manifest));
         _browserLiveVerified=false;
+        SealInitialStaging(stage,ct);
         _runner.Report("[BROWSER] Verified current-attempt staging prepared. Package-only receipt retained separately; no package marker removed.");
         return stage;
     }

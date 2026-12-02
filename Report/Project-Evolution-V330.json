@@ -1,0 +1,23 @@
+{
+  "version": "V330.0.0",
+  "parent": "d1983b0c3e8dd9a5961de55cf6a78325eb24e2fd",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Bind the complete initial staging SHA-256 inventory, including directory identities and incomplete marker, to the current exclusive IIS attempt; seal only current build output. Verify before creation, after replacement copy and before folder swap.",
+    "No existing-target fallback after a confirmed absent initial site appears during preflight. Existing site/pool and exclusive port rechecked by fixed IIS configuration script; verify site-scoped anonymous identity.",
+    "Recheck that first-install folder is still empty and exact owned site and pool are stopped before file swap; keep durably resolved successful installation untouched by a later cleanup handler.",
+    "Explain first-install dedicated destination outside all existing IIS physical roots in the existing location page."
+  ],
+  "limitations": [
+    "V329 limitations retained: classic CLR v4 feature and empty-target preparation only, no classic application deployment or database rewrite; initial GUI Full IIS Deploy for Core and supported browser packages only. No CLI/remote/first prepared-publish path or recovery across interrupted initial creation.",
+    "Source-only candidate: no Windows compile, source guard execution, runtime smoke, IIS/SQL changes or GitHub Actions. External administrators are not serialized; ambiguity retains unresolved evidence."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

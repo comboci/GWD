@@ -1,6 +1,6 @@
 {
-  "version": "329.0.0",
+  "version": "330.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V329 candidate — guarded first IIS provisioning and classic CLR v4 target preparation; NOT ACCEPTED"
+  "commitNote": "V330 candidate — initial IIS staging ownership and race safety; NOT ACCEPTED"
 }

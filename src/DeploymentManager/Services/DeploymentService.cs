@@ -1584,6 +1584,7 @@ public sealed partial class DeploymentService
         var finalState = trace.Measure("Final fingerprint scan", () => ComputeSmartState(profile, finalFrontendOutputHash) with { DependenciesValidated = fastDependenciesValidated || !profile.OfflineBuild }, "Recomputes source fingerprints for the successful staging output.");
         trace.Measure("Write build state", () => WriteSmartState(output, finalState), "Writes staging Fast Build state manifest.");
         if (fastProof is not null) RememberFastArtifactCandidate(profile, fastProof, output, ct);
+        SealInitialStaging(output,ct);
         return output;
         }
         finally
@@ -2481,12 +2482,15 @@ public sealed partial class DeploymentService
         // Recovery never uses an incremental hosted baseline.
         VerifyServerHostedStagingIfDeclared(stagingFolder,profile);
         if(profile.BuildMode=="Prepared IIS Publish")ValidatePreparedRecoveryIntegrity(stagingFolder);
-        // Missing target creation is deliberately after verified staging.
-        if(await GetSitePhysicalPathAsync(profile,ct) is null)
+        // A confirmed absent target must remain absent. Never fall through into
+        // existing-target activation if an external IIS administrator creates it.
+        if(_authorizedInitialTarget is not null&&!_initialProvisionVerified)
         {
             await ProvisionInitialTargetAsync(profile,stagingFolder,browser,ct);
             await ValidateIisPreflightAsync(profile,ct);
         }
+        else if(await GetSitePhysicalPathAsync(profile,ct) is null)
+            throw new IOException("Target disappeared after preflight; a new explicit first-install attempt is required.");
         if(browser)await RequireBrowserTargetAsync(profile,ct);
         if (_iisAttempt is { RequiresFullRedeploy: true })
         {
@@ -2611,7 +2615,16 @@ public sealed partial class DeploymentService
             var displacedRelease = Path.Combine(parentFolder, Path.GetFileName(fullTarget) + ".gwd-previous-" + Guid.NewGuid().ToString("N"));
             try
             {
+                if(_initialProvisionPending is not null)RequireInitialStaging(stagingFolder,ct);
                 CopyDirectory(stagingFolder, preparedRelease, ct);
+                if(_initialProvisionPending is { } initial)
+                {
+                    if(!_initialProvisionVerified||_initialProvisionSiteId is not long initialId)
+                        throw new IOException("Initial target is not verified.");
+                    VerifyRecoveryInventory(preparedRelease,_initialStagingProof!.Inventory,ct);
+                    await VerifyOwnedInitialTargetAsync(profile,initial,initialId,autostart:false,requireStopped:true,ct);
+                    RequireEmptyInitialFolder(fullTarget);
+                }
                 ct.ThrowIfCancellationRequested();
                 await WaitForAppPoolStoppedAsync(profile, ct);
                 DeploymentPathSafety.RequirePlainTree(fullTarget);
@@ -2643,6 +2656,14 @@ public sealed partial class DeploymentService
                     !string.Equals(HashDirectory(Path.Combine(stagingFolder, "wwwroot")), HashDirectory(Path.Combine(preparedRelease, "wwwroot")), StringComparison.Ordinal))
                     throw new IOException("Preserved data overlaps executable/frontend integrity; original live payload retained.");
                 if (_iisAttempt is { RequiresFullRedeploy: true }) await RequireExclusivePhysicalTargetAsync(profile, ct);
+                if(_initialProvisionPending is { } newTarget)
+                {
+                    if(!_initialProvisionVerified||_initialProvisionSiteId is not long newId)
+                        throw new IOException("Initial target verification lost before swap.");
+                    await VerifyOwnedInitialTargetAsync(profile,newTarget,newId,autostart:false,requireStopped:true,ct);
+                    RequireEmptyInitialFolder(fullTarget);
+                    VerifyRecoveryInventory(preparedRelease,_initialStagingProof!.Inventory,ct);
+                }
                 _iisAttempt?.Observe("PREPARED_SWAP target=" + fullTarget + "; displaced=" + displacedRelease);
                 _filesChanged = true;
                 if (_iisAttempt is not null) _iisAttempt.FilesChanged = true;

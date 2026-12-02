@@ -14,11 +14,13 @@ public sealed partial class DeploymentService
     private long? _initialProvisionSiteId;
     private bool _initialProvisionVerified;
     private bool _initialAutostartVerified;
+    private sealed record InitialStagingProof(string Attempt,string Path,Dictionary<string,string> Inventory);
+    private InitialStagingProof? _initialStagingProof;
 
     private void ResetInitialIisProvision()
     {
         _authorizedInitialTarget=null;_initialProvisionPending=null;
-        _initialProvisionSiteId=null;_initialProvisionVerified=false;_initialAutostartVerified=false;
+        _initialProvisionSiteId=null;_initialProvisionVerified=false;_initialAutostartVerified=false;_initialStagingProof=null;
     }
 
     private async Task<PrerequisiteState> CheckInitialRuntimeFeaturesAsync(IisHostingContract runtime,CancellationToken ct)
@@ -147,9 +149,32 @@ public sealed partial class DeploymentService
             throw new IOException("Confirmed first-install target changed.");
     }
 
+    // Current-attempt binding for the complete, newly generated staging tree.
+    // A caller-supplied path or merely valid release manifest is not enough.
+    private void SealInitialStaging(string stage,CancellationToken ct)
+    {
+        if(_authorizedInitialTarget is null)return;
+        if(_iisAttempt is not {IsDisposed:false,Resolved:false,MutationStarted:false}||_initialStagingProof is not null)
+            throw new IOException("Cannot seal initial staging outside the current unmutated attempt.");
+        _iisAttempt.AssertOwnership();
+        if(!HasIncompletePayload(stage))throw new IOException("Initial staging completion state is missing.");
+        _initialStagingProof=new(_iisAttempt.Id,DeploymentPathSafety.Normalize(stage),CaptureRecoveryInventory(stage,ct));
+        _iisAttempt.Observe("INITIAL_STAGING_SEALED files_and_directories="+_initialStagingProof.Inventory.Count);
+    }
+
+    private void RequireInitialStaging(string stage,CancellationToken ct)
+    {
+        if(_initialStagingProof is not { } proof||_iisAttempt is not {IsDisposed:false,Resolved:false}||
+            proof.Attempt!=_iisAttempt.Id||!PathsEqual(proof.Path,stage))
+            throw new IOException("Staging does not belong to the current authorized initial installation.");
+        _iisAttempt.AssertOwnership();
+        VerifyRecoveryInventory(stage,proof.Inventory,ct);
+    }
+
     private async Task ProvisionInitialTargetAsync(DeploymentProfile profile,string staging,bool browser,CancellationToken ct)
     {
         await RequireAuthorizedAbsentTargetAsync(profile,ct);
+        RequireInitialStaging(staging,ct);
         var plan=_authorizedInitialTarget!;
         if(browser!=(plan.Strategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild))
             throw new IOException("Staged payload technology differs from authorized initial IIS target.");
@@ -251,6 +276,7 @@ public sealed partial class DeploymentService
     private async Task RetainInitialTargetForRecoveryAsync(DeploymentProfile profile)
     {
         if(_initialProvisionPending is not { } plan)return;
+        if(_iisAttempt is {Resolved:true})return; // do not undo a durably committed success
         if(!_initialProvisionVerified||_initialProvisionSiteId is not long id||_iisAttempt is not {IsDisposed:false,Resolved:false})
             throw new IOException("Initial IIS creation result is uncertain. New resources and unresolved recovery journal retained; review manually.");
         if(!PathsEqual(profile.HostingRoot,plan.Root)||profile.SiteName!=plan.Site||profile.AppPoolName!=plan.Pool||
@@ -342,8 +368,13 @@ try {
         if ($site.Bindings.Count -ne 1 -or $site.Bindings[0].Protocol -ne 'http' -or $site.Bindings[0].BindingInformation -ine $binding) { throw 'Binding changed.' }
         if ($site.Applications.Count -ne 1 -or $site.Applications['/'].ApplicationPoolName -ine $poolName -or $site.Applications['/'].VirtualDirectories.Count -ne 1 -or (FullPath $site.Applications['/'].VirtualDirectories['/'].PhysicalPath) -ine $root) { throw 'Root application changed.' }
         if ([string]$pool.ManagedRuntimeVersion -ine $runtime -or [string]$pool.ManagedPipelineMode -ne 'Integrated' -or $pool.Enable32BitAppOnWin64 -or [string]$pool.ProcessModel.IdentityType -ne 'ApplicationPoolIdentity') { throw 'Pool configuration changed.' }
+        $anon = $manager.GetApplicationHostConfiguration().GetSection('system.webServer/security/authentication/anonymousAuthentication',$siteName)
+        if ([string]$anon.GetAttributeValue('userName') -ne '') { throw 'Site-scoped anonymous identity changed.' }
         foreach ($other in $manager.Sites) {
             if ($other.Id -eq $site.Id) { continue }
+            foreach ($b in $other.Bindings) {
+                if ($b.Protocol -in @('http','https') -and $b.BindingInformation -match (':' + $port + ':')) { throw 'Initial target port is no longer exclusive.' }
+            }
             foreach ($app in $other.Applications) {
                 if ($app.ApplicationPoolName -ieq $poolName) { throw 'Pool became shared.' }
                 foreach ($vd in $app.VirtualDirectories) { if (Overlaps $root (FullPath $vd.PhysicalPath)) { throw 'Physical ownership changed.' } }

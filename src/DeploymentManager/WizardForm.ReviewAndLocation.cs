@@ -16,7 +16,7 @@ public sealed partial class WizardForm
     private void BuildDeploymentLocationPage()
     {
         _pageTitle.Text = "Deployment location";
-        _pageDescription.Text = "Choose exactly where IIS should host the application. You can use a dedicated application folder or explicitly take over the IIS default web root on port 80.";
+        _pageDescription.Text = "Choose the IIS hosting folder. For first-install creation, use a dedicated empty folder outside every existing IIS site, for example C:\\WebSites\\MyApp. Default web root takeover is not automatic.";
         var fallbackRoot = Path.Combine(@"C:\inetpub\wwwroot", SafeApplicationFolderName(_profile.ApplicationName));
         var view = new DeploymentLocationView(_profile.ApplicationName, _profile.HostingRoot, _profile.DeploymentLayout,
             _profile.UseDefaultIisWebsite, _profile.CleanupPreviousDeployments, fallbackRoot);

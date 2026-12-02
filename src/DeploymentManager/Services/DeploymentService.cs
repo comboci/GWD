@@ -4395,6 +4395,9 @@ public sealed partial class DeploymentService
 
     public async Task<IReadOnlyList<CleanupCandidate>> DiscoverDeploymentCleanupAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
+        // Reserved contract release/data recovery must use its validated
+        // operation adapter; never adopt its files into generic cleanup.
+        PortfolioDeployment.RequireGenericTarget(profile);
         if (_iisAttempt is { IsDisposed: false }) throw new IOException("Cleanup blocked during an active deployment attempt.");
         var activeIisPath = await GetSitePhysicalPathAsync(profile, ct);
         if (string.IsNullOrWhiteSpace(activeIisPath))

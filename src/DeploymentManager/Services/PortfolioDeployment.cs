@@ -30,6 +30,9 @@ public sealed record PortfolioDeploymentRequest
     public string ReleaseId { get; init; } = "";
     public string BackupFolder { get; init; } = "";
     public string RestoreRoot { get; init; } = "";
+    // Optional for direct script/test callers; the common UI requires it for
+    // activation operations and validates it under the adapter mutex.
+    public string ExpectedActiveProof { get; init; } = "";
 }
 
 public static class PortfolioDeployment
@@ -55,6 +58,10 @@ public static class PortfolioDeployment
             throw new InvalidOperationException("Reserved HTTP Schema 3 target requires its detected contract adapter in the standard deployment stages. Generic deploy/SQL preparation is blocked.");
         ProjectDeploymentRouter.RequireGenericSource(profile);
     }
+    public static bool ValidActiveProof(string? value)=>value is not null&&
+        System.Text.RegularExpressions.Regex.IsMatch(value,@"\A[1-9][0-9]*\|0\.4\.[0-9]+-[a-f0-9]{12}\|(Started|Stopped)\|(Started|Stopped)\z",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     public static void ValidateRequest(PortfolioDeploymentRequest request)
     {
         if(!Operations.Contains(request.Operation,StringComparer.Ordinal))throw new ArgumentException("Unsupported Portfolio operation.");
@@ -62,6 +69,10 @@ public static class PortfolioDeployment
         if(request.DatabaseProvider=="SQLite" && request.Operation is ("InitializeSql" or "Backup" or "RestoreDrill"))
             throw new ArgumentException("This operation is not available for SQLite. SQL scripts must not be used on SQLite; physical backup/restore remains unqualified.");
         if(request.Operation is ("Validate" or "Health") && request.Apply)throw new ArgumentException("Validate and Health are read-only.");
+        if(!string.IsNullOrEmpty(request.ExpectedActiveProof)&&(!request.Apply||
+            request.Operation is not ("Activate" or "Update" or "FastUpdate" or "Rollback")||
+            !ValidActiveProof(request.ExpectedActiveProof)))
+            throw new ArgumentException("Invalid expected active release proof.");
         if(request.Operation is "Validate" or "Install" or "Update" or "FastUpdate")
         {
             if(string.IsNullOrWhiteSpace(request.PackageFolder)||!Path.IsPathFullyQualified(request.PackageFolder))

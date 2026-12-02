@@ -5,6 +5,7 @@ param(
     [ValidateSet('SQLite','SqlServer')][string]$DatabaseProvider='SqlServer',
     [Parameter(ParameterSetName='New',Mandatory)][string]$PackageFolder,
     [Parameter(ParameterSetName='Retained',Mandatory)][ValidatePattern('^0\.4\.[0-9]+-[a-f0-9]{12}$')][string]$ReleaseId,
+    [string]$ExpectedActiveProof='',
     [switch]$Apply,
     [switch]$Fast
 )
@@ -21,8 +22,16 @@ try {
         Assert-NspNoInterruptedActivation $HostingRoot
         $binding=$sm.Sites[$script:NspSite].Bindings[0].BindingInformation
         $ip=$binding.Substring(0,$binding.IndexOf(':'));Assert-NspHttpHost $HttpHost $ip
-        $previousRunning=([string]$sm.Sites[$script:NspSite].State -eq 'Started' -and [string]$sm.ApplicationPools[$script:NspPool].State -eq 'Started')
+        $siteState=[string]$sm.Sites[$script:NspSite].State
+        $poolState=[string]$sm.ApplicationPools[$script:NspPool].State
+        if($siteState -cnotin @('Started','Stopped') -or $poolState -cnotin @('Started','Stopped')){throw 'IIS target has a transitional or unknown state; recheck.'}
+        $previousRunning=($siteState -ceq 'Started' -and $poolState -ceq 'Started')
         $old=Read-NspRelease $previous
+        $activeProof=([string]$sm.Sites[$script:NspSite].Id+'|'+[string]$old.releaseId+'|'+$siteState+'|'+$poolState)
+        if($ExpectedActiveProof -and (-not $Apply -or $ExpectedActiveProof -cne $activeProof)){
+            throw 'The previously planned active release, IIS identity or state changed. Check / Plan again before mutation.'
+        }
+        Write-Output ('GWD_ACTIVE_PROOF='+$activeProof)
         $next=$previous;$new=$old
         if ($PSCmdlet.ParameterSetName -eq 'New') {
             $source=Get-SafeLocalPath $PackageFolder;Assert-SeparatePaths @($source,$HostingRoot)

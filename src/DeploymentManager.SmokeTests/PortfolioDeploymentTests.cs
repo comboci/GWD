@@ -29,6 +29,12 @@ internal static class PortfolioDeploymentTests
             new DeploymentProfile{DatabaseName="NSPPortfolio"}})
             Reject(()=>PortfolioDeployment.RequireGenericTarget(p),"reserved Portfolio identity cannot use generic deployment");
         Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="DeployOther"}),"unknown operation rejected");
+        const string proof="123|0.4.3-0123456789ab|Started|Stopped";
+        Check(PortfolioDeployment.ValidActiveProof(proof)&&!PortfolioDeployment.ValidActiveProof("123|0.4.3-0123456789ab|Starting|Stopped"),
+            "Active plan proof binds exact stable site/pool states and release identity");
+        Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Backup",Apply=true,ExpectedActiveProof=proof}),"active proof cannot authorize unrelated operation");
+        Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Activate",Apply=false,ExpectedActiveProof=proof,HttpHost="localhost"}),"active proof is not accepted on read-only plan");
+        Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Activate",Apply=true,ExpectedActiveProof="invalid",HttpHost="localhost"}),"invalid active proof rejected");
         Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Validate",Apply=true}),"validation cannot mutate");
         Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Install",HttpHost="https://host:5088",IPAddress="127.0.0.1",PackageFolder=root,ManagerUsers=["fixture"]}),"URL scheme cannot be injected");
         Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Rollback",HttpHost="localhost",ReleaseId="..\\other"}),"rollback traversal rejected");
@@ -81,6 +87,13 @@ internal static class PortfolioDeploymentTests
             Check(doc.RootElement.GetProperty("releaseId").GetString()==expected,"live HTTP release "+expected);
         }
         await Run("Activate");await Run("Activate",true);await Live(Id(package));
+        // Real isolated IIS regression: a stale plan cannot apply to the
+        // same release when its captured site identity or state differs.
+        var staleRejected=false;
+        try{await PortfolioDeployment.RunAsync(request with{Operation="Activate",Apply=true,ExpectedActiveProof="2147483647|"+Id(package)+"|Started|Started"},progress);}
+        catch(IOException){staleRejected=true;}
+        Check(staleRejected,"stale active identity rejected under deployment mutex");
+        await Live(Id(package));
         using(var response=await client.GetAsync("http://127.0.0.1:5088/"))
             Check(response.StatusCode==HttpStatusCode.Unauthorized,"IIS denies anonymous editor");
         var sentinel=Path.Combine(request.DataRoot,"assets","qa-sentinel.txt");File.WriteAllText(sentinel,"persistent test data");

@@ -70,7 +70,8 @@ internal sealed partial class PortfolioHttpContractAdapter
                     p.PortfolioAssetRoot=v;
                     if(sqlite)p.DatabaseFilePath=Path.Combine(v,"database","Portfolio.db");
                 },Folder:true,Rebuild:false),
-                new("SQLite database file",sqlite?p.DatabaseFilePath:"Not applicable")
+                new("SQLite database file",sqlite?p.DatabaseFilePath:"Not applicable",
+                    RefreshValue:()=>p.DatabaseProvider=="SQLite"?p.DatabaseFilePath:"Not applicable")
             ],
             3=>[
                 new("IIS site",PortfolioDeployment.Site),new("Application pool",PortfolioDeployment.Pool),
@@ -162,26 +163,69 @@ internal sealed partial class PortfolioHttpContractAdapter
             ReleaseId=input.ReleaseId,BackupFolder=input.BackupFolder,RestoreRoot=input.RestoreRoot
         };
         PortfolioDeployment.ValidateRequest(request);
-        string packageProof="";
+        if(request.Operation!="Validate")
+        {
+            ValidateStage(route,p,5);ValidateStage(route,p,6);
+        }
+        string packageProof="",recoveryProof="";
         if(choice.RequiresPackage)
         {
             var package=ValidatePackage(request.PackageFolder,ct);
             if(sqlite&&!package.SupportsSQLite)throw new IOException("Selected package does not support the selected provider.");
             packageProof=package.ReleaseId+"|"+package.Commit+"|"+WorkspaceSynchronizer.Hash(Path.Combine(request.PackageFolder,ReleaseManifest));
         }
+        if(request.Operation=="Rollback")
+        {
+            var retained=DeploymentPathSafety.RelativeFile(request.HostingRoot,"releases/"+request.ReleaseId);
+            var identity=ValidatePackage(retained,ct);
+            if(identity.ReleaseId!=request.ReleaseId||sqlite&&!identity.SupportsSQLite)
+                throw new IOException("Retained release does not match rollback selection.");
+            recoveryProof=WorkspaceSynchronizer.Hash(Path.Combine(retained,ReleaseManifest));
+        }
+        if(request.Operation=="RestoreDrill")
+        {
+            var backup=DeploymentPathSafety.RequireExclusiveLocalTarget(request.BackupFolder);
+            var manifest=DeploymentPathSafety.RelativeFile(backup,"backup-manifest.json");
+            if(!File.Exists(manifest)||new FileInfo(manifest).Length is <1 or >16*1024*1024)
+                throw new IOException("Restore backup manifest is missing or oversized.");
+            recoveryProof=WorkspaceSynchronizer.Hash(manifest);
+        }
         if(request.Operation=="Install"&&sqlite)
         {
             var root=DeploymentPathSafety.RequireExclusiveLocalTarget(request.DataRoot);
             if(File.Exists(root)||Directory.Exists(root))throw new IOException("Fresh SQLite Install requires a new data root. Select it on Database or Deployment Location.");
         }
-        var fingerprint=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{route,request,packageProof,p.BuildMode}))));
+        var fingerprint=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{route,request,packageProof,recoveryProof,p.BuildMode}))));
         var detail=choice.Detail+(packageProof.Length==0?"":" Package: "+packageProof.Split('|')[0])+
             (request.Operation=="Install"&&sqlite?" New database: "+p.DatabaseFilePath:"")+
             (request.Operation=="InitializeSql"?" Storage: "+request.DatabaseCreationPolicy+" "+request.DatabaseCreationDirectory:"");
         return new(fingerprint,request.Operation,choice.CanApply,detail,
-            (apply,progress)=>{
+            async (apply,proof,progress)=>{
                 if(apply&&!choice.CanApply)throw new InvalidOperationException("This operation is read-only or Fast Local Test is selected. Select a deployment build mode before applying.");
-                return PortfolioDeployment.RunAsync(request with{Apply=apply},progress);
+                var requiresActive=request.Operation is "Activate" or "Update" or "FastUpdate" or "Rollback";
+                if(apply&&requiresActive&&!PortfolioDeployment.ValidActiveProof(proof))
+                    throw new IOException("Apply requires the observed active site/release/state from Check / Plan.");
+                var collector=new ActiveProofProgress(progress);
+                await PortfolioDeployment.RunAsync(request with{Apply=apply,ExpectedActiveProof=apply&&requiresActive?proof:""},collector);
+                if(!apply&&requiresActive)
+                {
+                    var found=collector.Proofs.ToArray();
+                    if(found.Length!=1||!PortfolioDeployment.ValidActiveProof(found[0]))
+                        throw new IOException("No unique active release proof was produced by the plan.");
+                    return found[0];
+                }
+                return "";
             });
+    }
+
+    private sealed class ActiveProofProgress(IProgress<string> progress):IProgress<string>
+    {
+        internal readonly System.Collections.Concurrent.ConcurrentQueue<string> Proofs=new();
+        public void Report(string value)
+        {
+            const string prefix="GWD_ACTIVE_PROOF=";
+            if(value.StartsWith(prefix,StringComparison.Ordinal))Proofs.Enqueue(value[prefix.Length..]);
+            progress.Report(value);
+        }
     }
 }

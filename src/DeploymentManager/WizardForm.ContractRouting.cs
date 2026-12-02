@@ -8,7 +8,7 @@ public sealed partial class WizardForm
     private (bool Prepared,string Folder)? _detectedContractKey;
     private bool _sourceContractPending;
     private ContractOperationInput _contractOperation=new();
-    private (ContractOperationPlan Plan,string Profile,long Stamp)? _contractApproval;
+    private (ContractOperationPlan Plan,string Profile,long Stamp,string Proof)? _contractApproval;
     private Action? _refreshContractActions;
     private EnvironmentCheckKey? _contractEnvironmentAttempt;
     private long _contractEnvironmentAttemptAt;
@@ -42,7 +42,7 @@ public sealed partial class WizardForm
         {
             _deployment.CancelSourceInventoryPrefetch();CancelBackgroundVerification();CancelEnvironmentScan();
             InvalidateContractApproval();_contractEnvironmentAttempt=null;
-            _contractOperation=new();
+            _contractOperation=new(_profile.BuildMode=="Fast IIS Update"?"FastUpdate":"Validate");
         }
     }
 
@@ -100,7 +100,8 @@ public sealed partial class WizardForm
                 ShowPage(stage);await ValidateContractStageAsync(stage);
             }
             AppendLog("[CONTRACT][AUTO] Standard stage review ready. Select an operation; Apply always requires explicit approval.");
-            if(CurrentProjectContract is {ProjectFile:not null}&&
+            if(CurrentProjectContract is {ProjectFile:not null} route&&
+                ProjectDeploymentRouter.Operations(route,_profile).Any(x=>x.Name==_contractOperation.Operation&&x.RequiresPackage)&&
                 string.IsNullOrWhiteSpace(_profile.ReadyPublishFolder))
             {
                 if(!await PrepareContractPackageAsync())return;
@@ -146,11 +147,13 @@ public sealed partial class WizardForm
                 throw new IOException("Operation inputs changed. Run Check / Plan again.");
         }
         RequireSame();
+        string proof="";
         if(apply)
         {
             if(approved is not { } prior||!current.CanApply||prior.Plan.Fingerprint!=current.Fingerprint||
                 prior.Profile!=fingerprint||Environment.TickCount64-prior.Stamp>300000)
                 throw new IOException("A fresh matching successful plan is required (five-minute limit). Run Check / Plan again.");
+            proof=prior.Proof;
             if(!ProjectProfileSaved&&!await SaveSelectedProjectAsync(false))return;
             RequireSavedProjectProfile();RequireSame();
             if(MessageBox.Show(this,"Apply "+current.Operation+"? "+current.Detail+
@@ -166,9 +169,9 @@ public sealed partial class WizardForm
         CancelBackgroundVerification();CancelEnvironmentScan();
         AppendLog("[CONTRACT] "+current.Operation+(apply?" APPLY":" CHECK / PLAN")+" — "+current.Detail);
         var progress=new Progress<string>(line=>{if(!IsDisposed&&!Disposing)AppendLog(line);});
-        await Task.Run(()=>current.Execute(apply,progress));
+        var observed=await Task.Run(()=>current.Execute(apply,proof,progress));
         RequireSame();
-        if(!apply&&current.CanApply)_contractApproval=(current,fingerprint,Environment.TickCount64);
+        if(!apply&&current.CanApply)_contractApproval=(current,fingerprint,Environment.TickCount64,observed);
         AppendLog("[CONTRACT] "+current.Operation+(apply?" completed; verify operation output.":" Check / Plan passed; no deployment performed."));
         _refreshContractActions?.Invoke();
     }

@@ -24,34 +24,37 @@ public sealed partial class WizardForm
             table.Controls.Add(new Label{Text=caption,AutoSize=true,MaximumSize=new Size(200,0),Anchor=AnchorStyles.Left},0,n);
             table.Controls.Add(value,1,n);if(action is not null)table.Controls.Add(action,2,n);
         }
+        var dependentFields=new List<(TextBox Box,Func<string> Read)>();
         void Changed()
         {
+            foreach(var field in dependentFields)
+                if(!field.Box.IsDisposed)field.Box.Text=field.Read();
             InvalidateContractApproval();
             if(stage!=7)InvalidateEnvironmentEvidence();
             UpdateNavigationState();
         }
         foreach(var field in ProjectDeploymentRouter.DescribeFields(route,owner,stage))
         {
-            if(field.Choices is {Length:>0} choices&&field.Write is not null)
+            var write=field.Write;
+            if(field.Choices is {Length:>0} choices&&write is not null)
             {
                 var combo=new ComboBox{Dock=DockStyle.Fill,DropDownStyle=ComboBoxStyle.DropDownList};
                 combo.Items.AddRange(choices.Cast<object>().ToArray());
                 combo.SelectedItem=field.Value;
                 combo.SelectionChangeCommitted+=(_,_)=>{
                     if(!Fresh()||!CanNavigateInteractively()||combo.SelectedItem is not string value)return;
-                    field.Write(value);Changed();
+                    write(value);Changed();
                     if(field.Rebuild)RebuildCurrentPage();
                 };
                 Row(field.Label,combo);continue;
             }
-            var box=new TextBox{Dock=DockStyle.Fill,Text=field.Value,ReadOnly=field.Write is null};
-            if(field.Write is not null)box.TextChanged+=(_,_)=>{
+            var box=new TextBox{Dock=DockStyle.Fill,Text=field.Value,ReadOnly=write is null};
+            if(write is not null)box.TextChanged+=(_,_)=>{
                 if(!Fresh()||!CanNavigateInteractively())return;
-                field.Write(box.Text.Trim());Changed();
-                if(stage==5)RefreshContractDatabaseSummary();
+                write(box.Text.Trim());Changed();
             };
             Button? browse=null;
-            if(field.Folder&&field.Write is not null)
+            if(field.Folder&&write is not null)
             {
                 browse=new Button{Text="Browse",AutoSize=true};
                 browse.Click+=(_,_)=>{
@@ -60,7 +63,7 @@ public sealed partial class WizardForm
                     if(picker.ShowDialog(this)==DialogResult.OK)box.Text=picker.SelectedPath;
                 };
             }
-            if(stage==5&&field.Label=="SQLite database file")_contractDatabasePathBox=box;
+            if(field.RefreshValue is { } read&&write is null)dependentFields.Add((box,read));
             Row(field.Label,box,browse);
         }
         if(stage==7)
@@ -125,10 +128,4 @@ public sealed partial class WizardForm
         }
     }
 
-    private TextBox? _contractDatabasePathBox;
-    private void RefreshContractDatabaseSummary()
-    {
-        if(_contractDatabasePathBox is {IsDisposed:false,Disposing:false} box)
-            box.Text=_profile.DatabaseProvider=="SQLite"?_profile.DatabaseFilePath:"Not applicable";
-    }
 }

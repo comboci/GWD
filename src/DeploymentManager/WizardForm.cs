@@ -1065,6 +1065,7 @@ public sealed partial class WizardForm : Form
         // The active operation owns the mutable profile. Freeze page inputs,
         // while keeping the shell's cancellation and log commands available.
         _content.Enabled = canNavigate;
+        if(HasStandardContract)_refreshContractActions?.Invoke();
         for (var index = 0; index < _stepLabels.Count; index++)
             _stepLabels[index].Enabled = canNavigate && StageApplicable(index) && (!BlocksStageNavigation || index == 0)&&(!HasStandardContract||index==0||ContractSourceReady);
         UpdateStepIndicator();
@@ -2105,7 +2106,7 @@ public sealed partial class WizardForm : Form
 
     private async Task DeployAsync()
     {
-        if (BlocksGenericWorkflow) throw new InvalidOperationException("Open the detected deployment workflow instead of generic Deploy.");
+        if (BlocksGenericWorkflow) throw new InvalidOperationException("Use the detected contract's standard Review operation instead of generic Deploy.");
         RequireSavedProjectProfile();
         await Task.Run(() => PortfolioDeployment.RequireGenericTarget(_profile));
         if(!StandardModeAllowed||!TechnologyDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible. Classic SQL requires existing local Windows Authentication.");

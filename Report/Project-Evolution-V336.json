@@ -1,0 +1,24 @@
+{
+  "version": "V336.0.0",
+  "parent": "f6bb397f439e9d7178c9a7f8076c4aa76fcae3bc",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Common Apply plan now carries adapter-produced active site ID, release ID and stable site/pool states. Activation, Update, FastUpdate and Rollback validate the proof under the existing exclusive adapter mutex before copy or STOP. Direct legacy harness calls remain compatible; common UI requires proof.",
+    "Bind retained rollback release and restore backup manifest hashes to the approved plan. Operation capture rechecks provider/paths even when operator navigated directly to Review.",
+    "Remove product-specific dependent field logic from shared stage renderer; adapter provides refresh callback. Reapply plan-enabled state after BusyAsync. Fast IIS Update selects FastUpdate plan by default; Auto Plan builds a package only if needed.",
+    "Guard generic deployment cleanup from reserved contract targets. Additional synthetic request checks and isolated IIS stale-proof regression authored. Existing source guard updated."
+  ],
+  "limitations": [
+    "V335 limitations retained: shared pages and adapter dispatch, not a fully generic replacement of the schema/auth-specific execution scripts. All prior operations retained, SQLite Backup/RestoreDrill still unqualified, no automatic production data restore.",
+    "Contract Auto Plan does not perform mutating steps automatically; explicit operation selection and Apply are required. The active proof protects against cooperating GWD operations; an external IIS administrator is not serialized by the adapter mutex. Rollback/restore artifact receipt checks are not a distributed transaction.",
+    "No Windows build, smoke execution, source-guard execution, actual IIS/SQL/Portfolio runtime testing or GitHub Actions run. Candidate not accepted."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

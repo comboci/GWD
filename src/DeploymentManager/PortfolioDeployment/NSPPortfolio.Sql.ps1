@@ -9,9 +9,11 @@ function Open-NspSql([string]$Instance,[string]$Database='master') {
         throw 'Database is outside the allowed Portfolio scope.'
     }
     $builder=[System.Data.SqlClient.SqlConnectionStringBuilder]::new()
-    $builder.DataSource=$Instance;$builder.InitialCatalog=$Database;$builder.IntegratedSecurity=$true
-    $builder.Encrypt=$true;$builder.TrustServerCertificate=$false;$builder.ConnectTimeout=8
-    $db=[System.Data.SqlClient.SqlConnection]::new($builder.ConnectionString)
+    # SqlConnectionStringBuilder implements IDictionary. PowerShell's member
+    # adapter can treat property aliases as unsupported connection keywords.
+    $builder['Data Source']=$Instance;$builder['Initial Catalog']=$Database;$builder['Integrated Security']=$true
+    $builder['Encrypt']=$true;$builder['TrustServerCertificate']=$false;$builder['Connect Timeout']=8
+    $db=[System.Data.SqlClient.SqlConnection]::new($builder.psbase.ConnectionString)
     $db.Open();return $db
 }
 function Invoke-NspSql($Connection,[string]$Sql,[hashtable]$Parameters=@{},[int]$Timeout=120) {

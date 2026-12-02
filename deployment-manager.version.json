@@ -1,6 +1,6 @@
 {
-  "version": "306.0.0",
+  "version": "307.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V306 — combine required locked offline npm workspace installation with validation; retain NuGet, dependency checks and V304 Portfolio HTTP workflow"
+  "commitNote": "V307 — configuration-aligned restore, unchanged NuGet config preservation, same-invocation local restore evidence and Portfolio PowerShell SQL keyword correction"
 }

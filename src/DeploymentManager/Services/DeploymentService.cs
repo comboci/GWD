@@ -1383,18 +1383,17 @@ public sealed partial class DeploymentService
             else
             {
                 _runner.Report($"[BACKEND] Restoring with persistent NuGet repository: {fastCache.NugetPackages}");
-                Directory.CreateDirectory(fastCache.NugetPackages);
-                var restoreArgs = $"restore \"{profile.ApiProjectPath}\" --packages \"{fastCache.NugetPackages}\" --verbosity minimal";
+                string? localFirstConfig = null;
                 if (string.Equals(profile.DependencyResolutionMode, "Hybrid", StringComparison.OrdinalIgnoreCase))
                 {
-                    var localFirstConfig = WriteNugetConfig(profile, offlineOnly: false);
-                    restoreArgs += $" --configfile \"{localFirstConfig}\"";
+                    localFirstConfig = WriteNugetConfig(profile, offlineOnly: false);
                     _runner.Report("[BACKEND] Resolution order: Local Repository -> System NuGet Cache -> Internet.");
                 }
                 else
                 {
                     _runner.Report("[BACKEND] Online mode: offline repository validation/configuration is skipped; configured Internet sources may be contacted.");
                 }
+                var restoreArgs = BuildSourceRestoreArguments(profile, fastCache.NugetPackages, localFirstConfig, offlineOnly: false);
                 await trace.MeasureAsync("dotnet restore", () => _runner.RunCheckedAsync(dotnet, restoreArgs, profile.SourceFolder, ct), "NuGet restore using the configured persistent repository/cache.");
             }
         }
@@ -1719,11 +1718,13 @@ public sealed partial class DeploymentService
         _runner.Report($"[LOCAL] Frontend changed: {frontendChanged}; Backend changed: {backendChanged}; Dependencies changed: {dependenciesChanged}");
 
         var frontendInstalledDuringValidation = false;
+        var restoredThisInvocation = false;
         if (profile.OfflineBuild && !dependenciesReady)
         {
             var validation = await trace.MeasureAsync("Offline dependency validation", () => ValidateOfflinePackageForBuildAsync(profile, ct), "Runs only when dependency fingerprints changed or no trusted state exists; a required clean locked install can also prepare the build workspace.");
             if (!validation.Ok) throw new InvalidOperationException(validation.Detail);
             frontendInstalledDuringValidation = validation.FrontendInstalledForBuild;
+            restoredThisInvocation = true;
             dependenciesReady = true;
         }
         else
@@ -1752,8 +1753,23 @@ public sealed partial class DeploymentService
         if (backendChanged)
         {
             var dotnet = EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
-            var noRestore = dependenciesReady ? " --no-restore" : string.Empty;
-            var buildArguments = $"build \"{profile.ApiProjectPath}\" -c Debug{noRestore} -p:SkipClientBuild=true --verbosity minimal";
+            // A prior dependency-ready receipt is not a restore of today's Debug graph.
+            // If this invocation already restored through Offline validation, do not repeat it.
+            if (!restoredThisInvocation)
+            {
+                var paths = GetOfflinePaths(profile);
+                Directory.CreateDirectory(paths.NugetPackages);
+                var offlineOnly = IsOfflineOnly(profile);
+                var config = offlineOnly ? WriteNugetConfig(profile, offlineOnly: true)
+                    : NormalizeDependencyMode(profile.DependencyResolutionMode) == "Hybrid" ? WriteNugetConfig(profile, offlineOnly: false) : null;
+                var args = BuildSourceRestoreArguments(profile, paths.NugetPackages, config, offlineOnly);
+                await trace.MeasureAsync("dotnet local restore", () => _runner.RunCheckedAsync(dotnet, args, profile.SourceFolder, ct),
+                    "Restore the actual Debug graph once, using the selected dependency policy.");
+                restoredThisInvocation = true;
+            }
+            else
+                trace.AddSkipped("dotnet local restore", "Debug restore already completed by Offline Package Validation in this invocation.");
+            var buildArguments = $"build \"{profile.ApiProjectPath}\" -c Debug --no-restore -p:SkipClientBuild=true --verbosity minimal";
             await trace.MeasureAsync("dotnet incremental build", async () =>
             {
                 var first = await _runner.RunAsync(dotnet, buildArguments, profile.SourceFolder, ct);
@@ -1936,6 +1952,48 @@ public sealed partial class DeploymentService
         return new OfflinePaths(fallback, Path.Combine(fallback, "NuGet", "packages"), Path.Combine(fallback, "NuGet", "feed"), Path.Combine(fallback, "Config", "NuGet.Offline.config"), Path.Combine(fallback, "Node", "npm-cache"), Path.Combine(fallback, "Projects", "legacy", "offline-package.json"));
     }
 
+    private static string BuildSourceRestoreArguments(DeploymentProfile profile, string packages, string? config, bool offlineOnly)
+    {
+        if (offlineOnly && string.IsNullOrWhiteSpace(config))
+            throw new InvalidOperationException("Offline restore requires an explicit local-only NuGet configuration.");
+        var configuration = profile.BuildMode == "Fast Local Test" ? "Debug" : "Release";
+        var args = $"restore \"{profile.ApiProjectPath}\" --packages \"{packages}\" -p:Configuration={configuration} -p:SkipClientBuild=true --verbosity minimal";
+        if (!string.IsNullOrWhiteSpace(config)) args += $" --configfile \"{config}\"";
+        if (offlineOnly) args += " --no-http-cache";
+        return args;
+    }
+
+    private static void WriteNugetConfigIfChanged(string path, IReadOnlyList<string> lines)
+    {
+        // Preserve the timestamp of an unchanged configuration so repeated
+        // restores can use NuGet's own input-graph/no-op checks. Do not infer
+        // package validity from this file, timestamps or a cached receipt.
+        path = Path.GetFullPath(path);
+        DeploymentPathSafety.Normalize(path);
+        var content = new System.Text.UTF8Encoding(false).GetBytes(string.Join(Environment.NewLine, lines) + Environment.NewLine);
+        if (File.Exists(path))
+        {
+            var info = new FileInfo(path);
+            if (info.Length == content.LongLength && File.ReadAllBytes(path).AsSpan().SequenceEqual(content))
+                return;
+        }
+        // Never expose a partially written configuration to concurrent restores.
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(content);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
+    }
+
     private static string WriteNugetConfig(DeploymentProfile profile, bool offlineOnly)
     {
         var paths = GetOfflinePaths(profile);
@@ -1970,7 +2028,7 @@ public sealed partial class DeploymentService
         lines.Add("  </packageSources>");
         lines.Add("</configuration>");
         lines.Add(string.Empty);
-        File.WriteAllLines(configPath, lines);
+        WriteNugetConfigIfChanged(configPath, lines);
         return configPath;
     }
 
@@ -2115,7 +2173,7 @@ public sealed partial class DeploymentService
         _runner.Report($"[OFFLINE-PREP] Root: {paths.Root}");
         _runner.Report("[ONLINE-ONCE] Synchronizing missing .NET packages into the shared local repository. Internet may be used for missing packages only.");
         await _runner.RunCheckedAsync(dotnet,
-            $"restore \"{profile.ApiProjectPath}\" --configfile \"{onlineConfig}\" --packages \"{paths.NugetPackages}\" --verbosity minimal",
+            BuildSourceRestoreArguments(profile, paths.NugetPackages, onlineConfig, offlineOnly: false),
             profile.SourceFolder, ct);
         CollectNugetPackagesIntoLocalFeed(paths);
 
@@ -2246,7 +2304,7 @@ public sealed partial class DeploymentService
             _runner.Report("[OFFLINE] .NET Restore: OFFLINE validation");
             _runner.Report($"[OFFLINE] NuGet Sources: local-only config {paths.Config}");
             var restore = await _runner.RunAsync(dotnet,
-                $"restore \"{profile.ApiProjectPath}\" --configfile \"{paths.Config}\" --packages \"{paths.NugetPackages}\" --no-http-cache --verbosity minimal",
+                BuildSourceRestoreArguments(profile, paths.NugetPackages, paths.Config, offlineOnly: true),
                 profile.SourceFolder, ct, TimeSpan.FromMinutes(2));
             if (restore.ExitCode != 0)
                 return new(false, "Offline dependency restore failed. One or more required NuGet packages/versions are unavailable in the local cache. Internet NuGet is disabled. " + restore.Error);

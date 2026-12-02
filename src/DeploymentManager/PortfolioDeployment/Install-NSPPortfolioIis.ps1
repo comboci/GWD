@@ -32,8 +32,9 @@ if ($SqlInstance -notmatch '^(localhost|\.|\(local\)|'+[regex]::Escape($env:COMP
     throw 'Only a local SQL instance is supported by this provisioning script.'
 }
 $cs=[System.Data.SqlClient.SqlConnectionStringBuilder]::new()
-$cs.DataSource=$SqlInstance;$cs.InitialCatalog='NSPPortfolio';$cs.IntegratedSecurity=$true
-$cs.Encrypt=$true;$cs.TrustServerCertificate=$false;$cs.ConnectTimeout=8
+# Use canonical dictionary keywords, not PowerShell-adapted CLR property names.
+$cs['Data Source']=$SqlInstance;$cs['Initial Catalog']='NSPPortfolio';$cs['Integrated Security']=$true
+$cs['Encrypt']=$true;$cs['TrustServerCertificate']=$false;$cs['Connect Timeout']=8
 if ($Apply) { Assert-Administrator }
 $lock=[Threading.Mutex]::new($false,'Global\NSPPortfolioDeploymentV1')
 $locked=$false
@@ -74,7 +75,7 @@ try {
         $vars=$pool.GetCollection('environmentVariables')
         $envMap=[ordered]@{
             'ASPNETCORE_ENVIRONMENT'='Production';'DOTNET_ENVIRONMENT'='Production'
-            'ConnectionStrings__Portfolio'=$cs.ConnectionString;'Portfolio__DataRoot'=$DataRoot
+            'ConnectionStrings__Portfolio'=$cs.psbase.ConnectionString;'Portfolio__DataRoot'=$DataRoot
             'Portfolio__AllowAnonymousLoopback'='false'
         }
         $access=[ordered]@{ManagerUsers=$ManagerUsers;ManagerGroups=$ManagerGroups;ReaderUsers=$ReaderUsers;ReaderGroups=$ReaderGroups}

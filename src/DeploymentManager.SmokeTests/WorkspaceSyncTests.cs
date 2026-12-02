@@ -331,6 +331,38 @@ internal static class WorkspaceSyncTests
         Directory.Delete(Path.Combine(depsRoot, "package-lock.json"));
         File.Delete(Path.Combine(depsRoot, "package.json"));
         Check(!CanCombine(), "Missing frontend package manifest cannot qualify");
+        // V307: the restore graph must use the same configuration as its build.
+        var restoreArgsMethod = typeof(DeploymentService).GetMethod("BuildSourceRestoreArguments", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var restoreProfile = new DeploymentProfile { ApiProjectPath = Path.Combine(root, "API source", "App.csproj"), BuildMode = "Full IIS Deploy" };
+        string RestoreArgs(string? config, bool offline) =>
+            (string)restoreArgsMethod.Invoke(null, new object?[] { restoreProfile, Path.Combine(root, "NuGet packages"), config, offline })!;
+        var configPath = Path.Combine(root, "NuGet config", "test.config");
+        var releaseArgs = RestoreArgs(configPath, true);
+        Check(releaseArgs.Contains("-p:Configuration=Release -p:SkipClientBuild=true") &&
+            releaseArgs.Contains("--no-http-cache") && releaseArgs.Contains($"--configfile \"{configPath}\"") &&
+            releaseArgs.Contains($"\"{restoreProfile.ApiProjectPath}\""),
+            "Offline Release restore matches publish configuration with local-only arguments");
+        restoreProfile.BuildMode = "Fast Local Test";
+        var debugArgs = RestoreArgs(configPath, false);
+        Check(debugArgs.Contains("-p:Configuration=Debug -p:SkipClientBuild=true") && !debugArgs.Contains("--no-http-cache") &&
+            debugArgs.Contains("--configfile"), "Hybrid Debug restore matches local build configuration");
+        Check(!RestoreArgs(null, false).Contains("--configfile"), "Online restore retains project and system NuGet configuration");
+        bool offlineConfigRequired = false;
+        try { RestoreArgs(null, true); } catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException) { offlineConfigRequired = true; }
+        Check(offlineConfigRequired, "Offline restore refuses missing explicit local-only config");
+        var writeConfig = typeof(DeploymentService).GetMethod("WriteNugetConfigIfChanged", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Directory.CreateDirectory(Path.GetDirectoryName(configPath)!);
+        void Config(params string[] lines) => writeConfig.Invoke(null, new object[] { configPath, lines });
+        Config("<configuration />");
+        var oldConfigTime = new DateTime(2020, 1, 2, 3, 4, 6, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(configPath, oldConfigTime);
+        var stableConfigTime = File.GetLastWriteTimeUtc(configPath);
+        Config("<configuration />");
+        Check(File.GetLastWriteTimeUtc(configPath) == stableConfigTime, "Identical NuGet configuration preserves timestamp");
+        Config("<configuration><packageSources><clear /></packageSources></configuration>");
+        Check(File.ReadAllText(configPath).Contains("<clear />") && File.GetLastWriteTimeUtc(configPath) != stableConfigTime &&
+            !Directory.EnumerateFiles(Path.GetDirectoryName(configPath)!, "*.tmp").Any(),
+            "Changed NuGet configuration is replaced with complete content and no temporary files");
         Console.WriteLine("WORKSPACE REGRESSION TESTS COMPLETE");
     }
 }

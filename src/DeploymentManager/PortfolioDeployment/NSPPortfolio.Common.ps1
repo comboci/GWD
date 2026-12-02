@@ -182,7 +182,7 @@ function Assert-NspSite($Manager,[string]$HostingRoot) {
     $data=Get-SafeLocalPath $map['Portfolio__DataRoot']
     Assert-SeparatePaths @($HostingRoot,$data)
     $conn=[System.Data.SqlClient.SqlConnectionStringBuilder]::new($map['ConnectionStrings__Portfolio'])
-    if($conn.InitialCatalog -ne 'NSPPortfolio' -or -not $conn.IntegratedSecurity -or -not $conn.Encrypt -or $conn.TrustServerCertificate){
+    if($conn['Initial Catalog'] -ne 'NSPPortfolio' -or -not $conn['Integrated Security'] -or -not $conn['Encrypt'] -or $conn['TrustServerCertificate']){
         throw 'Unexpected production SQL identity or encryption policy.'
     }
     $cfg=$Manager.GetApplicationHostConfiguration()

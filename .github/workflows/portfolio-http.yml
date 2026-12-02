@@ -1,4 +1,4 @@
-name: GWD V304 Portfolio HTTP integration
+name: GWD Windows build, regression and Portfolio HTTP integration
 on:
   push:
     paths:
@@ -33,6 +33,15 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Project workflow regression failed'}
           dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --fast-artifact-plan
           if($LASTEXITCODE -ne 0){throw 'Fast artifact regression failed'}
+      - name: Workspace and performance regression
+        shell: pwsh
+        run: |
+          foreach($guard in @('verify-v300-source-exclusions.cjs','verify-v301-workspace-performance.cjs','verify-v302-fingerprint.cjs','verify-v303-release-metadata.cjs','verify-v305-source-prefetch.cjs','verify-v306-dependencies.cjs','verify-v307-restore-build.cjs')){
+            node "tests/$guard"
+            if($LASTEXITCODE -ne 0){throw "Source guard failed: $guard"}
+          }
+          dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --workspace-sync
+          if($LASTEXITCODE -ne 0){throw 'Workspace regression failed'}
       - name: Prepare isolated publish fixtures
         shell: pwsh
         run: |
@@ -42,15 +51,22 @@ jobs:
         run: |
           dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --portfolio-deployment
           if($LASTEXITCODE -ne 0){throw 'Portfolio adapter tests failed'}
-      - name: Publish GWD V304 GUI
+      - name: Read build version
+        id: release
         shell: pwsh
         run: |
-          dotnet publish src/DeploymentManager/DeploymentManager.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "$env:RUNNER_TEMP/gwd-v304"
+          $version=(Get-Content deployment-manager.version.json -Raw | ConvertFrom-Json).version
+          if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Invalid build version'}
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Publish GWD GUI
+        shell: pwsh
+        run: |
+          dotnet publish src/DeploymentManager/DeploymentManager.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "$env:RUNNER_TEMP/gwd-release"
           if($LASTEXITCODE -ne 0){throw 'GWD publish failed'}
       - uses: actions/upload-artifact@v4
         with:
-          name: GWD-V304-Windows-x64
-          path: ${{ runner.temp }}/gwd-v304
+          name: GWD-V${{ steps.release.outputs.version }}-Windows-x64
+          path: ${{ runner.temp }}/gwd-release
           if-no-files-found: error
   isolated-iis-fixture:
     runs-on: windows-latest

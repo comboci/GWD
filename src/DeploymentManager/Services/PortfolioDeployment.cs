@@ -121,6 +121,11 @@ public static class PortfolioDeployment
             if(!File.Exists(exe))throw new FileNotFoundException("Windows PowerShell is required.",exe);
             var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,
                 RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=directory};
+            // A GWD process launched by pwsh 7 inherits its module search path.
+            // Windows PowerShell 5.1 must resolve its own trusted system modules.
+            var systemModules=Path.Combine(Path.GetDirectoryName(exe)!,"Modules");
+            var installedModules=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WindowsPowerShell","Modules");
+            info.Environment["PSModulePath"]=systemModules+";"+installedModules;
             // No shell interpolation of input; process-scoped policy for the
             // application's own embedded local scripts, not arbitrary package code.
             foreach(var arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script,"-RequestPath",input})

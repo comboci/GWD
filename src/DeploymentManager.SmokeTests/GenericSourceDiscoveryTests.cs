@@ -231,6 +231,36 @@ internal static class GenericSourceDiscoveryTests
         Check(invalidIdentity,"Default IIS identity protected from auto-provisioning");
         Write(staticPayload,DeploymentService.TechnologyPackageOnlyMarker,"package only");
         Check(!DeploymentService.ValidatePreparedPublish(staticPayload).Ok,"Package-only artifact cannot enter old ANCM deployment engine");
-        Console.WriteLine("Generic source discovery and technology package plan tests complete; no actual build, IIS, SQL or scripts executed.");
+        // Recovery file snapshot fixture: no provider or live database opened.
+        var recovery=Path.Combine(root,"recovery-fixture");
+        Directory.CreateDirectory(recovery);
+        var databaseFile=Path.Combine(recovery,"source.sqlite");
+        var copyFile=Path.Combine(recovery,"copy.sqlite");
+        var sqliteHeader=new byte[512];
+        System.Text.Encoding.ASCII.GetBytes("SQLite format 3\0").CopyTo(sqliteHeader,0);
+        File.WriteAllBytes(databaseFile,sqliteHeader);
+        RecoveryPointContract.CopyExclusiveFileDatabase(databaseFile,copyFile,"SQLite");
+        Check(WorkspaceSynchronizer.Hash(databaseFile)==WorkspaceSynchronizer.Hash(copyFile),"Recovery file snapshot retains exact bytes");
+        bool recoveryBlocked=false;
+        try{RecoveryPointContract.CopyExclusiveFileDatabase(databaseFile,copyFile,"SQLite");}catch(IOException){recoveryBlocked=true;}
+        Check(recoveryBlocked,"Recovery file copy never overwrites existing destination");
+        File.WriteAllText(databaseFile+"-wal","synthetic pending WAL");
+        recoveryBlocked=false;
+        try{RecoveryPointContract.CopyExclusiveFileDatabase(databaseFile,Path.Combine(recovery,"second.sqlite"),"SQLite");}catch(IOException){recoveryBlocked=true;}
+        Check(recoveryBlocked&&File.Exists(databaseFile+"-wal"),"Pending SQLite WAL blocks copy without deleting sidecar");
+        File.Delete(databaseFile+"-wal");
+        using(var held=new FileStream(databaseFile,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite))
+        {
+            recoveryBlocked=false;
+            try{RecoveryPointContract.CopyExclusiveFileDatabase(databaseFile,Path.Combine(recovery,"locked.sqlite"),"SQLite");}catch(IOException){recoveryBlocked=true;}
+            Check(recoveryBlocked,"Open writer blocks exclusive physical database snapshot");
+        }
+        var accessFile=Path.Combine(recovery,"source.accdb");
+        File.WriteAllText(accessFile,"synthetic access fixture");
+        File.WriteAllText(Path.ChangeExtension(accessFile,".laccdb"),"locked");
+        recoveryBlocked=false;
+        try{RecoveryPointContract.CopyExclusiveFileDatabase(accessFile,Path.Combine(recovery,"copy.accdb"),"Access");}catch(IOException){recoveryBlocked=true;}
+        Check(recoveryBlocked,"Access lock sidecar blocks physical backup");
+        Console.WriteLine("Generic source discovery, technology package and recovery file tests complete; no actual build, IIS, SQL or scripts executed.");
     }
 }

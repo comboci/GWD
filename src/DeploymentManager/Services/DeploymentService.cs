@@ -48,6 +48,7 @@ public sealed partial class DeploymentService
         _browserLiveVerified = false;
         _classicActivation=null;_classicLiveVerified=false;
         ResetInitialIisProvision();
+        ResetRecoveryPoint();
         _iisAttempt = new IisDeploymentAttempt(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GenericWeb.DeploymentManager", "TargetLocks"),
             Path.Combine(_appData.Root, "IisAttempts"),
@@ -2588,7 +2589,11 @@ public sealed partial class DeploymentService
             _runner.Report($"[DEPLOY] BACKUP = PASS; SHA256 inventory verified; path={rollback}");
         }
         else _runner.Report(profile.CreateBackupBeforeDeployment ? "[DEPLOY] BACKUP = NOT_REQUIRED; no previous Single Folder payload." : "[DEPLOY] BACKUP = SKIPPED; disabled by project policy.");
-        IisStage("BACKUP", _activeRollbackFolder is not null ? "PASS" : "SKIPPED");
+        // A self-contained recovery point protects the same stopped prior
+        // application and its selected database, independently of short-lived
+        // file rollback retention. Failure aborts before hosted replacement.
+        await CaptureDeploymentRecoveryPointAsync(profile,ct);
+        IisStage("BACKUP", _activeRollbackFolder is not null || CurrentRecoveryPoint is not null ? "PASS" : "SKIPPED");
         }
         catch (Exception backupEx)
         {
@@ -3459,6 +3464,7 @@ public sealed partial class DeploymentService
     {
         _recoveryReleaseVerified = false;
         _iisAttempt?.RevokeVerifiedRedeploy();
+        ReportDataRecoveryBoundary();
         await RetainInitialTargetForRecoveryAsync(profile);
         // A null publish path is not evidence that no hosted files were changed.
         // For Single Folder deployments, a valid rollback backup still requires recovery.

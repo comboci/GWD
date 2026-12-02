@@ -18,6 +18,7 @@ public sealed partial class DeploymentService
         var actual=await GetSitePhysicalPathAsync(profile,ct);
         if(string.IsNullOrWhiteSpace(actual)||!PathsEqual(actual,publishFolder))
             throw new IOException("Database preparation target path differs from configured IIS path.");
+        await RequireDeploymentRecoveryPointAsync(profile,ct);
         if(_classicActivation is not null||File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
         {
             RequireCurrentClassicRelease(profile,publishFolder,staging:false,ct);

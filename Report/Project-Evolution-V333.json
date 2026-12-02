@@ -1,0 +1,26 @@
+{
+  "version": "V333.0.0",
+  "parent": "184d7234f5a0e1c0543f36771d4a70f4cac555b4",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Common deployment BACKUP stage now creates self-contained attempt-bound recovery point under selected BackupRoot, after stopped exclusive prior IIS target and before hosted replacement. Existing short-lived file rollback unchanged.",
+    "SQL Server local instance full COPY_ONLY CHECKSUM backup, header identity and RESTORE VERIFYONLY, database GUID and absence checks. File SQLite/Access exclusive physical copy with sidecar rejection, SHA256; No Database and explicitly absent first-install state recorded.",
+    "Completion manifest binds project/site/pool, prior path, database selection, attempt and complete payload inventory. Before database provisioning revalidate current snapshot and SQL identity/absence. Recovery point retained independent of existing file rollback cleanup.",
+    "Restore drill copies application to new directory and file database to new file, or restores native SQL backup into uniquely named restricted new database with relocated unique files and DBCC CHECKDB. No IIS activation, production database overwrite, automatic DROP or replacement.",
+    "File rollback explicitly reports database data not restored; synthetic file copy, WAL/Access lock, overwrite and open-writer checks authored."
+  ],
+  "limitations": [
+    "Review-page restore drill controls follow in next commit; API is source-authored, not runtime-qualified. Automatic destructive data rollback is intentionally not implemented; coordinated recovery point is not distributed snapshot across external writers.",
+    "SQL snapshot/restore only on verified literal local instance; restore drill needs sysadmin, SQL service permissions on selected backup/drill path and disk capacity. No remote SQL backup, encrypted/special file restore, or automatic database deletion. File backup verifies physical bytes, not provider/schema integrity; sidecars/open handles fail closed.",
+    "Backup checkbox enables additional self-contained snapshot and can require additional space and permissions. When disabled database backup is not asserted. First-install absence never authorizes dropping later DB.",
+    "No Windows build, smoke execution, source guards, SQL/IIS mutation, GitHub Actions or runtime testing performed."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

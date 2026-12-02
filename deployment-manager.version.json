@@ -1,6 +1,6 @@
 {
-  "version": "332.0.0",
+  "version": "333.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V332 candidate — classic standard workflow, runtime and existing database controls; NOT ACCEPTED"
+  "commitNote": "V333 candidate — coordinated application/database recovery points and isolated restore drill; NOT ACCEPTED"
 }

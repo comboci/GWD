@@ -513,6 +513,31 @@ CASE WHEN IS_SRVROLEMEMBER('sysadmin')=1 OR HAS_PERMS_BY_NAME(NULL,NULL,'ALTER A
         return new(exists,files.ToArray(),data,log);
     }
 
+    // Validate the same preconditions as execution without running SQL.
+    public static void RequireCreationSelection(DeploymentProfile profile)
+    {
+        DatabaseContract.RequireSelection(profile);
+        if(!DatabaseContract.NeedsSql(profile)||string.IsNullOrWhiteSpace(profile.SqlInstance))
+            throw new InvalidOperationException("SQL Server instance and database must be established.");
+        _=BuildCreateDatabaseCommand(profile);
+    }
+
+    // Only the explicit placement confirmation in the database stage may adopt
+    // this selection. Invalid input leaves the prior profile unchanged.
+    public static void ConfirmCreationSelection(DeploymentProfile profile,string policy,string directory)
+    {
+        var staged=profile.SnapshotForHealth();
+        staged.DatabaseCreationPolicy=policy;
+        staged.DatabaseCreationDirectory=policy=="Custom directory"?directory.Trim():"";
+        staged.DatabaseCreationName=staged.DatabaseName;
+        staged.DatabaseCreationInstance=staged.SqlInstance;
+        RequireCreationSelection(staged);
+        profile.DatabaseCreationPolicy=staged.DatabaseCreationPolicy;
+        profile.DatabaseCreationDirectory=staged.DatabaseCreationDirectory;
+        profile.DatabaseCreationName=staged.DatabaseCreationName;
+        profile.DatabaseCreationInstance=staged.DatabaseCreationInstance;
+    }
+
     private static string BuildCreateDatabaseCommand(DeploymentProfile profile)
     {
         var name=profile.DatabaseName.Trim();

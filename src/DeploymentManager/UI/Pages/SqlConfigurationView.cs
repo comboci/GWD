@@ -50,7 +50,7 @@ internal sealed class SqlConfigurationView : UserControl
         InstallRadio = new RadioButton { Text = "Install SQL Server Express", AutoSize = true, Checked = instances.Length == 0 };
         Installer = new TextBox { Text = installerPath, Width = 670, ReadOnly = true };
         Browse = new Button { Text = "Choose installer...", AutoSize = true };
-        InstanceName = new TextBox { Text = "NSPOFFICE", Width = 220 };
+        InstanceName = new TextBox { PlaceholderText = "Choose a new SQL instance name", Width = 220 };
         Install = new Button { Text = "Run SQL Server installer", AutoSize = true };
         Rescan = new Button { Text = "Re-scan SQL Server", AutoSize = true };
 

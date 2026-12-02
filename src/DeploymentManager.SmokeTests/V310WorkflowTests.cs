@@ -88,6 +88,15 @@ internal static class V310WorkflowTests
         Check(SqlServerService.HasCreationSelection(profile),"first database placement is scoped to the selected instance and database");
         profile.SqlInstance=@"localhost\Other";
         Check(!SqlServerService.HasCreationSelection(profile),"changing SQL instance invalidates creation approval");
+        Reject(()=>SqlServerService.RequireCreationSelection(profile),"stale SQL placement rejected before review can deploy");
+        SqlServerService.ConfirmCreationSelection(profile,"SQL Server default","");
+        Check(SqlServerService.HasCreationSelection(profile),"explicit storage confirmation scopes approval to the new instance");
+        SqlServerService.RequireCreationSelection(profile);
+        var approvedInstance=profile.DatabaseCreationInstance;
+        Reject(()=>SqlServerService.ConfirmCreationSelection(profile,"unrecognized policy",""),"invalid placement policy cannot be adopted");
+        Check(profile.DatabaseCreationPolicy=="SQL Server default"&&profile.DatabaseCreationInstance==approvedInstance,"failed confirmation preserves the prior valid selection");
+        profile.DatabaseName="RenamedDatabase";
+        Reject(()=>SqlServerService.RequireCreationSelection(profile),"database rename requires new first-install placement approval");
         profile.DatabaseMode=DatabaseContract.Unknown;
         Reject(()=>DatabaseContract.RequireSelection(profile),"unknown database mode blocks deployment");
 

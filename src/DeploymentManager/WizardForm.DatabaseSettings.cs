@@ -117,14 +117,116 @@ public sealed partial class WizardForm
         _content.Controls.Add(body);
     }
 
+    // First database installation is part of the ordinary Database stage.
+    // Read-only inventory proves absence before the operator can confirm a
+    // creation policy. The final review never opens another placement dialog.
+    private Action AddSqlPlacementControls(FlowLayoutPanel body)
+    {
+        var owner=_profile;
+        var panel=new FlowLayoutPanel{AutoSize=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Width=800};
+        var status=new Label{AutoSize=true,MaximumSize=new Size(740,0),Text="Check database storage to determine whether first installation is required."};
+        var check=new Button{Text="Check database storage",AutoSize=true};
+        var policy=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=300,Enabled=false};
+        policy.Items.AddRange(["Choose storage policy...","SQL Server default","Custom directory"]);
+        policy.SelectedIndex=0;
+        var folder=new TextBox{Width=620,Enabled=false};
+        var browse=new Button{Text="Browse directory...",AutoSize=true,Enabled=false};
+        var confirm=new Button{Text="Confirm first database storage",AutoSize=true,Enabled=false};
+        panel.Controls.Add(new Label{Text="First database installation",AutoSize=true});
+        panel.Controls.Add(status);panel.Controls.Add(check);panel.Controls.Add(policy);
+        panel.Controls.Add(folder);panel.Controls.Add(browse);panel.Controls.Add(confirm);
+        body.Controls.Add(panel);
+        string? inspectedFingerprint=null;
+        bool loading=false;
+        bool Current()=>ReferenceEquals(owner,_profile)&&!panel.IsDisposed&&inspectedFingerprint is not null&&
+            inspectedFingerprint==_sql.Connections.Fingerprint(owner);
+        void Refresh()
+        {
+            policy.Enabled=Current();
+            folder.Enabled=browse.Enabled=policy.Enabled&&policy.Text=="Custom directory";
+            confirm.Enabled=policy.Enabled&&policy.SelectedIndex>0;
+        }
+        void Invalidate()
+        {
+            if(inspectedFingerprint is not null&&!Current())
+            {
+                inspectedFingerprint=null;
+                status.Text="SQL selection changed. Recheck database storage.";
+                Refresh();
+            }
+        }
+        void Edit()
+        {
+            if(!loading&&Current())
+            {
+                owner.DatabaseCreationPolicy=owner.DatabaseCreationDirectory=owner.DatabaseCreationName=owner.DatabaseCreationInstance="";
+                status.Text="Storage selection changed; confirm the policy before continuing.";
+                UpdateNavigationState();
+            }
+            Refresh();
+        }
+        policy.SelectedIndexChanged+=(_,_)=>Edit();
+        folder.TextChanged+=(_,_)=>Edit();
+        browse.Click+=(_,_)=>{
+            using var picker=new FolderBrowserDialog{ShowNewFolderButton=false};
+            if(picker.ShowDialog(this)==DialogResult.OK)folder.Text=picker.SelectedPath;
+        };
+        check.Click+=async(_,_)=>await BusyAsync(check,async()=>{
+            inspectedFingerprint=null;Refresh();
+            status.Text="Reading database storage metadata...";
+            var snapshot=owner.SnapshotForHealth();
+            var fingerprint=_sql.Connections.Fingerprint(owner);
+            try
+            {
+                var placement=await _sql.InspectDatabasePlacementAsync(snapshot);
+                if(panel.IsDisposed||!ReferenceEquals(owner,_profile))return;
+                if(fingerprint!=_sql.Connections.Fingerprint(owner))
+                {status.Text="SQL selection changed during inspection. Check again.";return;}
+                if(placement.Exists)
+                {
+                    status.Text="Existing database — files retained: "+string.Join("; ",placement.Files);
+                    return;
+                }
+                inspectedFingerprint=fingerprint;
+                loading=true;
+                try
+                {
+                    var approved=SqlServerService.HasCreationSelection(owner);
+                    policy.SelectedItem=approved?owner.DatabaseCreationPolicy:"Choose storage policy...";
+                    folder.Text=approved?owner.DatabaseCreationDirectory:"";
+                }
+                finally{loading=false;}
+                status.Text="Database does not exist. Default data/log paths: "+placement.DefaultDataPath+" / "+placement.DefaultLogPath+
+                    (SqlServerService.HasCreationSelection(owner)?" — saved placement available.":" — choose and confirm storage.");
+            }
+            catch(Exception ex)
+            {
+                if(!panel.IsDisposed)status.Text="Storage not verified: "+SecretRedactor.Redact(ex.Message);
+                throw;
+            }
+            finally{if(!panel.IsDisposed)Refresh();}
+        });
+        confirm.Click+=(_,_)=>{
+            if(!CanNavigateInteractively())return;
+            if(!Current()){Invalidate();return;}
+            try
+            {
+                SqlServerService.ConfirmCreationSelection(owner,policy.Text,folder.Text);
+                status.Text="First installation location confirmed. Save the project profile before deployment.";
+                AppendLog("[DATABASE] First creation placement selected in the Database stage.");
+                UpdateNavigationState();
+            }
+            catch(Exception ex){status.Text=SecretRedactor.Redact(ex.Message);}
+        };
+        return Invalidate;
+    }
+
     private async Task<bool> EnsureDatabasePlacementAsync(CancellationToken ct=default)
     {
         DatabaseContract.RequireSelection(_profile);
         if(_profile.BuildMode=="Fast Local Test"||_profile.DatabaseMode==DatabaseContract.None)return true;
         if(_profile.DatabaseMode==DatabaseContract.Local)
         {
-            // Review and deployment revalidate the same profile. Never open a
-            // second settings editor or infer consent for a missing database here.
             ct.ThrowIfCancellationRequested();
             try { DatabaseContract.RequireLocalFile(_profile); }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
@@ -132,28 +234,22 @@ public sealed partial class WizardForm
             return true;
         }
         if(!DatabaseContract.NeedsSql(_profile))return false;
-        // This is a read-only metadata query. Never create a database at this step.
-        var placement=await _sql.InspectDatabasePlacementAsync(_profile,ct);
+        // Recheck, never create, relocate or authorize a database during review.
+        var owner=_profile;
+        var snapshot=owner.SnapshotForHealth();
+        var fingerprint=_sql.Connections.Fingerprint(owner);
+        var placement=await _sql.InspectDatabasePlacementAsync(snapshot,ct);
+        ct.ThrowIfCancellationRequested();
+        if(!ReferenceEquals(owner,_profile)||fingerprint!=_sql.Connections.Fingerprint(owner))
+            throw new InvalidOperationException("SQL configuration changed; return to the Database stage.");
         if(placement.Exists)
         {
             AppendLog("[DATABASE] Existing database — preserve physical files: "+string.Join("; ",placement.Files));
             return true;
         }
-        if(SqlServerService.HasCreationSelection(_profile))return true;
-        using var dialog=new Form{Text="First database installation",StartPosition=FormStartPosition.CenterParent,Width=780,Height=260};
-        var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(14)};
-        panel.Controls.Add(new Label{AutoSize=true,MaximumSize=new Size(720,0),Text=$"Database '{_profile.DatabaseName}' does not exist on '{_profile.SqlInstance}'. Choose where the SQL Server service will create the MDF and LDF files. Defaults: {placement.DefaultDataPath} / {placement.DefaultLogPath}. Existing databases will never be relocated."});
-        var useDefault=new RadioButton{Text="Use SQL Server default data/log locations",AutoSize=true,Checked=true};
-        var custom=new RadioButton{Text="Use a dedicated local directory",AutoSize=true};var folder=new TextBox{Width=620,Enabled=false};var browse=new Button{Text="Browse...",AutoSize=true,Enabled=false};
-        custom.CheckedChanged+=(_,_)=>folder.Enabled=browse.Enabled=custom.Checked;
-        browse.Click+=(_,_)=>{using var pick=new FolderBrowserDialog{ShowNewFolderButton=false};if(pick.ShowDialog(dialog)==DialogResult.OK)folder.Text=pick.SelectedPath;};
-        var buttons=new FlowLayoutPanel{AutoSize=true};var ok=new Button{Text="Confirm location",DialogResult=DialogResult.OK,AutoSize=true};var cancel=new Button{Text="Cancel",DialogResult=DialogResult.Cancel,AutoSize=true};buttons.Controls.AddRange([ok,cancel]);
-        panel.Controls.AddRange([useDefault,custom,folder,browse,buttons]);dialog.Controls.Add(panel);dialog.CancelButton=cancel;
-        if(dialog.ShowDialog(this)!=DialogResult.OK)return false;
-        _profile.DatabaseCreationDirectory=custom.Checked?DatabaseContract.ValidateExternalDatabaseDirectory(_profile,folder.Text.Trim()):"";
-        _profile.DatabaseCreationPolicy=custom.Checked?"Custom directory":"SQL Server default";
-        _profile.DatabaseCreationInstance=_profile.SqlInstance;_profile.DatabaseCreationName=_profile.DatabaseName;
-        AppendLog("[DATABASE] First creation placement selected. Save project profile before deployment.");
+        try{SqlServerService.RequireCreationSelection(owner);}
+        catch(Exception ex) when(ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
+        {throw new InvalidOperationException("Return to the Database stage and confirm first installation storage: "+SecretRedactor.Redact(ex.Message),ex);}
         return true;
     }
 }

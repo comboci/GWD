@@ -10,14 +10,24 @@
     "Add seven synthetic database discovery regression cases.",
     "Standard Database stage retains SQLite and Access; inline connection key and file placement, explicit SQLite initialization consent reset on path/key edits.",
     "Manual and automatic navigation validate local placement; Review revalidates without a second local database settings dialog.",
-    "Add four navigation regression scenarios covering SQLite, Access, No Database and SQL Server."
+    "Add four navigation regression scenarios covering SQLite, Access, No Database and SQL Server.",
+    "First SQL installation storage selection moved from modal dialog to standard Database stage; read-only absence proof, explicit confirmation, stale-selection checks; both Next and Auto validate placement before leaving Database; Review revalidates without another editor.",
+    "Remove hardcoded default SQL instance name NSPOFFICE from generic SQL installer field.",
+    "Add scoped SQL creation-policy validation regression scenarios and a source guard for standard-stage placement."
   ],
   "limitations": [
     "Windows build and C# regression not run; GitHub Actions manual dispatch only, owner has not requested it.",
     "Legacy specialized Portfolio workflow and provisioning remain; generic migration and parity tests outstanding.",
     "IIS HTTP 404 root cause and real deployment not yet validated.",
     "Root appsettings fallback is used only when no selected startup-directory base/production settings exist; other environments and external providers need explicit support.",
-    "Source-stage database-type resolution and first SQL storage dialog remain; specialized adapter migration, provider initialization, and physical backup/restore still outstanding."
+    "Source-stage database-type resolution, specialized adapter migration, provider initialization, and physical backup/restore still outstanding."
   ],
-  "ownerEnvironmentChanged": false
+  "ownerEnvironmentChanged": false,
+  "validation": {
+    "sourceChecks": "Anchor and structural checks at commit preparation; not a compiled test.",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "Manual only; no dispatch",
+    "iis": "NOT_RUN"
+  }
 }

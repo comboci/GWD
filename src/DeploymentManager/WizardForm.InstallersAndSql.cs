@@ -283,16 +283,8 @@ public sealed partial class WizardForm
         var databaseName = view.DatabaseName;
         var verifyDatabase = view.VerifyDatabase;
         var databaseState = view.DatabaseState;
-        var placement = new Button { Text = "Check / choose first database storage...", AutoSize = true };
-        body.Controls.Add(placement);
-        placement.Click += async (_,_) => await BusyAsync(placement,async () =>
-        {
-            await _sql.TestConnectionWithSafeFallbackAsync(_profile);
-            if(await EnsureDatabasePlacementAsync())
-                databaseState.Text = "Storage checked — save project profile before deployment";
-            UpdateNavigationState();
-        });
-        databaseName.TextChanged += (_, _) => { _profile.DatabaseName = databaseName.Text.Trim();   databaseState.Text = "Not verified"; databaseState.ForeColor = Color.Firebrick; UpdateNavigationState(); };
+        var invalidatePlacement=AddSqlPlacementControls(body);
+        databaseName.TextChanged += (_, _) => { _profile.DatabaseName = databaseName.Text.Trim(); invalidatePlacement(); databaseState.Text = "Not verified"; databaseState.ForeColor = Color.Firebrick; UpdateNavigationState(); };
         verifyDatabase.Click += async (_, _) => await BusyAsync(verifyDatabase, async () =>
         {
             _sqlResetAttempted = false;
@@ -308,6 +300,7 @@ public sealed partial class WizardForm
 
         void InvalidateSqlVerification()
         {
+            invalidatePlacement();
             var current = _sql.Connections.State(_profile);
             verified.Text = current.Detail;
             verified.ForeColor = current.Verified ? Color.ForestGreen : Color.Firebrick;

@@ -1226,6 +1226,7 @@ public sealed partial class WizardForm : Form
                         if (!FreshSql) await VerifySqlWithTimedRecoveryAsync(ct, allowReset: hadSelectedSqlInstance && !_autoSelectedSqlInstance);
                         else AppendLog("[AUTO][REUSE] Administrative SQL connection recently verified.");
                         ct.ThrowIfCancellationRequested();
+                        if(!await EnsureDatabasePlacementAsync(ct))return;
                         break;
 
                     case 6:
@@ -1376,6 +1377,7 @@ public sealed partial class WizardForm : Form
                     _sqlResetAttempted = false;
                     if (!FreshSql) await VerifySqlWithTimedRecoveryAsync(allowReset: !_autoSelectedSqlInstance);
                     else AppendLog("[AUTO-VERIFY][REUSE] Administrative SQL connection recently verified.");
+                    if(!await EnsureDatabasePlacementAsync())return;
                     break;
                 case 6:
                     if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
@@ -1535,7 +1537,8 @@ public sealed partial class WizardForm : Form
             2 => FreshEnvironment,
             3 => localOnly || (FreshEnvironment && _iisAutoVerified),
             4 => FreshEnvironment && _runtimesAutoVerified && (localOnly || !DatabaseContract.NeedsSql(_profile) || _sqlInstances.Count > 0),
-            5 => localOnly || (DatabaseContract.NeedsSql(_profile) && FreshSql && !string.IsNullOrWhiteSpace(_profile.DatabaseName)),
+            // Connectivity alone does not establish database placement.
+            5 => localOnly,
             6 => localOnly || FreshLocation,
             _ => false
         };

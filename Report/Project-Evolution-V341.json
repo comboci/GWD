@@ -1,0 +1,30 @@
+{
+  "version": "V341.0.0",
+  "parent": "7af2bdb6d9e881b61e665337cd24506a7f396a0f",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Add generic SQLite database-only online backup and isolated restore drill to standard local IIS Review stage. Preserve coordinated application/database recovery and existing SQL Server, Access and Portfolio operations; no automatic production restore.",
+    "Reuse V339 trusted native SQLite backup helper with a product-independent entrypoint. Acquire the existing site/pool/volume lease without marking a deployment mutation; check profile source, external path, capacity, private backup destination and target identity; verify structural SQLite integrity and stable payload hash before receipt publication.",
+    "Use distinct project-bound SQLite online backup/drill roots and manifest types. Reject incomplete/extraneous payloads, wrong provider/project/database binding, stale receipt hash and destination overwrites. Restore only to an isolated new copy.",
+    "Strengthen trusted embedded script runner by locking verified script bytes and serialized request through child exit; prevent progress-observer errors from interrupting output draining. Share fail-closed sidecar inspection across generic and Portfolio paths.",
+    "Extend Windows synthetic generic and WAL fixtures; add executable portable lifecycle test and source guards."
+  ],
+  "validation": {
+    "nativeV339": "PASS 8/8, Linux SQLite 3.46.1; exact executed Git blob e59e12e99779987468cd3a37744c51e06c517b94.",
+    "nativeV340": "PASS 8/8, Linux SQLite 3.46.1; exact executed Git blob c9b8c5321aba93c49cf5d95eb66d8e5653c0062d.",
+    "portableV341": "PASS 12/12, native Python SQLite and portable database-only lifecycle oracle; exact executed Git blob ba146585c552537cb0f3fc1eb4d533c473f8edbf. Not execution of Windows GWD service, GUI or C# receipt code.",
+    "candidateReadback": "PASS 22/22 targeted source/readback checks on candidate Git blobs; 16 earlier source assertions also passed. All three executed portable test blobs verified identical. Full Node and compiled Windows suite NOT_RUN.",
+    "windowsBuild": "NOT_RUN",
+    "powershellRuntime": "NOT_RUN",
+    "windowsSmoke": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sqlServer": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "fullNodeSuite": "NOT_RUN"
+  },
+  "limitations": [
+    "Generic online backup is database-only for a selected local SQLite file; does not establish application runtime connection identity, copy external assets or replace coordinated application/data recovery. SQL Server/Access and deployment operation semantics unchanged; arbitrary application-specific adapters remain unqualified.",
+    "Windows .NET SDK, PowerShell, IIS and SQL Server are unavailable in this environment. Actual Windows native helper, C# implementation, and real GUI test not executed. Native backup retry deadline is not a hard I/O timeout; cancellation is checked before/after the child operation.",
+    "No distributed transaction across external writers or administrators. Incomplete folders retained without completion receipt; verified restored copy not activated. No deployment or production data mutation performed."
+  ]
+}

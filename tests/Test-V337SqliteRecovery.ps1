@@ -124,6 +124,23 @@ public sealed class GwdV339TestWriter : IDisposable {
         Check ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ceq $mainHash) 'online backup main database unchanged'
         Check ((Get-FileHash -LiteralPath ($source+'-wal') -Algorithm SHA256).Hash -ceq $walHash) 'online backup WAL unchanged'
         Reject {Copy-NspSqliteOnlineFile $source $online} 'online destination already exists'
+        # Exercise the actual generic entry point in a new Windows PowerShell process
+        # while the original writer and uncommitted transaction remain active.
+        $genericRoot=Join-Path $root 'generic-online'
+        [void](New-Item -ItemType Directory -Path $genericRoot)
+        $genericSnapshot=Join-Path $genericRoot 'snapshot.db'
+        $genericRequest=Join-Path $root 'generic-request.json'
+        @{Source=$source;Destination=$genericSnapshot}|ConvertTo-Json|Set-Content -LiteralPath $genericRequest -Encoding UTF8
+        $genericScript=Join-Path $PSScriptRoot '..\src\DeploymentManager\PortfolioDeployment\Invoke-GwdSqliteOnlineBackup.ps1'
+        $windowsPowerShell=Join-Path $env:windir 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $output=@(& $windowsPowerShell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $genericScript -RequestPath $genericRequest)
+        if($LASTEXITCODE -ne 0){throw 'Generic SQLite online entry point failed.'}
+        Check (@($output|Where-Object {$_ -ceq 'GWD_SQLITE_ONLINE_SNAPSHOT_OK'}).Count -eq 1) 'generic entry point unique completion receipt'
+        $genericReader=[GwdV339TestWriter]::new($genericSnapshot,$false)
+        try{
+            Check ($genericReader.Scalar("SELECT COUNT(*) FROM GwdV339Fixture WHERE Id=1") -eq 1) 'generic entry point includes committed WAL row'
+            Check ($genericReader.Scalar("SELECT COUNT(*) FROM GwdV339Fixture WHERE Id=2") -eq 0) 'generic entry point excludes uncommitted WAL row'
+        }finally{$genericReader.Dispose()}
         $writer.Exec("ROLLBACK;")
     }finally{$writer.Dispose()}
     Write-Output "$script:passed isolated SQLite helper checks passed. Real IIS/Portfolio acceptance remains separate."

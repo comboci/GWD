@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Principal;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -50,14 +51,45 @@ internal static class TrustedContractScriptRunner
         var directory=Path.Combine(Path.GetTempPath(),"GwdContract-"+Guid.NewGuid().ToString("N"));
         if(Directory.Exists(directory)||File.Exists(directory))throw new IOException("Contract scratch path already exists.");
         Directory.CreateDirectory(directory);
+        var readLeases=new List<FileStream>();
+        void ReportSafely(string value)
+        {
+            try{progress.Report(value);}
+            catch(Exception ex)
+            {
+                // A failed log/UI observer must not stop pipe draining and
+                // strand a live deployment child process.
+                try{InternalDiagnostics.Record(ex,"Trusted contract progress observer");}catch{}
+            }
+        }
         try
         {
             var script=WriteResources(directory,assembly,prefix,files,entryPoint);
             var input=Path.Combine(directory,"request.json");
-            var bytes=new UTF8Encoding(true);
+            var encoding=new UTF8Encoding(true);
+            var requestBytes=encoding.GetPreamble().Concat(encoding.GetBytes(JsonSerializer.Serialize(request))).ToArray();
             using(var output=new FileStream(input,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            using(var writer=new StreamWriter(output,bytes))
-                await writer.WriteAsync(JsonSerializer.Serialize(request));
+            {
+                await output.WriteAsync(requestBytes);
+                output.Flush(true);
+            }
+            // Verify and retain read-only handles until the child has exited.
+            // This prevents a second cooperating process replacing trusted
+            // scripts or changing the approved JSON after extraction.
+            foreach(var file in files)
+            {
+                var extracted=DeploymentPathSafety.RelativeFile(directory,file);
+                var held=new FileStream(extracted,FileMode.Open,FileAccess.Read,FileShare.Read);
+                readLeases.Add(held);
+                using var embedded=assembly.GetManifestResourceStream(prefix+file)
+                    ??throw new IOException("Missing embedded contract resource: "+file);
+                if(!SHA256.HashData(held).SequenceEqual(SHA256.HashData(embedded)))
+                    throw new IOException("Extracted contract component changed before execution.");
+            }
+            var inputLease=new FileStream(input,FileMode.Open,FileAccess.Read,FileShare.Read);
+            readLeases.Add(inputLease);
+            if(!SHA256.HashData(inputLease).SequenceEqual(SHA256.HashData(requestBytes)))
+                throw new IOException("Contract request changed before execution.");
             var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
                 @"System32\WindowsPowerShell\v1.0\powershell.exe");
             if(!File.Exists(exe))throw new FileNotFoundException("Windows PowerShell is required.",exe);
@@ -77,7 +109,7 @@ internal static class TrustedContractScriptRunner
                 while(await reader.ReadLineAsync() is { } line)
                 {
                     if(stdout&&string.Equals(line,expectedReceipt,StringComparison.Ordinal))receipts++;
-                    progress.Report(SecretRedactor.Redact(line));
+                    ReportSafely(SecretRedactor.Redact(line));
                 }
             }
             await Task.WhenAll(ReadAsync(process.StandardOutput,true),ReadAsync(process.StandardError,false),process.WaitForExitAsync());
@@ -85,8 +117,13 @@ internal static class TrustedContractScriptRunner
         }
         finally
         {
+            foreach(var held in readLeases)
+            {
+                try{held.Dispose();}
+                catch(Exception e){ReportSafely("Temporary script lease cleanup warning: "+e.Message);}
+            }
             try{if(Directory.Exists(directory))Directory.Delete(directory,true);}
-            catch(Exception e){progress.Report("Temporary script cleanup warning: "+e.Message);}
+            catch(Exception e){ReportSafely("Temporary script cleanup warning: "+e.Message);}
         }
     }
 }

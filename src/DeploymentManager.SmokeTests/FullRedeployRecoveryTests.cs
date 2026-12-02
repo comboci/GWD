@@ -158,6 +158,51 @@ internal static class FullRedeployRecoveryTests
         Refuses(()=>SqliteSnapshotIntegrity.Verify(database),"SQLite WAL sidecar blocks cold verification");
         Check(File.ReadAllText(database+"-wal")=="synthetic","SQLite sidecar preserved");
         File.Delete(database+"-wal");
+        // V341: database-only contract is independent of coordinated recovery.
+        var onlineBase=Path.Combine(sandbox,"online-project");
+        var dbRoot=Path.Combine(onlineBase,"database");
+        Directory.CreateDirectory(dbRoot);
+        var live=Path.Combine(dbRoot,"live.db");
+        File.Copy(database,live);
+        var onlineProfile=new DeploymentProfile
+        {
+            ApplicationName="GenericSqliteFixture",SiteName="GenericSqliteFixture",AppPoolName="GenericSqliteFixture",
+            HostingRoot=Path.Combine(onlineBase,"host"),DeploymentRoot=Path.Combine(onlineBase,"deployment"),
+            BackupRoot=Path.Combine(onlineBase,"backup"),SourceFolder="",ReadyPublishFolder="",
+            WorkspaceRoot=Path.Combine(onlineBase,"workspace"),DeploymentRepositoryFolder=Path.Combine(onlineBase,"repository"),
+            InstallerCacheFolder=Path.Combine(onlineBase,"installers"),DataProtectionKeyRingPath="",
+            DatabaseMode=DatabaseContract.Local,DatabaseProvider="SQLite",ConnectionStringName="Fixture",
+            DatabaseName="",SqlInstance="",DatabaseFilePath=live,DatabaseCreationPolicy="Application initializes"
+        };
+        var onlineRoot=SqliteOnlineBackupContract.Root(onlineProfile);
+        Check(onlineRoot!=RecoveryPointContract.Root(onlineProfile)&&
+            SqliteOnlineBackupContract.DrillRoot(onlineProfile)!=RecoveryPointContract.DrillRoot(onlineProfile),
+            "online database-only backup and drill roots are independent");
+        var onlineFolder=Path.Combine(onlineRoot,Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(onlineFolder);
+        var onlineFile=Path.Combine(onlineFolder,SqliteOnlineBackupContract.SnapshotName);
+        RecoveryPointContract.CopyExclusiveFileDatabase(live,onlineFile,"SQLite");
+        var onlineContract=typeof(SqliteOnlineBackupContract);
+        var identityMethod=onlineContract.GetMethod("VerifyIdentity",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var payloadMethod=onlineContract.GetMethod("VerifyPayload",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var onlineManifest=new SqliteOnlineBackupManifest(1,SqliteOnlineBackupContract.Kind,Path.GetFileName(onlineFolder),
+            DateTimeOffset.UtcNow,onlineProfile.ApplicationName,onlineProfile.SiteName,onlineProfile.AppPoolName,
+            RecoveryPointContract.DatabaseBinding(onlineProfile),live,SqliteOnlineBackupContract.SnapshotName,
+            new FileInfo(onlineFile).Length,WorkspaceSynchronizer.Hash(onlineFile));
+        Refuses(()=>payloadMethod.Invoke(null,[onlineProfile,onlineFolder,onlineManifest,CancellationToken.None]),"database-only incomplete folder rejected");
+        File.WriteAllText(Path.Combine(onlineFolder,SqliteOnlineBackupContract.ManifestName),System.Text.Json.JsonSerializer.Serialize(onlineManifest));
+        payloadMethod.Invoke(null,[onlineProfile,onlineFolder,onlineManifest,CancellationToken.None]);
+        Check(true,"database-only completed snapshot verified");
+        Refuses(()=>identityMethod.Invoke(null,[onlineProfile,onlineFolder,onlineManifest with{Kind="RECOVERY_POINT"}]),"coordinated receipt cannot authorize online restore");
+        Refuses(()=>identityMethod.Invoke(null,[onlineProfile,onlineFolder,onlineManifest with{DatabaseBinding="foreign"}]),"database-only foreign database binding rejected");
+        Refuses(()=>SqliteOnlineBackupContract.RequireFolder(onlineProfile,Path.Combine(RecoveryPointContract.Root(onlineProfile),Guid.NewGuid().ToString("N"))),
+            "coordinated recovery folder cannot become database-only backup");
+        var extra=Path.Combine(onlineFolder,"extra.bin");File.WriteAllText(extra,"extra");
+        Refuses(()=>payloadMethod.Invoke(null,[onlineProfile,onlineFolder,onlineManifest,CancellationToken.None]),"extra file blocks database-only restore");
+        File.Delete(extra);
+        File.AppendAllText(onlineFile,"tampered");
+        Refuses(()=>payloadMethod.Invoke(null,[onlineProfile,onlineFolder,onlineManifest,CancellationToken.None]),"tampered database-only payload rejected");
+        Check(WorkspaceSynchronizer.Hash(live)==databaseHash,"live fixture unchanged by database-only checks");
         Console.WriteLine(count + " synthetic full-redeploy recovery checks. No real IIS, SQL or production data touched.");
     }
 }

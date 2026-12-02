@@ -7,10 +7,7 @@ function Assert-NspSqliteLiveFile([string]$Path) {
     if([IO.DriveInfo]::new([IO.Path]::GetPathRoot($parent)).DriveType -ne [IO.DriveType]::Fixed){throw 'SQLite requires a fixed local drive.'}
     $item=Get-Item -LiteralPath $Path -Force
     if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 100){throw 'SQLite database missing or unsafe.'}
-    foreach($suffix in @('-wal','-shm','-journal')){
-        $side=Get-Item -LiteralPath ($Path+$suffix) -Force -ErrorAction SilentlyContinue
-        if($null -ne $side -and ($side.PSIsContainer -or ($side.Attributes -band [IO.FileAttributes]::ReparsePoint))){throw 'Unsafe SQLite sidecar path.'}
-    }
+    Assert-GwdSqliteRegularSidecars $Path
 }
 function Copy-NspSqliteOnlineFile([string]$Source,[string]$Destination) {
     Assert-NspSqliteLiveFile $Source

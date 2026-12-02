@@ -1,6 +1,15 @@
 # V339: provider-neutral native SQLite Online Backup API.
 # Trusted embedded helper; no source checkpoint, SQL write, raw WAL copy or
 # source immutable flag. The adapter supplies a validated local path.
+function Assert-GwdSqliteRegularSidecars([string]$Path) {
+    foreach($suffix in @('-wal','-shm','-journal')){
+        try{$item=Get-Item -LiteralPath ($Path+$suffix) -Force -ErrorAction Stop}
+        catch [System.Management.Automation.ItemNotFoundException]{continue}
+        if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+            throw 'Unsafe SQLite transaction sidecar path.'
+        }
+    }
+}
 function Initialize-GwdSqliteBackup {
     if(-not ('GwdSQLiteOnlineBackupV339' -as [type])){
         Add-Type -TypeDefinition @'

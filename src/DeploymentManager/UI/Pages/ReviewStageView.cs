@@ -20,6 +20,8 @@ internal sealed class ReviewStageView : UserControl
     internal Button BackupNow { get; }
     internal Button OpenRecoveryPoints { get; }
     internal Button RestoreDrill { get; }
+    internal Button SqliteOnlineBackup { get; }
+    internal Button SqliteOnlineRestore { get; }
 
     internal ReviewStageView(ReviewStageState state, Control sharedLog)
     {
@@ -68,7 +70,9 @@ internal sealed class ReviewStageView : UserControl
         BackupNow=new Button{Name="BackupNow",Text="Create recovery point now",AutoSize=true,Enabled=!state.OperationRunning};
         OpenRecoveryPoints=new Button{Name="OpenRecoveryPoints",Text="Open recovery points",AutoSize=true,Enabled=!state.OperationRunning};
         RestoreDrill=new Button{Name="RestoreDrill",Text="Restore to new test copy",AutoSize=true,Enabled=!state.OperationRunning};
-        recoveryActions.Controls.AddRange(new Control[]{BackupNow,OpenRecoveryPoints,RestoreDrill});
+        SqliteOnlineBackup=new Button{Name="SqliteOnlineBackup",Text="SQLite online backup (DB only)",AutoSize=true,Enabled=!state.OperationRunning,Visible=false};
+        SqliteOnlineRestore=new Button{Name="SqliteOnlineRestore",Text="SQLite DB-only restore drill",AutoSize=true,Enabled=!state.OperationRunning,Visible=false};
+        recoveryActions.Controls.AddRange(new Control[]{BackupNow,OpenRecoveryPoints,RestoreDrill,SqliteOnlineBackup,SqliteOnlineRestore});
         top.Controls.Add(recoveryActions);
         root.Controls.Add(top, 0, 0);
 

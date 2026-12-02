@@ -75,6 +75,44 @@ public sealed partial class WizardForm
             ratio => _reviewSplitRatio = ratio,
             () => OpenSiteWithBrowser(siteUrl, new BrowserChoice("System Default", null)),
             () => OpenTarget(folder!)));
+        var onlineAllowed=!BlocksGenericWorkflow&&!IsRemoteTarget&&!_profile.UseDefaultIisWebsite&&
+            _profile.DatabaseMode==DatabaseContract.Local&&_profile.DatabaseProvider=="SQLite";
+        view.SqliteOnlineBackup.Visible=onlineAllowed;
+        view.SqliteOnlineRestore.Visible=onlineAllowed;
+        view.SqliteOnlineBackup.Click+=async(_,_)=>await BusyAsync(view.SqliteOnlineBackup,async()=>
+        {
+            if(BlocksGenericWorkflow||IsRemoteTarget)throw new IOException("SQLite online backup requires the standard local workflow.");
+            var snapshot=_profile.SnapshotForHealth();
+            var source=await Task.Run(()=>SqliteOnlineBackupContract.RequireSelection(snapshot));
+            var root=await Task.Run(()=>SqliteOnlineBackupContract.Root(snapshot));
+            if(MessageBox.Show(this,
+                $"Create an online database-only SQLite snapshot? \r\nSource: {source}\r\nBackup root: {root}\r\nIIS will not be stopped. This copies only the selected database, NOT application files, external attachments or other databases. It cannot replace a deployment recovery point.",
+                "Confirm SQLite online backup",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            CancelBackgroundVerification();
+            var point=await Task.Run(()=>_deployment.CreateSqliteOnlineBackupAsync(snapshot));
+            AppendLog("[SQLITE ONLINE] Database-only snapshot completed: "+point);
+            if(!view.IsDisposed)MessageBox.Show(this,"Database-only snapshot verified. No IIS state change or production restore was performed.\r\n"+point,
+                "SQLite backup completed",MessageBoxButtons.OK,MessageBoxIcon.Information);
+        });
+        view.SqliteOnlineRestore.Click+=async(_,_)=>await BusyAsync(view.SqliteOnlineRestore,async()=>
+        {
+            if(BlocksGenericWorkflow||IsRemoteTarget)throw new IOException("SQLite online restore drill requires the standard local workflow.");
+            var snapshot=_profile.SnapshotForHealth();
+            var root=await Task.Run(()=>SqliteOnlineBackupContract.Root(snapshot));
+            if(!Directory.Exists(root))throw new IOException("No SQLite database-only backup folder exists for this project.");
+            using var picker=new FolderBrowserDialog{Description="Choose a completed SQLite online backup folder (database only)",SelectedPath=root,ShowNewFolderButton=false};
+            if(picker.ShowDialog(this)!=DialogResult.OK)return;
+            var point=picker.SelectedPath;
+            var evidence=await Task.Run(()=>_deployment.InspectSqliteOnlineBackup(snapshot,point));
+            if(MessageBox.Show(this,
+                $"Restore SQLite online backup {evidence.Manifest.Id} to a NEW isolated folder?\r\nThis is a database-only test copy; the live database and IIS will not be replaced or reconfigured.",
+                "Confirm SQLite database-only restore drill",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            CancelBackgroundVerification();
+            var restored=await Task.Run(()=>_deployment.RestoreSqliteOnlineBackupAsync(snapshot,point,evidence.ManifestSha256));
+            AppendLog("[SQLITE ONLINE][DRILL] "+restored);
+            if(!view.IsDisposed)MessageBox.Show(this,"Database-only test copy verified; production data unchanged.\r\n"+restored,
+                "SQLite restore drill completed",MessageBoxButtons.OK,MessageBoxIcon.Information);
+        });
         view.BackupNow.Click+=async(_,_)=>await BusyAsync(view.BackupNow,async()=>
         {
             if(BlocksGenericWorkflow||IsRemoteTarget)throw new IOException("Recovery points require the standard local deployment workflow.");

@@ -934,7 +934,7 @@ public sealed partial class DeploymentService
     private static string ValidateLiteralVersion(string? value)
     {
         value = value?.Trim();
-        if (!ReleaseVersionContract.Matches(value, value) || value!.Any(char.IsControl) ||
+        if (string.IsNullOrWhiteSpace(value) || !ReleaseVersionContract.Matches(value, value) || value.Any(char.IsControl) ||
             value.Contains("$(") || value.Contains("@(") || value.Contains("%("))
             throw new IOException("Invalid or nonliteral source release version.");
         return value!;

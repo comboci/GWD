@@ -75,7 +75,7 @@ public sealed class PortfolioDeploymentForm : Form
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;status.Text="Operation running. Do not interrupt an IIS or SQL mutation."; }};
     }
     private void InvalidatePlan(){approved=null;apply.Enabled=false;if(!busy)status.Text="Run Check / Plan for these settings.";}
-    private PortfolioDeploymentRequest Capture(bool execute)
+    private PortfolioDeploymentRequest CaptureRequest(bool execute)
     {
         string Get(string name)=>fields[name].Text.Trim();
         string[] Split(string name)=>Get(name).Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
@@ -88,7 +88,7 @@ public sealed class PortfolioDeploymentForm : Form
     private async Task Execute(bool execute)
     {
         if(busy)return;
-        var request=Capture(execute);
+        var request=CaptureRequest(execute);
         if(execute)
         {
             if(approved==null||System.Text.Json.JsonSerializer.Serialize(approved)!=System.Text.Json.JsonSerializer.Serialize(request with{Apply=false}))

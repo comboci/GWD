@@ -74,6 +74,69 @@ internal static class GenericSourceDiscoveryTests
         Check(LegacyDetection().Mode==DatabaseContract.Unknown,"Conflicting XML and JSON connection key fails closed");
         File.Delete(config);
         Check(LegacyDetection().Provider=="SqlServer","SQL-specific JSON connection evidence recognized without direct package reference");
+        // V324: recognition and engine readiness are deliberately distinct.
+        var layered=Path.Combine(root,"five-layer-web");
+        Write(layered,"src/Web/Web.csproj","""<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include="../Domain/Domain.csproj"/><ProjectReference Include="../Services/Services.csproj"/></ItemGroup></Project>""");
+        Write(layered,"src/Services/Services.csproj","""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include="../Data/Data.csproj"/></ItemGroup></Project>""");
+        Write(layered,"src/Data/Data.csproj","""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include="../Shared/Shared.csproj"/></ItemGroup></Project>""");
+        Write(layered,"src/Domain/Domain.csproj","""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+        Write(layered,"src/Shared/Shared.csproj","""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+        Write(layered,"unrelated/Tool.csproj","<Project />");
+        var layers=GenericSourceDiscovery.Inspect(layered);
+        Check(layers.Ready&&layers.Technology.Kind==WebTechnologyKind.AspNetCore&&layers.Technology.Projects.Length==5&&
+            layers.Technology.Projects.Sum(x=>x.ProjectReferences.Length)==4,"Five reachable projects discovered by literal transitive references; unrelated tooling excluded");
+        Write(layered,"src/Shared/Shared.csproj","""<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="../Missing/Missing.csproj"/></ItemGroup></Project>""");
+        Check(!GenericSourceDiscovery.Inspect(layered).Ready,"Missing required transitive reference blocks build readiness");
+        Write(layered,"src/Shared/Shared.csproj","""<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="$(ExternalProject)" Condition="'$(UseOptional)'=='true'"/></ItemGroup></Project>""");
+        Check(GenericSourceDiscovery.Inspect(layered).Technology.Projects.Any(x=>x.UnresolvedReferenceCount>0),"Dynamic or conditional reference reported without MSBuild evaluation");
+        var classic=Path.Combine(root,"classic-web");
+        Write(classic,"Legacy.vbproj","""<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion><ProjectTypeGuids>{349c5851-65df-11da-9384-00065b846f21}</ProjectTypeGuids></PropertyGroup><ItemGroup><Reference Include="System.Web"/></ItemGroup></Project>""");
+        Write(classic,"Default.aspx","<%@ Page Language=\"VB\" %>");
+        Write(classic,"web.config","<configuration><system.web/></configuration>");
+        var legacyWeb=GenericSourceDiscovery.Inspect(classic);
+        Check(!legacyWeb.Ready&&legacyWeb.Technology.Kind==WebTechnologyKind.AspNetFramework&&legacyWeb.Technology.Frameworks.SequenceEqual(new[]{"v4.8"})&&
+            legacyWeb.Technology.Projects.Single().Language=="VB.NET","Legacy ASP.NET Framework detected with exact framework and language; not marked build-ready");
+        Write(classic,"Core/Core.csproj",web);
+        Check(GenericSourceDiscovery.Inspect(classic).Technology.Kind==WebTechnologyKind.Ambiguous,"Mixed classic and Core startup projects require explicit selection");
+        Check(GenericSourceDiscovery.Inspect(classic,Path.Combine(classic,"Core/Core.csproj")).Ready,"Existing modern C# startup remains selectable in mixed solution");
+        var website=Path.Combine(root,"legacy-website-without-project");
+        Write(website,"web.config","<configuration><system.web/></configuration>");
+        Write(website,"Default.aspx","<%@ Page Language=\"C#\" %>");
+        Check(GenericSourceDiscovery.Inspect(website) is {Ready:false,Technology.Kind:WebTechnologyKind.AspNetWebsite},"ASP.NET Web Site without csproj recognized");
+        var staticSite=Path.Combine(root,"static-web");
+        Write(staticSite,"home.htm","<html></html>");
+        Write(staticSite,"css/site.css","");
+        Write(staticSite,"js/site.js","");
+        var plain=GenericSourceDiscovery.Inspect(staticSite);
+        Check(!plain.Ready&&plain.Technology.Kind==WebTechnologyKind.StaticWeb&&plain.Technology.FrontendTechnologies.SequenceEqual(new[]{"HTML","CSS","JavaScript"}),"Static HTML/CSS/JS site recognized without index.html");
+        var manyStatic=Path.Combine(root,"many-static-roots");
+        Write(manyStatic,"one/home.html","");Write(manyStatic,"two/default.htm","");
+        Check(GenericSourceDiscovery.Inspect(manyStatic).Technology.Kind==WebTechnologyKind.Ambiguous,"Multiple independent HTML roots are not guessed");
+        var frontendOnly=Path.Combine(root,"frontend-only");
+        Write(frontendOnly,"package.json","""{"scripts":{"build":"vite build"},"dependencies":{"react":"18.0.0"},"devDependencies":{"vite":"6.0.0","typescript":"5.0.0"},"packageManager":"pnpm@9.0.0"}""");
+        Write(frontendOnly,"pnpm-lock.yaml","");
+        var react=GenericSourceDiscovery.Inspect(frontendOnly);
+        Check(!react.Ready&&react.Technology.Kind==WebTechnologyKind.JavaScriptFrontend&&react.RequiresNode&&
+            react.Technology.FrontendTechnologies.Contains("React")&&react.Technology.PackageManagers.SequenceEqual(new[]{"pnpm"}),"React/Vite/TypeScript and pnpm detected without execution");
+        Write(frontendOnly,"package.json","""{"scripts":{"build":"ng build"},"dependencies":{"@angular/core":"20.0.0"}}""");
+        Write(frontendOnly,"angular.json","{}");File.Delete(Path.Combine(frontendOnly,"pnpm-lock.yaml"));
+        Check(GenericSourceDiscovery.Inspect(frontendOnly).Technology.FrontendTechnologies.Contains("Angular"),"Angular detected");
+        Write(frontendOnly,"package.json","""{"scripts":{"build":"vite build"},"dependencies":{"vue":"3.0.0"}}""");
+        Check(GenericSourceDiscovery.Inspect(frontendOnly).Technology.FrontendTechnologies.Contains("Vue"),"Vue detected");
+        Write(frontendOnly,"package.json","""{"scripts":{"build":"next build","start":"next start"},"dependencies":{"next":"15.0.0","react":"19.0.0"}}""");
+        Check(GenericSourceDiscovery.Inspect(frontendOnly).Technology.Kind==WebTechnologyKind.JavaScriptServer,"Next.js/SSR evidence is not treated as guaranteed static output");
+        var oldCore=Path.Combine(root,"old-core");
+        Write(oldCore,"Old.csproj","""<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>netcoreapp3.1</TargetFramework></PropertyGroup></Project>""");
+        var old=GenericSourceDiscovery.Inspect(oldCore);
+        Check(!old.Ready&&old.Technology.Kind==WebTechnologyKind.AspNetCore&&old.Technology.Frameworks.Contains("netcoreapp3.1"),"Older ASP.NET Core runtime recognized without claiming support");
+        var blazor=Path.Combine(root,"blazor-wasm");
+        Write(blazor,"Client.csproj","""<Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+        Check(GenericSourceDiscovery.Inspect(blazor) is {Ready:false,Technology.Kind:WebTechnologyKind.BlazorWebAssembly},"Blazor WebAssembly distinguished from server ASP.NET Core");
+        var mixedPhp=Path.Combine(root,"php-mixed");
+        Write(mixedPhp,"Web.csproj",web);Write(mixedPhp,"public/index.php","<?php echo 1;");
+        Check(GenericSourceDiscovery.Inspect(mixedPhp) is {Ready:false,Technology.Kind:WebTechnologyKind.PhpExcluded},"PHP-based and mixed PHP input excluded before selecting .NET startup");
+        var purePhp=Path.Combine(root,"php-only");Write(purePhp,"composer.json","{}");
+        Check(GenericSourceDiscovery.Inspect(purePhp).Technology.Kind==WebTechnologyKind.PhpExcluded,"Composer project excluded");
         Console.WriteLine("Generic source discovery tests complete; no actual build, IIS, SQL or scripts executed.");
     }
 }

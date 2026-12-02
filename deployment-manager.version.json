@@ -1,6 +1,6 @@
 {
-  "version": "323.0.0",
+  "version": "324.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V323 candidate — V322 database stage regression guard and endpoint safety corrections; NOT ACCEPTED"
+  "commitNote": "V324 candidate — technology-aware source inventory and explicit build readiness boundary; NOT ACCEPTED"
 }

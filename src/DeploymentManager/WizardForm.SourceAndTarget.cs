@@ -341,9 +341,12 @@ public sealed partial class WizardForm
                     else
                     {
                         _profile.ApiProjectPath = result.ProjectFile ?? string.Empty;
-                        if (result.ProjectFile is not null) _profile.TargetFrameworkMajor = result.FrameworkMajor;
+                        if (result.FrameworkMajor > 0) _profile.TargetFrameworkMajor = result.FrameworkMajor;
                         _profile.RequiresNode = result.RequiresNode;
-                        detectedRoot.Text = result.ProjectFile is null ? result.Detail : result.SourceRoot + "\r\nWeb project: " + result.ProjectFile;
+                        var technology = result.Discovery?.Technology;
+                        detectedRoot.Text = technology is null ? result.Detail :
+                            technology.Name + (result.SourceRoot is null ? "" : "\r\n" + result.SourceRoot) +
+                            (result.ProjectFile is null ? "\r\n" + result.Detail : "\r\nWeb project: " + result.ProjectFile);
                         detectedRoot.ForeColor = result.Ready ? Color.ForestGreen : Color.Firebrick;
                     }
                     app.ReadOnly = false;site.ReadOnly = pool.ReadOnly = true; // edit IIS identity only in IIS stage

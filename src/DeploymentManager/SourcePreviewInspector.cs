@@ -35,23 +35,47 @@ public sealed partial class WizardForm
             ct.ThrowIfCancellationRequested();
             var app = string.IsNullOrWhiteSpace(validation.ApplicationBinary) ? null : Path.GetFileNameWithoutExtension(validation.ApplicationBinary);
             if (app is not null && app.EndsWith(".Api", StringComparison.OrdinalIgnoreCase)) app = app[..^4];
+            if (!validation.Ok && Directory.Exists(folder))
+            {
+                var detected = GenericSourceDiscovery.Inspect(folder,ct:ct);
+                return new(false,validation.Detail,["Detected technology: "+detected.Technology.Name,
+                    "BLOCKED — "+validation.Detail],1,SourceRoot:folder,CanWatch:true,Discovery:detected);
+            }
             return new(validation.Ok, validation.Detail,
-                [validation.Ok ? "PASS — " + validation.Detail : "FAIL — " + validation.Detail], validation.Ok ? 0 : 1,
+                ["Technology: ASP.NET Core (prepared IIS publish)",validation.Ok ? "PASS — " + validation.Detail : "FAIL — " + validation.Detail], validation.Ok ? 0 : 1,
                 SuggestedIdentity: app, FrameworkMajor:validation.FrameworkMajor, CanWatch: Directory.Exists(folder), Database: DatabaseContract.Detect(folder,null));
         }
 
         var discovery=GenericSourceDiscovery.Inspect(folder,preferredProject,ct);
         var summary=discovery.Evidence.Select(x=>x.Key+": "+x.Value.Length).ToArray();
-        var lines=new List<string>{"Inventory — "+string.Join("; ",summary)};
+        var technology=discovery.Technology;
+        var lines=new List<string>{"Detected technology: "+technology.Name,"Inventory — "+string.Join("; ",summary)};
+        if(technology.Frameworks.Length>0)lines.Add("Declared framework(s): "+string.Join(", ",technology.Frameworks));
+        if(technology.FrontendTechnologies.Length>0)lines.Add("Frontend evidence: "+string.Join(", ",technology.FrontendTechnologies));
+        if(technology.PackageManagers.Length>0)lines.Add("Package managers: "+string.Join(", ",technology.PackageManagers));
+        if(technology.EntryRoot is not null)lines.Add("Detected application root: "+technology.EntryRoot);
+        if(technology.Projects.Length>0)
+        {
+            lines.Add("Project dependency inventory: "+technology.Projects.Length+" project(s).");
+            foreach(var project in technology.Projects.Take(12))
+                lines.Add("  "+project.Path+" — "+project.Language+"; "+project.Technology+
+                    (project.Frameworks.Length>0?"; "+string.Join(", ",project.Frameworks):"")+
+                    "; "+project.ProjectReferences.Length+" literal reference(s)");
+            if(technology.Projects.Length>12)lines.Add("  Additional projects: "+(technology.Projects.Length-12));
+        }
+        lines.AddRange(technology.Findings);
         if(discovery.StartupProject is not { } api)
         {
             lines.Add("BLOCKED — "+discovery.Detail);
-            return new(false,discovery.Detail,lines.ToArray(),1,CanWatch:Directory.Exists(folder),Discovery:discovery);
+            return new(false,discovery.Detail,lines.ToArray(),1,SourceRoot:technology.EntryRoot,CanWatch:Directory.Exists(folder),
+                Database:technology.Kind==WebTechnologyKind.AspNetWebsite&&technology.EntryRoot is not null?DatabaseContract.Detect(technology.EntryRoot,null):null,
+                Discovery:discovery);
         }
-        var sourceRoot=DeploymentService.ResolveCanonicalSourceRoot(folder,api);
-        var name=InferApplicationName(folder,api);
-        lines.Add("PASS — Web project structure: "+api);
-        lines.Add(discovery.FrameworkMajor>0?$"PASS — Target framework: .NET {discovery.FrameworkMajor}":"BLOCKED — Target framework is not established.");
+        var sourceRoot=technology.Kind==WebTechnologyKind.AspNetCore?DeploymentService.ResolveCanonicalSourceRoot(folder,api):discovery.Root;
+        var name=technology.Kind==WebTechnologyKind.AspNetCore?InferApplicationName(folder,api):Path.GetFileNameWithoutExtension(api);
+        lines.Add("Detected web project: "+api);
+        if(discovery.FrameworkMajor>0)lines.Add($"Declared modern .NET major: {discovery.FrameworkMajor}");
+        else if(technology.Frameworks.Length==0)lines.Add("Target framework requires further evaluation.");
         lines.Add(discovery.Ready?"PASS — "+discovery.Detail:"BLOCKED — "+discovery.Detail);
         if(discovery.FrontendRoot is not null)lines.Add("Frontend root: "+discovery.FrontendRoot);
         lines.Add("PASS — Source access/readability (metadata inventory; deployment validation is separate).");

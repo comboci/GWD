@@ -10,9 +10,13 @@ namespace GenericWeb.DeploymentManager.Services;
 // connection-string values. Mutation remains in the deployment engine.
 public sealed record SourceDiscoveryResult(string Root,string? StartupProject,string[] WebProjects,
     int FrameworkMajor,bool RequiresNode,string? FrontendRoot,bool Ready,string Detail,
-    IReadOnlyDictionary<string,string[]> Evidence);
+    IReadOnlyDictionary<string,string[]> Evidence)
+{
+    // Technology recognition is deliberately independent of current engine readiness.
+    public WebTechnologyEvidence Technology { get; init; } = WebTechnologyEvidence.Unknown;
+}
 
-public static class GenericSourceDiscovery
+public static partial class GenericSourceDiscovery
 {
     private static readonly StringComparer Paths=StringComparer.OrdinalIgnoreCase;
     private static readonly HashSet<string> MetadataNames=new(Paths)
@@ -80,13 +84,10 @@ public static class GenericSourceDiscovery
         return full;
     }
 
-    private static bool IsWebProject(string file)
-    {
-        var xml=ProjectXml(file);
-        return xml.Name.LocalName=="Project"&&
-            ((xml.Attribute("Sdk")?.Value??"").Split(';').Any(v=>Paths.Equals(v.Trim(),"Microsoft.NET.Sdk.Web"))||
-            xml.Elements().Any(e=>e.Name.LocalName=="Sdk"&&Paths.Equals((string?)e.Attribute("Name"),"Microsoft.NET.Sdk.Web")));
-    }
+    private static bool HasSdk(XElement xml,string sdk) =>
+        xml.Name.LocalName=="Project" &&
+        ((xml.Attribute("Sdk")?.Value??"").Split(';').Any(v=>Paths.Equals(v.Trim(),sdk))||
+        xml.Elements().Any(e=>e.Name.LocalName=="Sdk"&&Paths.Equals((string?)e.Attribute("Name"),sdk)));
 
     private static string? LiteralFramework(XElement project)
     {
@@ -173,7 +174,8 @@ public static class GenericSourceDiscovery
         {
             ["Solutions"]=[],["Projects"]=[],["Configuration"]=[],["Package manifests"]=[],
             ["Build scripts"]=[],["Publish profiles"]=[],["Migrations"]=[],["Deployment manifests"]=[],
-            ["Runtime metadata"]=[],["Static assets"]=[],["Persistent data candidates"]=[],["Documentation"]=[]
+            ["Runtime metadata"]=[],["Static assets"]=[],["Persistent data candidates"]=[],["Documentation"]=[],
+            ["Web entry files"]=[],["Browser assets"]=[],["Frontend configuration"]=[],["PHP evidence"]=[],["Legacy web configuration"]=[],["NuGet configuration"]=[]
         };
         var pending=new Queue<string>();pending.Enqueue(root);int visited=0;
         while(pending.TryDequeue(out var directory))
@@ -197,11 +199,19 @@ public static class GenericSourceDiscovery
                 }
                 var ext=Path.GetExtension(name);
                 if(new[]{".sln",".slnx"}.Contains(ext,Paths))groups["Solutions"].Add(entry);
-                if(new[]{".csproj",".fsproj",".vbproj"}.Contains(ext,Paths))groups["Projects"].Add(entry);
+                if(new[]{".csproj",".fsproj",".vbproj",".esproj"}.Contains(ext,Paths))groups["Projects"].Add(entry);
+                if(IsPhpEvidence(name))groups["PHP evidence"].Add(entry);
+                if(new[]{".html",".htm",".aspx",".ascx",".ashx",".asmx",".asax",".cshtml",".vbhtml",".razor"}.Contains(ext,Paths))
+                    groups["Web entry files"].Add(entry);
+                if(new[]{".css",".js",".mjs",".cjs",".ts",".tsx",".jsx",".vue",".svelte"}.Contains(ext,Paths))
+                    groups["Browser assets"].Add(entry);
+                if(Paths.Equals(name,"web.config"))groups["Legacy web configuration"].Add(entry);
+                if(Paths.Equals(name,"packages.config"))groups["NuGet configuration"].Add(entry);
+                if(IsFrontendConfiguration(name))groups["Frontend configuration"].Add(entry);
                 if(name.StartsWith("appsettings",StringComparison.OrdinalIgnoreCase)&&Paths.Equals(ext,".json")||
                     MetadataNames.Contains(name)&&new[]{".config",".props",".targets"}.Contains(ext,Paths))
                     groups["Configuration"].Add(entry);
-                if(new[]{"package.json","package-lock.json","pnpm-lock.yaml","yarn.lock","Directory.Packages.props"}.Contains(name,Paths))
+                if(new[]{"package.json","package-lock.json","npm-shrinkwrap.json","pnpm-lock.yaml","yarn.lock","bun.lock","bun.lockb","Directory.Packages.props"}.Contains(name,Paths))
                     groups["Package manifests"].Add(entry);
                 if(new[]{".ps1",".cmd",".bat",".sh"}.Contains(ext,Paths)||name.StartsWith("vite.config.",StringComparison.OrdinalIgnoreCase))
                     groups["Build scripts"].Add(entry);
@@ -226,15 +236,27 @@ public static class GenericSourceDiscovery
         var root=DeploymentPathSafety.Normalize(Path.GetFullPath(folder));
         var groups=Inventory(root,ct);
         var evidence=groups.ToDictionary(x=>x.Key,x=>x.Value.Select(p=>Path.GetRelativePath(root,p)).OrderBy(p=>p,Paths).ToArray(),StringComparer.Ordinal);
-        var web=groups["Projects"].Where(p=>Paths.Equals(Path.GetExtension(p),".csproj")).Where(IsWebProject).OrderBy(p=>p,Paths).ToArray();
-        SourceDiscoveryResult Missing(string detail)=>new(root,null,web,0,false,null,false,detail,evidence);
+        SourceDiscoveryResult Result(string? selected,string[] candidates,int major,bool node,string? frontend,bool ready,string detail,WebTechnologyEvidence technology)
+            => new(root,selected,candidates,major,node,frontend,ready,detail,evidence){Technology=technology};
+        // Conservative source boundary: PHP payloads or Composer manifests cannot
+        // enter the existing .NET build engine, even in a mixed source tree.
+        if(groups["PHP evidence"].Count>0)
+            return Result(null,[],0,false,null,false,"PHP-based or mixed PHP source is outside the supported scope.",
+                new(WebTechnologyKind.PhpExcluded,"PHP excluded",root,[],[],[],[],["Remove unrelated PHP material or select the separate non-PHP application root."]));
+
+        var projects=ReadProjects(root,groups,ct);
+        var web=projects.Values.Where(x=>x.Kind is WebTechnologyKind.AspNetCore or WebTechnologyKind.AspNetFramework or WebTechnologyKind.BlazorWebAssembly)
+            .Select(x=>x.File).OrderBy(x=>x,Paths).ToArray();
+        SourceDiscoveryResult Missing(string detail)=>Result(null,web,0,false,null,false,detail,
+            DescribeProjects(root,projects,null,web.Length>1?WebTechnologyKind.Ambiguous:WebTechnologyKind.Unknown,
+                web.Length>1?"Multiple web startup projects":"Unresolved web startup",null,null));
         var declared=ReadDeclaration(root,"backend","project");
         string? selected=null;
         if(declared is not null)
         {
             var path=RelativeInput(root,declared);
             selected=web.SingleOrDefault(x=>Paths.Equals(x,path));
-            if(selected is null)return Missing("Declared backend.project is missing or is not a supported ASP.NET Core Web project.");
+            if(selected is null)return Missing("Declared backend.project is missing or is not a recognized web project.");
             if(!string.IsNullOrWhiteSpace(preferredProject)&&!Paths.Equals(Path.GetFullPath(preferredProject),selected))
                 return Missing("Saved startup project conflicts with deployment.manifest.json; choose the declared project.");
         }
@@ -244,12 +266,38 @@ public static class GenericSourceDiscovery
             if(selected is null)return Missing("Saved startup project is unavailable; choose a current candidate.");
         }
         else if(web.Length==1)selected=web[0];
-        else return Missing(web.Length==0?"No supported ASP.NET Core Web project detected.":"Multiple web projects detected. Select the intended startup project in this stage.");
+        else if(web.Length>1)return Missing("Multiple web projects detected. Select the intended startup project in this stage.");
+
+        if(selected is null)
+        {
+            var standalone=DescribeStandalone(root,groups,projects,ct);
+            return Result(null,web,0,standalone.Kind is WebTechnologyKind.JavaScriptFrontend or WebTechnologyKind.JavaScriptServer,
+                standalone.Kind is WebTechnologyKind.JavaScriptFrontend or WebTechnologyKind.JavaScriptServer?standalone.EntryRoot:null,
+                false,standalone.Kind==WebTechnologyKind.Unknown?"No recognized web application entry was detected.":
+                standalone.Kind==WebTechnologyKind.Ambiguous?"Multiple possible web roots; select the intended application folder.":
+                "Technology recognized; its build/deployment engine is not implemented in this release.",standalone);
+        }
         ct.ThrowIfCancellationRequested();
+        var info=projects[selected];
+        if(info.Kind!=WebTechnologyKind.AspNetCore)
+        {
+            var technology=DescribeProjects(root,projects,selected,info.Kind,info.Label,null,null);
+            return Result(selected,web,0,false,null,false,
+                "Technology recognized; its build/deployment engine is not implemented in this release.",technology);
+        }
         var major=FrameworkMajor(root,selected);
         var frontend=FindFrontend(root,selected,groups["Package manifests"].Where(p=>Paths.Equals(Path.GetFileName(p),"package.json")));
-        var ready=major>0&&(!frontend.Required||frontend.Root is not null);
-        var detail=major==0?"Target framework cannot be established from literal project metadata; SDK evaluation is required.":frontend.Detail;
-        return new(root,selected,web,major,frontend.Required,frontend.Root,ready,detail,evidence);
+        var package=frontend.Root is null?null:ReadPackage(Path.Combine(frontend.Root,"package.json"),groups);
+        var tech=DescribeProjects(root,projects,selected,info.Kind,info.Label,frontend.Root,package);
+        var graphBlocked=tech.Projects.Any(x=>x.RequiredReferenceProblems>0);
+        var managerBlocked=package is not null&&package.Managers.Any(x=>x!="npm");
+        // Preserve the established C# ASP.NET Core/npm engine boundary. Detection
+        // does not imply support for classic MSBuild, other languages, or JS hosts.
+        var ready=info.Language=="C#"&&major>0&&(!frontend.Required||frontend.Root is not null)&&!graphBlocked&&!managerBlocked;
+        var detail=info.Language!="C#"?"Web language recognized; this build engine currently accepts C# web startup projects only.":
+            major==0?"Target framework cannot be established as a supported modern .NET target; SDK evaluation or an older-runtime build engine is required.":
+            graphBlocked?"A required literal project reference is missing, excluded or outside the selected source. Select the complete source tree.":
+            managerBlocked?"Non-npm or conflicting package-manager evidence detected; the current frontend build engine only supports npm.":frontend.Detail;
+        return Result(selected,web,major,frontend.Required,frontend.Root,ready,detail,tech);
     }
 }

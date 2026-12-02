@@ -13,6 +13,8 @@ public sealed record PublishedWebApplication(string ApplicationBinary,int Framew
     {
         var root=DeploymentPathSafety.Normalize(Path.GetFullPath(folder));
         DeploymentPathSafety.RequirePlainTree(root);
+        if(Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories).Any(x=>GenericSourceDiscovery.IsPhpEvidence(Path.GetFileName(x))))
+            throw new InvalidDataException("PHP or mixed PHP payloads are outside the supported deployment scope.");
         var config=Path.Combine(root,"web.config");
         if(!File.Exists(config)||new FileInfo(config).Length>1024*1024)
             throw new InvalidDataException("A readable bounded web.config is required.");

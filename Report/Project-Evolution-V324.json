@@ -1,0 +1,28 @@
+{
+  "version": "V324.0.0",
+  "parent": "27107f5f462a7e59344f0175f28f8b7e16b8ea58",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "One read-only generic technology classifier integrated into the existing source page, with separate recognition and engine readiness.",
+    "ASP.NET Core modern/older TFMs, classic ASP.NET Framework MSBuild and Web Site, C#/VB.NET/F# evidence, Blazor WebAssembly, standalone HTML/CSS/JS and JavaScript frontend/Node/SSR indicators.",
+    "Literal transitive ProjectReference dependency graph, missing/excluded/external required reference gate, conditional/dynamic evidence reported without execution.",
+    "Frontend dependency and configuration evidence for React, Angular, Vue, Svelte, Next.js, Nuxt, Vite, Webpack, Astro and others; npm/pnpm/yarn/bun lock and package-manager evidence.",
+    "PHP/Composer source excluded conservatively; prepared ANCM publish rejects PHP payloads.",
+    "Existing source/background and database workflow retained; no new window or source execution."
+  ],
+  "limitations": [
+    "Recognition only for classic ASP.NET, legacy Core TFMs, Blazor WASM, standalone static/JavaScript and non-npm or non-C# web startup: these are blocked until their build/publish/IIS strategies exist.",
+    "Literal project graph is not evaluated MSBuild dependency graph or proof of architectural layer count; conditional/imported dependencies remain to be verified during actual build.",
+    "PHP exclusion is conservative for any PHP/Composer evidence in the inspected source tree; use the actual non-PHP application root.",
+    "Legacy Portfolio adapter remains separate pending shared lifecycle parity. Remote IIS still blocked by existing safety gate.",
+    "No Windows build, smoke execution, GitHub Actions, SQL or IIS changes. Existing source guard execution not run."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

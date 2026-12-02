@@ -1,0 +1,18 @@
+{
+  "version": "V311.0.0",
+  "parent": "2a61c27166b946ae6bd273cffb85f76002ad42a1",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Canonical Profiles catalog for GUI and CLI",
+    "Verified migration of legacy Projects with non-destructive archive",
+    "Delete, rename, right-click, manage and export profile copy",
+    "No deployment-time duplicate profile write",
+    "Archive and local DB path protection in diagnostic reset"
+  ],
+  "limitations": [
+    "Owner profile content not inspected; differing settings preserved and require review",
+    "Windows/runtime acceptance pending CI",
+    "Unresolved V310 Portfolio activation HTTP 404"
+  ],
+  "ownerEnvironmentChanged": false
+}

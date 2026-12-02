@@ -30,7 +30,9 @@ public sealed class AppDataService
     public string SettingsFile => Path.Combine(Root, "settings.json");
     public string ErrorReports => Path.Combine(Root, "ErrorReports");
     public string CrashReports => Path.Combine(Root, "CrashReports");
-    public string Projects => Path.Combine(Root, "Projects");
+    public string Profiles => Path.Combine(Root, "Profiles");
+    public string Projects => Profiles; // compatibility API; only one active catalog
+    internal string LegacyProjects => Path.Combine(Root, "Projects");
     public string InternalDiagnosticsFolder => Path.Combine(Root, "InternalDiagnostics");
     private const string RegistryPath = @"Software\NSP\DeploymentManager";
 
@@ -43,7 +45,7 @@ public sealed class AppDataService
         EnsureDirectory(NpmCache, nameof(NpmCache));
         EnsureDirectory(ErrorReports, nameof(ErrorReports));
         EnsureDirectory(CrashReports, nameof(CrashReports));
-        EnsureDirectory(Projects, nameof(Projects));
+        EnsureDirectory(Profiles, nameof(Profiles));
         EnsureDirectory(InternalDiagnosticsFolder, nameof(InternalDiagnosticsFolder));
     }
 
@@ -472,46 +474,29 @@ public sealed class AppDataService
         catch (Exception ex) { InternalDiagnostics.Record(ex, "Load deployment state"); return new(); }
     }
 
+    // Retained for explicit API compatibility; UI deployment no longer writes a
+    // second automatic profile. All readers and writers use the same catalog.
     public void SaveProjectProfile(DeploymentProfile profile)
-    {
-        if (string.IsNullOrWhiteSpace(profile.ApplicationName)) return;
-        var safe = CloneWithoutSecrets(profile);
-        var path = Path.Combine(Projects, SafeProjectFileName(profile.ApplicationName) + ".json");
-        WriteJsonAtomic(path, safe);
-    }
+        => new RecentProjectStore(this).SaveByIdentity(profile);
 
     public DeploymentProfile? LoadProjectProfile(string projectName)
     {
-        if (string.IsNullOrWhiteSpace(projectName)) return null;
-        var direct = Path.Combine(Projects, SafeProjectFileName(projectName) + ".json");
-        try
-        {
-            if (File.Exists(direct)) return JsonSerializer.Deserialize<DeploymentProfile>(File.ReadAllText(direct));
-            foreach (var path in Directory.EnumerateFiles(Projects, "*.json"))
-            {
-                var profile = JsonSerializer.Deserialize<DeploymentProfile>(File.ReadAllText(path));
-                if (string.Equals(profile?.ApplicationName, projectName, StringComparison.OrdinalIgnoreCase)) return profile;
-            }
-        }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Load project profile"); }
-        return null;
+        if(string.IsNullOrWhiteSpace(projectName))return null;
+        var entries=new RecentProjectStore(this).List().Where(x=>x.Valid&&x.Profile is not null).ToArray();
+        // A filename is an unambiguous managed catalog selector; application
+        // names may occur on more than one deployment target.
+        var byFile=entries.Where(x=>string.Equals(x.Name,projectName,StringComparison.OrdinalIgnoreCase)).ToArray();
+        if(byFile.Length==1)return byFile[0].Profile;
+        var byApp=entries.Where(x=>string.Equals(x.Profile!.ApplicationName,projectName,StringComparison.OrdinalIgnoreCase)).ToArray();
+        if(byApp.Length>1)throw new IOException("Multiple projects have this application name. Select the unique managed profile filename.");
+        return byApp.SingleOrDefault()?.Profile;
     }
 
+    public IReadOnlyList<(string ProfileName, DeploymentProfile Profile)> ListManagedProjectProfiles()
+        => new RecentProjectStore(this).List().Where(x=>x.Valid&&x.Profile is not null).Select(x=>(x.Name,x.Profile!)).ToArray();
+
     public IReadOnlyList<DeploymentProfile> ListProjectProfiles()
-    {
-        var result = new List<DeploymentProfile>();
-        if (!Directory.Exists(Projects)) return result;
-        foreach (var path in Directory.EnumerateFiles(Projects, "*.json"))
-        {
-            try
-            {
-                var profile = JsonSerializer.Deserialize<DeploymentProfile>(File.ReadAllText(path));
-                if (profile is not null && !string.IsNullOrWhiteSpace(profile.ApplicationName)) result.Add(profile);
-            }
-            catch (Exception ex) { InternalDiagnostics.Record(ex, "Read project profile list item: " + path); }
-        }
-        return result.OrderBy(x => x.ApplicationName, StringComparer.OrdinalIgnoreCase).ToArray();
-    }
+        => ListManagedProjectProfiles().Select(x=>x.Profile).ToArray();
 
     public DeploymentProfile CreateLegacyProjectProfile(string projectName)
     {

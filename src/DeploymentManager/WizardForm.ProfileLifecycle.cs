@@ -34,6 +34,7 @@ public sealed partial class WizardForm
         {
             if(path is not null)
             {
+                path=new RecentProjectStore(_appData).Import(path);
                 ApplyLoadedProject(path,ReadProjectProfileFile(path));
                 return;
             }
@@ -65,13 +66,14 @@ public sealed partial class WizardForm
         {
             DatabaseContract.ValidateMode(_profile);
             if(string.IsNullOrWhiteSpace(_profile.ApplicationName))throw new InvalidOperationException("Set the application name before saving.");
-            if(choosePath||string.IsNullOrWhiteSpace(path))
+            if(string.IsNullOrWhiteSpace(path))
             {
                 Directory.CreateDirectory(ProfilesFolder);
                 using var dialog=new SaveFileDialog{Title="Save Project Profile",Filter="Deployment profile (*.json)|*.json",
                     InitialDirectory=ProfilesFolder,FileName=path??SanitizeFileName(_profile.ApplicationName)+".json",AddExtension=true,DefaultExt="json",OverwritePrompt=true};
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return false;
                 path=Path.GetFullPath(dialog.FileName);
+                if(File.Exists(path))throw new IOException("A profile with that name already exists. Open that project, or choose another name.");
             }
             if(string.Equals(path,_selectedProjectPath,StringComparison.OrdinalIgnoreCase) && (!File.Exists(path)||WorkspaceSynchronizer.Hash(path!)!=_savedProfileFileHash))
                 throw new IOException("The saved profile changed or disappeared outside GWD. Reload it or Save As a different file.");
@@ -80,21 +82,8 @@ public sealed partial class WizardForm
             UpdateNavigationState();
             try
             {
-                var expectedFileHash=File.Exists(path!)?WorkspaceSynchronizer.Hash(path!):null;
-                await Task.Run(()=>
-                {
-                    using var lease=new Mutex(false,@"Global\NSP.GWD.ProjectProfileWriter.V1");
-                    bool acquired=false;
-                    try
-                    {
-                        try{acquired=lease.WaitOne(TimeSpan.FromSeconds(5));}catch(AbandonedMutexException){acquired=true;}
-                        if(!acquired)throw new IOException("Another profile writer is active.");
-                        var actual=File.Exists(path!)?WorkspaceSynchronizer.Hash(path!):null;
-                        if(actual!=expectedFileHash)throw new IOException("Profile changed while saving; reload or Save As.");
-                        WriteProjectProfileFile(path!,captured,locked);
-                    }
-                    finally{if(acquired)lease.ReleaseMutex();}
-                });
+                var expectedFileHash=_selectedProjectPath is null?null:_savedProfileFileHash;
+                await Task.Run(()=>new RecentProjectStore(_appData).Save(path!,captured,locked,expectedFileHash));
                 var verified=await Task.Run(()=>ReadProjectProfileFile(path!));
                 if(JsonSerializer.Serialize(verified.Profile)!=JsonSerializer.Serialize(captured)||verified.SourceLocked!=locked)
                     throw new IOException("Saved profile verification differs.");
@@ -131,7 +120,10 @@ public sealed partial class WizardForm
     private void PopulateRecentProjects(ToolStripMenuItem menu)
     {
         menu.DropDownItems.Clear();
-        foreach(var entry in new RecentProjectStore(_appData).List())
+        IReadOnlyList<RecentProject> entries;
+        try{entries=new RecentProjectStore(_appData).List();}
+        catch(Exception ex){menu.DropDownItems.Add(new ToolStripMenuItem("Profile inventory blocked — "+SecretRedactor.Redact(ex.Message)){Enabled=false});return;}
+        foreach(var entry in entries)
         {
             var item=new ToolStripMenuItem(entry.Name+" — "+(entry.LastUseUtc==DateTime.MinValue?"Unknown":entry.LastUseUtc.ToLocalTime().ToString("g"))){Enabled=entry.Valid&&CanNavigateInteractively(),ToolTipText=entry.Path+Environment.NewLine+entry.Detail};
             item.Click+=async(_,_)=>await LoadRecentProjectAsync(entry.Path);
@@ -151,6 +143,30 @@ public sealed partial class WizardForm
         }
         catch(Exception ex){MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Profile load failed",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
         finally{_pageActionRunning=false;if(!IsDisposed&&!Disposing)UpdateNavigationState();}
+    }
+
+    private async Task ManageProjectsAsync()
+    {
+        if(!CanNavigateInteractively())return;
+        using var dialog=new StartWindow(_appData,manageOnly:true,activeProfile:_selectedProjectPath);
+        if(dialog.ShowDialog(this)==DialogResult.OK&&dialog.SelectedProfile is { } path)
+            await LoadRecentProjectAsync(path);
+    }
+
+    private void ExportProfileCopy()
+    {
+        if(!CanNavigateInteractively())return;
+        using var pick=new SaveFileDialog{Title="Export a profile copy (not a managed project)",Filter="Project profile (*.json)|*.json",FileName=SanitizeFileName(_profile.ApplicationName)+".json",AddExtension=true,DefaultExt="json",OverwritePrompt=true};
+        if(pick.ShowDialog(this)!=DialogResult.OK)return;
+        try
+        {
+            var path=DeploymentPathSafety.Normalize(pick.FileName);
+            if(DeploymentPathSafety.Contains(DeploymentPathSafety.Normalize(_appData.Root),path))
+                throw new IOException("Export outside GWD's internal data folders. Use Save Profile for the managed copy.");
+            WriteProjectProfileFile(path,_profile.SnapshotForHealth(),_sourceLocked);
+            MessageBox.Show(this,"Profile copy exported; the managed project was not changed.","Export Profile Copy");
+        }
+        catch(Exception ex){MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Export blocked",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
     }
 
     private void OpenGlobalSettingsHub()

@@ -8,9 +8,9 @@ const engine=app('Services/DeploymentService.cs'),port=app('Services/IisPortSafe
 const portfolio=app('PortfolioDeploymentForm.cs'),sqlScript=app('PortfolioDeployment/Initialize-NSPPortfolioSql.ps1');
 const checks=[
  ['startup before main; no auto deploy',ordered(app('Program.cs'),'new StartWindow','start.ShowDialog()','InitializeStartupProject','Application.Run(main)')&&!start.includes('DeployAsync(')],
- ['recent inventory shares actual profile store and last use',start.includes('new(data)')&&recent.includes('ProfilesFolder, data.Projects')&&recent.includes('RecordUse(')&&p.includes('new RecentProjectStore(_appData).List()')],
+ ['recent inventory shares actual profile store and last use',start.includes('new(data)')&&recent.includes('Scan(ProfilesFolder)')&&recent.includes('Scan(data.LegacyProjects)')&&recent.includes('RecordUse(')&&p.includes('new RecentProjectStore(_appData).List()')],
  ['new OFF, loaded ON; explicit action',pr.includes('_autoDeployAllowed = false;')&&p.includes('_autoDeployAllowed=true;')&&w.includes('CanAutoDeployStart() && _autoDeployAllowed')],
- ['profile save and concurrent change checks',p.includes('RequireSavedProjectProfile()')&&p.includes('Profile changed while saving')&&p.includes('WriteProjectProfileFile(path!,captured,locked)')&&w.includes('RequireSavedProjectProfile();')&&p.includes('ConfirmProjectSwitchAsync')],
+ ['profile save and concurrent change checks',p.includes('RequireSavedProjectProfile()')&&recent.includes('Profile changed while saving')&&p.includes('new RecentProjectStore(_appData).Save(path!,captured,locked,expectedFileHash)')&&w.includes('RequireSavedProjectProfile();')&&p.includes('ConfirmProjectSwitchAsync')],
  ['global settings not duplicate dependency editor',w.includes('OpenGlobalSettingsHub()')&&p.includes('OpenProjectSettings()')&&dep.includes('mode.Enabled = false;')&&!dep.includes('paths.Click +=')],
  ['independent pool and no fabricated db name',sv.includes('ApplicationPool')&&src.includes('_profile.AppPoolName = pool.Text.Trim()')&&!src.includes('_profile.AppPoolName = _profile.SiteName')&&!src.includes('database.Text = simple;')],
  ['database type evidence and unknown fail closed',db.includes('Unsupported database manifest schema.')&&db.includes('An empty connection string is not proof of no database')&&db.includes('Database type is Unknown')&&nav.includes('Services.DatabaseContract.NeedsSql(_profile)')],
@@ -21,7 +21,7 @@ const checks=[
  ['missing site distinguished; cleanup does not delete',engine.includes('IisInventoryParser.ParseSiteNames')&&engine.includes('No Previous Deployment Found')&&engine.includes('FAST_BASELINE_MISSING')&&clean.includes('Delete all IIS websites — BLOCKED')&&!clean.includes('Directory.Delete(')],
  ['dedicated SQL storage and HTTP contract preserved',portfolio.includes('DatabaseCreationDirectory')&&portfolio.includes('StoreProjectSettings(request)')&&sqlScript.includes('Get-NspDatabasePlacement')&&sqlScript.includes('Existing NSPPortfolio files retained')&&app('PortfolioDeployment/NSPPortfolio.Common.ps1').includes('$script:NspPort = 5088')],
  ['new runtime fixtures in CI',read('.github/workflows/portfolio-http.yml').includes('--v310-workflow')&&read('src/DeploymentManager.SmokeTests/Program.cs').includes('V310WorkflowTests.Run(testRoot)')],
- ['version consistent and not accepted',read('Directory.Build.props').includes('<DeploymentManagerVersion>310.0.0</DeploymentManagerVersion>')&&JSON.parse(read('deployment-manager.version.json')).version==='310.0.0'&&read('deployment-manager.version.json').includes('NOT ACCEPTED')]
+ ['successor version consistent and not accepted',read('Directory.Build.props').includes('<DeploymentManagerVersion>'+JSON.parse(read('deployment-manager.version.json')).version+'</DeploymentManagerVersion>')&&Number(JSON.parse(read('deployment-manager.version.json')).version.split('.')[0])>=310&&read('deployment-manager.version.json').includes('NOT ACCEPTED')]
 ];
 for(const [name,ok] of checks){assert(ok,name);console.log('PASS: '+name);}
 console.log(checks.length+' source guards; runtime/Windows acceptance separate.');

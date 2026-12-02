@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V310-R",
+  "release": "V311-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -19,9 +19,9 @@
       "file": "src/DeploymentManager.Cli/Program.cs",
       "historicalBlobSha": "f5e47bf6a77796a82af330d5fa51871b1213679c",
       "v289BlobSha": "f5e47bf6a77796a82af330d5fa51871b1213679c",
-      "currentBlobSha": "c9d8e7a175cf3416686cb7fdf358736014535eaa",
+      "currentBlobSha": "dd2d8e90b1c537714039fa6062de1acb9b910da1",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V310 explicitly validates database mode and persisted first SQL placement before CLI deployment, and skips SQL provisioning for local-file/no-database profiles."
+      "reason": "V311 CLI uses canonical profile catalog and exposes profile filename; removes synthetic legacy resurrection while preserving V310 database and deployment safeguards."
     },
     {
       "file": "src/DeploymentManager/Models/DeploymentHistoryModels.cs",
@@ -43,9 +43,9 @@
       "file": "src/DeploymentManager/Services/AppDataService.cs",
       "historicalBlobSha": "48b5e5070667fff6cf5d235e154bb842196ad576",
       "v289BlobSha": "ad28d72990eaffe25dfa02b372b6b789aa7b6216",
-      "currentBlobSha": "226618ed6bc944c511e4c3534187168d8b4f18ee",
+      "currentBlobSha": "927039917bb5bf580acc586979704889877fccab",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V299 stores independent mode policies atomically and distinguishes current project result from prior recovery evidence."
+      "reason": "V311 consolidates profile listing, saving and lookup under one managed Profiles catalog; legacy Projects becomes migration input only, with verified archives."
     },
     {
       "file": "src/DeploymentManager/Services/BackgroundHealthMonitor.cs",
@@ -247,7 +247,8 @@
     "tests/verify-v307-restore-build.cjs",
     "tests/verify-v308-audit.cjs",
     "tests/verify-v309-contract-routing.cjs",
-    "tests/verify-v310-workflow.cjs"
+    "tests/verify-v310-workflow.cjs",
+    "tests/verify-v311-profile-catalog.cjs"
   ],
   "anchors": [
     {

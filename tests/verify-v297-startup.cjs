@@ -7,7 +7,7 @@ const policy=app('WizardForm.Dependencies.cs'), source=app('WizardForm.SourceAnd
 const deploy=section(w,'private async Task DeployAsync()','private async Task NotifyDeploymentOutcomeAsync');
 const start=section(q,'public void Start(','internal void BindVerifiedSourceFingerprint');
 const checks=[
- ['elapsed starts before optional preparation',ordered(deploy,'elapsedTimer.Tick +=','elapsedTimer.Start();','_deploymentStatus = "DEPLOYMENT IN PROGRESS"','_appData.SaveProjectProfile(_profile)','_history.BeginAttempt','codeQuality.Start(')],
+ ['elapsed starts before optional preparation',ordered(deploy,'elapsedTimer.Tick +=','elapsedTimer.Start();','_deploymentStatus = "DEPLOYMENT IN PROGRESS"','RequireSavedProjectProfile();','_history.BeginAttempt','codeQuality.Start(')],
  ['no duplicated pre-deploy source scan',!start.includes('Directory.')&&!start.includes('File.')&&!start.includes('Fingerprint(root)')&&!q.includes('EnumerateSource(')&&start.includes('initializeStore: false')],
  ['no initial store writes on fast collector',collector.includes('if (initializeStore) { _store.Retain(); _store.Save(Build); }')&&collector.includes('if (_deferredStoreInitialization) _store.Retain(50, Build.BuildId);')],
  ['fingerprint from required verified inventory only',ordered(d,'PrepareStableWorkspace(profile, ct)','verifiedFastInputs = sync.VerifiedSourceFiles','BindVerifiedSourceFingerprint(sync.VerifiedSourceFiles)')&&q.includes('SHA256-InventoryV1:')&&q.includes('SourceFingerprint = "Unavailable"')],

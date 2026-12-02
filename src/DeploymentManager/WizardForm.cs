@@ -151,7 +151,7 @@ public sealed partial class WizardForm : Form
     private CancellationTokenSource? _deploymentCts;
     private bool _deploymentCancelConfirmationOpen;
     private CancellationTokenSource? _autoDeployCts;
-    private string ProfilesFolder => Path.Combine(_appData.Root, "Profiles");
+    private string ProfilesFolder => _appData.Profiles;
 
     private bool _ownedResourcesReleased;
 
@@ -555,6 +555,8 @@ public sealed partial class WizardForm : Form
         var recentMenu = new ToolStripMenuItem("Recent Projects");
         recentMenu.DropDownOpening += (_, _) => PopulateRecentProjects(recentMenu);
         projectMenu.DropDownItems.Add(recentMenu);
+        projectMenu.DropDownItems.Add(new ToolStripMenuItem("Manage Projects...", null, async (_, _) => await ManageProjectsAsync()));
+        projectMenu.DropDownItems.Add(new ToolStripMenuItem("Export Profile Copy...", null, (_, _) => ExportProfileCopy()));
         projectMenu.DropDownItems.Add(new ToolStripMenuItem("Project Settings...", null, (_, _) => OpenProjectSettings()));
         var autoPolicy = new ToolStripMenuItem("Auto Deploy enabled") { CheckOnClick = false };
         autoPolicy.Click += (_, _) => { if (CanNavigateInteractively()) { _autoDeployAllowed = !_autoDeployAllowed; UpdateNavigationState(); } };
@@ -2080,8 +2082,8 @@ public sealed partial class WizardForm : Form
             SetDeploymentWork("Saving deployment state and profile");
             await Task.Run(() => _appData.SaveState(_persistentState), ct);
             ct.ThrowIfCancellationRequested();
-            AppendLog("[PREPARE] Saving project profile...");
-            await Task.Run(() => _appData.SaveProjectProfile(_profile), ct);
+            AppendLog("[PREPARE] Rechecking saved project profile; no duplicate snapshot is created.");
+            RequireSavedProjectProfile();
             ct.ThrowIfCancellationRequested();
             SetDeploymentWork("Recording deployment history");
             AppendLog("[PREPARE] Recording deployment history...");

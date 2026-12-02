@@ -14,6 +14,11 @@ internal static class Program
 
         try
         {
+            if(args.Contains("--v311-profile-catalog"))
+            {
+                V311ProfileCatalogTests.Run(testRoot);
+                return 0;
+            }
             if(args.Contains("--v310-workflow"))
             {
                 V310WorkflowTests.Run(testRoot);

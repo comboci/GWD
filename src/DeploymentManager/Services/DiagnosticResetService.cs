@@ -51,11 +51,13 @@ public static class DiagnosticResetService
         // diagnostic store. Include saved project profiles and global paths.
         IEnumerable<string?> ProtectedPaths(DeploymentProfile p) =>
             [p.SourceFolder, p.ReadyPublishFolder, p.HostingRoot, p.DeploymentRoot, p.BackupRoot,
-             p.WorkspaceRoot, p.DeploymentRepositoryFolder, p.InstallerCacheFolder, p.DataProtectionKeyRingPath];
+             p.WorkspaceRoot, p.DeploymentRepositoryFolder, p.InstallerCacheFolder, p.DataProtectionKeyRingPath,
+             p.DatabaseFilePath, p.DatabaseCreationDirectory, p.PortfolioAssetRoot];
         var protectedPaths = new[]
         {
             data.SettingsFile, data.StateFile, data.Projects, data.Cache,
-            Path.Combine(data.Root, "Profiles"), Path.Combine(data.Root, "IisAttempts"),
+            data.LegacyProjects, data.Profiles, Path.Combine(data.Root,"ProfileArchive"), Path.Combine(data.Root,"ProfileUsage"),
+            Path.Combine(data.Root, "IisAttempts"),
             data.GetDeploymentRepositoryFolder(), data.GetWorkspaceRoot(), data.GetManagerReleaseRoot()
         }.Concat(ProtectedPaths(profile)).Concat(data.ListProjectProfiles().SelectMany(ProtectedPaths))
          .Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();

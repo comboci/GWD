@@ -14,7 +14,7 @@ public sealed partial class WizardForm
 
     // Complete flat JSON remains compatible with DeploymentProfile readers.
     // The model's JsonIgnore contract excludes passwords and verification state.
-    private static void WriteProjectProfileFile(string path, DeploymentProfile profile, bool sourceLocked)
+    internal static void WriteProjectProfileFile(string path, DeploymentProfile profile, bool sourceLocked)
     {
         var node = JsonSerializer.SerializeToNode(profile)!.AsObject();
         node["SchemaVersion"] = ProjectFileSchema;
@@ -108,7 +108,7 @@ public sealed partial class WizardForm
     private async Task SaveProfileFromMenuAsync()
     {
         if (!CanNavigateInteractively()) return;
-        await SaveSelectedProjectAsync(choosePath: true);
+        await SaveSelectedProjectAsync(choosePath: false);
     }
 
     private async Task LoadProfileFromMenuAsync()
@@ -122,8 +122,8 @@ public sealed partial class WizardForm
             if (dialog.ShowDialog(this) != DialogResult.OK || !CanNavigateInteractively() || !await ConfirmProjectSwitchAsync() || !DrainSettingsSaves()) return;
             _pageActionRunning = true;
             UpdateNavigationState();
-            var path = dialog.FileName;
-            // Validate the entire file before replacing live state.
+            var path = await Task.Run(() => new RecentProjectStore(_appData).Import(dialog.FileName));
+            // Validate the managed copy before replacing live state.
             var imported = await Task.Run(() => ReadProjectProfileFile(path));
             if (IsDisposed || Disposing) return;
             ApplyLoadedProject(path, imported);

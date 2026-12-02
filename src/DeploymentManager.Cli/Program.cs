@@ -67,10 +67,11 @@ internal static class CliApplication
         var appData = new AppDataService();
         if (args.Command == "projects" && args.Subcommand == "list")
         {
-            var projects = appData.ListProjectProfiles().Select(PublicProfile).ToList();
-            var legacy = appData.GetDeploymentIdentitySettings();
-            if (!projects.Any(x => string.Equals(x["name"]?.ToString(), legacy.ApplicationName, StringComparison.OrdinalIgnoreCase)))
-                projects.Add(PublicProfile(appData.CreateLegacyProjectProfile(legacy.ApplicationName)));
+            var projects = appData.ListManagedProjectProfiles().Select(x =>
+            {
+                var item=PublicProfile(x.Profile);item["profileName"]=x.ProfileName;return item;
+            }).ToList();
+            // No synthetic legacy row: a deleted profile must not reappear.
             return CliResult.Ok("projects list", null, new() { ["projects"] = projects });
         }
 
@@ -531,11 +532,7 @@ internal static class CliApplication
     {
         var stored = appData.LoadProjectProfile(name);
         if (stored is not null) return stored;
-        var identity = appData.GetDeploymentIdentitySettings();
-        if (!string.Equals(identity.ApplicationName, name, StringComparison.OrdinalIgnoreCase)) throw new CliFailure(9, "Project was not found: " + name);
-        var legacy = appData.CreateLegacyProjectProfile(name);
-        appData.SaveProjectProfile(legacy);
-        return legacy;
+        throw new CliFailure(9, "Managed project was not found: " + name + ". Save or import its profile explicitly in GWD.");
     }
 
     private static IDisposable AcquireProjectLock(string project)

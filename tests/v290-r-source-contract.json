@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V300-R",
+  "release": "V301-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -110,9 +110,9 @@
       "file": "src/DeploymentManager/Services/DeploymentService.cs",
       "historicalBlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
       "v289BlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
-      "currentBlobSha": "9a6f239d8c8dcfb3523500d61f107125aae6824a",
+      "currentBlobSha": "67b46b79c5544d46b54a94ea7285a52abc005ec4",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V300 prunes generated regression/closeout/recovery outputs during source discovery, fingerprint input selection, canonical root fallback and static web asset metadata repair. Existing authoritative SHA256, IIS and recovery protections remain."
+      "reason": "V301 reuses the aggregate fingerprint scratch buffer without changing the byte stream; V300 exclusions and authoritative IIS/SQL/recovery protections remain."
     },
     {
       "file": "src/DeploymentManager/Services/EmailNotificationService.cs",
@@ -214,9 +214,9 @@
       "file": "src/DeploymentManager/Services/WorkspaceSynchronizer.cs",
       "historicalBlobSha": "fc9d5f7a0d3b67fbde84271244aabb8a04c5e2bc",
       "v289BlobSha": "fc9d5f7a0d3b67fbde84271244aabb8a04c5e2bc",
-      "currentBlobSha": "73d333d19cfb5a3d4820aefd3f90d698ad74d755",
+      "currentBlobSha": "46112c22ebe72c2d9ebbde2cf5d73048e7ecf420",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V300 reserves generated output directory names and shares the same pruning policy with manifest discovery. All included files still receive full SHA256 sync/verification. Existing archive copies are not deleted."
+      "reason": "V301 retains V300 exclusions and all four SHA256 inventory passes while reusing hash scratch state, bounding ordinary success logs and reporting exact bytes/time and terminal progress."
     }
   ],
   "currentVerifiers": [
@@ -237,7 +237,8 @@
     "tests/verify-v297-startup.cjs",
     "tests/verify-v298-sql-timed-reset.cjs",
     "tests/verify-v299-project-workflow.cjs",
-    "tests/verify-v300-source-exclusions.cjs"
+    "tests/verify-v300-source-exclusions.cjs",
+    "tests/verify-v301-workspace-performance.cjs"
   ],
   "anchors": [
     {

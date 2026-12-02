@@ -50,30 +50,41 @@ public static class WorkspaceSynchronizer
 
     private static string Hash(string file, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        using var stream = File.OpenRead(file);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(128 * 1024);
-        try
-        {
-            while (true)
-            {
-                ct.ThrowIfCancellationRequested();
-                var read = stream.Read(buffer, 0, buffer.Length);
-                if (read == 0) break;
-                hash.AppendData(buffer.AsSpan(0, read));
-            }
-            return Convert.ToHexString(hash.GetHashAndReset());
-        }
+        try { return Hash(file, ct, buffer, hash, out _); }
         finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
+    }
+
+    // One scratch buffer and SHA256 state per scan, never a cached file digest.
+    // GetHashAndReset isolates each completed file; failure aborts the scan.
+    private static string Hash(string file, CancellationToken ct, byte[] buffer,
+        IncrementalHash hash, out long bytesRead)
+    {
+        ct.ThrowIfCancellationRequested();
+        bytesRead = 0;
+        using var stream = File.OpenRead(file);
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var read = stream.Read(buffer, 0, buffer.Length);
+            if (read == 0) break;
+            hash.AppendData(buffer.AsSpan(0, read));
+            bytesRead += read;
+        }
+        return Convert.ToHexString(hash.GetHashAndReset());
     }
 
     private static Dictionary<string, string> Scan(string root, CancellationToken ct, Action<string> log, string phase, Action<string, int, int?>? reportProgress)
     {
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
         var progress = System.Diagnostics.Stopwatch.StartNew();
+        long hashedBytes = 0;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         log("[WORKSPACE] " + phase + " started.");
         reportProgress?.Invoke(phase, 0, null);
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(128 * 1024);
         void Visit(string directory)
         {
             foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
@@ -87,7 +98,8 @@ public static class WorkspaceSynchronizer
                 if (attributes.HasFlag(FileAttributes.Directory)) Visit(entry);
                 else
                 {
-                    files.Add(relative, Hash(entry, ct));
+                    files.Add(relative, Hash(entry, ct, buffer, hash, out var bytesRead));
+                    hashedBytes += bytesRead;
                     if (progress.Elapsed >= TimeSpan.FromSeconds(2))
                     {
                         log($"[WORKSPACE] {phase}: {files.Count:N0} files hashed; still running.");
@@ -97,8 +109,9 @@ public static class WorkspaceSynchronizer
                 }
             }
         }
-        Visit(root);
-        log($"[WORKSPACE] {phase} completed: {files.Count:N0} files.");
+        try { Visit(root); }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
+        log($"[WORKSPACE] {phase} completed: {files.Count:N0} files. hashBytes={hashedBytes}; elapsedMs={elapsed.ElapsedMilliseconds}");
         reportProgress?.Invoke(phase, files.Count, files.Count);
         return files;
     }
@@ -124,18 +137,28 @@ public static class WorkspaceSynchronizer
         var obsolete = actual.Keys.Where(k => !expected.ContainsKey(k)).ToArray();
         var total = checked(expected.Count + obsolete.Length);
         var processed = 0;
+        var syncElapsed = System.Diagnostics.Stopwatch.StartNew();
+        var syncProgress = System.Diagnostics.Stopwatch.StartNew();
         reportProgress?.Invoke("Workspace sync", 0, total);
         void ReportSyncItem()
         {
             processed++;
-            reportProgress?.Invoke("Workspace sync", processed, total);
+            if (processed == total || syncProgress.ElapsedMilliseconds >= 250)
+            {
+                reportProgress?.Invoke("Workspace sync", processed, total);
+                syncProgress.Restart();
+            }
         }
         foreach (var (relative, hash) in expected)
         {
             ct.ThrowIfCancellationRequested();
             if (actual.TryGetValue(relative, out var destinationHash) && hash == destinationHash)
             {
-                unchanged++; log($"[WORKSPACE] Unchanged: {relative}"); ReportSyncItem(); continue;
+                unchanged++;
+                // Keep one deterministic sample for existing diagnostic/fault-injection
+                // consumers. Thousands of unchanged files need no individual disk/UI log.
+                if (unchanged == 1) log($"[WORKSPACE] Unchanged: {relative}");
+                ReportSyncItem(); continue;
             }
             var destination = Path.Combine(workspace, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
@@ -154,6 +177,7 @@ public static class WorkspaceSynchronizer
             removed++; log($"[WORKSPACE] Removed: {relative}");
             ReportSyncItem();
         }
+        log($"[WORKSPACE] Copy/remove completed: Added: {added}; Updated: {updated}; Removed: {removed}; Unchanged: {unchanged}; elapsedMs={syncElapsed.ElapsedMilliseconds}");
         var verified = Verify(source, workspace, log, ct, expected, reportProgress);
         ct.ThrowIfCancellationRequested();
         var manifestPath = Path.Combine(workspace, Manifest);
@@ -175,6 +199,8 @@ public static class WorkspaceSynchronizer
         int verified = 0, mismatch = 0;
         var paths = sources.Keys.Union(destinations.Keys, StringComparer.OrdinalIgnoreCase)
             .Union(expected?.Keys ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase).OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToArray();
+        var comparisonElapsed = System.Diagnostics.Stopwatch.StartNew();
+        var comparisonProgress = System.Diagnostics.Stopwatch.StartNew();
         reportProgress?.Invoke("Workspace SHA256 comparison", 0, paths.Length);
         foreach (var relative in paths)
         {
@@ -187,10 +213,18 @@ public static class WorkspaceSynchronizer
                 mismatch++;
                 log($"[WORKSPACE] Mismatch: {relative}; source SHA256={sourceHash ?? "MISSING"}; workspace SHA256={workspaceHash ?? "MISSING"}; source snapshot stable={stable}");
             }
-            else { verified++; log($"[WORKSPACE] Verified: {relative}; SHA256={sourceHash}"); }
-            reportProgress?.Invoke("Workspace SHA256 comparison", verified + mismatch, paths.Length);
+            else
+            {
+                verified++;
+                if (verified == 1) log($"[WORKSPACE] Verified: {relative}; SHA256={sourceHash}");
+            }
+            if (verified + mismatch == paths.Length || comparisonProgress.ElapsedMilliseconds >= 250)
+            {
+                reportProgress?.Invoke("Workspace SHA256 comparison", verified + mismatch, paths.Length);
+                comparisonProgress.Restart();
+            }
         }
-        log($"[WORKSPACE] Verification: Verified: {verified}; Mismatch: {mismatch}");
+        log($"[WORKSPACE] Verification: Verified: {verified}; Mismatch: {mismatch}; elapsedMs={comparisonElapsed.ElapsedMilliseconds}");
         if (mismatch != 0) throw new InvalidOperationException($"Workspace SHA256 verification failed ({mismatch} mismatch). Build/Publish blocked.");
         return verified;
     }

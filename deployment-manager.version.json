@@ -1,6 +1,6 @@
 {
-  "version": "300.0.0",
+  "version": "301.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V300 — generated regression-output exclusions and performance benchmark plan; Windows acceptance pending"
+  "commitNote": "V301 — bounded workspace logging, reusable hash scratch space and measured SHA256 scan diagnostics; Windows acceptance pending"
 }

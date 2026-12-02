@@ -7,7 +7,7 @@ const fingerprint=section(d,'private static IEnumerable<string> EnumerateFingerp
 const canonical=section(d,'public static string ResolveCanonicalSourceRoot(','private static string HashSingleFile(');
 const checks=[
  ['reserved output names only added to existing exclusions',sync.includes('".closeout", ".recovery", "TestResults"')&&!sync.includes('"tests",')],
- ['pruned workspace hashing',ordered(scan,'IsExcludedDirectoryName(Path.GetFileName(entry))','Visit(entry)','Hash(entry, ct)')],
+ ['pruned workspace hashing',ordered(scan,'IsExcludedDirectoryName(Path.GetFileName(entry))','Visit(entry)','Hash(entry, ct, buffer, hash, out var bytesRead)')],
  ['same pruning for fingerprints',fingerprint.includes('WorkspaceSynchronizer.IsExcluded(relative + "/.fingerprint-input")')],
  ['project and Node discovery use pruned manifest enumeration',env.includes('WorkspaceSynchronizer.EnumerateSourceManifests(sourceFolder, "*.csproj")')&&env.includes('WorkspaceSynchronizer.EnumerateSourceManifests(sourceFolder, "package.json")')],
  ['preview and watcher respect policy',p.includes('WorkspaceSynchronizer.IsExcluded(relative)')&&p.includes('!WorkspaceSynchronizer.IsExcludedDirectoryName(Path.GetFileName(directory))')],

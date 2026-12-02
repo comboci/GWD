@@ -228,13 +228,14 @@ public sealed partial class DeploymentService
     private static string HashFiles(IEnumerable<string> files, string root)
     {
         using var sha = SHA256.Create();
+        // Reuse scratch space for all files; identical byte stream and SHA256.
+        var buffer = new byte[64 * 1024];
         foreach (var file in files.Where(File.Exists).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
         {
             var rel = Path.GetRelativePath(root, file).Replace('\\','/');
             var name = System.Text.Encoding.UTF8.GetBytes(rel + "\n");
             sha.TransformBlock(name, 0, name.Length, null, 0);
             using var fs = File.OpenRead(file);
-            var buffer = new byte[64 * 1024];
             int read;
             while ((read = fs.Read(buffer, 0, buffer.Length)) > 0) sha.TransformBlock(buffer, 0, read, null, 0);
         }

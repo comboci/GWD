@@ -138,6 +138,37 @@ internal static class WorkspaceSyncTests
         try { WorkspaceSynchronizer.Sync(incoming, workspace, Console.WriteLine, cancelled.Token); }
         catch (OperationCanceledException) { blocked = true; }
         Check(blocked, "Cancellation stops pipeline");
+        // A large unchanged repeat must still hash all four inventories, without
+        // emitting two per-file success log records or losing terminal progress.
+        var manySource = Path.Combine(root, "many-source");
+        var manyWorkspace = Path.Combine(root, "many-workspace");
+        const int fileCount = 300;
+        for (var i = 0; i < fileCount; i++) Write(manySource, $"src/item-{i:D4}.txt", "x");
+        WorkspaceSynchronizer.Sync(manySource, manyWorkspace, _ => { });
+        var quietLogs = new List<string>();
+        var progressEvents = new List<(string Phase, int Done, int? Total)>();
+        var quietRepeat = WorkspaceSynchronizer.Sync(manySource, manyWorkspace, quietLogs.Add,
+            reportProgress: (phase, done, total) => progressEvents.Add((phase, done, total)));
+        Check(quietRepeat.Unchanged == fileCount && quietRepeat.Verified == fileCount && quietRepeat.Mismatch == 0,
+            "Quiet repeat retains full byte verification");
+        Check(quietLogs.Count(line => line.StartsWith("[WORKSPACE] Unchanged:")) == 1 &&
+            quietLogs.Count(line => line.StartsWith("[WORKSPACE] Verified:")) == 1,
+            "Ordinary unchanged and verified logs bounded to one sample each");
+        var phases = new[] { "Incoming source scan", "Existing workspace scan", "Verify incoming source", "Verify synchronized workspace" };
+        Check(phases.All(phase => quietLogs.Any(line => line.Contains(phase + " completed:") &&
+            line.Contains("hashBytes=300;") && line.Contains("elapsedMs="))),
+            "Every mandatory scan reports actual bytes read and elapsed time");
+        Check(phases.Concat(new[] { "Workspace sync", "Workspace SHA256 comparison" }).All(phase =>
+            progressEvents.Any(e => e.Phase == phase && e.Done == fileCount && e.Total == fileCount)),
+            "Throttling preserves exact terminal progress for all phases");
+        // Preserve the aggregate fingerprint wire format when scratch storage is reused.
+        var hashFiles = typeof(DeploymentService).GetMethod("HashFiles", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var a = Path.Combine(manySource, "src", "item-0000.txt");
+        var b = Path.Combine(manySource, "src", "item-0001.txt");
+        var aggregate = (string)hashFiles.Invoke(null, new object[] { new[] { b, a }, manySource })!;
+        var expectedAggregate = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes("src/item-0000.txt\nxsrc/item-0001.txt\nx")));
+        Check(aggregate == expectedAggregate, "Aggregate fingerprint bytes and ordering remain identical");
         Console.WriteLine("WORKSPACE REGRESSION TESTS COMPLETE");
     }
 }

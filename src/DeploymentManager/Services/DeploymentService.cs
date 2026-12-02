@@ -847,25 +847,138 @@ public sealed partial class DeploymentService
     {
         try
         {
-            var candidates = (inventory ?? EnumerateFingerprintInputs(profile.SourceFolder))
-                .Where(f => !IsGeneratedPath(Path.GetRelativePath(profile.SourceFolder, f)))
-                .Where(f => new[]{"version.txt","version.json","build-version.txt","release-version.txt"}.Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase))
-                .Take(8);
-            foreach (var file in candidates)
+            var root = Path.GetFullPath(profile.SourceFolder);
+            var manifest = Path.Combine(root, "deployment.manifest.json");
+            var props = Path.Combine(root, "Directory.Build.props");
+            // The project deployment manifest is authoritative when present.
+            // Never replace an invalid/contradictory manifest with a random nested
+            // version.txt, or confuse its release label with its API version.
+            var hasManifest = File.Exists(manifest) || Directory.Exists(manifest);
+            if (inventory is not null && inventory.Contains(manifest, StringComparer.OrdinalIgnoreCase) != hasManifest)
+                throw new IOException("Deployment manifest presence changed since source inventory.");
+            if (hasManifest)
             {
-                var text = File.ReadAllText(file).Trim();
-                if (text.Length == 0 || text.Length > 512) continue;
+                using var doc = JsonDocument.Parse(ReadBoundedVersionMetadata(manifest));
+                var metadata = doc.RootElement;
+                if (!metadata.TryGetProperty("schemaVersion", out var schema) ||
+                    schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out var schemaNumber) || schemaNumber != 1)
+                    throw new IOException("Unsupported deployment manifest schema.");
+                var version = ReadLiteralVersion(metadata, "version");
+                var label = metadata.TryGetProperty("releaseLabel", out _) ? ReadLiteralVersion(metadata, "releaseLabel") : "";
+                if (metadata.TryGetProperty("backend", out var backend))
+                {
+                    if (backend.ValueKind != JsonValueKind.Object)
+                        throw new IOException("Invalid deployment manifest backend.");
+                    if (backend.TryGetProperty("project", out var project))
+                    {
+                        if (project.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(project.GetString()))
+                            throw new IOException("Invalid deployment manifest backend project.");
+                        var relative = project.GetString()!.Replace('\\', '/');
+                        if (Path.IsPathRooted(relative) || relative.Contains(':') ||
+                            relative.Split('/').Any(part => part is "" or "." or "..") ||
+                            !PathsEqual(Path.Combine(root, relative), profile.ApiProjectPath))
+                            throw new IOException("Deployment manifest identifies a different backend project.");
+                    }
+                }
+                var hasProps = File.Exists(props) || Directory.Exists(props);
+                if (inventory is not null && inventory.Contains(props, StringComparer.OrdinalIgnoreCase) != hasProps)
+                    throw new IOException("Build properties presence changed since source inventory.");
+                if (hasProps) ValidateManifestBuildProperties(props, version, label);
+                return version;
+            }
+
+            // Legacy projects remain supported. Prefer root release files; if
+            // none exist, use API-local files, then other non-generated source
+            // metadata only when all candidates agree. No arbitrary first match.
+            var candidates = (inventory ?? EnumerateFingerprintInputs(root))
+                .Where(f => !IsGeneratedPath(Path.GetRelativePath(root, f)))
+                .Where(f => new[]{"version.txt","version.json","build-version.txt","release-version.txt"}.Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase))
+                .ToArray();
+            var rootCandidates = candidates.Where(f => PathsEqual(Path.GetDirectoryName(f)!, root)).ToArray();
+            var apiDirectory = Path.GetDirectoryName(Path.GetFullPath(profile.ApiProjectPath));
+            var apiCandidates = candidates.Where(f => apiDirectory is not null && PathsEqual(Path.GetDirectoryName(f)!, apiDirectory)).ToArray();
+            var selected = rootCandidates.Length > 0 ? rootCandidates : apiCandidates.Length > 0 ? apiCandidates : candidates;
+            string? observed = null;
+            foreach (var file in selected.OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+            {
+                var text = ReadBoundedVersionMetadata(file, 512).Trim();
+                string value;
                 if (file.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
                 {
-                    var node = JsonNode.Parse(text);
-                    var value = node?["version"]?.ToString() ?? node?["Version"]?.ToString();
-                    if (!string.IsNullOrWhiteSpace(value)) return value.Trim();
+                    using var doc = JsonDocument.Parse(text);
+                    value = ReadLiteralVersion(doc.RootElement, doc.RootElement.TryGetProperty("version", out _) ? "version" : "Version");
                 }
-                else return text.Split(new[]{'\r','\n'}, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? "";
+                else value = ValidateLiteralVersion(text.Split(new[]{'\r','\n'}, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault());
+                if (observed is not null && !ReleaseVersionContract.Matches(observed, value))
+                    throw new IOException("Conflicting legacy source release metadata.");
+                observed ??= value;
             }
+            return observed ?? "";
         }
         catch (Exception ex) { try { InternalDiagnostics.Record(ex, "Read source version metadata"); } catch { } }
         return "";
+    }
+
+    private static string ReadBoundedVersionMetadata(string path, long maximumBytes = 1024 * 1024)
+    {
+        var attributes = File.GetAttributes(path);
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new IOException("Unsafe release metadata path.");
+        using var stream = File.OpenRead(path);
+        if (stream.Length == 0 || stream.Length > maximumBytes)
+            throw new IOException("Release metadata size is outside the supported bound.");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    private static string ValidateLiteralVersion(string? value)
+    {
+        value = value?.Trim();
+        if (!ReleaseVersionContract.Matches(value, value) || value!.Any(char.IsControl) ||
+            value.Contains("$(") || value.Contains("@(") || value.Contains("%("))
+            throw new IOException("Invalid or nonliteral source release version.");
+        return value!;
+    }
+
+    private static string ReadLiteralVersion(JsonElement element, string property)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(property, out var value) ||
+            value.ValueKind != JsonValueKind.String)
+            throw new IOException("Missing or invalid release metadata property: " + property);
+        return ValidateLiteralVersion(value.GetString());
+    }
+
+    private static void ValidateManifestBuildProperties(string path, string version, string label)
+    {
+        // This is a conservative corroboration of literal source declarations,
+        // not an MSBuild evaluator. Conditional or imported values are not proof.
+        using var input = new StringReader(ReadBoundedVersionMetadata(path));
+        using var xml = System.Xml.XmlReader.Create(input, new System.Xml.XmlReaderSettings
+        {
+            DtdProcessing = System.Xml.DtdProcessing.Prohibit,
+            XmlResolver = null
+        });
+        var document = System.Xml.Linq.XDocument.Load(xml);
+        if (document.Root?.Name.LocalName != "Project")
+            throw new IOException("Invalid Directory.Build.props.");
+        var declarations = document.Root.Elements().Where(e => e.Name.LocalName == "PropertyGroup")
+            .SelectMany(group => group.Elements())
+            .Where(e => e.Name.LocalName is "ProductVersion" or "ProductReleaseLabel" or "Version")
+            .ToArray();
+        foreach (var declaration in declarations)
+        {
+            if (declaration.Attribute("Condition") is not null || declaration.Parent?.Attribute("Condition") is not null ||
+                declaration.HasElements)
+                throw new IOException("Conditional release metadata cannot establish a literal release.");
+            var value = declaration.Value.Trim();
+            if (declaration.Name.LocalName == "Version" && value == "$(ProductVersion)" &&
+                declarations.Any(e => e.Name.LocalName == "ProductVersion"))
+                continue;
+            value = ValidateLiteralVersion(value);
+            var expected = declaration.Name.LocalName == "ProductReleaseLabel" ? label : version;
+            if (expected.Length > 0 && !ReleaseVersionContract.Matches(expected, value))
+                throw new IOException("Deployment manifest and build properties disagree.");
+        }
     }
 
     private static string? ResolveFrontendOutputFolder(string clientFolder)
@@ -1359,6 +1472,7 @@ public sealed partial class DeploymentService
             // app-owned contract is explicitly unverified; a present but invalid or
             // mismatched contract always fails, regardless of mode.
             var strictUiVersion = IsStrictUiVersionMode(profile);
+            var sourceRelease = TryReadSourceVersion(profile);
             var uiVersionFile = Path.Combine(staged, "gwd-ui-version.json");
             var uiVersionVerified = File.Exists(uiVersionFile);
             if (!uiVersionVerified)
@@ -1375,7 +1489,6 @@ public sealed partial class DeploymentService
                     string.IsNullOrWhiteSpace(uiVersionNode.GetString()))
                     throw new InvalidOperationException("UI_VERSION_CONTRACT: Present frontend version file is invalid.");
                 var uiVersion = uiVersionNode.GetString()!.Trim();
-                var sourceRelease = TryReadSourceVersion(profile);
                 if (!ReleaseVersionContract.Matches(sourceRelease, uiVersion))
                     throw new InvalidOperationException($"UI_VERSION_CONTRACT: Frontend {uiVersion} != source release {sourceRelease}; deployment blocked.");
                 _runner.Report($"[UI-VERSION] VERIFIED: built frontend version {uiVersion} matches source release.");
@@ -1387,7 +1500,7 @@ public sealed partial class DeploymentService
             {
                 schemaVersion = 1,
                 releaseId,
-                sourceVersion = TryReadSourceVersion(profile),
+                sourceVersion = sourceRelease,
                 frontendBuildSha256 = builtHash
             };
             File.WriteAllText(Path.Combine(staged, "gwd-frontend-release.json"),
@@ -1400,7 +1513,7 @@ public sealed partial class DeploymentService
                 sourceRoot = Path.GetFullPath(profile.SourceFolder),
                 apiProject = Path.GetRelativePath(profile.SourceFolder, profile.ApiProjectPath),
                 frontend = Path.GetRelativePath(profile.SourceFolder, client),
-                sourceVersion = TryReadSourceVersion(profile),
+                sourceVersion = sourceRelease,
                 frontendSha256 = stagedHash,
                 apiPayloadSha256 = HashPublishedApiPayload(output),
                 uiVersionVerified,

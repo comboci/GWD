@@ -1,0 +1,12 @@
+# V303 — authoritative source release identity
+Baseline V302 main 3b894086e4fc4d4a351c026b1925daa6736441a7. No measured V300–V302 Windows benchmark supplied.
+
+## Delivered
+- Source version now prefers root deployment.manifest.json schema 1 and its literal version, not its human releaseLabel. When backend.project is declared it must match the selected API. Corroborate literal ProductVersion, ProductReleaseLabel and Version declarations in root Directory.Build.props when present; support the explicit $(ProductVersion) reference. Reject unsafe paths, malformed/oversize metadata, unsupported schema, conflicting declarations and conditional/nonliteral release properties. This is not a full MSBuild evaluation; independent built/live identity gates remain.
+- If no deployment manifest exists, legacy version files remain supported, preferring repository root then API directory then other non-generated files; conflicting candidates in the selected tier fail closed. An invalid authoritative manifest never falls back.
+- Fast proof reads metadata against the already verified file inventory and records explicit fallback reasons for unknown release or missing lockfile. Full build uses one resolved source release for UI validation and both release markers, reducing repeat metadata walks.
+- NSPOffice main 35e90343aa5d595d50c7c0101c568572e7e46d8f declares version 897.0.0 and label V897, with matching props; its health response uses numeric version. Its checked Vite configuration injects version/label constants, but does not itself emit gwd-ui-version.json. The application-owned UI contract must still be independently confirmed; GWD never creates a substitute. No application repo modified.
+- All existing strict live API/UI checks, source/workspace SHA256, scope/toolchain/receipt verification, backup/rollback, HTTP/IIS/SQL policies and full fallback remain. In Compatible mode missing evidence remains unverified, never asserted as verified. No Git-only shortcut or build bypass added.
+
+## Acceptance
+Run source contracts including V302/V303, isolated workspace smoke tests and Windows Release build. Verify the actual application's UI/API version contract and first successful offline baseline before testing unchanged Fast repeat; test conflicting manifest, mismatched API and UI, legacy files, and changed build inputs. Windows build/runtime/IIS/SQL and timings NOT_RUN in this session. Goal remains verified unchanged Fast repeat <=5 minutes, not an observed result.

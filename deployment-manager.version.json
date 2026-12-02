@@ -1,6 +1,6 @@
 {
-  "version": "302.0.0",
+  "version": "303.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V302 — shared source fingerprint inventory, grouped byte reads with V3-equivalent digests and fail-closed inventory recheck; Windows acceptance pending"
+  "commitNote": "V303 — explicit deployment manifest source version, conservative build metadata reconciliation and Fast fallback diagnostics; Windows acceptance pending"
 }

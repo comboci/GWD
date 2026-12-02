@@ -222,6 +222,41 @@ internal static class WorkspaceSyncTests
             Property("BackendDependencyHash") == Legacy("Directory.Build.props") &&
             Property("SourceVersion") == "302.0.0",
             "Production grouping preserves V3 coverage, nested duplicates, dependency paths and source version");
+        // V303: match the real NSPOffice root deployment manifest shape,
+        // with separately named human release label and API version.
+        var metadataRoot = Path.Combine(root, "release-metadata");
+        var metadataProfile = new DeploymentProfile { SourceFolder = metadataRoot,
+            ApiProjectPath = Path.Combine(metadataRoot, "src", "Api", "Api.csproj") };
+        Write(metadataRoot, "src/Api/Api.csproj", "<Project />");
+        Write(metadataRoot, "version.txt", "old-legacy");
+        Write(metadataRoot, "nested/version.txt", "unrelated");
+        const string manifest = "{\"schemaVersion\":1,\"version\":\"897.0.0\",\"releaseLabel\":\"V897\",\"backend\":{\"project\":\"src/Api/Api.csproj\"}}";
+        const string props = "<Project><PropertyGroup><ProductVersion>897.0.0</ProductVersion><ProductReleaseLabel>V897</ProductReleaseLabel><Version>$(ProductVersion)</Version></PropertyGroup></Project>";
+        Write(metadataRoot, "deployment.manifest.json", manifest);
+        Write(metadataRoot, "Directory.Build.props", props);
+        var resolveVersion = typeof(DeploymentService).GetMethod("TryReadSourceVersionFromInventory", BindingFlags.Static | BindingFlags.NonPublic)!;
+        string ReadVersion(IEnumerable<string>? inventory = null) =>
+            (string)resolveVersion.Invoke(null, new object?[] { metadataProfile, inventory })!;
+        Check(ReadVersion() == "897.0.0", "Explicit deployment manifest version wins over legacy files and human label");
+        Check(ReadVersion(Directory.EnumerateFiles(metadataRoot, "*", SearchOption.AllDirectories)) == "897.0.0",
+            "Source release discovery works with supplied inventory");
+        Check(ReadVersion(new[] { Path.Combine(metadataRoot, "version.txt") }) == "",
+            "New manifest outside verified inventory cannot establish version");
+        Write(metadataRoot, "Directory.Build.props", props.Replace("897.0.0", "896.0.0"));
+        Check(ReadVersion() == "", "Conflicting build properties prohibit release reuse");
+        Write(metadataRoot, "Directory.Build.props", props);
+        Write(metadataRoot, "deployment.manifest.json", manifest.Replace("src/Api/Api.csproj", "src/Other/Other.csproj"));
+        Check(ReadVersion() == "", "Manifest for different API cannot establish selected release");
+        Write(metadataRoot, "deployment.manifest.json", "{broken");
+        Check(ReadVersion() == "", "Invalid authoritative manifest never falls back to legacy metadata");
+        var beforeManifestRemoval = Directory.GetFiles(metadataRoot, "*", SearchOption.AllDirectories);
+        File.Delete(Path.Combine(metadataRoot, "deployment.manifest.json"));
+        Check(ReadVersion(beforeManifestRemoval) == "", "Removed authoritative manifest cannot fall back within verified inventory");
+        Check(ReadVersion() == "old-legacy", "Legacy root version preferred over unrelated nested version");
+        Write(metadataRoot, "version.json", "{\"version\":\"different\"}");
+        Check(ReadVersion() == "", "Ambiguous legacy version fails closed");
+        Write(metadataRoot, "version.json", "{\"Version\":\"old-legacy\"}");
+        Check(ReadVersion() == "old-legacy", "Consistent legacy version declarations accepted");
         Console.WriteLine("WORKSPACE REGRESSION TESTS COMPLETE");
     }
 }

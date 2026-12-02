@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V302-R",
+  "release": "V303-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -110,9 +110,9 @@
       "file": "src/DeploymentManager/Services/DeploymentService.cs",
       "historicalBlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
       "v289BlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
-      "currentBlobSha": "ce0b4b1aaf1a77e34a0c912b6173956069ac69f0",
+      "currentBlobSha": "e98c7cc0f8b2e7d1e1c7fac2fc1896df09aba290",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V302 shares a fresh pruned fingerprint inventory and reads shared source inputs once across V3 digest groups, preserving duplicate/case-tie ordering, rechecking inventory names and retaining V300/V301 workspace and IIS/SQL/recovery gates."
+      "reason": "V303 resolves explicit deployment manifest source identity, corroborates literal build properties, retains deterministic legacy metadata, and shares the source release across staging markers; V302 fingerprint, strict live identity and recovery gates remain."
     },
     {
       "file": "src/DeploymentManager/Services/EmailNotificationService.cs",
@@ -239,7 +239,8 @@
     "tests/verify-v299-project-workflow.cjs",
     "tests/verify-v300-source-exclusions.cjs",
     "tests/verify-v301-workspace-performance.cjs",
-    "tests/verify-v302-fingerprint.cjs"
+    "tests/verify-v302-fingerprint.cjs",
+    "tests/verify-v303-release-metadata.cjs"
   ],
   "anchors": [
     {

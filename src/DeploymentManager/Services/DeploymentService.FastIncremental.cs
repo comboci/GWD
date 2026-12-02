@@ -121,9 +121,18 @@ public sealed partial class DeploymentService
             // instead of walking both trees again.
             var inputs = verifiedInputs.Select(x => new FastInputEntry(x.Key, x.Value))
                 .OrderBy(x => x.Path, StringComparer.Ordinal).ToArray();
-            var version = TryReadSourceVersion(workspace);
-            if (string.IsNullOrWhiteSpace(version) || version.Equals("unknown", StringComparison.OrdinalIgnoreCase)) return null;
-            if (!File.Exists(Path.Combine(client, "package-lock.json"))) return null;
+            var version = TryReadSourceVersionFromInventory(workspace,
+                inputs.Select(x => Path.Combine(workspace.SourceFolder, x.Path)));
+            if (string.IsNullOrWhiteSpace(version) || version.Equals("unknown", StringComparison.OrdinalIgnoreCase))
+            {
+                _runner.Report("[FAST][FALLBACK] Source release metadata missing, invalid or inconsistent; verified artifact reuse prohibited.");
+                return null;
+            }
+            if (!File.Exists(Path.Combine(client, "package-lock.json")))
+            {
+                _runner.Report("[FAST][FALLBACK] Required frontend package-lock.json is missing.");
+                return null;
+            }
             var independent = ReadIndependentOutput(source, frontend);
             bool InFrontend(FastInputEntry x) => x.Path.StartsWith(frontend + "/", StringComparison.OrdinalIgnoreCase);
             bool Dependency(FastInputEntry x) => new[] { "package.json", "package-lock.json", "npm-shrinkwrap.json",

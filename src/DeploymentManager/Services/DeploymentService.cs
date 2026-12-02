@@ -249,6 +249,86 @@ public sealed partial class DeploymentService
         return HashFiles(Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories), folder);
     }
 
+    // V302: preserve the V3 digest byte stream (ordered relative path + LF +
+    // file bytes) for every group, while reading shared inputs only once.
+    // No persistent hashes, timestamp-based shortcuts or live payload changes.
+    private static string[] HashFingerprintGroups(string root, string[][] groups, Action<string> report)
+    {
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var membership = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        long memberships = 0;
+        bool independentOrder = false;
+        for (var group = 0; group < groups.Length; group++)
+        {
+            foreach (var file in groups[group])
+            {
+                memberships++;
+                if (!membership.TryGetValue(file, out var indexes))
+                    membership.Add(file, indexes = new List<int>());
+                // Nested frontend roots can include a file more than once.
+                // Keep duplicates and original stable sorting in that case.
+                if (indexes.Contains(group)) independentOrder = true;
+                indexes.Add(group);
+            }
+        }
+        // Different spellings tied under the legacy comparer must also retain
+        // their original per-group stable order; do not merge case aliases.
+        if (membership.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != membership.Count)
+            independentOrder = true;
+
+        var digests = new List<IncrementalHash>(groups.Length);
+        var buffer = new byte[64 * 1024];
+        long reads = 0, bytes = 0;
+        try
+        {
+            for (var i = 0; i < groups.Length; i++)
+                digests.Add(IncrementalHash.CreateHash(HashAlgorithmName.SHA256));
+
+            void AppendFile(string file, IReadOnlyList<int> indexes)
+            {
+                // A disappeared or substituted input is an error, not a silently
+                // shortened fingerprint. The initial inventory rejected links.
+                var attributes = File.GetAttributes(file);
+                if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                    throw new IOException("FINGERPRINT_INCOMPLETE: unsafe input: " + file);
+                using var stream = File.OpenRead(file);
+                var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+                var name = System.Text.Encoding.UTF8.GetBytes(relative + "\n");
+                foreach (var index in indexes) digests[index].AppendData(name);
+                reads++;
+                int read;
+                while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    bytes += read;
+                    foreach (var index in indexes) digests[index].AppendData(buffer.AsSpan(0, read));
+                }
+            }
+
+            if (independentOrder)
+            {
+                for (var i = 0; i < groups.Length; i++)
+                {
+                    var index = new[] { i };
+                    foreach (var file in groups[i].OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+                        AppendFile(file, index);
+                }
+            }
+            else
+            {
+                foreach (var item in membership.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
+                    AppendFile(item.Key, item.Value);
+            }
+
+            var result = digests.Select(h => Convert.ToHexString(h.GetHashAndReset())).ToArray();
+            report($"[FINGERPRINT] Grouped SHA256: memberships={memberships}; fileReads={reads}; hashBytes={bytes}; independentOrder={independentOrder}; elapsedMs={elapsed.ElapsedMilliseconds}");
+            return result;
+        }
+        finally
+        {
+            foreach (var digest in digests) digest.Dispose();
+        }
+    }
+
     // Release F2: hash the published executable payload, not mutable database
     // connection strings or frontend files. Include nested runtime dependencies.
     // A filename-only or project-name-only digest cannot bind the deployed API.
@@ -313,21 +393,23 @@ public sealed partial class DeploymentService
             || p.Contains("/publish/", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static IEnumerable<string> EnumerateSourceFiles(string root, Func<string,bool> include)
+    private static IEnumerable<string> EnumerateSourceFiles(string root, Func<string,bool> include, IEnumerable<string>? inventory = null)
     {
         if (!Directory.Exists(root)) return Array.Empty<string>();
-        return EnumerateFingerprintInputs(root).Where(f =>
+        return (inventory ?? EnumerateFingerprintInputs(root)).Where(f =>
         {
             var rel = Path.GetRelativePath(root, f).Replace('\\','/');
+            // Shared root inventory must not include siblings or ancestors.
+            if (rel == ".." || rel.StartsWith("../", StringComparison.Ordinal) || Path.IsPathRooted(rel)) return false;
             if (IsGeneratedPath(rel) || WorkspaceSynchronizer.IsExcluded(rel)) return false;
             return include(rel);
         });
     }
 
-    private static IReadOnlyList<string> FindFrontendRoots(DeploymentProfile profile)
+    private static IReadOnlyList<string> FindFrontendRoots(DeploymentProfile profile, IEnumerable<string>? inventory = null)
     {
         if (!Directory.Exists(profile.SourceFolder)) return Array.Empty<string>();
-        return EnumerateFingerprintInputs(profile.SourceFolder)
+        return (inventory ?? EnumerateFingerprintInputs(profile.SourceFolder))
             .Where(x => Path.GetFileName(x).Equals("package.json", StringComparison.OrdinalIgnoreCase))
             .Where(x =>
             {
@@ -407,8 +489,13 @@ public sealed partial class DeploymentService
 
     private SmartDeployState ComputeSmartState(DeploymentProfile profile, string frontendOutputHash = "")
     {
-        var root = profile.SourceFolder;
-        var frontendRoots = FindFrontendRoots(profile);
+        // One fresh, pruned inventory supplies all source fingerprint groups.
+        // Never reuse a previous deployment's inventory or verified manifest here.
+        var root = Path.GetFullPath(profile.SourceFolder);
+        var inventoryElapsed = System.Diagnostics.Stopwatch.StartNew();
+        var inventory = EnumerateFingerprintInputs(root).ToArray();
+        _runner.Report($"[FINGERPRINT] Source inventory: files={inventory.Length}; elapsedMs={inventoryElapsed.ElapsedMilliseconds}");
+        var frontendRoots = FindFrontendRoots(profile, inventory);
         var frontendExcludeRoots = frontendRoots.Where(fr => !PathsEqual(fr, root)).ToArray();
         var frontendFiles = new List<string>();
         var dependencyFiles = new List<string>();
@@ -419,7 +506,7 @@ public sealed partial class DeploymentService
                 !rel.Equals("package-lock.json", StringComparison.OrdinalIgnoreCase) &&
                 !rel.Equals("npm-shrinkwrap.json", StringComparison.OrdinalIgnoreCase) &&
                 !rel.Equals("pnpm-lock.yaml", StringComparison.OrdinalIgnoreCase) &&
-                !rel.Equals("yarn.lock", StringComparison.OrdinalIgnoreCase)));
+                !rel.Equals("yarn.lock", StringComparison.OrdinalIgnoreCase), inventory));
             foreach (var name in new[]{"package.json","package-lock.json","npm-shrinkwrap.json","pnpm-lock.yaml","yarn.lock"})
             {
                 var candidate = Path.Combine(fr, name);
@@ -427,16 +514,13 @@ public sealed partial class DeploymentService
             }
         }
 
-        var frontendHash = frontendRoots.Count == 0 ? "NONE" : HashFiles(frontendFiles, root);
-        var dependencyHash = frontendRoots.Count == 0 ? "NONE" : HashFiles(dependencyFiles, root);
         // F3: fingerprint every synchronized non-frontend input, not just a
         // selected set of .cs/.csproj/.json extensions. This includes .razor,
         // .cshtml, .resx, .proto, .sql, custom MSBuild scripts/config and files
         // with unknown extensions. Extra rebuilds are safer than stale binaries.
-        var backendInputs = EnumerateFingerprintInputs(root)
+        var backendInputs = inventory
             .Where(file => !IsUnderAnyRoot(file, frontendExcludeRoots))
             .ToArray();
-        var backendHash = HashFiles(backendInputs, root);
         bool MigrationInput(string file)
         {
             var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
@@ -476,10 +560,23 @@ public sealed partial class DeploymentService
                 || rel.EndsWith(".sh", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(name, "global.json", StringComparison.OrdinalIgnoreCase);
         }
-        var migrationHash = HashFiles(backendInputs.Where(MigrationInput), root);
-        var backendDependencyHash = HashFiles(backendInputs.Where(BackendDependencyInput), root);
-        return new SmartDeployState(frontendHash, backendHash, dependencyHash, migrationHash, DateTime.UtcNow,
-            backendDependencyHash, frontendOutputHash, TryReadSourceVersion(profile),
+        var digests = HashFingerprintGroups(root, new[]
+        {
+            frontendFiles.ToArray(), dependencyFiles.ToArray(), backendInputs,
+            backendInputs.Where(MigrationInput).ToArray(), backendInputs.Where(BackendDependencyInput).ToArray()
+        }, _runner.Report);
+        var sourceVersion = TryReadSourceVersionFromInventory(profile, inventory);
+        // Re-enumerate names, not bytes, to reject added/removed/renamed/linked
+        // inputs during grouping. This is not a claim of an atomic filesystem
+        // snapshot; the independent workspace SHA256 gate remains mandatory.
+        var recheckElapsed = System.Diagnostics.Stopwatch.StartNew();
+        if (!new HashSet<string>(inventory, StringComparer.Ordinal).SetEquals(EnumerateFingerprintInputs(root)))
+            throw new IOException("FINGERPRINT_INCOMPLETE: source inventory changed during fingerprinting.");
+        _runner.Report($"[FINGERPRINT] Inventory recheck: files={inventory.Length}; elapsedMs={recheckElapsed.ElapsedMilliseconds}");
+        var frontendHash = frontendRoots.Count == 0 ? "NONE" : digests[0];
+        var dependencyHash = frontendRoots.Count == 0 ? "NONE" : digests[1];
+        return new SmartDeployState(frontendHash, digests[2], dependencyHash, digests[3], DateTime.UtcNow,
+            digests[4], frontendOutputHash, sourceVersion,
             FingerprintSchemaVersion: CurrentFingerprintSchemaVersion,
             ConfigurationHash: HashDeploymentInputs(profile));
     }
@@ -743,11 +840,14 @@ public sealed partial class DeploymentService
         _runner.Report($"[FAST] Persistent successful build state committed: {path}");
     }
 
-    private static string TryReadSourceVersion(DeploymentProfile profile)
+    private static string TryReadSourceVersion(DeploymentProfile profile) =>
+        TryReadSourceVersionFromInventory(profile, null);
+
+    private static string TryReadSourceVersionFromInventory(DeploymentProfile profile, IEnumerable<string>? inventory)
     {
         try
         {
-            var candidates = EnumerateFingerprintInputs(profile.SourceFolder)
+            var candidates = (inventory ?? EnumerateFingerprintInputs(profile.SourceFolder))
                 .Where(f => !IsGeneratedPath(Path.GetRelativePath(profile.SourceFolder, f)))
                 .Where(f => new[]{"version.txt","version.json","build-version.txt","release-version.txt"}.Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase))
                 .Take(8);

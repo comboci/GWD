@@ -169,6 +169,59 @@ internal static class WorkspaceSyncTests
         var expectedAggregate = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes("src/item-0000.txt\nxsrc/item-0001.txt\nx")));
         Check(aggregate == expectedAggregate, "Aggregate fingerprint bytes and ordering remain identical");
+        // V302 compares the grouped implementation against the real V3 hash
+        // function, including duplicate paths (nested frontend roots).
+        var hashGroups = typeof(DeploymentService).GetMethod("HashFingerprintGroups", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var groupLogs = new List<string>();
+        string[] CompareGroups(string[][] groups)
+        {
+            var grouped = (string[])hashGroups.Invoke(null, new object[] { manySource, groups, (Action<string>)groupLogs.Add })!;
+            var independent = groups.Select(g => (string)hashFiles.Invoke(null, new object[] { g, manySource })!).ToArray();
+            Check(grouped.SequenceEqual(independent), "Grouped digest equals independent V3 SHA256 for every group");
+            return grouped;
+        }
+        var normalGroups = new[] { new[] { b, a }, new[] { a }, new[] { b }, Array.Empty<string>() };
+        var firstGrouped = CompareGroups(normalGroups);
+        Check(groupLogs.Any(l => l.Contains("memberships=4; fileReads=2; hashBytes=2; independentOrder=False")),
+            "Overlapping groups read each physical input once in ordinary case");
+        CompareGroups(new[] { new[] { b, a, a }, new[] { a, b }, Array.Empty<string>() });
+        Check(groupLogs.Any(l => l.Contains("memberships=5; fileReads=5; hashBytes=5; independentOrder=True")),
+            "Duplicate membership uses legacy independent ordering without deduplication");
+        var sameStamp = File.GetLastWriteTimeUtc(a);
+        File.WriteAllText(a, "y");
+        File.SetLastWriteTimeUtc(a, sameStamp);
+        Check(!CompareGroups(normalGroups).SequenceEqual(firstGrouped),
+            "Grouped digest reads real bytes despite unchanged length and timestamp");
+        bool missingBlocked = false;
+        try
+        {
+            hashGroups.Invoke(null, new object[] { manySource, new[] { new[] { Path.Combine(manySource, "missing.txt") } }, (Action<string>)groupLogs.Add });
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is IOException) { missingBlocked = true; }
+        Check(missingBlocked, "Disappeared fingerprint input fails closed");
+
+        // Production group selection: root frontend, nested package and sibling
+        // backend paths, with SQL, configuration and unknown source extensions.
+        var fpRoot = Path.Combine(root, "grouped-fingerprint");
+        var sourcePaths = new[] { "package.json", "package-lock.json", "src/App.cs", "src/custom.xyz", "db/Migrations/init.sql",
+            "Directory.Build.props", "client/package.json", "client/package-lock.json", "client/app.ts",
+            "client/inner/package.json", "client/inner/nested.ts", "client/build/generated.txt",
+            "TestResults/old.txt", "client/node_modules/cache.txt", "version.txt" };
+        foreach (var path in sourcePaths) Write(fpRoot, path, path == "version.txt" ? "302.0.0" : path);
+        var fingerprintProfile = new DeploymentProfile { SourceFolder = fpRoot, ApiProjectPath = Path.Combine(fpRoot, "src/App.cs") };
+        var compute = typeof(DeploymentService).GetMethod("ComputeSmartState", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var state = compute.Invoke(deployment, new object[] { fingerprintProfile, "frontend-output" })!;
+        string Legacy(params string[] paths) => (string)hashFiles.Invoke(null, new object[] { paths.Select(p => Path.Combine(fpRoot, p)).ToArray(), fpRoot })!;
+        string Property(string name) => (string)state.GetType().GetProperty(name)!.GetValue(state)!;
+        Check(Property("FrontendHash") == Legacy("src/App.cs", "src/custom.xyz", "db/Migrations/init.sql", "Directory.Build.props",
+                "client/package.json", "client/package-lock.json", "client/app.ts", "client/inner/package.json", "client/inner/nested.ts",
+                "version.txt", "client/app.ts", "client/inner/package.json", "client/inner/nested.ts", "client/inner/nested.ts") &&
+            Property("DependencyHash") == Legacy("package.json", "package-lock.json", "client/package.json", "client/package-lock.json", "client/inner/package.json") &&
+            Property("BackendHash") == Legacy("package.json", "package-lock.json", "src/App.cs", "src/custom.xyz", "db/Migrations/init.sql", "Directory.Build.props", "version.txt") &&
+            Property("MigrationHash") == Legacy("db/Migrations/init.sql") &&
+            Property("BackendDependencyHash") == Legacy("Directory.Build.props") &&
+            Property("SourceVersion") == "302.0.0",
+            "Production grouping preserves V3 coverage, nested duplicates, dependency paths and source version");
         Console.WriteLine("WORKSPACE REGRESSION TESTS COMPLETE");
     }
 }

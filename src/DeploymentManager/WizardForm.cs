@@ -1965,7 +1965,13 @@ public sealed partial class WizardForm : Form
         var profile = _profile.SnapshotForHealth();
         var port = await Task.Run(() => new IisPortSafety(_runner).InspectAsync(profile,ct),ct);
         if(port.BlocksDeployment)throw new InvalidOperationException(port.Detail);
-        if(BrowserWorkflow)
+        var present=await Task.Run(()=>_deployment.GetSitePhysicalPathAsync(profile,ct),ct);
+        if(present is null)
+        {
+            if(profile.BuildMode!="Full IIS Deploy")throw new IOException("A missing IIS target requires Full IIS Deploy for first installation.");
+            _=await Task.Run(()=>_deployment.PlanInitialIisTargetAsync(profile,ct),ct);
+        }
+        else if(BrowserWorkflow)
             await Task.Run(()=>_deployment.RequireBrowserPoolAsync(profile,ct),ct);
     }
 
@@ -2094,6 +2100,17 @@ public sealed partial class WizardForm : Form
             if (MessageBox.Show(this, protection + "\r\n\r\nContinue with this deployment?", "Confirm deployment",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         }
+        DeploymentService.InitialIisTargetPlan? initialTarget=null;
+        if(!isFastLocalTest&&_profile.TargetMode=="Local Server"&&_profile.BuildMode=="Full IIS Deploy")
+        {
+            var snapshot=_profile.SnapshotForHealth();
+            if(await Task.Run(()=>_deployment.GetSitePhysicalPathAsync(snapshot)) is null)
+            {
+                initialTarget=await Task.Run(()=>_deployment.PlanInitialIisTargetAsync(snapshot));
+                var text=$"Create new dedicated IIS website '{initialTarget.Site}', pool '{initialTarget.Pool}', HTTP port {initialTarget.Port}, folder {initialTarget.Root}?\r\n\r\nBoth names and port must still be free; creation occurs only after verified build output. No existing site or pool is modified.";
+                if(MessageBox.Show(this,text,"Confirm first IIS installation",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            }
+        }
         CancelBackgroundVerification();
         using var request = new CancellationTokenSource();
         var ct = request.Token;
@@ -2163,6 +2180,8 @@ public sealed partial class WizardForm : Form
                 AppendLog("[PREFLIGHT] Acquiring exclusive IIS target lease...");
                 ct.ThrowIfCancellationRequested();
                 iisAttempt = await Task.Run(() => _deployment.BeginIisAttempt(_profile, historyAttempt?.AttemptId, allowFullRedeployRecovery: true));
+                if(initialTarget is not null)
+                    await Task.Run(()=>_deployment.AuthorizeInitialIisProvisionAsync(_profile,initialTarget,ct));
                 await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct));
                 if (_deployment.IsFullRedeployRecovery)
                 {
@@ -2248,6 +2267,7 @@ public sealed partial class WizardForm : Form
                 var frontendRelease = await Task.Run(() => _deployment.VerifyRunningFrontendReleaseAsync(_profile, publish, ct));
                 AppendLog("Running frontend release verification: " + frontendRelease.Detail);
                 if (!frontendRelease.Ok) throw new InvalidOperationException(frontendRelease.Detail);
+                await Task.Run(()=>_deployment.CompleteInitialIisTargetAsync(_profile,ct));
             }
 
             if (!isFastLocalTest)

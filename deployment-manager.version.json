@@ -1,6 +1,6 @@
 {
-  "version": "328.0.0",
+  "version": "329.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V328 candidate — standard Next/Auto Deploy technology routing and runtime verification; NOT ACCEPTED"
+  "commitNote": "V329 candidate — guarded first IIS provisioning and classic CLR v4 target preparation; NOT ACCEPTED"
 }

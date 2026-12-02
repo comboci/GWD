@@ -9,6 +9,8 @@ internal sealed class IisManagementView : UserControl
     internal Button RefreshButton { get; }
     internal CheckBox Advanced { get; }
     internal Button RecoveryReview { get; }
+    internal Button EnableClassicFeatures { get; }
+    internal Button PrepareClassicTarget { get; }
     internal TableLayoutPanel Management { get; }
     internal Button RefreshSites { get; }
     internal Button StartSites { get; }
@@ -40,13 +42,16 @@ internal sealed class IisManagementView : UserControl
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         Status = StatusCard("IIS status", detail, installed);
         root.Controls.Add(Status, 0, 0);
-        var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Dock=DockStyle.Fill };
         Install = new Button { Text = "Install / enable IIS", AutoSize = true, Enabled = !installed };
         RefreshButton = new Button { Text = "Re-check IIS", AutoSize = true };
         Advanced = new CheckBox { Text = "Advanced IIS Management", AutoSize = true, Margin = new Padding(20, 7, 3, 3), Enabled = installed };
         buttons.Controls.Add(Install); buttons.Controls.Add(RefreshButton); buttons.Controls.Add(Advanced);
         RecoveryReview = new Button { Text = "Review & Resolve Previous Deployment", AutoSize = true };
         buttons.Controls.Add(RecoveryReview);
+        EnableClassicFeatures=new Button { Text="Enable ASP.NET v4 IIS features",AutoSize=true,Visible=false };
+        PrepareClassicTarget=new Button { Text="Prepare empty CLR v4 target",AutoSize=true,Visible=false };
+        buttons.Controls.Add(EnableClassicFeatures);buttons.Controls.Add(PrepareClassicTarget);
         root.Controls.Add(buttons, 0, 1);
 
         Management = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, Visible = installed, Padding = new Padding(0, 10, 0, 0) };

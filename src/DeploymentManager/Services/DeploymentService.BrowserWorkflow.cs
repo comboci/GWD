@@ -37,7 +37,8 @@ public sealed partial class DeploymentService
         if(source.Evidence.TryGetValue("Migrations",out var migrations)&&migrations.Length>0)
             throw new IOException("Browser-only deployment cannot execute or ignore detected database migrations.");
         await ValidateIisPreflightAsync(profile,ct);
-        await RequireBrowserTargetAsync(profile,ct);
+        if(await GetSitePhysicalPathAsync(profile,ct) is not null)await RequireBrowserTargetAsync(profile,ct);
+        else await RequireAuthorizedAbsentTargetAsync(profile,ct);
         _runner.Report("[BROWSER] Fast update uses a fresh full package; no hosted artifact reuse.");
         var payload=await PrepareTechnologyPackageAsync(profile,ct);
         ct.ThrowIfCancellationRequested();

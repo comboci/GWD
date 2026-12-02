@@ -1,0 +1,27 @@
+{
+  "version": "V329.0.0",
+  "parent": "1ca538fde09d530138f34ced5c484f2a24c85f55",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Common IIS hosting contract maps Core and browser to No Managed Code, classic ASP.NET v4 to CLR v4.0 Integrated with IIS feature list.",
+    "Standard GUI Full IIS Deploy can confirm and authorize a missing dedicated site/pool, revalidate names/port/path and runtime under exclusive attempt lease, and create after verified staging via one fixed Microsoft.Web.Administration commit. Both absent, exclusive free port and empty local folder required; backup/rollback required. Existing sites/pools not converted.",
+    "Create disabled-autostart, stopped site/pool with dedicated ApplicationPoolIdentity; verify exact site ID, binding, pool and path. Grant scoped read/execute for the newly created pool; enable autostart after verified health and release checks.",
+    "Durable write-ahead mutation journal, per-port coordination, no deletion on uncertainty; on verified failed initial install retain new objects, disable autostart and use existing file/state rollback. Databases are never removed by recovery.",
+    "Existing IIS page gains explicit classic feature enable and empty CLR v4 target preparation (no deployment); classic activation remains blocked.",
+    "Synthetic regression fixtures for runtime mapping, reserved identities and occupied port/pool."
+  ],
+  "limitations": [
+    "Classic app activation, classic database rewrite/provisioning and live release identity remain blocked; this release only prepares CLR v4 target and build path. New Core/browser first-install path is source-authored, not runtime-qualified.",
+    "First-install automatic path is GUI Full IIS Deploy only; no default site takeover, versioned layouts, shared ports, remote IIS, existing pool conversion, prepared-publish/CLI initial creation, or interrupted initial recovery automation.",
+    "IIS admins outside GWD are not serialized by GWD locks; ambiguity retains unresolved evidence. Empty classic target and failed first-install target remain stopped with autostart disabled; explicit review required before later reuse/startup policy changes.",
+    "No actual IIS, SQL, Windows feature enable, build, smoke, GitHub Actions or runtime execution performed."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

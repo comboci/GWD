@@ -185,6 +185,26 @@ internal static class GenericSourceDiscoveryTests
         bool multipleEntriesRejected=false;
         try{DeploymentService.SelectBrowserEntry(new[]{"one.htm","two.htm"});}catch(IOException){multipleEntriesRejected=true;}
         Check(multipleEntriesRejected,"Ambiguous nonstandard root entry rejected");
+        Check(IisHostingContract.For(TechnologyBuildStrategy.DotNetPublish) is {ManagedRuntimeVersion:"",ManagedPipelineMode:"Integrated",ActivationQualified:true}&&
+              IisHostingContract.For(TechnologyBuildStrategy.StaticCopy) is {ManagedRuntimeVersion:"",ActivationQualified:true},
+            "Modern Core and browser hosting map to No Managed Code");
+        var clr=IisHostingContract.For(TechnologyBuildStrategy.ClassicMsBuild);
+        Check(clr.ManagedRuntimeVersion=="v4.0"&&clr.RequiredFeatures.Contains("IIS-ASPNET45")&&!clr.ActivationQualified,
+            "Classic CLR v4 target contract independent of activation readiness");
+        IisHostingContract.ValidateNewIdentity("Synthetic Web","SyntheticPool",5089,"test.example");
+        IisHostingContract.RequireUnoccupied("Synthetic Web","SyntheticPool",5089,Array.Empty<IisSiteInfo>(),Array.Empty<IisAppPoolInfo>());
+        bool occupied=false;
+        try{IisHostingContract.RequireUnoccupied("Synthetic Web","SyntheticPool",5089,
+            new[]{new IisSiteInfo("Other","Stopped","http/*:5089:other.example",root,"OtherPool")},Array.Empty<IisAppPoolInfo>());}
+        catch(IOException){occupied=true;}
+        Check(occupied,"First-install dedicated port rejects even stopped host-specific existing binding");
+        occupied=false;
+        try{IisHostingContract.RequireUnoccupied("Synthetic Web","SyntheticPool",5089,Array.Empty<IisSiteInfo>(),new[]{new IisAppPoolInfo("SyntheticPool","Stopped")});}
+        catch(IOException){occupied=true;}
+        Check(occupied,"Existing same-name pool is never adopted");
+        bool invalidIdentity=false;
+        try{IisHostingContract.ValidateNewIdentity("Default Web Site","SyntheticPool",80,"");}catch(InvalidOperationException){invalidIdentity=true;}
+        Check(invalidIdentity,"Default IIS identity protected from auto-provisioning");
         Write(staticPayload,DeploymentService.TechnologyPackageOnlyMarker,"package only");
         Check(!DeploymentService.ValidatePreparedPublish(staticPayload).Ok,"Package-only artifact cannot enter old ANCM deployment engine");
         Console.WriteLine("Generic source discovery and technology package plan tests complete; no actual build, IIS, SQL or scripts executed.");

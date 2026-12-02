@@ -46,6 +46,7 @@ public sealed partial class DeploymentService
         _initialIisStates = null;
         _browserActivation = null;
         _browserLiveVerified = false;
+        ResetInitialIisProvision();
         _iisAttempt = new IisDeploymentAttempt(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GenericWeb.DeploymentManager", "TargetLocks"),
             Path.Combine(_appData.Root, "IisAttempts"),
@@ -156,9 +157,15 @@ public sealed partial class DeploymentService
         if(port.BlocksDeployment)throw new IOException(port.Detail);
         var present=await GetSitePhysicalPathAsync(profile,ct);
         if(present is null)
-            throw new IOException(profile.BuildMode=="Fast IIS Update"
-                ? "FAST_BASELINE_MISSING: site Not Present. No update without a verified baseline."
-                : "INITIAL_TARGET_NOT_PRESENT: this generic update engine requires explicitly provisioned new stopped site/pool; use the IIS preparation step. No existing resource was changed.");
+        {
+            if(profile.BuildMode=="Fast IIS Update")throw new IOException("FAST_BASELINE_MISSING: site Not Present. No update without a verified baseline.");
+            await RequireAuthorizedAbsentTargetAsync(profile,ct);
+            IisStage("PREFLIGHT","PASS");
+            ReportIis("[PREFLIGHT] Confirmed free first-install target; IIS objects will be created only after verified staging.");
+            return;
+        }
+        if(_authorizedInitialTarget is not null&&!_initialProvisionVerified)
+            throw new IOException("A previously absent IIS target appeared after confirmation; no existing resource will be adopted.");
         var state = await Iis().ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
         ReportIis($"[PREFLIGHT] IIS observation; initial_site={state.Site}; initial_pool={state.Pool}; stopped_policy=allow_verified_stop_then_start");
 
@@ -2467,16 +2474,20 @@ public sealed partial class DeploymentService
         await ValidateIisPreflightAsync(profile, ct);
         var browser = _browserActivation is not null||File.Exists(Path.Combine(stagingFolder,BrowserReleaseManifest));
         if(browser)
-        {
             RequireCurrentBrowserRelease(profile,stagingFolder,staging:true,ct);
-            await RequireBrowserTargetAsync(profile,ct);
-        }
         else if(File.Exists(Path.Combine(profile.HostingRoot,BrowserReleaseManifest)))
             throw new IOException("Technology switch from a verified browser target requires an explicit migration and recovery plan.");
         // Validate the new staging payload and persistent paths before STOP.
         // Recovery never uses an incremental hosted baseline.
         VerifyServerHostedStagingIfDeclared(stagingFolder,profile);
         if(profile.BuildMode=="Prepared IIS Publish")ValidatePreparedRecoveryIntegrity(stagingFolder);
+        // Missing target creation is deliberately after verified staging.
+        if(await GetSitePhysicalPathAsync(profile,ct) is null)
+        {
+            await ProvisionInitialTargetAsync(profile,stagingFolder,browser,ct);
+            await ValidateIisPreflightAsync(profile,ct);
+        }
+        if(browser)await RequireBrowserTargetAsync(profile,ct);
         if (_iisAttempt is { RequiresFullRedeploy: true })
         {
             if (profile.BuildMode is not ("Full IIS Deploy" or "Prepared IIS Publish"))
@@ -3318,6 +3329,7 @@ public sealed partial class DeploymentService
         var iis = Iis();
         var states = await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
         if (states.Site != "Stopped" || states.Pool != "Stopped") throw new IOException("CONFIGURE blocked: site and pool must both be verified Stopped.");
+        await GrantInitialTargetReadAccessAsync(profile,publishFolder,ct);
         if(_browserActivation is not null||File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
         {
             RequireCurrentBrowserRelease(profile,publishFolder,staging:false,ct);
@@ -3383,6 +3395,7 @@ public sealed partial class DeploymentService
     {
         _recoveryReleaseVerified = false;
         _iisAttempt?.RevokeVerifiedRedeploy();
+        await RetainInitialTargetForRecoveryAsync(profile);
         // A null publish path is not evidence that no hosted files were changed.
         // For Single Folder deployments, a valid rollback backup still requires recovery.
         if (!_filesChanged)
@@ -3797,6 +3810,9 @@ public sealed partial class DeploymentService
     {
         if(File.Exists(Path.Combine(publishFolder,TechnologyPackageOnlyMarker)))
             throw new IOException("Package-only output cannot be marked as a successful deployment.");
+        if(_initialProvisionPending is not null&&(!_initialProvisionVerified||!_initialAutostartVerified||
+            _iisAttempt is not {IsDisposed:false,Resolved:false}||!PathsEqual(publishFolder,_initialProvisionPending.Root)))
+            throw new IOException("Initial IIS target cannot be marked successful until its verified startup policy is committed.");
         if(_browserActivation is not null||File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
         {
             if(_browserActivation is not { } browser||!_browserLiveVerified||_iisAttempt is not {IsDisposed:false,Resolved:false}||

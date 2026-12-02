@@ -11,8 +11,9 @@ public sealed partial class WizardForm
     {
         _pageTitle.Text = "IIS Web Server";
         _pageDescription.Text = BrowserWorkflow
-            ?"Browser hosting requires an existing dedicated No Managed Code / Integrated application pool and IIS Static Content / Default Document. GWD verifies these settings before activation; it never converts an existing pool."
-            :"Detect/enable IIS and, when needed, manage test sites directly. Advanced IIS Management can start, stop, or completely remove selected IIS sites and their physical files.";
+            ?"Browser hosting uses No Managed Code / Integrated. Full IIS Deploy can prepare a new dedicated target after verified build and confirmation; existing pools are never converted."
+            :ClassicWorkflow?"Classic ASP.NET uses CLR v4.0 / Integrated and ASP.NET v4 IIS features. Explicit empty-target preparation is available here; classic application activation is not yet qualified."
+            :"Detect/enable IIS and manage dedicated sites. Full IIS Deploy can create a new dedicated target after verified build and explicit confirmation; existing sites and pools remain unchanged.";
         var view = new IisManagementView(_iisState.Installed, _iisState.Detail, _profile.UseDefaultIisWebsite,
             _profile.HttpPort, _profile.HostHeader, _profile.HealthPath, _profile.HostingRoot, _profile.SiteName, _profile.AppPoolName);
         var install = view.Install;
@@ -35,6 +36,27 @@ public sealed partial class WizardForm
         var targetHost = view.TargetHost;
         var targetHealth = view.TargetHealth;
         var status = view.Status;
+        view.EnableClassicFeatures.Visible=view.PrepareClassicTarget.Visible=ClassicWorkflow;
+        view.EnableClassicFeatures.Enabled=view.PrepareClassicTarget.Enabled=ClassicWorkflow&&!IsRemoteTarget;
+        view.EnableClassicFeatures.Click+=async(_,_)=>await BusyAsync(view.EnableClassicFeatures,async()=>
+        {
+            if(IsRemoteTarget||!ClassicWorkflow)throw new InvalidOperationException("Classic feature setup requires local detected classic ASP.NET.");
+            if(MessageBox.Show(this,"Enable ASP.NET v4 IIS Windows features on this computer? This changes Windows components; no application or database will be deployed.","Confirm classic IIS features",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            await Task.Run(()=>_deployment.EnableClassicIisFeaturesAsync());
+            await RefreshIisStatus();
+        });
+        view.PrepareClassicTarget.Click+=async(_,_)=>await BusyAsync(view.PrepareClassicTarget,async()=>
+        {
+            if(IsRemoteTarget||!ClassicWorkflow)throw new InvalidOperationException("Empty classic target preparation requires a local classic project.");
+            var snapshot=_profile.SnapshotForHealth();
+            snapshot.BuildMode="Full IIS Deploy";
+            var target=await Task.Run(()=>_deployment.PlanInitialIisTargetAsync(snapshot,prepareClassicOnly:true));
+            if(MessageBox.Show(this,$"Create an empty stopped CLR v4 website '{target.Site}' and app pool '{target.Pool}' at {target.Root}, HTTP {target.Port}? No application is deployed or autostart enabled. Existing IIS objects are not changed.","Confirm empty classic IIS target",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            await Task.Run(()=>_deployment.PrepareClassicEmptyTargetAsync(snapshot,target));
+            AppendLog("[IIS] Classic empty target prepared (NOT DEPLOYED).");
+            await RefreshIisStatus();
+            if(advanced.Checked)await LoadSites();
+        });
         recoveryReview.Click += async (_, _) =>
         {
             if (_operationRunning || _autoDeployRunning || _dependencySyncRunning) return;

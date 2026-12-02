@@ -1,0 +1,365 @@
+using System.Globalization;
+using System.Net.NetworkInformation;
+using System.Text;
+using GenericWeb.DeploymentManager.Models;
+
+namespace GenericWeb.DeploymentManager.Services;
+
+public sealed partial class DeploymentService
+{
+    internal sealed record InitialIisTargetPlan(string Site,string Pool,string Root,int Port,string Host,
+        TechnologyBuildStrategy Strategy,int FrameworkMajor,string Runtime);
+    private InitialIisTargetPlan? _authorizedInitialTarget;
+    private InitialIisTargetPlan? _initialProvisionPending;
+    private long? _initialProvisionSiteId;
+    private bool _initialProvisionVerified;
+    private bool _initialAutostartVerified;
+
+    private void ResetInitialIisProvision()
+    {
+        _authorizedInitialTarget=null;_initialProvisionPending=null;
+        _initialProvisionSiteId=null;_initialProvisionVerified=false;_initialAutostartVerified=false;
+    }
+
+    private async Task<PrerequisiteState> CheckInitialRuntimeFeaturesAsync(IisHostingContract runtime,CancellationToken ct)
+    {
+        foreach(var feature in runtime.RequiredFeatures)
+        {
+            ct.ThrowIfCancellationRequested();
+            var result=await _runner.RunAsync("dism.exe","/Online /Get-FeatureInfo /FeatureName:"+feature+" /English",ct:ct,timeout:TimeSpan.FromSeconds(60));
+            if(result.ExitCode!=0||!result.Output.Contains("State : Enabled",StringComparison.OrdinalIgnoreCase))
+                return new(false,"Required IIS Windows feature not verified: "+feature);
+        }
+        return new(true,runtime.ManagedRuntimeVersion=="v4.0"?"ASP.NET v4 IIS features enabled.":"Required IIS features enabled.");
+    }
+
+    internal async Task EnableClassicIisFeaturesAsync(CancellationToken ct=default)
+    {
+        // Explicit action only; never invoked by discovery or background checks.
+        var runtime=IisHostingContract.For(TechnologyBuildStrategy.ClassicMsBuild);
+        var args="/Online /Enable-Feature "+string.Join(" ",runtime.RequiredFeatures.Select(x=>"/FeatureName:"+x))+" /All /NoRestart /English";
+        await _runner.RunCheckedAsync("dism.exe",args,ct:ct,timeout:TimeSpan.FromMinutes(15));
+        var state=await CheckInitialRuntimeFeaturesAsync(runtime,ct);
+        if(!state.Installed)throw new IOException("Classic IIS feature setup requires review or a reboot: "+state.Detail);
+    }
+
+    private static void RequireEmptyInitialFolder(string root)
+    {
+        try
+        {
+            var attributes=File.GetAttributes(root);
+            if((attributes&FileAttributes.Directory)==0||(attributes&FileAttributes.ReparsePoint)!=0)
+                throw new IOException("New IIS destination must be a plain directory.");
+            if(Directory.EnumerateFileSystemEntries(root).Any())
+                throw new IOException("New IIS destination is not empty. No existing files will be overwritten.");
+        }
+        catch(FileNotFoundException){}
+        catch(DirectoryNotFoundException){}
+    }
+
+    // Read-only planning; classic is permitted only for explicit empty-target setup.
+    internal async Task<InitialIisTargetPlan> PlanInitialIisTargetAsync(DeploymentProfile profile,CancellationToken ct=default,bool prepareClassicOnly=false)
+    {
+        PortfolioDeployment.RequireGenericTarget(profile);
+        if(profile.BuildMode!="Full IIS Deploy"||profile.TargetMode!="Local Server"||
+            !new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost)||profile.UseDefaultIisWebsite||
+            profile.DeploymentLayout!="Single Folder")
+            throw new IOException("Initial provisioning requires Full IIS Deploy and a dedicated local Single Folder site.");
+        IisHostingContract.ValidateNewIdentity(profile.SiteName,profile.AppPoolName,profile.HttpPort,profile.HostHeader);
+        ValidateDeploymentPaths(profile);
+        var source=GenericSourceDiscovery.Inspect(profile.SourceFolder,profile.ApiProjectPath,ct);
+        var package=GetTechnologyPackagePlan(source);
+        var strategy=source.Ready?TechnologyBuildStrategy.DotNetPublish:package.Strategy;
+        if(!source.Ready&&!package.CanPrepare)throw new IOException(package.Detail);
+        var runtime=IisHostingContract.For(strategy);
+        if(prepareClassicOnly)
+        {
+            if(runtime.ManagedRuntimeVersion!="v4.0")throw new IOException("Empty classic target setup requires detected classic ASP.NET.");
+        }
+        else
+        {
+            if(!runtime.ActivationQualified)throw new IOException("Classic CLR v4 activation is not qualified; prepare an empty target only.");
+            if(!profile.CreateBackupBeforeDeployment||!profile.KeepPreviousDeploymentForRollback)
+                throw new IOException("Enable backup and automatic rollback before first installation.");
+            if(package.IsBrowser)RequireBrowserProfile(profile);
+            if(source.Ready&&(source.FrameworkMajor!=profile.TargetFrameworkMajor||source.RequiresNode!=profile.RequiresNode))
+                throw new IOException("Source runtime changed; recheck source selection.");
+        }
+        var target=DeploymentPathSafety.RequireExclusiveLocalTarget(profile.HostingRoot);
+        if(PathsEqual(target,Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!,"inetpub","wwwroot"))||
+            PathsEqual(target,@"C:\inetpub\wwwroot"))
+            throw new IOException("Automatic provisioning cannot use the IIS default web root.");
+        foreach(var path in new[]{profile.SourceFolder,profile.WorkspaceRoot,profile.DeploymentRepositoryFolder,
+            profile.BackupRoot,profile.DatabaseFilePath,profile.DatabaseCreationDirectory,profile.DataProtectionKeyRingPath}
+            .Where(x=>!string.IsNullOrWhiteSpace(x)))
+            DeploymentPathSafety.RequireSeparate(target,path);
+        RequireEmptyInitialFolder(target);
+        var iis=Iis();
+        async Task<string> Inventory(string command)
+        {
+            var result=await iis.CheckedAsync(command,ct);
+            if(result.Output.Contains("[... earlier process output omitted",StringComparison.Ordinal))
+                throw new IOException("IIS inventory was truncated.");
+            return result.Output;
+        }
+        var siteXml=await Inventory("list site /xml");
+        var appXml=await Inventory("list app /xml");
+        var vdirXml=await Inventory("list vdir /xml");
+        var pools=IisInventoryParser.ParsePools(await Inventory("list apppool /xml"));
+        var sites=IisInventoryParser.ParseSites(siteXml,appXml,vdirXml);
+        IisHostingContract.RequireUnoccupied(profile.SiteName,profile.AppPoolName,profile.HttpPort,sites,pools);
+        foreach(var (name,path) in IisInventoryParser.ParseVirtualDirectories(vdirXml))
+        {
+            var other=DeploymentPathSafety.Normalize(Environment.ExpandEnvironmentVariables(path));
+            if(DeploymentPathSafety.Contains(target,other)||DeploymentPathSafety.Contains(other,target))
+                throw new IOException("New target overlaps existing IIS virtual directory: "+name);
+        }
+        var port=await new IisPortSafety(_runner).InspectAsync(profile,ct);
+        if(port.BlocksDeployment||port.Potential||IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x=>x.Port==profile.HttpPort))
+            throw new IOException("Initial IIS port ownership is not unambiguously free: "+port.Detail);
+        var features=await CheckInitialRuntimeFeaturesAsync(runtime,ct);
+        if(!features.Installed)throw new IOException(features.Detail);
+        if(strategy==TechnologyBuildStrategy.DotNetPublish)
+        {
+            var hosting=await new EnvironmentService(_runner).CheckHostingBundleAsync(source.FrameworkMajor,ct);
+            if(!hosting.Installed)throw new IOException(hosting.Detail);
+        }
+        return new(profile.SiteName,profile.AppPoolName,target,profile.HttpPort,profile.HostHeader,strategy,source.FrameworkMajor,runtime.ManagedRuntimeVersion);
+    }
+
+    internal async Task AuthorizeInitialIisProvisionAsync(DeploymentProfile profile,InitialIisTargetPlan approved,CancellationToken ct)
+    {
+        if(_iisAttempt is not {IsDisposed:false,Resolved:false,MutationStarted:false}||_iisAttempt.RequiresFullRedeploy)
+            throw new IOException("Initial provisioning requires a fresh locked deployment attempt.");
+        _iisAttempt.AssertOwnership();
+        var current=await PlanInitialIisTargetAsync(profile,ct);
+        if(current!=approved)throw new IOException("First-install target changed since operator confirmation.");
+        _authorizedInitialTarget=current;
+        _iisAttempt.Observe("INITIAL_TARGET_AUTHORIZED: "+current.Site+" / "+current.Pool+" / "+current.Root+" / "+current.Port);
+    }
+
+    private async Task RequireAuthorizedAbsentTargetAsync(DeploymentProfile profile,CancellationToken ct)
+    {
+        if(_authorizedInitialTarget is not { } approved||_iisAttempt is not {IsDisposed:false,Resolved:false,MutationStarted:false})
+            throw new IOException("Initial target is absent; operator confirmation and exclusive first-install lease are required.");
+        _iisAttempt.AssertOwnership();
+        if(await PlanInitialIisTargetAsync(profile,ct)!=approved)
+            throw new IOException("Confirmed first-install target changed.");
+    }
+
+    private async Task ProvisionInitialTargetAsync(DeploymentProfile profile,string staging,bool browser,CancellationToken ct)
+    {
+        await RequireAuthorizedAbsentTargetAsync(profile,ct);
+        var plan=_authorizedInitialTarget!;
+        if(browser!=(plan.Strategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild))
+            throw new IOException("Staged payload technology differs from authorized initial IIS target.");
+        if(browser)RequireCurrentBrowserRelease(profile,staging,staging:true,ct);
+        else
+        {
+            if(!HasIncompletePayload(staging))throw new IOException("First-install staging is not marked as a current incomplete deployment.");
+            var validation=ValidatePreparedPublish(staging);
+            var integrity=VerifyActivatedDeployment(profile,staging);
+            if(!validation.Ok||!integrity.Ok)
+                throw new IOException("First-install payload is not verified: "+validation.Detail+" / "+integrity.Detail);
+        }
+        DeploymentPathSafety.RequireSeparate(plan.Root,staging);
+        DeploymentCapacityGuard.Check(plan.Root,DeploymentCapacityGuard.EstimateCopyBytes(staging,ct),null,0);
+        await CreateInitialTargetAsync(profile,plan,ct);
+    }
+
+    // Explicit setup, not an application deployment.
+    internal async Task PrepareClassicEmptyTargetAsync(DeploymentProfile selection,InitialIisTargetPlan approved,CancellationToken ct=default)
+    {
+        var profile=selection.SnapshotForHealth();
+        profile.BuildMode="Full IIS Deploy";
+        using var lease=BeginIisAttempt(profile,allowFullRedeployRecovery:false);
+        var plan=await PlanInitialIisTargetAsync(profile,ct,prepareClassicOnly:true);
+        if(plan!=approved)throw new IOException("Classic target changed since operator confirmation.");
+        await CreateInitialTargetAsync(profile,plan,ct);
+        _iisAttempt!.RecordRecovery("EMPTY_CLASSIC_TARGET_PREPARED / SITE_AND_POOL_STOPPED / NOT_DEPLOYED");
+        ResolveIisAttempt();
+        _runner.Report("[IIS] Empty CLR v4 target prepared; no application, database or autostart enabled.");
+    }
+
+    private async Task CreateInitialTargetAsync(DeploymentProfile profile,InitialIisTargetPlan plan,CancellationToken ct)
+    {
+        if(_iisAttempt is not {IsDisposed:false,Resolved:false,MutationStarted:false}||_iisAttempt.RequiresFullRedeploy)
+            throw new IOException("New IIS objects require a fresh current attempt lease.");
+        _iisAttempt.AssertOwnership();
+        var lockRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"GenericWeb.DeploymentManager","TargetLocks");
+        var portLock=DeploymentPathSafety.Normalize(Path.Combine(lockRoot,"initial-http-"+plan.Port+".lock"));
+        using var portLease=new FileStream(portLock,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+        if(await PlanInitialIisTargetAsync(profile,ct,prepareClassicOnly:plan.Runtime=="v4.0")!=plan)
+            throw new IOException("New IIS target changed before creation.");
+        _iisAttempt.Observe("INITIAL_TARGET_CREATE_INTENT site="+plan.Site+"; pool="+plan.Pool+"; root="+plan.Root+"; binding=*:"+plan.Port+":"+plan.Host+"; CLR="+plan.Runtime);
+        _iisAttempt.BeginMutation();
+        _initialProvisionPending=plan;
+        RequireEmptyInitialFolder(plan.Root);
+        Directory.CreateDirectory(plan.Root);
+        RequireEmptyInitialFolder(plan.Root);
+        var createdId=await RunInitialIisConfigurationAsync(plan,"create",0,ct);
+        _initialProvisionSiteId=createdId;
+        await VerifyOwnedInitialTargetAsync(profile,plan,createdId,autostart:false,requireStopped:true,ct);
+        RequireEmptyInitialFolder(plan.Root);
+        _initialIisStates=("Stopped","Stopped");
+        _initialProvisionVerified=true;
+        _iisAttempt.Observe("INITIAL_TARGET_CREATED_AND_VERIFIED siteId="+createdId+"; stopped; autostart=false");
+        _runner.Report("[IIS] New dedicated website and application pool created and verified stopped.");
+    }
+
+    private async Task VerifyOwnedInitialTargetAsync(DeploymentProfile profile,InitialIisTargetPlan plan,long id,bool autostart,bool requireStopped,CancellationToken ct)
+    {
+        _iisAttempt!.AssertOwnership();
+        if(!PathsEqual(profile.HostingRoot,plan.Root)||profile.SiteName!=plan.Site||profile.AppPoolName!=plan.Pool||
+            profile.HttpPort!=plan.Port||profile.HostHeader!=plan.Host)
+            throw new IOException("Initial target identity changed.");
+        if(await RunInitialIisConfigurationAsync(plan,autostart?"verify-enabled":"verify-disabled",id,ct)!=id)
+            throw new IOException("New IIS site identity mismatch.");
+        await Iis().RequireExclusivePoolAsync(plan.Site,plan.Pool,ct);
+        await RequireExclusivePhysicalTargetAsync(profile,ct);
+        await RequireSelectedHttpBindingAsync(profile,ct);
+        var state=await Iis().ValidateAsync(plan.Site,plan.Pool,ct);
+        if(requireStopped&&state!=("Stopped","Stopped"))throw new IOException("New IIS site and pool were not verified stopped.");
+        if(autostart&&state!=("Started","Started"))throw new IOException("New IIS site and pool were not verified started.");
+    }
+
+    private async Task GrantInitialTargetReadAccessAsync(DeploymentProfile profile,string publishFolder,CancellationToken ct)
+    {
+        if(_initialProvisionPending is not { } plan)return;
+        if(!_initialProvisionVerified||_initialProvisionSiteId is not long id||!PathsEqual(publishFolder,plan.Root))
+            throw new IOException("Cannot grant access to an unverified initial IIS target.");
+        await VerifyOwnedInitialTargetAsync(profile,plan,id,autostart:false,requireStopped:true,ct);
+        await _runner.RunCheckedAsync("icacls.exe",$"\"{plan.Root}\" /grant \"IIS AppPool\\{plan.Pool}:(OI)(CI)RX\"",ct:ct);
+    }
+
+    internal async Task CompleteInitialIisTargetAsync(DeploymentProfile profile,CancellationToken ct=default)
+    {
+        if(_initialProvisionPending is not { } plan)return;
+        if(!_initialProvisionVerified||_initialProvisionSiteId is not long id||_iisAttempt is not {Resolved:false,IsDisposed:false})
+            throw new IOException("Initial IIS creation is not verified.");
+        await VerifyOwnedInitialTargetAsync(profile,plan,id,autostart:false,requireStopped:false,ct);
+        if(await Iis().ValidateAsync(plan.Site,plan.Pool,ct)!=("Started","Started"))
+            throw new IOException("New site/pool not both started; automatic start remains disabled.");
+        _iisAttempt.Observe("INITIAL_TARGET_ENABLE_AUTOSTART_INTENT");
+        if(await RunInitialIisConfigurationAsync(plan,"enable",id,ct)!=id)
+            throw new IOException("Could not verify startup policy mutation.");
+        await VerifyOwnedInitialTargetAsync(profile,plan,id,autostart:true,requireStopped:false,ct);
+        _initialAutostartVerified=true;
+        _iisAttempt.Observe("INITIAL_TARGET_AUTOSTART_VERIFIED after successful health and release checks");
+    }
+
+    private async Task RetainInitialTargetForRecoveryAsync(DeploymentProfile profile)
+    {
+        if(_initialProvisionPending is not { } plan)return;
+        if(!_initialProvisionVerified||_initialProvisionSiteId is not long id||_iisAttempt is not {IsDisposed:false,Resolved:false})
+            throw new IOException("Initial IIS creation result is uncertain. New resources and unresolved recovery journal retained; review manually.");
+        if(!PathsEqual(profile.HostingRoot,plan.Root)||profile.SiteName!=plan.Site||profile.AppPoolName!=plan.Pool||
+            profile.HttpPort!=plan.Port||profile.HostHeader!=plan.Host)
+            throw new IOException("Initial target identity changed; automatic recovery blocked.");
+        _iisAttempt.AssertOwnership();
+        if(await RunInitialIisConfigurationAsync(plan,"disable",id,CancellationToken.None)!=id)
+            throw new IOException("Could not disable automatic start on the verified new target.");
+        if(await RunInitialIisConfigurationAsync(plan,"verify-disabled",id,CancellationToken.None)!=id)
+            throw new IOException("Could not verify disabled automatic start.");
+        _initialAutostartVerified=false;
+        _iisAttempt.Observe("INITIAL_TARGET_RECOVERY: verified new objects retained; autostart disabled; existing payload recovery follows; no database deleted.");
+    }
+
+    private async Task<long> RunInitialIisConfigurationAsync(InitialIisTargetPlan plan,string operation,long expectedId,CancellationToken ct)
+    {
+        var windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var powershell=Path.Combine(windows,"System32","WindowsPowerShell","v1.0","powershell.exe");
+        var assembly=Path.Combine(windows,"System32","inetsrv","Microsoft.Web.Administration.dll");
+        if(!File.Exists(powershell)||!File.Exists(assembly))throw new IOException("Windows PowerShell and IIS management assembly are required.");
+        var environment=new Dictionary<string,string?>
+        {
+            ["GWD_IIS_INIT_ASSEMBLY"]=assembly,["GWD_IIS_INIT_SITE"]=plan.Site,["GWD_IIS_INIT_POOL"]=plan.Pool,
+            ["GWD_IIS_INIT_ROOT"]=plan.Root,["GWD_IIS_INIT_PORT"]=plan.Port.ToString(CultureInfo.InvariantCulture),
+            ["GWD_IIS_INIT_HOST"]=plan.Host,["GWD_IIS_INIT_CLR"]=plan.Runtime,
+            ["GWD_IIS_INIT_OPERATION"]=operation,["GWD_IIS_INIT_ID"]=expectedId.ToString(CultureInfo.InvariantCulture)
+        };
+        var encoded=Convert.ToBase64String(Encoding.Unicode.GetBytes(InitialIisConfigurationScript));
+        var result=await _runner.RunAsync(powershell,"-NoLogo -NoProfile -NonInteractive -EncodedCommand "+encoded,ct:ct,
+            timeout:TimeSpan.FromSeconds(90),environment:environment);
+        if(result.ExitCode!=0||!string.IsNullOrWhiteSpace(result.Error))
+            throw new IOException("Initial IIS configuration operation failed or is uncertain: "+SecretRedactor.Redact(result.Error));
+        var ids=result.Output.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)
+            .Select(x=>x.Trim()).Where(x=>x.StartsWith("GWD_IIS_SITE_ID=",StringComparison.Ordinal)).ToArray();
+        if(ids.Length!=1||!long.TryParse(ids[0]["GWD_IIS_SITE_ID=".Length..],NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0)
+            throw new IOException("Initial IIS operation did not return one verified site ID.");
+        return id;
+    }
+
+    // Fixed script only. Literal profile values are environment data, never code.
+    private const string InitialIisConfigurationScript = """
+$ErrorActionPreference = 'Stop'
+Add-Type -Path $env:GWD_IIS_INIT_ASSEMBLY
+$siteName = [string]$env:GWD_IIS_INIT_SITE
+$poolName = [string]$env:GWD_IIS_INIT_POOL
+$root = [System.IO.Path]::GetFullPath([string]$env:GWD_IIS_INIT_ROOT).TrimEnd('\')
+$port = [int]$env:GWD_IIS_INIT_PORT
+$binding = '*:' + $port + ':' + [string]$env:GWD_IIS_INIT_HOST
+$runtime = [string]$env:GWD_IIS_INIT_CLR
+$op = [string]$env:GWD_IIS_INIT_OPERATION
+$expected = [long]$env:GWD_IIS_INIT_ID
+if ($runtime -notin @('', 'v4.0')) { throw 'Unsupported CLR.' }
+function FullPath([string]$p) { return [System.IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($p)).TrimEnd('\') }
+function Overlaps([string]$a,[string]$b) { return $a -ieq $b -or $a.StartsWith($b+'\',[StringComparison]::OrdinalIgnoreCase) -or $b.StartsWith($a+'\',[StringComparison]::OrdinalIgnoreCase) }
+$manager = New-Object Microsoft.Web.Administration.ServerManager
+try {
+    if ($op -eq 'create') {
+        if ($null -ne $manager.Sites[$siteName] -or $null -ne $manager.ApplicationPools[$poolName]) { throw 'Site or pool already exists.' }
+        if (-not [System.IO.Directory]::Exists($root) -or [System.IO.Directory]::GetFileSystemEntries($root).Length -ne 0) { throw 'Target must be empty.' }
+        foreach ($other in $manager.Sites) {
+            foreach ($b in $other.Bindings) {
+                if ($b.Protocol -in @('http','https') -and $b.BindingInformation -match (':' + $port + ':')) { throw 'Port already bound.' }
+            }
+            foreach ($app in $other.Applications) {
+                foreach ($vd in $app.VirtualDirectories) {
+                    if (Overlaps $root (FullPath $vd.PhysicalPath)) { throw 'Target overlaps existing IIS content.' }
+                }
+            }
+        }
+        $pool = $manager.ApplicationPools.Add($poolName)
+        $pool.ManagedRuntimeVersion = $runtime
+        $pool.ManagedPipelineMode = [Microsoft.Web.Administration.ManagedPipelineMode]::Integrated
+        $pool.Enable32BitAppOnWin64 = $false
+        $pool.ProcessModel.IdentityType = [Microsoft.Web.Administration.ProcessModelIdentityType]::ApplicationPoolIdentity
+        $pool.AutoStart = $false
+        $site = $manager.Sites.Add($siteName,'http',$binding,$root)
+        $site.Applications['/'].ApplicationPoolName = $poolName
+        $site.ServerAutoStart = $false
+        # Scoped to this new site; no global auth policy or enabled flag changed.
+        $anon = $manager.GetApplicationHostConfiguration().GetSection('system.webServer/security/authentication/anonymousAuthentication',$siteName)
+        $anon.SetAttributeValue('userName','')
+        $anon.SetAttributeValue('password','')
+        $id = $site.Id
+        $manager.CommitChanges()
+        Write-Output ("GWD_IIS_SITE_ID=" + $id)
+    } else {
+        $site = $manager.Sites[$siteName]; $pool = $manager.ApplicationPools[$poolName]
+        if ($null -eq $site -or $null -eq $pool -or $site.Id -ne $expected) { throw 'Site or pool identity mismatch.' }
+        if ($site.Bindings.Count -ne 1 -or $site.Bindings[0].Protocol -ne 'http' -or $site.Bindings[0].BindingInformation -ine $binding) { throw 'Binding changed.' }
+        if ($site.Applications.Count -ne 1 -or $site.Applications['/'].ApplicationPoolName -ine $poolName -or $site.Applications['/'].VirtualDirectories.Count -ne 1 -or (FullPath $site.Applications['/'].VirtualDirectories['/'].PhysicalPath) -ine $root) { throw 'Root application changed.' }
+        if ([string]$pool.ManagedRuntimeVersion -ine $runtime -or [string]$pool.ManagedPipelineMode -ne 'Integrated' -or $pool.Enable32BitAppOnWin64 -or [string]$pool.ProcessModel.IdentityType -ne 'ApplicationPoolIdentity') { throw 'Pool configuration changed.' }
+        foreach ($other in $manager.Sites) {
+            if ($other.Id -eq $site.Id) { continue }
+            foreach ($app in $other.Applications) {
+                if ($app.ApplicationPoolName -ieq $poolName) { throw 'Pool became shared.' }
+                foreach ($vd in $app.VirtualDirectories) { if (Overlaps $root (FullPath $vd.PhysicalPath)) { throw 'Physical ownership changed.' } }
+            }
+        }
+        if ($op -eq 'enable' -or $op -eq 'disable') {
+            $value = $op -eq 'enable'
+            if ($value -and ([string]$site.State -ne 'Started' -or [string]$pool.State -ne 'Started')) { throw 'Autostart cannot be enabled before verified startup.' }
+            $site.ServerAutoStart = $value; $pool.AutoStart = $value
+            $manager.CommitChanges()
+        } elseif ($op -eq 'verify-enabled' -or $op -eq 'verify-disabled') {
+            $value = $op -eq 'verify-enabled'
+            if ($site.ServerAutoStart -ne $value -or $pool.AutoStart -ne $value) { throw 'Autostart state differs.' }
+        } else { throw 'Unsupported operation.' }
+        Write-Output ("GWD_IIS_SITE_ID=" + $site.Id)
+    }
+} finally { $manager.Dispose() }
+""";
+}

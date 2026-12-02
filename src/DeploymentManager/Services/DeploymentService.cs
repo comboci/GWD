@@ -95,7 +95,17 @@ public sealed partial class DeploymentService
     }
 
     public void RecordDeploymentHealth(string detail) => ReportIis("[HEALTH] " + detail);
-    public void IisStage(string stage, string state) => _iisAttempt?.Stage(stage, state);
+    private DeploymentWorkProgress? _currentIisWork;
+    public DeploymentWorkProgress? CurrentIisWork => Volatile.Read(ref _currentIisWork);
+
+    public void IisStage(string stage, string state)
+    {
+        if (state == "RUNNING")
+            Volatile.Write(ref _currentIisWork, new DeploymentWorkProgress(stage, System.Diagnostics.Stopwatch.GetTimestamp()));
+        _iisAttempt?.Stage(stage, state);
+        if (state != "RUNNING" && CurrentIisWork?.Stage == stage)
+            Volatile.Write(ref _currentIisWork, null);
+    }
     public void ResolveIisAttempt()
     {
         if (_iisAttempt is { RequiresFullRedeploy: true } && !_recoveryReleaseVerified)
@@ -808,13 +818,16 @@ public sealed partial class DeploymentService
             VerifyIncomingGitProvenance(profile);
         else
             _runner.Report("[SOURCE] Git verification OFF; source path and workspace SHA256 controls remain active.");
+        _runner.Report("[PREPARE] Acquiring stable workspace lease...");
         using var workspaceLease = AcquireWorkspaceLease(profile);
         if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase))
         {
             var incoming = profile.SourceFolder;
+            _runner.Report("[WORKSPACE] Starting required source/workspace verification. No separate diagnostic source scan.");
             var sync = trace.Measure("Stable workspace sync", () => PrepareStableWorkspace(profile, ct), "Synchronizes changed source files for every source-based mode while preserving node_modules/bin/obj build caches.");
             profile = sync.Profile;
             verifiedFastInputs = sync.VerifiedSourceFiles;
+            _runner.CodeQuality?.BindVerifiedSourceFingerprint(sync.VerifiedSourceFiles);
             _runner.Report($"[WORKSPACE] Incoming source (read-only): {incoming}");
             _runner.Report($"[WORKSPACE] Path: {sync.Workspace}");
             _runner.Report($"[WORKSPACE] Added: {sync.Added}; Updated: {sync.Updated}; Unchanged: {sync.Unchanged}; Removed: {sync.Removed}; Verified: {sync.Verified}; Mismatch: 0");
@@ -1379,7 +1392,8 @@ public sealed partial class DeploymentService
         var workspaceApi = Path.Combine(workspaceFull, apiRelative);
         if (!File.Exists(sourceProfile.ApiProjectPath) || WorkspaceSynchronizer.IsExcluded(apiRelative)) throw new FileNotFoundException("API project must exist in non-excluded incoming source.", sourceProfile.ApiProjectPath);
 
-        var sync = WorkspaceSynchronizer.Sync(sourceRoot, workspaceFull, _runner.Report, ct);
+        var sync = WorkspaceSynchronizer.Sync(sourceRoot, workspaceFull, _runner.Report, ct,
+            (phase, done, total) => LastPerformanceSnapshot?.UpdateWork(phase, done, total));
 
         var cloned = JsonSerializer.Deserialize<DeploymentProfile>(JsonSerializer.Serialize(sourceProfile))
             ?? throw new InvalidOperationException("Could not create the stable workspace build profile.");
@@ -1642,6 +1656,7 @@ public sealed partial class DeploymentService
 
     private static string NormalizeDependencyMode(string? mode)
     {
+        if (string.IsNullOrWhiteSpace(mode)) return "Hybrid";
         if (string.Equals(mode, "Offline Only", StringComparison.OrdinalIgnoreCase)) return "Offline Only";
         if (string.Equals(mode, "Hybrid", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "Local First", StringComparison.OrdinalIgnoreCase)) return "Hybrid";
         if (string.Equals(mode, "Online", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "Online / Normal", StringComparison.OrdinalIgnoreCase)) return "Online";

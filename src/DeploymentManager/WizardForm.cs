@@ -113,6 +113,8 @@ public sealed partial class WizardForm : Form
     private string _deploymentStatus = "Not started";
     private string? _lastSuccessfulPublishPath;
     private string _deploymentElapsedText = "Elapsed: 00:00:00";
+    private DeploymentWorkProgress? _deploymentUiWork;
+    private long _lastDeploymentLogStamp;
     private LogViewMode _logViewMode = LogViewMode.Normal;
     private readonly List<(DateTime At, string Line)> _uiLogLines = new();
     private const int MaxPendingUiLogLines = 2_048;
@@ -164,7 +166,8 @@ public sealed partial class WizardForm : Form
         _profile.WorkspaceRoot = _appData.GetWorkspaceRoot();
         _profile.InstallerCacheFolder = Path.Combine(_profile.DeploymentRepositoryFolder, "Installers");
         // V40: the selected dependency mode is authoritative and persists across page rebuilds/restarts.
-        _profile.DependencyResolutionMode = NormalizeDependencyMode(_appData.GetDependencyResolutionMode());
+        _generalDependencyMode = NormalizeDependencyMode(_appData.GetDependencyResolutionMode());
+        _profile.DependencyResolutionMode = _generalDependencyMode;
         _profile.OfflineBuild = string.Equals(_profile.DependencyResolutionMode, "Offline Only", StringComparison.OrdinalIgnoreCase);
         var identity = _identitySettingsBaseline = _appData.GetDeploymentIdentitySettings();
         _profile.ApplicationName = identity.ApplicationName;
@@ -738,9 +741,8 @@ public sealed partial class WizardForm : Form
         _profile.ReadyPublishFolder = string.Empty;
         _profile.BuildMode = "Fast Local Test";
         _sourceLocked = false;
-        _profile.DependencyResolutionMode = NormalizeDependencyMode(_profile.DependencyResolutionMode);
+        _profile.DependencyResolutionMode = _generalDependencyMode;
         _profile.OfflineBuild = string.Equals(_profile.DependencyResolutionMode, "Offline Only", StringComparison.OrdinalIgnoreCase);
-        SaveDependencyMode(_profile.DependencyResolutionMode);
         _profile.SqlInstance = string.Empty;
         _profile.HostingBundleInstallerPath = string.Empty;
         _profile.DotNetSdkInstallerPath = string.Empty;
@@ -992,6 +994,7 @@ public sealed partial class WizardForm : Form
 
     private static string NormalizeDependencyMode(string? mode)
     {
+        if (string.IsNullOrWhiteSpace(mode)) return "Hybrid";
         if (string.Equals(mode, "Offline Only", StringComparison.OrdinalIgnoreCase)) return "Offline Only";
         if (string.Equals(mode, "Hybrid", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "Local First", StringComparison.OrdinalIgnoreCase)) return "Hybrid";
         if (string.Equals(mode, "Online", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "Online / Normal", StringComparison.OrdinalIgnoreCase)) return "Online";
@@ -1764,9 +1767,40 @@ public sealed partial class WizardForm : Form
         }
     }
 
+    private void SetDeploymentWork(string stage)
+    {
+        _deploymentUiWork = new DeploymentWorkProgress(stage, System.Diagnostics.Stopwatch.GetTimestamp());
+        RenderDeploymentWork();
+    }
+
+    private void RenderDeploymentWork()
+    {
+        if (IsDisposed || Disposing) return;
+        // The build trace reports its currently executing measurement and, for
+        // known workspace work, the real count. Other stages remain indeterminate.
+        var candidates = new[] { _deploymentUiWork, _deployment.CurrentIisWork, _deployment.LastPerformanceSnapshot?.CurrentWork };
+        var work = candidates.Where(x => x is not null).OrderByDescending(x => x!.StartedTimestamp).FirstOrDefault();
+        if (work is null) return;
+        var stamp = Interlocked.Read(ref _lastDeploymentLogStamp);
+        var quiet = stamp == 0 ? 0 : System.Diagnostics.Stopwatch.GetElapsedTime(stamp).TotalSeconds;
+        var count = work.Total is > 0 ? $" · {work.Completed:N0}/{work.Total.Value:N0} ({work.Percent}%)"
+            : work.Completed > 0 ? $" · {work.Completed:N0} items" : "";
+        _reviewView?.ShowWorkProgress($"{work.Stage}{count} · Stage {work.Elapsed:hh\\:mm\\:ss} · Last log {quiet:0}s ago");
+        if (work.Percent is int percent)
+        {
+            if (_progress.Style != ProgressBarStyle.Continuous) _progress.Style = ProgressBarStyle.Continuous;
+            _progress.Value = percent;
+            _progress.AccessibleName = "Current stage item completion (not total deployment completion)";
+        }
+        else
+        {
+            if (_progress.Style != ProgressBarStyle.Marquee) _progress.Style = ProgressBarStyle.Marquee;
+            _progress.AccessibleName = "Deployment stage running; total work is unknown";
+        }
+    }
+
     private async Task DeployAsync()
     {
-        _appData.SaveProjectProfile(_profile);
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         if (_profile.UseDefaultIisWebsite && !isFastLocalTest)
         {
@@ -1803,6 +1837,26 @@ public sealed partial class WizardForm : Form
             _deploymentElapsedText = "Elapsed: 00:00:00";
             _reviewView?.ShowElapsed(_deploymentElapsedText);
             _deployment.ResetPerformanceSnapshot();
+            Interlocked.Exchange(ref _lastDeploymentLogStamp, System.Diagnostics.Stopwatch.GetTimestamp());
+            SetDeploymentWork("Preparing deployment");
+            elapsedTimer.Tick += (_, _) =>
+            {
+                _deploymentElapsedText = $"Elapsed: {deploymentStopwatch.Elapsed:hh\\:mm\\:ss}";
+                _reviewView?.ShowElapsed(_deploymentElapsedText);
+                RenderDeploymentWork();
+            };
+            elapsedTimer.Start();
+            _deploymentStatus = "DEPLOYMENT IN PROGRESS";
+            _persistentState.LastResult = "InProgress";
+            UpdateDeploymentIndicator();
+            SetDeploymentWork("Saving deployment state and profile");
+            await Task.Run(() => _appData.SaveState(_persistentState), ct);
+            ct.ThrowIfCancellationRequested();
+            AppendLog("[PREPARE] Saving project profile...");
+            await Task.Run(() => _appData.SaveProjectProfile(_profile), ct);
+            ct.ThrowIfCancellationRequested();
+            SetDeploymentWork("Recording deployment history");
+            AppendLog("[PREPARE] Recording deployment history...");
             try
             {
                 // History may inspect source metadata and synchronously append to disk.
@@ -1813,25 +1867,21 @@ public sealed partial class WizardForm : Form
             {
                 AppendLog("[HISTORY] Warning: could not start persistent deployment-history record: " + historyEx.Message);
             }
-            await Task.Run(() => codeQuality.Start(_appData, _profile, historyAttempt?.ProjectId ?? "unknown", historyAttempt?.AttemptId ?? Guid.NewGuid().ToString("N")), ct);
             ct.ThrowIfCancellationRequested();
+            SetDeploymentWork("Initializing diagnostics");
+            AppendLog("[PREPARE] Initializing Code Quality collector (metadata only; verified source inventory will be reused)...");
+            codeQuality.Start(_appData, _profile, historyAttempt?.ProjectId ?? "unknown", historyAttempt?.AttemptId ?? Guid.NewGuid().ToString("N"));
             _runner.CodeQuality = codeQuality;
-            elapsedTimer.Tick += (_, _) =>
-            {
-                _deploymentElapsedText = $"Elapsed: {deploymentStopwatch.Elapsed:hh\\:mm\\:ss}";
-                _reviewView?.ShowElapsed(_deploymentElapsedText);
-            };
-            elapsedTimer.Start();
-            _deploymentStatus = "DEPLOYMENT IN PROGRESS";
-            _persistentState.LastResult = "InProgress";
-            UpdateDeploymentIndicator();
-            _appData.SaveState(_persistentState);
+            AppendLog("[PREPARE] Diagnostics initialized; proceeding to deployment preflight.");
             ct.ThrowIfCancellationRequested();
             engineEntered = true;
             var isRemote = _profile.TargetMode == "Remote IIS Server" && !isFastLocalTest;
             if (isRemote) throw new InvalidOperationException("Remote IIS deployment is blocked until equivalent target-side IIS safety checks and locking are verified. No remote changes were made.");
             if (!isFastLocalTest)
             {
+                SetDeploymentWork("Acquiring IIS target lease");
+                AppendLog("[PREFLIGHT] Acquiring exclusive IIS target lease...");
+                ct.ThrowIfCancellationRequested();
                 iisAttempt = await Task.Run(() => _deployment.BeginIisAttempt(_profile, historyAttempt?.AttemptId, allowFullRedeployRecovery: true));
                 await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct));
                 if (_deployment.IsFullRedeployRecovery)
@@ -1843,7 +1893,15 @@ public sealed partial class WizardForm : Form
             if (!isRemote && !isFastLocalTest) previousSitePath = await Task.Run(() => _deployment.GetSitePhysicalPathAsync(_profile, ct));
             AppendLog($"Starting deployment. Target mode: {_profile.TargetMode}; Build mode: {_profile.BuildMode}; Dependency mode: {_profile.DependencyResolutionMode}; Offline build: {_profile.OfflineBuild}");
             if (isRemote) { AppendLog("[REMOTE] Checking/bootstrapping target prerequisites..."); await _remote.BootstrapAsync(_profile, ct); }
-            if (!isFastLocalTest && !isRemote) await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(_profile, ct));
+            if (!isFastLocalTest && !isRemote)
+            {
+                SetDeploymentWork("SQL connectivity");
+                AppendLog("[PREFLIGHT] Verifying SQL administrative connectivity...");
+                await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(_profile, ct));
+            }
+            ct.ThrowIfCancellationRequested();
+            SetDeploymentWork("Source preparation / build plan");
+            AppendLog("[BUILD] Entering source preparation and build-plan selection...");
             _deployment.IisStage("BUILD", "RUNNING");
             // Service methods mix synchronous filesystem work and asynchronous commands.
             // Start them on the pool to avoid capturing the WinForms context.
@@ -1869,19 +1927,24 @@ public sealed partial class WizardForm : Form
             }
             else
             {
+                SetDeploymentWork("Activation / staging validation");
                 AppendLog("Activating selected hosted site folder...");
                 publish = await Task.Run(() => _deployment.ActivateStagingAsync(_profile, stagedPublish, ct));
                 stagedPublish = null;
+                SetDeploymentWork("Configuring IIS");
                 AppendLog("Configuring IIS site and application pool...");
                 _deployment.IisStage("CONFIGURE", "RUNNING");
                 await Task.Run(() => _deployment.ConfigureIisAsync(_profile, publish, ct));
                 _deployment.IisStage("CONFIGURE", "PASS");
+                SetDeploymentWork("Database preparation");
                 AppendLog("Preparing database and IIS application-pool login...");
                 await Task.Run(() => _sql.CreateDatabaseAndAppPoolLoginAsync(_profile, ct));
                 await Task.Run(() => _deployment.WriteConnectionString(publish, _profile));
+                SetDeploymentWork("Starting IIS");
                 _deployment.IisStage("START", "RUNNING");
                 await Task.Run(() => _deployment.RestartAppAsync(_profile, ct));
                 _deployment.IisStage("START", "PASS");
+                SetDeploymentWork("Health and release verification");
                 _deployment.IisStage("HEALTH", "RUNNING");
                 await Task.Delay(2500, ct);
                 var health = await Task.Run(() => _deployment.HealthCheckAsync(_profile, ct));
@@ -1911,6 +1974,7 @@ public sealed partial class WizardForm : Form
             if (!isFastLocalTest)
             {
                 _deployment.IisStage("HEALTH", "PASS");
+                SetDeploymentWork("Commit verified deployment");
                 _deployment.IisStage("COMMIT", "RUNNING");
             }
             if (!isFastLocalTest)
@@ -1930,7 +1994,9 @@ public sealed partial class WizardForm : Form
             _persistentState.LastResult = "Successful";
             UpdateDeploymentIndicator();
             if (!isFastLocalTest) ShowTrayDeploymentResult(true);
+            _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = 100;
+            _reviewView?.ShowWorkProgress("Deployment verified");
             var host = string.IsNullOrWhiteSpace(_profile.HostHeader) ? "localhost" : _profile.HostHeader;
             var successUrl = _profile.HttpPort == 80 ? $"http://{host}" : $"http://{host}:{_profile.HttpPort}";
             AppendLog(isFastLocalTest ? "FAST LOCAL TEST SUCCESSFUL — no deployment was performed." : $"DEPLOYMENT SUCCESSFUL: {successUrl}");
@@ -1952,6 +2018,7 @@ public sealed partial class WizardForm : Form
                 AppendLog("[CANCEL] Deployment cancelled during preparation; the deployment engine was not started.");
                 return;
             }
+            SetDeploymentWork("Cancellation / rollback");
             AppendLog("[CANCEL] Deployment cancellation acknowledged. Running cleanup/rollback...");
             var cleanupOk = true;
             var rollbackAttempted = false;
@@ -1988,6 +2055,7 @@ public sealed partial class WizardForm : Form
             _deploymentStatus = "DEPLOYMENT UNSUCCESSFUL";
             _persistentState.LastResult = "Failed";
             UpdateDeploymentIndicator();
+            SetDeploymentWork("Failure diagnostics / recovery");
             AppendLog("DEPLOYMENT UNSUCCESSFUL: " + ex);
             if (!engineEntered)
             {
@@ -2075,7 +2143,7 @@ public sealed partial class WizardForm : Form
                 _reviewView?.ShowElapsed(_deploymentElapsedText, ReviewElapsedColor());
                 AppendLog($"Deployment elapsed time: {deploymentStopwatch.Elapsed:hh\\:mm\\:ss}");
                 _persistentState.UpdatedAt = DateTime.Now;
-                try { _appData.SaveState(_persistentState); }
+                try { await Task.Run(() => _appData.SaveState(_persistentState)); }
                 catch (Exception stateError)
                 {
                     InternalDiagnostics.Record(stateError, "Persist final deployment state");
@@ -2086,10 +2154,14 @@ public sealed partial class WizardForm : Form
             {
                 _deploymentCts = null;
                 _operationRunning = false;
+                _deploymentUiWork = null;
                 if (!IsDisposed && !Disposing)
                 {
                     try
                     {
+                        _progress.Style = ProgressBarStyle.Continuous;
+                        _progress.Value = _persistentState.LastResult == "Successful" ? 100 : 0;
+                        _progress.AccessibleName = "Last deployment outcome; not a running estimate";
                         UpdateDeploymentIndicator();
                         if (_pageIndex == _steps.Length - 1)
                         {
@@ -2338,6 +2410,7 @@ public sealed partial class WizardForm : Form
         // An overloaded message pump must not delay or drop deployment evidence.
         _logService.Write(message, (at, clean) =>
         {
+            Interlocked.Exchange(ref _lastDeploymentLogStamp, System.Diagnostics.Stopwatch.GetTimestamp());
             if (!_acceptUiLogLines) return;
             lock (_pendingUiLogSync)
             {
@@ -2413,7 +2486,7 @@ public sealed partial class WizardForm : Form
             _reviewView?.ShowActivity(latestActivity);
         }
         // Persist the wizard's latest state no more than once every 5 seconds.
-        if ((DateTime.UtcNow - _lastLogStateSaveUtc).TotalSeconds >= 5)
+        if (!_operationRunning && (DateTime.UtcNow - _lastLogStateSaveUtc).TotalSeconds >= 5)
         {
             _lastLogStateSaveUtc = DateTime.UtcNow;
             _persistentState.LastStage = _steps[Math.Clamp(_pageIndex, 0, _steps.Length - 1)];

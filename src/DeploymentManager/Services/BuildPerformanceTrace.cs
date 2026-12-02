@@ -7,11 +7,27 @@ public sealed record BuildPerformanceStage(string Name, TimeSpan Elapsed, string
     public bool Skipped => string.Equals(Status, "SKIPPED", StringComparison.OrdinalIgnoreCase);
 }
 
+public sealed record DeploymentWorkProgress(string Stage, long StartedTimestamp, int Completed = 0, int? Total = null)
+{
+    public TimeSpan Elapsed => Stopwatch.GetElapsedTime(StartedTimestamp);
+    public int? Percent => Total is > 0 ? (int)Math.Clamp(100L * Completed / Total.Value, 0, 100) : null;
+}
+
 public sealed class BuildPerformanceTrace
 {
     private readonly Stopwatch _total = Stopwatch.StartNew();
     private readonly List<BuildPerformanceStage> _stages = new();
     private readonly object _gate = new();
+    private DeploymentWorkProgress? _currentWork;
+    public DeploymentWorkProgress? CurrentWork => Volatile.Read(ref _currentWork);
+
+    internal void UpdateWork(string stage, int completed, int? total)
+    {
+        var before = CurrentWork;
+        var started = before?.Stage == stage ? before.StartedTimestamp : Stopwatch.GetTimestamp();
+        Volatile.Write(ref _currentWork, new DeploymentWorkProgress(stage, started, completed, total));
+    }
+
 
     public BuildPerformanceTrace(string buildMode, string dependencyMode)
     {
@@ -29,6 +45,7 @@ public sealed class BuildPerformanceTrace
 
     public T Measure<T>(string name, Func<T> action, string detail = "")
     {
+        UpdateWork(name, 0, null);
         var sw = Stopwatch.StartNew();
         try
         {
@@ -45,6 +62,7 @@ public sealed class BuildPerformanceTrace
 
     public void Measure(string name, Action action, string detail = "")
     {
+        UpdateWork(name, 0, null);
         var sw = Stopwatch.StartNew();
         try { action(); sw.Stop(); Add(name, sw.Elapsed, detail); }
         catch (Exception ex) { sw.Stop(); Add(name, sw.Elapsed, AppendError(detail, ex), "FAILED"); throw; }
@@ -52,6 +70,7 @@ public sealed class BuildPerformanceTrace
 
     public async Task<T> MeasureAsync<T>(string name, Func<Task<T>> action, string detail = "")
     {
+        UpdateWork(name, 0, null);
         var sw = Stopwatch.StartNew();
         try
         {
@@ -70,6 +89,7 @@ public sealed class BuildPerformanceTrace
 
     public async Task MeasureAsync(string name, Func<Task> action, string detail = "")
     {
+        UpdateWork(name, 0, null);
         var sw = Stopwatch.StartNew();
         try { await action(); sw.Stop(); Add(name, sw.Elapsed, detail); }
         catch (Exception ex) { sw.Stop(); Add(name, sw.Elapsed, AppendError(detail, ex), "FAILED"); throw; }
@@ -82,12 +102,14 @@ public sealed class BuildPerformanceTrace
     {
         if (CompletedAt.HasValue) return;
         _total.Stop();
+        Volatile.Write(ref _currentWork, null);
         CompletedAt = DateTime.Now;
     }
 
     private void Add(string name, TimeSpan elapsed, string detail, string status = "DONE")
     {
         lock (_gate) _stages.Add(new BuildPerformanceStage(name, elapsed, SecretRedactor.Redact(detail), status));
+        if (status != "SKIPPED") Volatile.Write(ref _currentWork, null);
     }
 
     private static string AppendError(string detail, Exception ex) =>

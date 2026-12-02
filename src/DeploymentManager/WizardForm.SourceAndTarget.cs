@@ -356,9 +356,8 @@ public sealed partial class WizardForm
                     !string.Equals(_profile.SqlUserName, dto.SqlUserName, StringComparison.OrdinalIgnoreCase) ||
                     _profile.UseWindowsAuthentication != dto.UseWindowsAuthentication;
                 dto.ApplyTo(_profile);
-                _profile.DependencyResolutionMode = NormalizeDependencyMode(_profile.DependencyResolutionMode);
-                _profile.OfflineBuild = _profile.DependencyResolutionMode == "Offline Only";
-                SaveDependencyMode(_profile.DependencyResolutionMode);
+                // An imported profile explicitly states its dependency mode.
+                RememberExplicitDependencyMode(NormalizeDependencyMode(_profile.DependencyResolutionMode));
                 if (sqlIdentityChanged)
                 {
                     _profile.SqlPassword = string.Empty;
@@ -457,7 +456,7 @@ public sealed partial class WizardForm
             "Prepared IIS Publish" => "Direct deploy of an already-built IIS publish. npm, frontend build, dotnet restore/build/publish and dependency sync are bypassed.",
             _ => "Uses the selected prepared-source/publish workflow."
         };
-        buildMode.SelectedIndexChanged += (_, _) => { _profile.BuildMode = buildMode.SelectedItem?.ToString() ?? "Fast Local Test"; InvalidateEnvironmentEvidence(); RefreshModeMeaning(); InvalidateDependencyReadiness("Build mode changed; dependency readiness must be rechecked if required."); if (_profile.BuildMode == "Prepared IIS Publish") CommitAndValidatePreparedPublish(); else RunSourcePreflight(); };
+        buildMode.SelectedIndexChanged += (_, _) => { SelectBuildMode(buildMode.SelectedItem?.ToString() ?? "Fast Local Test"); InvalidateEnvironmentEvidence(); RefreshModeMeaning(); InvalidateDependencyReadiness("Build mode changed; dependency readiness must be rechecked if required."); if (_profile.BuildMode == "Prepared IIS Publish") CommitAndValidatePreparedPublish(); else RunSourcePreflight(); };
         recheckSource.Click += (_, _) =>
         {
             if (!CanNavigateInteractively()) return;

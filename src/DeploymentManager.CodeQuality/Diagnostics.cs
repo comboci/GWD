@@ -127,10 +127,13 @@ public sealed class DiagnosticStore(string root)
         }
     }
     // Run only at attempt start; never remove the currently collecting attempt.
-    public void Retain(int count = 50)
+    public void Retain(int count = 50, string? preserveBuildId = null)
     {
         if (!Directory.Exists(Root)) return;
-        foreach (var file in Directory.EnumerateFiles(Root, "*.json").OrderByDescending(File.GetLastWriteTimeUtc).Skip(count))
+        var reserved = preserveBuildId is null ? 0 : 1;
+        foreach (var file in Directory.EnumerateFiles(Root, "*.json")
+            .Where(file => !string.Equals(Path.GetFileNameWithoutExtension(file), preserveBuildId, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(File.GetLastWriteTimeUtc).Skip(Math.Max(0, count - reserved)))
         {
             File.Delete(file);
             var evidence = Path.Combine(Root, Path.GetFileNameWithoutExtension(file));
@@ -148,9 +151,21 @@ public sealed class DiagnosticCollector
     private readonly Dictionary<string, StreamWriter> _evidence = new();
     private readonly Dictionary<string, Occurrence> _pending = new();
     private DateTimeOffset _lastCheckpoint = DateTimeOffset.MinValue;
+    private readonly bool _deferredStoreInitialization;
     public BuildDiagnostics Build { get; }
-    public DiagnosticCollector(BuildDiagnostics build, DiagnosticStore store, Func<string, string> redact)
-    { Build = build; _store = store; _redact = redact; _store.Retain(); _store.Save(Build); }
+    public DiagnosticCollector(BuildDiagnostics build, DiagnosticStore store, Func<string, string> redact, bool initializeStore = true)
+    {
+        Build = build; _store = store; _redact = redact;
+        _deferredStoreInitialization = !initializeStore;
+        if (initializeStore) { _store.Retain(); _store.Save(Build); }
+    }
+
+    public void SetSourceFingerprint(string fingerprint)
+    {
+        // The next command checkpoint/Finish persists the verified evidence;
+        // updating a diagnostic fingerprint never performs additional I/O.
+        lock (_sync) Build.SourceFingerprint = fingerprint;
+    }
     private static string StageKind(string arguments)
     {
         var match = Regex.Match(arguments, @"(?:^|\s)(restore|build|publish)(?:\s|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
@@ -224,6 +239,9 @@ public sealed class DiagnosticCollector
             Build.Ended = DateTimeOffset.UtcNow;
             if (Build.CollectionStatus == "Collecting") Build.CollectionStatus = "Completed";
             _store.Save(Build);
+            // Defer optional housekeeping until after the build, and never
+            // evict the attempt just saved even when timestamps tie.
+            if (_deferredStoreInitialization) _store.Retain(50, Build.BuildId);
         }
     }
 }

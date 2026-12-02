@@ -13,6 +13,7 @@ internal sealed class ReviewStageView : UserControl
     private readonly Control _sharedLog;
     private readonly Label _activity;
     private readonly Label _elapsed;
+    private readonly Label _workProgress;
     private readonly Label _statusBanner;
     private ReviewStageActions? _actions;
     private readonly Color _defaultElapsedColor;
@@ -115,6 +116,10 @@ internal sealed class ReviewStageView : UserControl
         _elapsed = new Label { Text = state.Elapsed, AutoSize = true, Padding = new Padding(16, 6, 22, 0),
             ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : state.ElapsedColor, Font = GwdUi.Section };
         commands.Controls.Add(_elapsed);
+        _workProgress = new Label { Name = "DeploymentWorkProgress", AutoSize = true, MaximumSize = new Size(720, 0),
+            Padding = new Padding(12, 6, 8, 0), Text = state.OperationRunning ? "Preparing..." : "",
+            ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : Color.DimGray };
+        commands.Controls.Add(_workProgress);
         footer.Controls.Add(logActions, 0, 0);
         footer.Controls.Add(commands, 1, 0);
         root.Controls.Add(footer, 0, 4);
@@ -160,6 +165,12 @@ internal sealed class ReviewStageView : UserControl
         _statusBanner.ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : color;
     }
 
+    internal void ShowWorkProgress(string value)
+    {
+        if (!IsDisposed && !Disposing && !_workProgress.IsDisposed && _workProgress.Text != value)
+            _workProgress.Text = value;
+    }
+
     internal void ShowElapsed(string value, Color? color = null)
     {
         if (IsDisposed || Disposing) return;
@@ -180,7 +191,7 @@ internal sealed class ReviewStageView : UserControl
 
     private static string BuildModeHelp(int index) => index switch
     {
-        1 => "Safe IIS update: fresh frontend build (if required) and dotnet publish. Hosted-output reuse and fingerprint-based build skips are disabled; IIS activation and recovery protections still apply.",
+        1 => "Verified Fast IIS Update: reuse requires Offline Only, local Single Folder, backup and rollback retention, and a valid previous artifact. Otherwise a fresh Full IIS publish runs automatically. IIS and recovery checks always apply.",
         2 => "Complete Release publish, IIS activation, database preparation, health check, and rollback protection.",
         _ => "Incremental local compile only. No dotnet publish, IIS activation, hosted-file changes, or rollback preparation."
     };

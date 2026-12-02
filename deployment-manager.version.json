@@ -1,6 +1,6 @@
 {
-  "version": "296.0.0",
+  "version": "297.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V296 — first guarded Fast IIS Update artifact-reuse phase; Windows acceptance pending"
+  "commitNote": "V297 — nonblocking Code Quality startup, immediate elapsed timer and visible workspace progress; Windows acceptance pending"
 }

@@ -13,43 +13,33 @@ public sealed class CodeQualitySession
     {
         try
         {
-            var root = profile.SourceFolder;
-            var fingerprint = "Unavailable";
-            var status = "Collecting";
-            try { fingerprint = Fingerprint(root); }
-            catch (Exception ex) { status = "Partial"; InternalDiagnostics.Record(ex, "Code Quality source fingerprint (non-blocking)"); }
+            // No directory enumeration or file hashing at attempt start.
+            // Source evidence is supplied by the already mandatory verified
+            // workspace inventory when it becomes available.
             _collector = new DiagnosticCollector(new BuildDiagnostics
             {
                 ProjectId = projectId, AttemptId = attemptId, BuildMode = profile.BuildMode,
-                SourceFingerprint = fingerprint, CollectionStatus = status,
+                SourceFingerprint = "Unavailable", CollectionStatus = "Collecting",
                 EnvironmentFingerprint = DiagnosticParser.Hash($"{Environment.OSVersion}|{Environment.Version}|{System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}|{profile.OfflineBuild}|{profile.DependencyResolutionMode}")
-            }, Store(appData), SecretRedactor.Redact);
+            }, Store(appData), SecretRedactor.Redact, initializeStore: false);
         }
         catch (Exception ex) { InternalDiagnostics.Record(ex, "Code Quality start (non-blocking)"); }
     }
-    private static string Fingerprint(string root)
+    // Diagnostic-only evidence. Hash the existing names and SHA256 values,
+    // never reopen source files. This is not a build-skip authorization.
+    internal void BindVerifiedSourceFingerprint(IReadOnlyDictionary<string, string> inventory)
     {
-        if (!Directory.Exists(root)) return "Unavailable";
-        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
-        foreach (var file in EnumerateSource(root).OrderBy(x => x, StringComparer.Ordinal))
+        try
         {
-            hash.AppendData(Encoding.UTF8.GetBytes(Path.GetRelativePath(root, file).Replace('\\', '/') + "\n"));
-            using var stream = File.OpenRead(file);
-            var buffer = new byte[65536];
-            int read;
-            while ((read = stream.Read(buffer)) > 0) hash.AppendData(buffer.AsSpan(0, read));
+            if (_collector is null || inventory.Count == 0) return;
+            using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            foreach (var (path, sha) in inventory.OrderBy(x => x.Key, StringComparer.Ordinal))
+            {
+                hash.AppendData(Encoding.UTF8.GetBytes(path.Replace('\\', '/') + "\n" + sha + "\n"));
+            }
+            _collector.SetSourceFingerprint("SHA256-InventoryV1:" + Convert.ToHexString(hash.GetHashAndReset()));
         }
-        return Convert.ToHexString(hash.GetHashAndReset());
-    }
-    private static IEnumerable<string> EnumerateSource(string root)
-    {
-        foreach (var file in Directory.EnumerateFiles(root)) yield return file;
-        foreach (var folder in Directory.EnumerateDirectories(root))
-        {
-            if (new[] { ".git", "node_modules", "bin", "obj", ".worktrees", "dist", "publish" }.Contains(Path.GetFileName(folder), StringComparer.OrdinalIgnoreCase)) continue;
-            if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) continue;
-            foreach (var file in EnumerateSource(folder)) yield return file;
-        }
+        catch (Exception ex) { Failed(ex); }
     }
     public Stage? Begin(string tool, string arguments)
     {

@@ -345,7 +345,7 @@ public sealed class AppDataService
     public string GetDependencyResolutionMode()
     {
         var settings = LoadSettings();
-        return !string.IsNullOrWhiteSpace(settings.DependencyResolutionMode) ? settings.DependencyResolutionMode : "Offline Only";
+        return !string.IsNullOrWhiteSpace(settings.DependencyResolutionMode) ? settings.DependencyResolutionMode : "Hybrid";
     }
 
     public void SaveDependencyResolutionMode(string mode)
@@ -727,7 +727,7 @@ public sealed class DeploymentManagerSettings
     public string WorkspaceRoot { get; set; } = string.Empty;
     public string ManagerReleaseRoot { get; set; } = string.Empty;
     public string DefaultProjectFolder { get; set; } = string.Empty;
-    public string DependencyResolutionMode { get; set; } = "Offline Only";
+    public string DependencyResolutionMode { get; set; } = "Hybrid";
     public string RemoteHost { get; set; } = string.Empty;
     public string RemoteUserName { get; set; } = string.Empty;
     public string RemotePasswordProtected { get; set; } = string.Empty;

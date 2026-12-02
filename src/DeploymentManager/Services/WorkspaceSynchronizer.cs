@@ -18,15 +18,34 @@ public static class WorkspaceSynchronizer
     public static bool IsExcluded(string relative) => relative.Replace('\\', '/').Split('/').SkipLast(1).Any(ExcludedDirectories.Contains)
         || relative.Replace('\\', '/') is Manifest or ".gwd-workspace-manifest.json.tmp" or ".gwd-workspace.lock";
 
-    public static string Hash(string file)
+    public static string Hash(string file) => Hash(file, CancellationToken.None);
+
+    private static string Hash(string file, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         using var stream = File.OpenRead(file);
-        return Convert.ToHexString(SHA256.HashData(stream));
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(128 * 1024);
+        try
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                var read = stream.Read(buffer, 0, buffer.Length);
+                if (read == 0) break;
+                hash.AppendData(buffer.AsSpan(0, read));
+            }
+            return Convert.ToHexString(hash.GetHashAndReset());
+        }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
     }
 
-    private static Dictionary<string, string> Scan(string root, CancellationToken ct)
+    private static Dictionary<string, string> Scan(string root, CancellationToken ct, Action<string> log, string phase, Action<string, int, int?>? reportProgress)
     {
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var progress = System.Diagnostics.Stopwatch.StartNew();
+        log("[WORKSPACE] " + phase + " started.");
+        reportProgress?.Invoke(phase, 0, null);
         void Visit(string directory)
         {
             foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
@@ -38,10 +57,21 @@ public static class WorkspaceSynchronizer
                 if (IsExcluded(relative)) continue;
                 if (attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("Workspace sync refuses non-excluded links: " + relative);
                 if (attributes.HasFlag(FileAttributes.Directory)) Visit(entry);
-                else files.Add(relative, Hash(entry));
+                else
+                {
+                    files.Add(relative, Hash(entry, ct));
+                    if (progress.Elapsed >= TimeSpan.FromSeconds(2))
+                    {
+                        log($"[WORKSPACE] {phase}: {files.Count:N0} files hashed; still running.");
+                        reportProgress?.Invoke(phase, files.Count, null);
+                        progress.Restart();
+                    }
+                }
             }
         }
         Visit(root);
+        log($"[WORKSPACE] {phase} completed: {files.Count:N0} files.");
+        reportProgress?.Invoke(phase, files.Count, files.Count);
         return files;
     }
 
@@ -51,23 +81,33 @@ public static class WorkspaceSynchronizer
         || path.StartsWith(Path.EndsInDirectorySeparator(parent)
             ? parent : parent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
-    public static Result Sync(string source, string workspace, Action<string> log, CancellationToken ct = default)
+    public static Result Sync(string source, string workspace, Action<string> log, CancellationToken ct = default,
+        Action<string, int, int?>? reportProgress = null)
     {
         // مسیر ریشهٔ درایو باید جداکنندهٔ پایانی خود را حفظ کند؛ C:\\ با C: یکسان نیست.
         source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
         workspace = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
         if (IsSameOrNested(source, workspace) || IsSameOrNested(workspace, source))
             throw new InvalidOperationException("Incoming source and workspace must be separate, non-nested directories.");
-        var expected = Scan(source, ct);
+        var expected = Scan(source, ct, log, "Incoming source scan", reportProgress);
         Directory.CreateDirectory(workspace);
-        var actual = Scan(workspace, ct);
+        var actual = Scan(workspace, ct, log, "Existing workspace scan", reportProgress);
         int added = 0, updated = 0, removed = 0, unchanged = 0;
+        var obsolete = actual.Keys.Where(k => !expected.ContainsKey(k)).ToArray();
+        var total = checked(expected.Count + obsolete.Length);
+        var processed = 0;
+        reportProgress?.Invoke("Workspace sync", 0, total);
+        void ReportSyncItem()
+        {
+            processed++;
+            reportProgress?.Invoke("Workspace sync", processed, total);
+        }
         foreach (var (relative, hash) in expected)
         {
             ct.ThrowIfCancellationRequested();
             if (actual.TryGetValue(relative, out var destinationHash) && hash == destinationHash)
             {
-                unchanged++; log($"[WORKSPACE] Unchanged: {relative}"); continue;
+                unchanged++; log($"[WORKSPACE] Unchanged: {relative}"); ReportSyncItem(); continue;
             }
             var destination = Path.Combine(workspace, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
@@ -77,14 +117,16 @@ public static class WorkspaceSynchronizer
             File.SetLastWriteTimeUtc(destination, DateTime.UtcNow);
             if (actual.ContainsKey(relative)) { updated++; log($"[WORKSPACE] Updated: {relative}"); }
             else { added++; log($"[WORKSPACE] Added: {relative}"); }
+            ReportSyncItem();
         }
-        foreach (var relative in actual.Keys.Where(k => !expected.ContainsKey(k)))
+        foreach (var relative in obsolete)
         {
             ct.ThrowIfCancellationRequested();
             File.Delete(Path.Combine(workspace, relative));
             removed++; log($"[WORKSPACE] Removed: {relative}");
+            ReportSyncItem();
         }
-        var verified = Verify(source, workspace, log, ct, expected);
+        var verified = Verify(source, workspace, log, ct, expected, reportProgress);
         ct.ThrowIfCancellationRequested();
         var manifestPath = Path.Combine(workspace, Manifest);
         File.WriteAllText(manifestPath + ".tmp", JsonSerializer.Serialize(new
@@ -98,13 +140,15 @@ public static class WorkspaceSynchronizer
     }
 
     public static int Verify(string source, string workspace, Action<string> log, CancellationToken ct = default,
-        IReadOnlyDictionary<string, string>? expected = null)
+        IReadOnlyDictionary<string, string>? expected = null, Action<string, int, int?>? reportProgress = null)
     {
-        var sources = Scan(source, ct);
-        var destinations = Scan(workspace, ct);
+        var sources = Scan(source, ct, log, "Verify incoming source", reportProgress);
+        var destinations = Scan(workspace, ct, log, "Verify synchronized workspace", reportProgress);
         int verified = 0, mismatch = 0;
-        foreach (var relative in sources.Keys.Union(destinations.Keys, StringComparer.OrdinalIgnoreCase)
-            .Union(expected?.Keys ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase).OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
+        var paths = sources.Keys.Union(destinations.Keys, StringComparer.OrdinalIgnoreCase)
+            .Union(expected?.Keys ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase).OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToArray();
+        reportProgress?.Invoke("Workspace SHA256 comparison", 0, paths.Length);
+        foreach (var relative in paths)
         {
             ct.ThrowIfCancellationRequested();
             sources.TryGetValue(relative, out var sourceHash);
@@ -116,6 +160,7 @@ public static class WorkspaceSynchronizer
                 log($"[WORKSPACE] Mismatch: {relative}; source SHA256={sourceHash ?? "MISSING"}; workspace SHA256={workspaceHash ?? "MISSING"}; source snapshot stable={stable}");
             }
             else { verified++; log($"[WORKSPACE] Verified: {relative}; SHA256={sourceHash}"); }
+            reportProgress?.Invoke("Workspace SHA256 comparison", verified + mismatch, paths.Length);
         }
         log($"[WORKSPACE] Verification: Verified: {verified}; Mismatch: {mismatch}");
         if (mismatch != 0) throw new InvalidOperationException($"Workspace SHA256 verification failed ({mismatch} mismatch). Build/Publish blocked.");

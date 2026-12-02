@@ -6,6 +6,30 @@ namespace GenericWeb.DeploymentManager;
 
 public sealed partial class WizardForm
 {
+    private string _generalDependencyMode = "Hybrid";
+
+    private void SelectBuildMode(string selected)
+    {
+        if (string.Equals(_profile.BuildMode, selected, StringComparison.Ordinal)) return;
+        _profile.BuildMode = selected;
+        // Switching build modes selects its default, not a global preference write.
+        // An explicit choice in Dependencies still overrides this selection.
+        _profile.DependencyResolutionMode = selected == "Fast IIS Update" ? "Offline Only" : _generalDependencyMode;
+        _profile.OfflineBuild = _profile.DependencyResolutionMode == "Offline Only";
+    }
+
+    private void RememberExplicitDependencyMode(string selected)
+    {
+        _profile.DependencyResolutionMode = selected;
+        _profile.OfflineBuild = selected == "Offline Only";
+        // A Fast session's offline/online override must not change the ordinary default.
+        if (_profile.BuildMode != "Fast IIS Update")
+        {
+            _generalDependencyMode = selected;
+            SaveDependencyMode(selected);
+        }
+    }
+
     private bool DependencySourceBuild => !string.Equals(_profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase);
 
     private void InvalidateDependencyReadiness(string detail)
@@ -88,6 +112,10 @@ public sealed partial class WizardForm
         AddRow(grid, "Selected source", source);
         AddRow(grid, "Build mode", new Label { Text = _profile.BuildMode, AutoSize = true });
         AddRow(grid, "Dependency mode", mode);
+        AddRow(grid, "Mode policy", new Label { AutoSize = true, MaximumSize = new Size(640, 0),
+            Text = _profile.BuildMode == "Fast IIS Update"
+                ? "Fast IIS Update defaults to Offline Only. Manual selection overrides it for this build mode; no automatic Internet fallback."
+                : "Normal default: Hybrid (local repository/cache first). Explicit normal choices are remembered." });
         AddRow(grid, "Shared Dependency Repository", repository);
         AddRow(grid, "Stable Build Workspace", workspace);
         AddRow(grid, "Persistent paths", paths);
@@ -129,9 +157,7 @@ public sealed partial class WizardForm
             if (active is not null || !DependencySourceBuild) return;
             var selected = NormalizeDependencyMode(mode.SelectedItem?.ToString());
             if (selected == _profile.DependencyResolutionMode) return;
-            _profile.DependencyResolutionMode = selected;
-            _profile.OfflineBuild = selected == "Offline Only";
-            SaveDependencyMode(selected);
+            RememberExplicitDependencyMode(selected);
             InvalidateDependencyReadiness("Dependency mode changed; readiness must be checked again.");
             RefreshControls();
             RefreshDependencySummary();

@@ -6,7 +6,8 @@
     "Expose SQLite Backup and RestoreDrill on existing standard operation stage; only InitializeSql remains SQL-only. Dispatch SQLite recovery to embedded scripts, not SQL scripts.",
     "Cold physical SQLite snapshot requires pre-stopped dedicated IIS site/pool, configured data root, exclusive read, absent WAL/SHM/journal; no automatic IIS stop/start or production database write. Verify SQLite header, SHA256, native read-only integrity_check and foreign_key_check, and immutable asset hashes; restore to a new isolated data root with full inventory verification.",
     "Propagate approved restore manifest SHA256 into execution; recheck under adapter mutex, guard live hosting/data/backup paths and preserve SQL backup/restore behavior. Keep V336 activation/rollback safety and shared stage routing unchanged.",
-    "Add static guards, synthetic request/embedded resource checks and standalone isolated Windows SQLite helper fixture."
+    "Add static guards, synthetic request/embedded resource checks and standalone isolated Windows SQLite helper fixture.",
+    "Post-commit readback detected a JavaScript replacement-string expansion duplicating the PowerShell dispatcher. Reconstructed dispatcher from immutable V336 source with literal substitution, preserved V337 recovery branches, added unique-entry/terminal and complete proof guard checks; fixed on main without rewriting history."
   ],
   "limitations": [
     "SQLite recovery is a cold snapshot candidate; online/WAL backup and automatic production restore are not implemented. Requires Windows system winsqlite3.dll supporting immutable read-only URI. Do not remove sidecars manually to bypass checks.",
@@ -14,13 +15,14 @@
     "SQLite integrity and foreign-key verification do not prove application-level asset references or schema compatibility. Failed partial directories retained for inspection; no overwrite/retry in same location."
   ],
   "validation": {
-    "staticAnchors": "PASS (25 in-memory source assertions executed before commit)",
+    "staticAnchors": "PASS (25 initial anchors + dispatcher readback checks; initial anchors alone did not catch duplicate text)",
     "sourceGuardNode": "NOT_RUN",
     "windowsBuild": "NOT_RUN",
     "runtime": "NOT_RUN",
     "githubActions": "NOT_RUN",
     "iis": "NOT_RUN",
     "sql": "NOT_RUN",
-    "sqliteRuntime": "NOT_RUN"
+    "sqliteRuntime": "NOT_RUN",
+    "dispatcherReadback": "PASS (one terminal result, one Backup and RestoreDrill branch, complete restore hash expression)"
   }
 }

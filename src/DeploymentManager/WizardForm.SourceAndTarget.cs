@@ -19,28 +19,23 @@ public sealed partial class WizardForm
         _pageDescription.Text = "Choose the incoming source and build mode. Source preflight runs automatically. Persistent repository, workspace and offline actions are in the Dependencies menu." ;
         var view = new UI.Pages.DeploymentSourceView(_profile.SourceFolder, _sourceLocked, _profile.ApplicationName,
             _profile.SiteName, _profile.DatabaseName, _profile.BuildMode, NormalizeDependencyMode(_profile.DependencyResolutionMode),
-            _profile.ReadyPublishFolder, _profile.DeploymentRepositoryFolder, _profile.WorkspaceRoot);
+            _profile.ReadyPublishFolder, _profile.DeploymentRepositoryFolder, _profile.WorkspaceRoot, _profile.TargetMode);
         var source = view.Source;
         var browse = view.Browse;
         var lockSource = view.LockSource;
-        var saveProfile = view.SaveProfile;
-        var loadProfile = view.LoadProfile;
-        var exportSource = view.ExportSource;
         var detectedRoot = view.DetectedRoot;
         var app = view.App;
         var site = view.SiteInput;
         var database = view.Database;
         var buildMode = view.BuildMode;
+        var targetMode = view.TargetMode;
         var modeMeaning = view.ModeMeaning;
         var preparedPublish = view.PreparedPublish;
         var browsePreparedPublish = view.BrowsePreparedPublish;
         var preparedValidation = view.PreparedValidation;
         var sourceTestResult = view.SourceTestResult;
         var recheckSource = view.RecheckSource;
-        _saveProfileAction = saveProfile;
-        _loadProfileAction = loadProfile;
         _lockSourceAction = lockSource;
-        _exportSourceAction = exportSource;
         _content.Controls.Add(view);
         view.OpenDependencies.Click += (_, _) => OpenDependencyCenter();
 
@@ -326,71 +321,6 @@ public sealed partial class WizardForm
             browse.Enabled = !lockSource.Checked;
             lockSource.Text = lockSource.Checked ? "Source locked" : "Lock source";
         };
-        saveProfile.Click += (_, _) =>
-        {
-            if (!CanNavigateInteractively()) return;
-            Directory.CreateDirectory(ProfilesFolder);
-            using var dialog = new SaveFileDialog { Title = "Save deployment profile", Filter = "Deployment profile (*.json)|*.json", InitialDirectory = ProfilesFolder, FileName = string.IsNullOrWhiteSpace(_profile.ApplicationName) ? "deployment-profile.json" : _profile.ApplicationName.Replace(" ", "-") + ".json" };
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            var dto = DeploymentProfileSnapshot.From(_profile, lockSource.Checked);
-            File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(dto, new JsonSerializerOptions { WriteIndented = true }));
-            AppendLog("[PROFILE] Saved: " + dialog.FileName + " (secrets excluded)");
-            NotifyUi(UiNoticeKind.Success, "Profile saved (credentials excluded).");
-        };
-        loadProfile.Click += (_, _) =>
-        {
-            if (!CanNavigateInteractively()) return;
-            Directory.CreateDirectory(ProfilesFolder);
-            using var dialog = new OpenFileDialog { Title = "Load deployment profile", Filter = "Deployment profile (*.json)|*.json", InitialDirectory = ProfilesFolder };
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            try
-            {
-                var dto = JsonSerializer.Deserialize<DeploymentProfileSnapshot>(File.ReadAllText(dialog.FileName)) ?? throw new InvalidDataException("Profile is empty.");
-                // Validate required serialized fields before mutating the live profile.
-                if (dto.ApplicationName is null || dto.SiteName is null || dto.DatabaseName is null ||
-                    dto.SourceFolder is null || dto.ReadyPublishFolder is null || dto.BuildMode is null ||
-                    dto.DependencyResolutionMode is null || dto.DeploymentRepositoryFolder is null || dto.WorkspaceRoot is null)
-                    throw new InvalidDataException("Profile is missing required fields.");
-                FlushDeferredSettingsSaves();
-                var sqlIdentityChanged = !string.Equals(_profile.SqlInstance, dto.SqlInstance, StringComparison.OrdinalIgnoreCase) ||
-                    !string.Equals(_profile.SqlUserName, dto.SqlUserName, StringComparison.OrdinalIgnoreCase) ||
-                    _profile.UseWindowsAuthentication != dto.UseWindowsAuthentication;
-                dto.ApplyTo(_profile);
-                // An imported profile explicitly states its dependency mode.
-                RememberExplicitDependencyMode(NormalizeDependencyMode(_profile.DependencyResolutionMode));
-                if (sqlIdentityChanged)
-                {
-                    _profile.SqlPassword = string.Empty;
-                    _profile.SqlCredentialConfigured = false;
-                }
-                _sourceLocked = dto.SourceLocked;
-                _profile.InstallerCacheFolder = Path.Combine(_profile.DeploymentRepositoryFolder, "Installers");
-                if (!string.IsNullOrWhiteSpace(_profile.DeploymentRepositoryFolder))
-                    SaveFolderSetting("repository", _profile.DeploymentRepositoryFolder, _appData.SaveDeploymentRepositoryFolder, defer: false);
-                if (!string.IsNullOrWhiteSpace(_profile.WorkspaceRoot))
-                    SaveFolderSetting("workspace", _profile.WorkspaceRoot, _appData.SaveWorkspaceRoot, defer: false);
-                _offlineDependenciesReady = false;
-                InvalidateEnvironmentEvidence();
-                InvalidateNavigationSourceReadiness();
-                // Reconstruct once from the complete snapshot. Intermediate
-                // TextChanged events must not overwrite imported identity.
-                RebuildCurrentPage();
-                AppendLog("[PROFILE] Loaded: " + dialog.FileName + " (secrets remain session-only)");
-                NotifyUi(UiNoticeKind.Info, "Profile loaded.");
-            }
-            catch (Exception ex) { InternalDiagnostics.Record(ex, "Load deployment profile"); MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Profile", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-        };
-        exportSource.Click += (_, _) =>
-        {
-            if (!CanNavigateInteractively()) return;
-            var src = source.Text.Trim(); if (!Directory.Exists(src)) { MessageBox.Show(this, "Select a valid source folder first.", "Clean Source Export", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            using var options = new CleanExportOptionsForm(); if (options.ShowDialog(this) != DialogResult.OK) return;
-            using var dialog = new SaveFileDialog { Title = "Export clean source ZIP", Filter = "ZIP archive (*.zip)|*.zip", FileName = $"{SanitizeFileName(_profile.ApplicationName)}-Last-Sources.zip" };
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            try { ExportCleanSourceWithProgress(src, dialog.FileName, options.Exclusions); MessageBox.Show(this, "Clean source ZIP created successfully.\r\n" + dialog.FileName, "Clean Source Export", MessageBoxButtons.OK, MessageBoxIcon.Information); AppendLog("[EXPORT] Clean source ZIP: " + dialog.FileName); }
-            catch (Exception ex) { InternalDiagnostics.Record(ex, "Clean source export"); MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Clean Source Export", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-        };
-
         browse.Click += async (_, _) =>
         {
             if (!CanNavigateInteractively()) return;
@@ -445,7 +375,14 @@ public sealed partial class WizardForm
             InvalidateEnvironmentEvidence();
             RunSourcePreflight(preserveIdentity: false, followWithEnvironment: true);
         };
-        app.TextChanged += (_, _) => { _profile.ApplicationName = app.Text.Trim(); UpdateNavigationState(); };
+        app.TextChanged += (_, _) =>
+        {
+            var previous = _profile.ApplicationName;
+            _profile.ApplicationName = app.Text.Trim();
+            if (!string.IsNullOrWhiteSpace(_profile.ApplicationName))
+                _profile.HostingRoot = UpdateAutoHostingRootForApplicationName(_profile.HostingRoot, previous, _profile.ApplicationName);
+            UpdateNavigationState();
+        };
         site.TextChanged += (_, _) => { _profile.SiteName = site.Text.Trim(); _profile.AppPoolName = _profile.SiteName; UpdateNavigationState(); };
         database.TextChanged += (_, _) => { _profile.DatabaseName = database.Text.Trim(); UpdateNavigationState(); };
         void RefreshModeMeaning() => modeMeaning.Text = _profile.BuildMode switch
@@ -455,6 +392,18 @@ public sealed partial class WizardForm
             "Full IIS Deploy" => "Complete publish, IIS/database preparation, health check and rollback protection.",
             "Prepared IIS Publish" => "Direct deploy of an already-built IIS publish. npm, frontend build, dotnet restore/build/publish and dependency sync are bypassed.",
             _ => "Uses the selected prepared-source/publish workflow."
+        };
+        targetMode.SelectedIndexChanged += (_, _) =>
+        {
+            var selected = targetMode.SelectedItem?.ToString() ?? "Local Server";
+            if (_profile.TargetMode == selected) return;
+            _profile.TargetMode = selected;
+            _profile.TargetHost = selected == "Local Server" ? Environment.MachineName : string.Empty;
+            _profile.RemoteUserName = "";
+            _profile.RemotePassword = "";
+            InvalidateEnvironmentEvidence();
+            _sql.Connections.Invalidate(_profile, "Deployment target changed");
+            UpdateNavigationState();
         };
         buildMode.SelectedIndexChanged += (_, _) => { SelectBuildMode(buildMode.SelectedItem?.ToString() ?? "Fast Local Test"); InvalidateEnvironmentEvidence(); RefreshModeMeaning(); InvalidateDependencyReadiness("Build mode changed; dependency readiness must be rechecked if required."); if (_profile.BuildMode == "Prepared IIS Publish") CommitAndValidatePreparedPublish(); else RunSourcePreflight(); };
         recheckSource.Click += (_, _) =>
@@ -482,8 +431,8 @@ public sealed partial class WizardForm
 
     private void BuildTargetPage()
     {
-        _pageTitle.Text = "Target and deployment identity";
-        _pageDescription.Text = "Configure deployment identity, local/remote target, and prepared publish input when applicable.";
+        _pageTitle.Text = "Remote server settings";
+        _pageDescription.Text = "Configure only the selected remote server. Project identity and source metadata are on Project Source.";
         var savedCredential = _appData.GetRemoteCredential(out var savedCredentialGeneration);
         Guid? generation = savedCredential.Remember &&
             string.Equals(savedCredential.UserName, _profile.RemoteUserName, StringComparison.Ordinal) &&
@@ -491,14 +440,8 @@ public sealed partial class WizardForm
             (!string.Equals(_profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(savedCredential.Host, _profile.TargetHost, StringComparison.Ordinal))
             ? savedCredentialGeneration : null;
-        var view = new UI.Pages.DeploymentTargetView(!string.IsNullOrWhiteSpace(_profile.SourceFolder) || _profile.BuildMode == "Prepared IIS Publish",
-            _profile.ApplicationName, _profile.SiteName, _profile.DatabaseName, _profile.TargetMode,
-            _profile.TargetHost, _profile.RemoteUserName, _profile.RemotePassword, _profile.RemoteWinRmPort,
-            _profile.RemoteUseSsl, savedCredential.Remember, _profile.ReadyPublishFolder);
-        var appName = view.AppName;
-        var siteName = view.SiteName;
-        var databaseName = view.DatabaseName;
-        var targetMode = view.TargetMode;
+        var view = new UI.Pages.DeploymentTargetView(_profile.TargetHost, _profile.RemoteUserName, _profile.RemotePassword,
+            _profile.RemoteWinRmPort, _profile.RemoteUseSsl, generation.HasValue);
         var host = view.Host;
         var remoteUser = view.RemoteUser;
         var remotePassword = view.RemotePassword;
@@ -507,67 +450,12 @@ public sealed partial class WizardForm
         var rememberRemote = view.RememberRemote;
         var testRemote = view.TestRemote;
         var remoteState = view.RemoteState;
-        var publish = view.Publish;
-        var browsePublish = view.BrowsePublish;
-        var detected = view.Detected;
-        var framework = view.Framework;
-        var node = view.Node;
-        var modeHelp = view.ModeHelp;
         _content.Controls.Add(view);
-
-        async Task RefreshDetectedAsync()
-        {
-            var ready = _profile.BuildMode == "Prepared IIS Publish";
-            publish.Enabled = browsePublish.Enabled = ready;
-            if (ready)
-            {
-                detected.Text = "Prepared Publish: VALIDATION REQUIRED — source build is bypassed.";
-                framework.Text = "Runtime/Hosting Bundle is still validated on the target machine.";
-                node.Text = "Node.js/npm not required by Deployment Manager.";
-                modeHelp.Text = "Use this when Visual Studio or another build machine has already produced a publish folder. The wizard only performs server/database/IIS deployment steps.";
-                _profile.RequiresNode = false;
-            }
-            else
-            {
-                var sourceFolder = _profile.SourceFolder;
-                var buildMode = _profile.BuildMode;
-                using var request = new CancellationTokenSource();
-                void Stop(object? sender, EventArgs args) => request.Cancel();
-                view.Disposed += Stop;
-                detected.Text = "Checking the selected source...";
-                try
-                {
-                    var result = await InspectSourcePreviewAsync(false, sourceFolder, request.Token);
-                    if (request.IsCancellationRequested || view.IsDisposed || view.Disposing || IsDisposed || Disposing ||
-                        _pageIndex != 1 || _profile.SourceFolder != sourceFolder || _profile.BuildMode != buildMode) return;
-                    detected.Text = result.ProjectFile ?? "Not detected";
-                    framework.Text = result.ProjectFile is null ? "—" : $".NET {result.FrameworkMajor}";
-                    node.Text = result.ProjectFile is null ? "—" : result.RequiresNode ? "Node.js/npm detected" : "No Node.js frontend detected";
-                }
-                catch (OperationCanceledException) when (request.IsCancellationRequested) { return; }
-                catch (Exception ex)
-                {
-                    InternalDiagnostics.Record(ex, "Target source preview");
-                    if (view.IsDisposed || view.Disposing || IsDisposed || Disposing || _pageIndex != 1 ||
-                        _profile.SourceFolder != sourceFolder || _profile.BuildMode != buildMode) return;
-                    detected.Text = "Source preview unavailable.";
-                }
-                finally { view.Disposed -= Stop; }
-                modeHelp.Text = _profile.BuildMode == "Visual Studio prepared"
-                    ? "Open/build the solution once in Visual Studio first. Deployment Manager skips dependency restore where possible, but still performs the final frontend build (if needed) and dotnet publish."
-                    : _profile.BuildMode == "Fast Local Test"
-                        ? "Fast Local Test performs only change-aware frontend and incremental backend builds. It does not run dotnet publish, stage files, modify IIS, or prepare rollback."
-                        : _profile.BuildMode == "Fast IIS Update"
-                            ? "Fast IIS Update verifies the last successful build artifact and source fingerprints. Unchanged inputs can reuse it; uncertain or changed inputs fall back to a fresh publish. Frontend-only mode requires an explicit project contract."
-                            : "Full IIS Deploy creates a new publish and performs the complete IIS and database workflow.";
-            }
-            UpdateNavigationState();
-        }
 
         bool IsValidIpv4(string value) => IPAddress.TryParse(value?.Trim(), out var ip) && ip.AddressFamily == AddressFamily.InterNetwork && string.Equals(ip.ToString(), value?.Trim(), StringComparison.Ordinal);
         bool ValidateRemoteInputs(bool showMessage)
         {
-            if (!string.Equals(targetMode.SelectedItem?.ToString(), "Remote IIS Server", StringComparison.OrdinalIgnoreCase)) return true;
+            if (!IsRemoteTarget) return true;
             var ipText = host.Text.Trim(); string? error = null; Control? focus = null;
             if (string.IsNullOrWhiteSpace(ipText) || !IsValidIpv4(ipText)) { error = "Enter a valid IPv4 address for the remote IIS server (example: 192.168.1.50)."; focus = host; }
             else if (string.IsNullOrWhiteSpace(remoteUser.Text)) { error = "Remote User is required before testing or continuing."; focus = remoteUser; }
@@ -577,31 +465,12 @@ public sealed partial class WizardForm
             if (showMessage) MessageBox.Show(this, error, "Remote target validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             focus?.Focus(); return false;
         }
-        void ApplyTargetModeState()
-        {
-            _profile.TargetMode = targetMode.SelectedItem?.ToString() ?? "Local Server";
-            var remoteSelected = _profile.TargetMode == "Remote IIS Server";
-            host.Enabled = remoteUser.Enabled = remotePassword.Enabled = remotePort.Enabled = remoteSsl.Enabled = rememberRemote.Enabled = testRemote.Enabled = remoteSelected;
-            remoteState.Text = remoteSelected ? "Remote readiness not tested." : "Local deployment selected.";
-            remoteState.ForeColor = Color.DimGray;
-            if (!remoteSelected) { _profile.TargetHost = Environment.MachineName; host.Text = string.Empty; }
-        }
-        targetMode.SelectedIndexChanged += (_, _) =>
-        {
-            // The remote host control is cleared in Local mode. Commit any
-            // pending remote credentials while their original host is visible.
-            FlushDeferredSettingsSaves();
-            InvalidateEnvironmentEvidence();
-            ApplyTargetModeState();
-            UpdateNavigationState();
-        };
-        ApplyTargetModeState();
         void QueueRememberedRemoteCredential()
         {
             // Host is not a credential when the Local Server mode is selected.
             // Do not overwrite a stored remote host with the cleared local UI.
             if (rememberRemote.Checked && generation is Guid currentGeneration &&
-                string.Equals(targetMode.SelectedItem?.ToString(), "Remote IIS Server", StringComparison.OrdinalIgnoreCase))
+                IsRemoteTarget)
             {
                 var values = (Host: host.Text.Trim(), User: remoteUser.Text.Trim(), Password: remotePassword.Text);
                 QueueDeferredSettingsSave("remote-credential", () =>
@@ -659,34 +528,14 @@ public sealed partial class WizardForm
                 }
             }
             catch (Exception ex) { remoteState.Text = "Remote NOT READY — " + GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message); remoteState.ForeColor = Color.Firebrick; InternalDiagnostics.Record(ex, "Remote readiness test"); }
-            finally { if (!testRemote.IsDisposed) testRemote.Enabled = string.Equals(targetMode.SelectedItem?.ToString(), "Remote IIS Server", StringComparison.OrdinalIgnoreCase); }
+            finally { if (!testRemote.IsDisposed) testRemote.Enabled = IsRemoteTarget; }
             });
         };
-        browsePublish.Click += async (_, _) =>
-        {
-            if (!CanNavigateInteractively()) return;
-            var startingFolder = await ResolveBrowseStartAsync(publish.Text, BrowseContext.Publish);
-            if (view.IsDisposed || view.Disposing || !CanNavigateInteractively()) return;
-            using var dialog = new FolderBrowserDialog { Description = "Select the already-published application folder", SelectedPath = startingFolder };
-            if (dialog.ShowDialog(this) == DialogResult.OK) { publish.Text = dialog.SelectedPath; RememberBrowseSelection(dialog.SelectedPath, BrowseContext.Publish); }
-        };
-        appName.TextChanged += (_, _) =>
-        {
-            var previousApplicationName = _profile.ApplicationName; _profile.ApplicationName = appName.Text.Trim();
-            _profile.HostingRoot = UpdateAutoHostingRootForApplicationName(_profile.HostingRoot, previousApplicationName, _profile.ApplicationName);
-            SaveIdentitySettings(defer: true);
-            SaveHostingSettings(defer: true);
-        };
-        siteName.TextChanged += (_, _) => { _profile.SiteName = siteName.Text.Trim(); _profile.AppPoolName = _profile.SiteName; SaveIdentitySettings(defer: true); UpdateNavigationState(); };
-        databaseName.TextChanged += (_, _) => { _profile.DatabaseName = databaseName.Text.Trim(); SaveIdentitySettings(defer: true); UpdateNavigationState(); };
-        appName.Leave += (_, _) => FlushDeferredSettingsSaves();
-        siteName.Leave += (_, _) => FlushDeferredSettingsSaves();
-        databaseName.Leave += (_, _) => FlushDeferredSettingsSaves();
         host.TextChanged += (_, _) =>
         {
             if (!string.Equals(_profile.TargetHost, host.Text.Trim(), StringComparison.Ordinal)) InvalidateEnvironmentEvidence();
             _profile.TargetHost = host.Text.Trim();
-            if (string.Equals(targetMode.SelectedItem?.ToString(), "Remote IIS Server", StringComparison.OrdinalIgnoreCase))
+            if (IsRemoteTarget)
             {
                 var valid = IsValidIpv4(host.Text); remoteState.Text = valid ? "IPv4 format valid. Remote readiness not tested." : "Enter IPv4 only, for example 192.168.1.50.";
                 remoteState.ForeColor = valid ? Color.DimGray : Color.Firebrick;
@@ -694,8 +543,7 @@ public sealed partial class WizardForm
             QueueRememberedRemoteCredential();
             UpdateNavigationState();
         };
-        publish.TextChanged += (_, _) => { InvalidateEnvironmentEvidence(); _profile.ReadyPublishFolder = publish.Text.Trim(); UpdateNavigationState(); };
-        _ = RefreshDetectedAsync();
+        UpdateNavigationState();
     }
 
 }

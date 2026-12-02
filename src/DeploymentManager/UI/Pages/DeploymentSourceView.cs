@@ -7,14 +7,12 @@ internal sealed class DeploymentSourceView : UserControl
     internal TextBox Source { get; }
     internal Button Browse { get; }
     internal CheckBox LockSource { get; }
-    internal Button SaveProfile { get; }
-    internal Button LoadProfile { get; }
-    internal Button ExportSource { get; }
     internal Label DetectedRoot { get; }
     internal TextBox App { get; }
     internal TextBox SiteInput { get; }
     internal TextBox Database { get; }
     internal ComboBox BuildMode { get; }
+    internal ComboBox TargetMode { get; }
     internal Label ModeMeaning { get; }
     internal TextBox PreparedPublish { get; }
     internal Button BrowsePreparedPublish { get; }
@@ -30,7 +28,7 @@ internal sealed class DeploymentSourceView : UserControl
 
     internal DeploymentSourceView(string sourceFolder, bool sourceLocked, string applicationName,
         string siteName, string databaseName, string selectedBuildMode, string selectedDependencyMode,
-        string readyPublishFolder, string repositoryFolder, string workspaceRoot)
+        string readyPublishFolder, string repositoryFolder, string workspaceRoot, string targetModeValue = "Local Server")
     {
         Dock = DockStyle.Top;
         AutoSize = true;
@@ -41,18 +39,9 @@ internal sealed class DeploymentSourceView : UserControl
         Browse = new Button { Text = "Browse source...", AutoSize = true };
         LockSource = new CheckBox { Text = sourceLocked ? "Source locked" : "Lock source", AutoSize = true, Checked = sourceLocked, Margin = new Padding(8, 7, 3, 3) };
         Browse.Enabled = !sourceLocked;
-        SaveProfile = new Button { Text = "Save Profile", AutoSize = true };
-        LoadProfile = new Button { Text = "Load Profile", AutoSize = true };
-        ExportSource = new Button { Text = "Export Clean Source ZIP", AutoSize = true };
-        // The quick actions and menu commands invoke the same live controls.
-        // Parenting them also gives them normal focus and disposal lifetimes.
-        foreach (var action in new Control[] { SaveProfile, LoadProfile, LockSource, ExportSource })
-            action.Margin = new Padding(2, 1, 3, 3);
-        var profileActions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, FlowDirection = FlowDirection.LeftToRight };
-        profileActions.Controls.AddRange(new Control[] { SaveProfile, LoadProfile, LockSource, ExportSource });
-        var sourceRow = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 };
-        sourceRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); sourceRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        sourceRow.Controls.Add(Source, 0, 0); sourceRow.Controls.Add(Browse, 1, 0);
+        var sourceRow = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3 };
+        sourceRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); sourceRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); sourceRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        sourceRow.Controls.Add(Source, 0, 0); sourceRow.Controls.Add(Browse, 1, 0); sourceRow.Controls.Add(LockSource, 2, 0);
 
         DetectedRoot = new Label { AutoSize = true, MaximumSize = new Size(850, 0), ForeColor = Color.DimGray };
         App = new TextBox { Text = applicationName, Width = 260 };
@@ -61,6 +50,9 @@ internal sealed class DeploymentSourceView : UserControl
         BuildMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
         BuildMode.Items.AddRange(new object[] { "Fast Local Test", "Fast IIS Update", "Full IIS Deploy", "Visual Studio prepared", "Prepared IIS Publish" });
         BuildMode.SelectedItem = BuildMode.Items.Cast<object>().FirstOrDefault(x => string.Equals(x.ToString(), selectedBuildMode, StringComparison.OrdinalIgnoreCase)) ?? BuildMode.Items[0];
+        TargetMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
+        TargetMode.Items.AddRange(new object[] { "Local Server", "Remote IIS Server" });
+        TargetMode.SelectedItem = targetModeValue == "Remote IIS Server" ? "Remote IIS Server" : "Local Server";
         ModeMeaning = new Label { AutoSize = true, MaximumSize = new Size(800, 0), ForeColor = Color.DarkOrange };
         PreparedPublish = new TextBox { Text = readyPublishFolder, Dock = DockStyle.Fill };
         BrowsePreparedPublish = new Button { Text = "Browse prepared publish...", AutoSize = true };
@@ -72,13 +64,13 @@ internal sealed class DeploymentSourceView : UserControl
         DependencySummary = new Label { AutoSize = true, MaximumSize = new Size(720, 0), Text = selectedDependencyMode };
         OpenDependencies = new Button { Text = "Dependency settings...", AutoSize = true };
 
-        AddRow(form, "Profile actions", profileActions);
         AddRow(form, "Source folder", sourceRow);
 
         AddRow(form, "Detected source root", DetectedRoot);
         AddRow(form, "Application name", App);
         AddRow(form, "IIS site name", SiteInput);
         AddRow(form, "Database name", Database);
+        AddRow(form, "Deployment target", TargetMode);
         AddRow(form, "Build / deployment mode", BuildMode);
         AddRow(form, "Selected behavior", ModeMeaning);
         _preparedFolderRow = form.RowCount;

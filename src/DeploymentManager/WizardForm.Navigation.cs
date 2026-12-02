@@ -9,7 +9,7 @@ public sealed partial class WizardForm
     private static readonly WizardStage[] Stages =
     {
         new("Project Source", static wizard => wizard.BuildProjectSourcePage()),
-        new("Target & Identity", static wizard => wizard.BuildTargetPage()),
+        new("Remote Server", static wizard => wizard.BuildTargetPage()),
         new("Environment Scan", static wizard => wizard.BuildScanPage()),
         new("IIS", static wizard => wizard.BuildIisPage()),
         new("Installers & Runtimes", static wizard => wizard.BuildInstallersPage()),
@@ -24,6 +24,16 @@ public sealed partial class WizardForm
         !IsDisposed && !Disposing && !_operationRunning && !_autoDeployRunning &&
         !_dependencySyncRunning && !_navigationInProgress && !_pageActionRunning;
 
+    private bool IsRemoteTarget => string.Equals(_profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase);
+    private bool StageApplicable(int index) => index != 1 || IsRemoteTarget;
+    private int VisibleStageCount => _steps.Length - (IsRemoteTarget ? 0 : 1);
+    private int VisibleStageNumber(int index) => index + 1 - (!IsRemoteTarget && index > 1 ? 1 : 0);
+    private int AdjacentStage(int index, int direction)
+    {
+        do { index += direction; } while (index >= 0 && index < _steps.Length && !StageApplicable(index));
+        return Math.Clamp(index, 0, _steps.Length - 1);
+    }
+
     // Keep the original one-argument entry point for existing smoke tests.
     private void ShowPage(int index) => NavigateToPage(index, forceRebuild: false);
 
@@ -33,6 +43,7 @@ public sealed partial class WizardForm
     {
         if (IsDisposed || Disposing) return;
         var requested = Math.Clamp(index, 0, _steps.Length - 1);
+        if (!StageApplicable(requested)) requested = AdjacentStage(requested, 1);
         if (!forceRebuild && _renderedPageIndex == requested && _pageIndex == requested &&
             _content.Controls.Count > 0)
         {
@@ -53,16 +64,16 @@ public sealed partial class WizardForm
                 if (_lastLoggedPageIndex >= 0)
                     AppendLog($"[STAGE-END] {_steps[_lastLoggedPageIndex]}");
                 AppendLog("[STAGE-SEPARATOR] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-                AppendLog($"[STAGE-START] Step {_pageIndex + 1}/{_steps.Length} — {_steps[_pageIndex]}");
+                AppendLog($"[STAGE-START] Step {VisibleStageNumber(_pageIndex)}/{VisibleStageCount} — {_steps[_pageIndex]}");
                 _lastLoggedPageIndex = _pageIndex;
             }
             _activity.Visible = _pageIndex != _steps.Length - 1;
             UpdateDeploymentIndicator();
             UpdateStepIndicator();
-            _stepIndicator.Text = $"Step {_pageIndex + 1} of {_steps.Length}";
+            _stepIndicator.Text = $"Step {VisibleStageNumber(_pageIndex)} of {VisibleStageCount}";
             _back.Enabled = _pageIndex > 0;
-            _next.Text = _pageIndex == _steps.Length - 1 ? ((_persistentState.LastResult == "Failed" || _persistentState.LastResult == "RecoveryFailed") ? "Retry Deploy" : (_persistentState.LastResult == "Successful" ? "Deploy Again" : "Deploy")) : "Next >";
-            _progress.Value = (int)Math.Round((_pageIndex / (double)(_steps.Length - 1)) * 100);
+            _next.Text = _pageIndex == _steps.Length - 1 ? ((CurrentProjectResult == "Failed" || CurrentProjectResult == "RecoveryFailed") ? "Retry Deploy" : (CurrentProjectResult == "Successful" ? "Deploy Again" : "Deploy")) : "Next >";
+            _progress.Value = (int)Math.Round(((VisibleStageNumber(_pageIndex) - 1) / (double)(VisibleStageCount - 1)) * 100);
 
             Stages[_pageIndex].Render(this);
             _renderedPageIndex = _pageIndex;
@@ -87,10 +98,7 @@ public sealed partial class WizardForm
         // Source/target controls may own the latest unsaved edit. Their queued
         // actions must execute while controls are still alive.
         FlushDeferredSettingsSaves();
-        _saveProfileAction = null;
-        _loadProfileAction = null;
         _lockSourceAction = null;
-        _exportSourceAction = null;
         if (_content.Controls.Count == 0) return;
 
         // The live log textbox is reused across wizard pages and is hosted inside

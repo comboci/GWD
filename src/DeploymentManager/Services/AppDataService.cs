@@ -342,6 +342,15 @@ public sealed class AppDataService
         finally { CryptographicOperations.ZeroMemory(clear); }
     }
 
+    public BuildDependencyModes GetBuildDependencyModes()
+    {
+        var settings = LoadSettings();
+        return (settings.BuildDependencyModes ?? BuildDependencyModes.FromLegacy(settings.DependencyResolutionMode)).Normalized();
+    }
+
+    public void SaveBuildDependencyModes(BuildDependencyModes modes) =>
+        UpdateSettings(settings => settings.BuildDependencyModes = modes.Normalized());
+
     public string GetDependencyResolutionMode()
     {
         var settings = LoadSettings();
@@ -710,6 +719,7 @@ public sealed class DeploymentState
     public string LastStage { get; set; } = "Welcome";
     public int FooterPanelHeight { get; set; } = 104; // logical 96-DPI pixels
     public string LastResult { get; set; } = "NotStarted";
+    public bool CurrentProjectHasRecordedResult { get; set; } = true;
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
 
@@ -728,6 +738,7 @@ public sealed class DeploymentManagerSettings
     public string ManagerReleaseRoot { get; set; } = string.Empty;
     public string DefaultProjectFolder { get; set; } = string.Empty;
     public string DependencyResolutionMode { get; set; } = "Hybrid";
+    public BuildDependencyModes? BuildDependencyModes { get; set; }
     public string RemoteHost { get; set; } = string.Empty;
     public string RemoteUserName { get; set; } = string.Empty;
     public string RemotePasswordProtected { get; set; } = string.Empty;

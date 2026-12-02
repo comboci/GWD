@@ -1,4 +1,5 @@
 using GenericWeb.DeploymentManager.Services;
+using GenericWeb.DeploymentManager.Models;
 using GenericWeb.DeploymentManager.UI.Pages;
 using static GenericWeb.DeploymentManager.UI.Controls.WizardLayout;
 
@@ -6,27 +7,84 @@ namespace GenericWeb.DeploymentManager;
 
 public sealed partial class WizardForm
 {
-    private string _generalDependencyMode = "Hybrid";
+    private BuildDependencyModes _dependencyModes = new();
 
     private void SelectBuildMode(string selected)
     {
         if (string.Equals(_profile.BuildMode, selected, StringComparison.Ordinal)) return;
         _profile.BuildMode = selected;
-        // Switching build modes selects its default, not a global preference write.
-        // An explicit choice in Dependencies still overrides this selection.
-        _profile.DependencyResolutionMode = selected == "Fast IIS Update" ? "Offline Only" : _generalDependencyMode;
+        ApplyCurrentDependencyMode(_dependencyModes.ForBuild(selected));
+    }
+
+    private void ApplyCurrentDependencyMode(string selected)
+    {
+        _profile.DependencyResolutionMode = NormalizeDependencyMode(selected);
         _profile.OfflineBuild = _profile.DependencyResolutionMode == "Offline Only";
     }
 
-    private void RememberExplicitDependencyMode(string selected)
+    // One-operation/profile override. Global defaults are edited in the
+    // separate Build Mode Policies dialog, never by loading a project.
+    private void RememberExplicitDependencyMode(string selected) => ApplyCurrentDependencyMode(selected);
+
+    private async Task OpenBuildDependencyPoliciesAsync()
     {
-        _profile.DependencyResolutionMode = selected;
-        _profile.OfflineBuild = selected == "Offline Only";
-        // A Fast session's offline/online override must not change the ordinary default.
-        if (_profile.BuildMode != "Fast IIS Update")
+        if (!CanNavigateInteractively() || !DrainSettingsSaves()) return;
+        using var form = new Form { Text = "Dependency policies by build mode", Width = 700, Height = 410,
+            MinimumSize = new Size(540, 340), StartPosition = FormStartPosition.CenterParent };
+        GwdUi.ConfigureForm(form);
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(16) };
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var grid = FormGrid();
+        ComboBox Pick(string caption, string value)
         {
-            _generalDependencyMode = selected;
-            SaveDependencyMode(selected);
+            var choice = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
+            choice.Items.AddRange(new object[] { "Offline Only", "Hybrid", "Online" });
+            choice.SelectedItem = value;
+            AddRow(grid, caption, choice);
+            return choice;
+        }
+        var local = Pick("Fast Local Test", _dependencyModes.FastLocalTest);
+        var fast = Pick("Fast IIS Update", _dependencyModes.FastIisUpdate);
+        var full = Pick("Full IIS Deploy", _dependencyModes.FullIisDeploy);
+        var visual = Pick("Visual Studio Prepared", _dependencyModes.VisualStudioPrepared);
+        AddRow(grid, "Prepared IIS Publish", new Label { Text = "Not applicable — no restore/build", AutoSize = true });
+        AddRow(grid, "Behavior", new Label { AutoSize = true, MaximumSize = new Size(460, 0),
+            Text = "Offline Only: no Internet restore. Hybrid: cache first, Internet if needed. Online: standard restore. Fast artifact reuse still requires Offline Only." });
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        scroll.Controls.Add(grid);
+        var actions = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
+        var save = new Button { Text = "Save policies", AutoSize = true, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var defaults = new Button { Text = "Restore defaults", AutoSize = true };
+        defaults.Click += (_, _) => { var factory = new BuildDependencyModes(); local.SelectedItem = factory.FastLocalTest; fast.SelectedItem = factory.FastIisUpdate; full.SelectedItem = factory.FullIisDeploy; visual.SelectedItem = factory.VisualStudioPrepared; };
+        actions.Controls.AddRange(new Control[] { save, cancel, defaults });
+        layout.Controls.Add(scroll, 0, 0);
+        layout.Controls.Add(actions, 0, 1);
+        form.Controls.Add(layout);
+        form.AcceptButton = save; form.CancelButton = cancel;
+        GwdUi.StyleTree(form);
+        if (form.ShowDialog(this) != DialogResult.OK || !CanNavigateInteractively()) return;
+        var selected = new BuildDependencyModes(local.Text, fast.Text, full.Text, visual.Text).Normalized();
+        _pageActionRunning = true;
+        try
+        {
+            UpdateNavigationState();
+            await Task.Run(() => _appData.SaveBuildDependencyModes(selected));
+            _dependencyModes = selected;
+            ApplyCurrentDependencyMode(selected.ForBuild(_profile.BuildMode));
+            InvalidateDependencyReadiness("Build dependency policy changed; readiness must be rechecked.");
+            AppendLog("[DEPENDENCIES] Per-build-mode policies saved.");
+        }
+        catch (Exception ex) { MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Dependency policy not saved", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        finally
+        {
+            _pageActionRunning = false;
+            if (!IsDisposed && !Disposing)
+            {
+                if (_pageIndex == _steps.Length - 1) BuildReviewPageRefresh();
+                UpdateNavigationState();
+            }
         }
     }
 
@@ -113,9 +171,7 @@ public sealed partial class WizardForm
         AddRow(grid, "Build mode", new Label { Text = _profile.BuildMode, AutoSize = true });
         AddRow(grid, "Dependency mode", mode);
         AddRow(grid, "Mode policy", new Label { AutoSize = true, MaximumSize = new Size(640, 0),
-            Text = _profile.BuildMode == "Fast IIS Update"
-                ? "Fast IIS Update defaults to Offline Only. Manual selection overrides it for this build mode; no automatic Internet fallback."
-                : "Normal default: Hybrid (local repository/cache first). Explicit normal choices are remembered." });
+            Text = "Current profile override; persistent defaults are edited under Dependencies > Build Mode Policies. Offline Only never falls back to the Internet." });
         AddRow(grid, "Shared Dependency Repository", repository);
         AddRow(grid, "Stable Build Workspace", workspace);
         AddRow(grid, "Persistent paths", paths);

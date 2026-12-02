@@ -1,0 +1,265 @@
+using GenericWeb.DeploymentManager.Models;
+using GenericWeb.DeploymentManager.Services;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+
+namespace GenericWeb.DeploymentManager;
+
+public sealed partial class WizardForm
+{
+    private const int ProjectFileSchema = 2;
+    private bool _projectOutcomeIsCurrent = true;
+    private string CurrentProjectResult => _projectOutcomeIsCurrent ? _persistentState.LastResult : "NotStarted";
+
+    // Complete flat JSON remains compatible with DeploymentProfile readers.
+    // The model's JsonIgnore contract excludes passwords and verification state.
+    private static void WriteProjectProfileFile(string path, DeploymentProfile profile, bool sourceLocked)
+    {
+        var node = JsonSerializer.SerializeToNode(profile)!.AsObject();
+        node["SchemaVersion"] = ProjectFileSchema;
+        node["SourceLocked"] = sourceLocked;
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(output, node, new JsonSerializerOptions { WriteIndented = true });
+                output.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    private static (DeploymentProfile Profile, bool SourceLocked) ReadProjectProfileFile(string path)
+    {
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (input.Length is < 2 or > 2097152) throw new InvalidDataException("Profile is empty or too large.");
+        using var document = JsonDocument.Parse(input, new JsonDocumentOptions { MaxDepth = 32 });
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Profile must be a JSON object.");
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in root.EnumerateObject())
+            if (!names.Add(field.Name)) throw new InvalidDataException("Duplicate profile property: " + field.Name);
+        DeploymentProfile profile;
+        bool locked;
+        if (root.TryGetProperty("SchemaVersion", out var schema))
+        {
+            if (!schema.TryGetInt32(out var version) || version != ProjectFileSchema ||
+                !root.TryGetProperty("SourceLocked", out var sourceLocked) ||
+                sourceLocked.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new InvalidDataException("Unsupported or incomplete profile schema.");
+            foreach (var property in typeof(DeploymentProfile).GetProperties())
+            {
+                if (Attribute.IsDefined(property, typeof(JsonIgnoreAttribute))) continue;
+                if (!root.TryGetProperty(property.Name, out var value) || value.ValueKind == JsonValueKind.Null)
+                    throw new InvalidDataException("Profile is missing required field: " + property.Name);
+            }
+            profile = root.Deserialize<DeploymentProfile>() ?? throw new InvalidDataException("Profile is empty.");
+            locked = sourceLocked.GetBoolean();
+        }
+        else if (root.TryGetProperty("TargetMode", out _) && root.TryGetProperty("RemoteWinRmPort", out _) &&
+            root.TryGetProperty("CreateBackupBeforeDeployment", out _))
+        {
+            profile = root.Deserialize<DeploymentProfile>() ?? throw new InvalidDataException("Profile is empty.");
+            locked = root.TryGetProperty("SourceLocked", out var lockValue) && lockValue.ValueKind == JsonValueKind.True;
+        }
+        else
+        {
+            // Previous Save Profile used a partial DTO. Missing fields are
+            // supplied from a fresh model, never another live project's values.
+            var dto = root.Deserialize<DeploymentProfileSnapshot>() ?? throw new InvalidDataException("Profile is empty.");
+            if (dto.ApplicationName is null || dto.SiteName is null || dto.DatabaseName is null ||
+                dto.SourceFolder is null || dto.ReadyPublishFolder is null || dto.BuildMode is null ||
+                dto.DependencyResolutionMode is null || dto.DeploymentRepositoryFolder is null || dto.WorkspaceRoot is null)
+                throw new InvalidDataException("Legacy profile is missing required fields.");
+            profile = new DeploymentProfile();
+            dto.ApplyTo(profile);
+            profile.InstallerCacheFolder = Path.Combine(profile.DeploymentRepositoryFolder, "Installers");
+            locked = dto.SourceLocked;
+        }
+        foreach (var property in typeof(DeploymentProfile).GetProperties())
+        {
+            if (Attribute.IsDefined(property, typeof(JsonIgnoreAttribute))) continue;
+            if (property.GetValue(profile) is null)
+                throw new InvalidDataException("Null profile field: " + property.Name);
+        }
+        if (profile.BuildMode is not ("Fast Local Test" or "Fast IIS Update" or "Full IIS Deploy" or "Visual Studio prepared" or "Prepared IIS Publish") ||
+            profile.TargetMode is not ("Local Server" or "Remote IIS Server") ||
+            profile.HttpPort is < 1 or > 65535 || profile.RemoteWinRmPort is < 1 or > 65535 ||
+            profile.PreviousDeploymentRetentionCount is < 1 or > 20 ||
+            profile.DeploymentLayout is not ("Single Folder" or "Versioned Folders"))
+            throw new InvalidDataException("Profile has an unsupported mode, port, layout or retention count.");
+        profile.DependencyResolutionMode = NormalizeDependencyMode(profile.DependencyResolutionMode);
+        profile.OfflineBuild = profile.DependencyResolutionMode == "Offline Only";
+        profile.SqlPassword = "";
+        profile.SqlCredentialConfigured = false;
+        profile.RemotePassword = "";
+        return (profile, locked);
+    }
+
+    private async Task SaveProfileFromMenuAsync()
+    {
+        if (!CanNavigateInteractively()) return;
+        try
+        {
+            Directory.CreateDirectory(ProfilesFolder);
+            using var dialog = new SaveFileDialog { Title = "Save deployment profile",
+                Filter = "Deployment profile (*.json)|*.json", InitialDirectory = ProfilesFolder,
+                FileName = SanitizeFileName(_profile.ApplicationName) + ".json", AddExtension = true, DefaultExt = "json" };
+            if (dialog.ShowDialog(this) != DialogResult.OK || !CanNavigateInteractively()) return;
+            _pageActionRunning = true;
+            UpdateNavigationState();
+            var snapshot = _profile.SnapshotForHealth();
+            var locked = _sourceLocked;
+            var path = dialog.FileName;
+            await Task.Run(() => WriteProjectProfileFile(path, snapshot, locked));
+            AppendLog("[PROFILE] Saved complete project configuration: " + path + " (credentials excluded).");
+            NotifyUi(UiNoticeKind.Success, "Profile saved (credentials excluded).");
+        }
+        catch (Exception ex) { MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Profile save failed", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        finally { _pageActionRunning = false; if (!IsDisposed && !Disposing) UpdateNavigationState(); }
+    }
+
+    private async Task LoadProfileFromMenuAsync()
+    {
+        if (!CanNavigateInteractively()) return;
+        try
+        {
+            Directory.CreateDirectory(ProfilesFolder);
+            using var dialog = new OpenFileDialog { Title = "Load deployment profile",
+                Filter = "Deployment profile (*.json)|*.json", InitialDirectory = ProfilesFolder };
+            if (dialog.ShowDialog(this) != DialogResult.OK || !CanNavigateInteractively() || !DrainSettingsSaves()) return;
+            _pageActionRunning = true;
+            UpdateNavigationState();
+            var path = dialog.FileName;
+            // Validate the entire file before replacing live state.
+            var imported = await Task.Run(() => ReadProjectProfileFile(path));
+            if (IsDisposed || Disposing) return;
+            ResetProjectSession(imported.Profile, imported.SourceLocked);
+            AppendLog("[PROFILE] Loaded: " + path + " (credentials must be entered again; global dependency policies unchanged).");
+            NotifyUi(UiNoticeKind.Info, "Profile loaded. Source and target checks will be performed again.");
+        }
+        catch (Exception ex) { InternalDiagnostics.Record(ex, "Load deployment profile"); MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Profile load failed", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        finally { _pageActionRunning = false; if (!IsDisposed && !Disposing) UpdateNavigationState(); }
+    }
+
+    private static DeploymentProfile CreateBlankProject(string repository, string workspace, BuildDependencyModes policies)
+    {
+        var mode = policies.ForBuild("Fast Local Test");
+        return new DeploymentProfile
+        {
+            ApplicationName = "", SiteName = "", AppPoolName = "", DatabaseName = "",
+            SourceFolder = "", ApiProjectPath = "", ReadyPublishFolder = "", HostingRoot = "",
+            TargetHost = Environment.MachineName, TargetMode = "Local Server",
+            DeploymentRepositoryFolder = repository, WorkspaceRoot = workspace,
+            InstallerCacheFolder = Path.Combine(repository, "Installers"),
+            DependencyResolutionMode = mode, OfflineBuild = mode == "Offline Only", BuildMode = "Fast Local Test"
+        };
+    }
+
+    private async Task NewProjectAsync()
+    {
+        if (!CanNavigateInteractively()) return;
+        if (MessageBox.Show(this, "Start a new blank project? Unsaved project selections and session credentials will be cleared. Saved profiles, shared settings, logs on disk, IIS, databases, backups and recovery evidence will not be deleted.",
+            "New Project", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes ||
+            !CanNavigateInteractively() || !DrainSettingsSaves()) return;
+        _pageActionRunning = true;
+        try
+        {
+            UpdateNavigationState();
+            var policies = _dependencyModes;
+            var fresh = await Task.Run(() => CreateBlankProject(_appData.GetDeploymentRepositoryFolder(), _appData.GetWorkspaceRoot(), policies));
+            if (IsDisposed || Disposing) return;
+            ResetProjectSession(fresh, false);
+            AppendLog("[PROJECT] New project created; previous operational evidence and saved profiles retained.");
+        }
+        catch (Exception ex) { MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "New Project failed", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        finally { _pageActionRunning = false; if (!IsDisposed && !Disposing) UpdateNavigationState(); }
+    }
+
+    private void ResetProjectSession(DeploymentProfile next, bool locked)
+    {
+        // Cancel old evidence producers and dispose presenters before switching.
+        InvalidateNavigationSourceReadiness();
+        CancelBackgroundVerification();
+        CancelEnvironmentScan();
+        _environmentPrefetchAttempt = null;
+        DisposeContentControls();
+        if (_dashboardWindow is { IsDisposed: false }) _dashboardWindow.Close();
+        if (_liveLogWindow is { IsDisposed: false }) _liveLogWindow.Close();
+        if (_noticeWindow is { IsDisposed: false }) _noticeWindow.Close();
+        var previous = _profile;
+        previous.SqlPassword = "";
+        previous.SqlCredentialConfigured = false;
+        previous.RemotePassword = "";
+        _profile = next;
+        _sourceLocked = locked;
+        _sqlResetAttempted = false;
+        _sql.Connections.Invalidate(_profile, "New or loaded project — verification required");
+        _healthMonitor.ResetForProfile(_profile);
+        _deployment.ResetPerformanceSnapshot();
+        _offlineDependenciesReady = false;
+        _offlineDependenciesDetail = "Not checked";
+        _scanCompleted = false;
+        _verifiedLocation = null;
+        _iisAutoVerified = _runtimesAutoVerified = _deploymentLocationAutoVerified = false;
+        _iisState = new(false, "Not scanned");
+        _hostingState = new(false, "Not scanned");
+        _sdkState = new(false, "Not scanned");
+        _nodeState = new(false, "Not scanned");
+        _sqlInstances = new();
+        _lastErrorReportPath = null;
+        _lastSuccessfulPublishPath = null;
+        _projectOutcomeIsCurrent = false;
+        _persistentState.CurrentProjectHasRecordedResult = false;
+        _autoSelectedSqlInstance = false;
+        // Never erase previous unresolved deployment evidence.
+        _deploymentStatus = _persistentState.LastResult is "InProgress" or "RecoveryFailed" or "Failed" or "Cancelled"
+            ? "Not started — PREVIOUS PROJECT RECOVERY REVIEW REQUIRED" : "Not started";
+        _deploymentElapsedText = "Elapsed: 00:00:00";
+        _deploymentUiWork = null;
+        _progress.Style = ProgressBarStyle.Continuous;
+        _progress.Value = 0;
+        _uiLogLines.Clear();
+        _uiLogChars = 0;
+        _log.Clear();
+        lock (_pendingUiLogSync) { _pendingUiLogLines.Clear(); _droppedUiLogLines = 0; }
+        _notices.Clear();
+        _pendingNotices.Clear();
+        _unshownNotices = 0;
+        _lastNotifiedStatus = null;
+        DismissNotice();
+        AcknowledgeTrayAlert();
+        _activity.Text = "Ready";
+        _lastLoggedPageIndex = -1;
+        _lastLogStateSaveUtc = DateTime.MinValue;
+        // Do not leave a blank wizard if log rotation fails.
+        try { _logService.StartNewSession(); }
+        catch (Exception ex) { InternalDiagnostics.Record(ex, "New project log session"); }
+        ShowPage(0);
+    }
+
+    private void ExportSourceFromMenu()
+    {
+        if (!CanNavigateInteractively()) return;
+        var src = _profile.SourceFolder.Trim();
+        if (!Directory.Exists(src)) { MessageBox.Show(this, "Select a valid source folder first.", "Clean Source Export", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        using var options = new CleanExportOptionsForm();
+        if (options.ShowDialog(this) != DialogResult.OK) return;
+        using var dialog = new SaveFileDialog { Title = "Export clean source ZIP", Filter = "ZIP archive (*.zip)|*.zip",
+            FileName = SanitizeFileName(_profile.ApplicationName) + "-Last-Sources.zip" };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            _pageActionRunning = true;
+            UpdateNavigationState();
+            ExportCleanSourceWithProgress(src, dialog.FileName, options.Exclusions);
+            MessageBox.Show(this, "Clean source ZIP created successfully.\r\n" + dialog.FileName, "Clean Source Export", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            AppendLog("[EXPORT] Clean source ZIP: " + dialog.FileName);
+        }
+        catch (Exception ex) { InternalDiagnostics.Record(ex, "Clean source export"); MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Clean Source Export", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        finally { _pageActionRunning = false; if (!IsDisposed && !Disposing) UpdateNavigationState(); }
+    }
+}

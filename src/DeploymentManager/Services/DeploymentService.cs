@@ -3642,6 +3642,19 @@ public sealed partial class DeploymentService
         }
     }
 
+    // Advisory path validation only; not ownership or mutation authorization.
+    internal static void ValidateLocationReadOnly(DeploymentProfile profile)
+    {
+        if (profile.TargetMode != "Local Server" || string.IsNullOrWhiteSpace(profile.ApplicationName) ||
+            string.IsNullOrWhiteSpace(profile.SiteName) || string.IsNullOrWhiteSpace(profile.DatabaseName))
+            throw new InvalidOperationException("Local deployment identity is incomplete.");
+        if (profile.UseDefaultIisWebsite &&
+            (!string.Equals(profile.HostingRoot.TrimEnd('\\'), @"C:\inetpub\wwwroot", StringComparison.OrdinalIgnoreCase) ||
+                profile.HttpPort != 80 || profile.DeploymentLayout != "Single Folder"))
+            throw new InvalidOperationException("Default website settings need confirmation.");
+        ValidateDeploymentPaths(profile);
+    }
+
     private static void ValidateDeploymentPaths(DeploymentProfile profile)
     {
         DeploymentPathSafety.RequireApplicationDirectory(profile.HostingRoot);

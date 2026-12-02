@@ -18,7 +18,7 @@ public sealed partial class WizardForm
         _pageTitle.Text = "Installers and runtimes";
         _pageDescription.Text = "Reuse local/cached installers whenever possible. If a download fails, open the official download page, download the file manually, then choose it here.";
 
-        AutoLocateCachedInstallers();
+        // Cache paths are located by the read-only background worker.
         var sqlInstalled = _sqlInstances.Count > 0;
         var view = new UI.Pages.InstallerStageView(_profile.InstallerCacheFolder, CompatibleSqlVersions().Cast<object>().ToArray(),
             _profile.SqlExpressVersion, sqlInstalled, sqlInstalled ? InstalledSqlSummary() : string.Empty);
@@ -116,6 +116,8 @@ public sealed partial class WizardForm
         });
 
         RebuildCards();
+        if (_backgroundVerifyTask is null && CanNavigateInteractively() && !_autoDeployRunning)
+            BeginInvoke(new Action(() => StartBackgroundVerificationIfReady()));
     }
 
     private GroupBox InstallerCard(InstallerDescriptor package, Func<string> getPath, Action<string> setPath, PrerequisiteState state, bool required, Func<string, Task>? installAction, bool disableInstallerActionsWhenInstalled = false)
@@ -212,12 +214,8 @@ public sealed partial class WizardForm
 
     private async Task RefreshRuntimeStatesAsync()
     {
-        _hostingState = await _environment.CheckHostingBundleAsync(_profile.TargetFrameworkMajor);
-        var readyPublish = _profile.BuildMode == "Prepared IIS Publish";
-        _sdkState = readyPublish ? new PrerequisiteState(true, "Not required — build is skipped because a ready publish folder was selected.") : await _environment.CheckDotNetSdkAsync(_profile.TargetFrameworkMajor);
-        _nodeState = readyPublish ? new PrerequisiteState(true, "Not required — build is skipped because a ready publish folder was selected.") : await _environment.CheckNodeAsync(_profile.RequiresNode);
-        _sqlInstances = await _sql.DetectInstancesAsync();
-        UpdateNavigationState();
+        InvalidateEnvironmentEvidence();
+        await ScanEnvironmentAsync();
     }
 
     private string InstalledSqlSummary()
@@ -239,6 +237,8 @@ public sealed partial class WizardForm
             return $"{product} ({x.ServerName}, {x.ProductVersion})";
         }));
     }
+
+    private bool _autoSelectedSqlInstance;
 
     private void BuildSqlPage()
     {
@@ -312,7 +312,11 @@ public sealed partial class WizardForm
             existing.Enabled = existingRadio.Checked;
             installer.Enabled = browse.Enabled = instanceName.Enabled = install.Enabled = installRadio.Checked;
             if (existingRadio.Checked && existing.SelectedItem is SqlInstanceInfo info)
+            {
+                if (!string.Equals(_profile.SqlInstance, info.ServerName, StringComparison.OrdinalIgnoreCase))
+                    _autoSelectedSqlInstance = true;
                 _profile.SqlInstance = info.ServerName;
+            }
             if (installRadio.Checked)
                 _profile.SqlInstance = string.Empty;
             resetSa.Enabled = existingRadio.Checked && existing.Items.Count > 0;
@@ -351,9 +355,14 @@ public sealed partial class WizardForm
         existing.SelectedIndexChanged += (_, _) =>
         {
             if (existing.SelectedItem is SqlInstanceInfo info)
+            {
+                if (!string.Equals(_profile.SqlInstance, info.ServerName, StringComparison.OrdinalIgnoreCase))
+                    _autoSelectedSqlInstance = true;
                 _profile.SqlInstance = info.ServerName;
+            }
             InvalidateSqlVerification();
         };
+        existing.SelectionChangeCommitted += (_, _) => { _autoSelectedSqlInstance = false; };
         windowsAuth.CheckedChanged += (_, _) => { SyncAuth(); InvalidateSqlVerification(); };
         sqlAuth.CheckedChanged += (_, _) => { SyncAuth(); InvalidateSqlVerification(); };
         user.TextChanged += (_, _) => { _profile.SqlUserName = user.Text.Trim(); InvalidateSqlVerification(); };
@@ -392,13 +401,16 @@ public sealed partial class WizardForm
 
         rescan.Click += async (_, _) => await BusyAsync(rescan, async () =>
         {
+            var selected = _profile.SqlInstance;
             _sqlInstances = await _sql.DetectInstancesAsync();
             existing.Items.Clear();
             foreach (var item in _sqlInstances) existing.Items.Add(item);
+            var match = _sqlInstances.FindIndex(x => string.Equals(x.ServerName, selected, StringComparison.OrdinalIgnoreCase));
             if (existing.Items.Count > 0)
             {
-                existing.SelectedIndex = 0;
+                existing.SelectedIndex = match >= 0 ? match : existing.Items.Count == 1 ? 0 : -1;
                 existingRadio.Checked = true;
+                if (existing.SelectedIndex < 0) _profile.SqlInstance = "";
             }
             SyncSelection();
             if (!string.IsNullOrWhiteSpace(_profile.SqlInstance))
@@ -522,9 +534,21 @@ public sealed partial class WizardForm
         SyncSelection();
         SyncAuth();
 
+        if (!IsHandleCreated) return;
         BeginInvoke(async () =>
         {
-            if (body.IsDisposed || _pageIndex != 5 || !CanNavigateInteractively() || string.IsNullOrWhiteSpace(_profile.SqlInstance) || _sqlAdminConnectionVerified) return;
+            if (body.IsDisposed || _pageIndex != 5 || !CanNavigateInteractively()) return;
+            await JoinBackgroundVerificationAsync(CancellationToken.None);
+            if (body.IsDisposed || _pageIndex != 5 || !CanNavigateInteractively() || string.IsNullOrWhiteSpace(_profile.SqlInstance)) return;
+            if (_sqlAdminConnectionVerified)
+            {
+                verified.Text = _sql.Connections.State(_profile).Detail;
+                verified.ForeColor = Color.ForestGreen;
+                databaseState.Text = "✓ Administrative SQL verified; database prepared at deploy";
+                databaseState.ForeColor = Color.ForestGreen;
+                UpdateNavigationState();
+                return;
+            }
             await BusyAsync(test, async () =>
             {
             try

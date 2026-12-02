@@ -79,6 +79,11 @@ internal static class Program
                 WorkspaceSyncTests.Run(testRoot);
                 return 0;
             }
+            if (args.Contains("--project-workflow"))
+            {
+                ProjectWorkflowTests.Run(testRoot);
+                return 0;
+            }
             if (args.Contains("--sql-timed-reset"))
             {
                 SqlTimedResetTests.Run();

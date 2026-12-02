@@ -60,6 +60,9 @@ internal static class UiPerformancePhase03Tests
             "source view reused on current-step selection");
 
         var profile = (DeploymentProfile)Field("_profile").GetValue(form)!;
+        // Remote mode retains all eight stages; the separate V299 fixture tests Local skipping.
+        profile.TargetMode = "Remote IIS Server";
+        profile.TargetHost = "192.0.2.1";
         profile.ApplicationName = "Synthetic navigation project";
         profile.SiteName = "SyntheticNavigationSite";
         var expectedViews = new[]

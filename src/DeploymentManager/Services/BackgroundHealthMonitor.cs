@@ -43,13 +43,17 @@ public sealed class BackgroundHealthMonitor : IDisposable
     }
 
     // Called by the owner thread. Background work never reads the live profile.
-    public void SubmitProfile(DeploymentProfile profile)
+    public void SubmitProfile(DeploymentProfile profile) => SubmitProfileCore(profile, force: false);
+
+    internal void ResetForProfile(DeploymentProfile profile) => SubmitProfileCore(profile, force: true);
+
+    private void SubmitProfileCore(DeploymentProfile profile, bool force)
     {
         CancellationTokenSource? cancel = null;
         HealthSnapshot? invalidated = null;
         lock (_gate)
         {
-            if (_disposed || SameInput(_input, profile)) return;
+            if (_disposed || (!force && SameInput(_input, profile))) return;
             _input = profile.SnapshotForHealth();
             _generation++;
             invalidated = Empty(_generation, ++_sequence, "Configuration changed; not checked.");

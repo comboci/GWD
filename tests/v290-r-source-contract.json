@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V298-R",
+  "release": "V299-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -43,17 +43,17 @@
       "file": "src/DeploymentManager/Services/AppDataService.cs",
       "historicalBlobSha": "48b5e5070667fff6cf5d235e154bb842196ad576",
       "v289BlobSha": "ad28d72990eaffe25dfa02b372b6b789aa7b6216",
-      "currentBlobSha": "f7f6fc315b5d5ebf9cff409395cd161a3915acfc",
+      "currentBlobSha": "226618ed6bc944c511e4c3534187168d8b4f18ee",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V297 Hybrid default for missing ordinary settings; existing explicit saved values preserved."
+      "reason": "V299 stores independent mode policies atomically and distinguishes current project result from prior recovery evidence."
     },
     {
       "file": "src/DeploymentManager/Services/BackgroundHealthMonitor.cs",
       "historicalBlobSha": "72f2a7122ab259bc26f76991192be3c0d082e786",
       "v289BlobSha": "f6fb5a02a4354daf5a05990d0b8bc3a5e4dc212d",
-      "currentBlobSha": "f6fb5a02a4354daf5a05990d0b8bc3a5e4dc212d",
+      "currentBlobSha": "ae072c58032025fbeebce5b3488d89f76753d150",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V270–V289 bounded single-flight scheduling, cancellation and stale-result guard."
+      "reason": "V299 forces generation invalidation when the active project changes, even for equal target inputs."
     },
     {
       "file": "src/DeploymentManager/Services/BackupIntegrity.cs",
@@ -110,9 +110,9 @@
       "file": "src/DeploymentManager/Services/DeploymentService.cs",
       "historicalBlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
       "v289BlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
-      "currentBlobSha": "83d7a3ae600560486b398280378e12a4aa07a3cc",
+      "currentBlobSha": "72b460d6bc510db24dc0b0037344b90cc7815fef",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V297 passes verified workspace inventory to Code Quality and exposes actual progress; artifact reuse and recovery safety rules unchanged."
+      "reason": "V299 exposes read-only path validation for speculative checks; authoritative deployment path/ownership validation remains."
     },
     {
       "file": "src/DeploymentManager/Services/EmailNotificationService.cs",
@@ -235,7 +235,8 @@
     "tests/verify-v294-diagnostic-reset.cjs",
     "tests/verify-v296-fast-artifact.cjs",
     "tests/verify-v297-startup.cjs",
-    "tests/verify-v298-sql-timed-reset.cjs"
+    "tests/verify-v298-sql-timed-reset.cjs",
+    "tests/verify-v299-project-workflow.cjs"
   ],
   "anchors": [
     {

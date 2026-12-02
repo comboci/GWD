@@ -44,7 +44,8 @@ internal sealed class SqlConfigurationView : UserControl
         ExistingRadio = new RadioButton { Text = "Use an existing SQL Server instance", AutoSize = true, Checked = instances.Length > 0 };
         Existing = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 700 };
         foreach (var item in instances) Existing.Items.Add(item);
-        if (Existing.Items.Count > 0) Existing.SelectedIndex = Math.Max(0, selectedIndex);
+        if (Existing.Items.Count > 0) Existing.SelectedIndex =
+            selectedIndex >= 0 && selectedIndex < Existing.Items.Count ? selectedIndex : Existing.Items.Count == 1 ? 0 : -1;
 
         InstallRadio = new RadioButton { Text = "Install SQL Server Express", AutoSize = true, Checked = instances.Length == 0 };
         Installer = new TextBox { Text = installerPath, Width = 670, ReadOnly = true };

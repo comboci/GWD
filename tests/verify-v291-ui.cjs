@@ -15,7 +15,7 @@ const tests=[
  ['source page compact',view.includes('AddRow(form, "Dependencies", Wrap(DependencySummary, OpenDependencies))')&&!view.includes('AddRow(form, "Shared Dependency Repository"')&&!view.includes('AddRow(form, "Dependency actions"')&&source.includes('view.OpenDependencies.Click')],
  ['prepared controls conditional',view.includes('internal void SetPreparedMode(bool prepared)')&&source.includes('view.SetPreparedMode(prepared);')],
  ['open does not scan or navigate',!/Task\.Run\(|DetectApiProject\(|ShowPage\(|RunSourcePreflight\(/.test(open)],
- ['actual settings still use existing persistence',dep.includes('new SettingsForm(_appData)')&&dep.includes('SaveDependencyMode(selected);')&&source.includes('SaveDependencyMode(_profile.DependencyResolutionMode);')],
+ ['actual settings still use existing persistence',dep.includes('new SettingsForm(_appData)')&&dep.includes('_appData.SaveBuildDependencyModes(selected)')&&dep.includes('RememberExplicitDependencyMode(selected);')],
  ['discovery and restore off UI',run.includes('await Task.Run(() =>')&&run.includes('await Task.Run(() => _deployment.PrepareOfflinePackageAsync(_profile, ct), ct)')&&run.includes('await Task.Run(() => _deployment.ValidateOfflinePackageAsync(_profile, ct), ct)')],
  ['no recursive UI cache polling',!wizard.includes('SafeDirectorySize(')&&!wizard.includes('TryGetLatestRepositoryFile(')],
  ['guarded lifetime and cancellation',ordered(run,'_dependencySyncRunning = true;','await Task.Run(','finally','_dependencySyncRunning = false;')&&dep.includes('window.FormClosing +=')&&dep.includes('active.Cancel();')],

@@ -15,7 +15,7 @@ namespace GenericWeb.DeploymentManager;
 
 public sealed partial class WizardForm : Form
 {
-    private readonly DeploymentProfile _profile = new();
+    private DeploymentProfile _profile = new();
     private readonly AppDataService _appData = new();
     private readonly LogService _logService;
     private DeploymentState _persistentState = new();
@@ -70,11 +70,8 @@ public sealed partial class WizardForm : Form
     private readonly ProgressBar _progress = new() { Dock = DockStyle.Bottom, Height = 16 };
     private readonly Label _activity = new() { AutoSize = false, Dock = DockStyle.Fill, Height = 36, Padding = new Padding(8, 0, 8, 0), TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.DimGray, Text = "Ready" };
 
-    private Button? _saveProfileAction;
-    private Button? _loadProfileAction;
     private CheckBox? _lockSourceAction;
     private bool _sourceLocked;
-    private Button? _exportSourceAction;
     private int _pageIndex;
     private int _renderedPageIndex = -1;
     private bool _navigationInProgress;
@@ -98,7 +95,28 @@ public sealed partial class WizardForm : Form
     private CancellationTokenSource? _environmentScanCts;
     private Task? _environmentScanTask;
     private EnvironmentCheckKey? _environmentScanKey;
-    private EnvironmentCheckKey? _environmentPrefetchAttempt;
+    private LaterCheckKey? _environmentPrefetchAttempt;
+    private LaterCheckKey? _activeLaterCheck;
+    private Task? _backgroundVerifyTask;
+    private Task? _backgroundSqlTask;
+    private long _laterChecksCompletedAt;
+    private long _locationCheckedAt;
+    private LocationCheckKey? _verifiedLocation;
+    private sealed record LocationCheckKey(string Application, string Hosting, string Deployment, string Backup,
+        string Source, string Prepared, string BuildMode, string TargetMode, string Site, string Pool, int Port,
+        string HostHeader, string Layout, bool DefaultSite);
+    private LocationCheckKey CurrentLocationKey() => new(_profile.ApplicationName, _profile.HostingRoot, _profile.DeploymentRoot,
+        _profile.BackupRoot, _profile.SourceFolder, _profile.ReadyPublishFolder, _profile.BuildMode, _profile.TargetMode,
+        _profile.SiteName, _profile.AppPoolName, _profile.HttpPort, _profile.HostHeader, _profile.DeploymentLayout, _profile.UseDefaultIisWebsite);
+    private sealed record LaterCheckKey(DeploymentProfile Owner, EnvironmentCheckKey Environment, LocationCheckKey Location,
+        string SqlFingerprint, string InstallerRoot, string SqlVersion);
+    private LaterCheckKey CurrentLaterKey() => new(_profile, CurrentEnvironmentKey(), CurrentLocationKey(),
+        _sql.Connections.Fingerprint(_profile), _profile.InstallerCacheFolder, _profile.SqlExpressVersion);
+    private bool FreshEnvironment => _scanCompleted && _environmentScanKey == CurrentEnvironmentKey() &&
+        Environment.TickCount64 - _environmentCheckedAt < 120000;
+    private bool FreshSql => _sql.Connections.HasRecentSuccessfulSql(_profile, TimeSpan.FromMinutes(2));
+    private bool FreshLocation => _deploymentLocationAutoVerified && _verifiedLocation == CurrentLocationKey() &&
+        Environment.TickCount64 - _locationCheckedAt < 120000;
     private long _environmentCheckedAt;
     private sealed record EnvironmentCheckKey(string Mode, string Source, string Prepared, string TargetMode, string TargetHost, int Major, bool Node);
     private EnvironmentCheckKey CurrentEnvironmentKey() => new(_profile.BuildMode, _profile.SourceFolder,
@@ -144,7 +162,10 @@ public sealed partial class WizardForm : Form
     {
         _logService = new LogService(_appData);
         _persistentState = _appData.LoadState();
-        _deploymentStatus = _persistentState.LastResult switch
+        _projectOutcomeIsCurrent = _persistentState.CurrentProjectHasRecordedResult;
+        _deploymentStatus = !_projectOutcomeIsCurrent
+            ? (_persistentState.LastResult is "InProgress" or "RecoveryFailed" or "Failed" or "Cancelled" ? "Not started — PREVIOUS PROJECT RECOVERY REVIEW REQUIRED" : "Not started")
+            : _persistentState.LastResult switch
         {
             "RecoveryFailed" => "PREVIOUS DEPLOYMENT — RECOVERY FAILED",
             // A persisted InProgress result survives a crash and is not proof of a clean start.
@@ -166,8 +187,8 @@ public sealed partial class WizardForm : Form
         _profile.WorkspaceRoot = _appData.GetWorkspaceRoot();
         _profile.InstallerCacheFolder = Path.Combine(_profile.DeploymentRepositoryFolder, "Installers");
         // V40: the selected dependency mode is authoritative and persists across page rebuilds/restarts.
-        _generalDependencyMode = NormalizeDependencyMode(_appData.GetDependencyResolutionMode());
-        _profile.DependencyResolutionMode = _generalDependencyMode;
+        _dependencyModes = _appData.GetBuildDependencyModes();
+        _profile.DependencyResolutionMode = _dependencyModes.ForBuild(_profile.BuildMode);
         _profile.OfflineBuild = string.Equals(_profile.DependencyResolutionMode, "Offline Only", StringComparison.OrdinalIgnoreCase);
         var identity = _identitySettingsBaseline = _appData.GetDeploymentIdentitySettings();
         _profile.ApplicationName = identity.ApplicationName;
@@ -177,7 +198,7 @@ public sealed partial class WizardForm : Form
         var savedRemote = _appData.GetRemoteCredential();
         if (savedRemote.Remember)
         {
-            _profile.TargetHost = savedRemote.Host;
+            // Remembered remote credentials do not select a remote deployment target.
             _profile.RemoteUserName = savedRemote.UserName;
             _profile.RemotePassword = savedRemote.Password;
         }
@@ -287,6 +308,7 @@ public sealed partial class WizardForm : Form
         var needsReview = _deploymentStatus.Contains("INTERRUPTED", StringComparison.OrdinalIgnoreCase)
             || _deploymentStatus.Contains("RECOVERY FAILED", StringComparison.OrdinalIgnoreCase)
             || _deploymentStatus.Contains("UNSUCCESSFUL", StringComparison.OrdinalIgnoreCase)
+            || _deploymentStatus.Contains("RECOVERY REVIEW REQUIRED", StringComparison.OrdinalIgnoreCase)
             || _deploymentStatus.Contains("FAILED", StringComparison.OrdinalIgnoreCase)
             || _deploymentStatus.Contains("CANCELLED", StringComparison.OrdinalIgnoreCase);
         _deploymentIndicator.Text = needsReview
@@ -492,12 +514,16 @@ public sealed partial class WizardForm : Form
         _progress.AccessibleName = "Wizard position (not deployment completion)";
         var menu = new MenuStrip { Dock = DockStyle.Top };
         var fileMenu = new ToolStripMenuItem("&File");
+        var newProjectMenu = new ToolStripMenuItem("New Project") { ShortcutKeys = Keys.Control | Keys.N };
+        newProjectMenu.Click += async (_, _) => await NewProjectAsync();
         var saveMenu = new ToolStripMenuItem("Save Profile") { ShortcutKeys = Keys.Control | Keys.S };
-        saveMenu.Click += (_, _) => { if (!CanNavigateInteractively()) return; ShowPage(0); _saveProfileAction?.PerformClick(); };
+        saveMenu.Click += async (_, _) => await SaveProfileFromMenuAsync();
         var loadMenu = new ToolStripMenuItem("Load Profile") { ShortcutKeys = Keys.Control | Keys.O };
-        loadMenu.Click += (_, _) => { if (!CanNavigateInteractively()) return; ShowPage(0); _loadProfileAction?.PerformClick(); };
+        loadMenu.Click += async (_, _) => await LoadProfileFromMenuAsync();
+        fileMenu.DropDownItems.Add(newProjectMenu);
         fileMenu.DropDownItems.Add(saveMenu);
         fileMenu.DropDownItems.Add(loadMenu);
+        fileMenu.DropDownOpening += (_, _) => newProjectMenu.Enabled = saveMenu.Enabled = loadMenu.Enabled = CanNavigateInteractively();
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         var settingsMenu = new ToolStripMenuItem("Settings");
         settingsMenu.Click += (_, _) => OpenManagerSettings(this);
@@ -526,11 +552,17 @@ public sealed partial class WizardForm : Form
         menu.Items.Add(actionsMenu);
         actionsMenu.DropDownItems.Add(new ToolStripSeparator());
         var lockSourceMenu = new ToolStripMenuItem("Lock Source") { CheckOnClick = false };
-        lockSourceMenu.Click += (_, _) => { if (!CanNavigateInteractively()) return; if (_pageIndex != 0) ShowPage(0); if (_lockSourceAction is { IsDisposed: false } control) { control.Checked = !control.Checked; lockSourceMenu.Checked = control.Checked; } };
+        lockSourceMenu.Click += (_, _) =>
+        {
+            if (!CanNavigateInteractively()) return;
+            _sourceLocked = !_sourceLocked;
+            if (_lockSourceAction is { IsDisposed: false } control) control.Checked = _sourceLocked;
+            lockSourceMenu.Checked = _sourceLocked;
+        };
         actionsMenu.DropDownItems.Add(lockSourceMenu);
         actionsMenu.DropDownOpening += (_, _) => lockSourceMenu.Checked = _sourceLocked;
         var exportSourceMenu = new ToolStripMenuItem("Export Clean Source ZIP");
-        exportSourceMenu.Click += (_, _) => { if (!CanNavigateInteractively()) return; if (_pageIndex != 0) ShowPage(0); _exportSourceAction?.PerformClick(); };
+        exportSourceMenu.Click += (_, _) => ExportSourceFromMenu();
         actionsMenu.DropDownItems.Add(exportSourceMenu);
         var diagnosticsMenu = new ToolStripMenuItem("Diagnostics Center");
         diagnosticsMenu.Click += (_, _) => OpenDiagnostics();
@@ -560,6 +592,7 @@ public sealed partial class WizardForm : Form
         };
         actionsMenu.DropDownItems.Add(emailNotificationsMenu);
         var dependenciesMenu = new ToolStripMenuItem("&Dependencies");
+        dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Build Mode Policies...", null, async (_, _) => await OpenBuildDependencyPoliciesAsync()));
         dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Settings & Status...", null, (_, _) => OpenDependencyCenter()));
         dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Repository / Workspace...", null, (_, _) => OpenManagerSettings(this)));
         dependenciesMenu.DropDownItems.Add(new ToolStripSeparator());
@@ -567,6 +600,7 @@ public sealed partial class WizardForm : Form
         dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Test Offline Build...", null, (_, _) => OpenDependencyCenter(2)));
         menu.Items.Add(dependenciesMenu);
         var viewMenu = new ToolStripMenuItem("&View");
+        viewMenu.DropDownItems.Add(new ToolStripMenuItem("Deployment Status & Evidence...", null, (_, _) => OpenDashboardEvidence()));
         viewMenu.DropDownItems.Add(new ToolStripMenuItem("Live Log", null, (_, _) => OpenLiveLog()) { ShortcutKeys = Keys.Control | Keys.L });
         viewMenu.DropDownItems.Add(new ToolStripMenuItem("Diagnostics Center", null, (_, _) => OpenDiagnostics()) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.D });
         viewMenu.DropDownItems.Add(new ToolStripMenuItem("Deployment History", null, (_, _) => OpenHistory()) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.H });
@@ -580,7 +614,7 @@ public sealed partial class WizardForm : Form
         UpdateDeploymentIndicator();
 
 
-        _back.Click += (_, _) => { if (CanNavigateInteractively() && _pageIndex > 0) ShowPage(_pageIndex - 1); };
+        _back.Click += (_, _) => { if (CanNavigateInteractively() && _pageIndex > 0) ShowPage(AdjacentStage(_pageIndex, -1)); };
         _next.Click += async (_, _) => await NextAsync();
         _autoDeploy.Click += async (_, _) =>
         {
@@ -741,9 +775,10 @@ public sealed partial class WizardForm : Form
         _profile.ReadyPublishFolder = string.Empty;
         _profile.BuildMode = "Fast Local Test";
         _sourceLocked = false;
-        _profile.DependencyResolutionMode = _generalDependencyMode;
+        _profile.DependencyResolutionMode = _dependencyModes.ForBuild(_profile.BuildMode);
         _profile.OfflineBuild = string.Equals(_profile.DependencyResolutionMode, "Offline Only", StringComparison.OrdinalIgnoreCase);
         _profile.SqlInstance = string.Empty;
+        _autoSelectedSqlInstance = false;
         _profile.HostingBundleInstallerPath = string.Empty;
         _profile.DotNetSdkInstallerPath = string.Empty;
         _profile.NodeInstallerPath = string.Empty;
@@ -763,7 +798,9 @@ public sealed partial class WizardForm : Form
         _lastErrorReportPath = null;
         _lastSuccessfulPublishPath = null;
         // Start Over must not erase an unresolved prior deployment warning.
-        _deploymentStatus = _persistentState.LastResult switch
+        _deploymentStatus = !_projectOutcomeIsCurrent
+            ? (_persistentState.LastResult is "InProgress" or "RecoveryFailed" or "Failed" or "Cancelled" ? "Not started — PREVIOUS PROJECT RECOVERY REVIEW REQUIRED" : "Not started")
+            : _persistentState.LastResult switch
         {
             "InProgress" => InterruptedDeploymentStatus,
             "RecoveryFailed" => "PREVIOUS DEPLOYMENT — RECOVERY FAILED",
@@ -807,12 +844,18 @@ public sealed partial class WizardForm : Form
         for (var i = 0; i < _stepLabels.Count; i++)
         {
             var button = _stepLabels[i];
+            button.Visible = StageApplicable(i);
+            if (!StageApplicable(i)) continue;
             var current = i == _pageIndex;
-            var checkedState = (i == 2 && _scanCompleted) || (i == 3 && _iisAutoVerified) ||
-                (i == 4 && _runtimesAutoVerified) || (i == 5 && _sqlDatabaseAutoVerified) ||
-                (i == 6 && _deploymentLocationAutoVerified);
-            var state = current ? "Current" : checkedState ? "Checked" : i < _pageIndex ? "Earlier" : "Pending";
-            var caption = $"{(current ? "▶ " : checkedState ? "• " : "")}{i + 1:00}  {_steps[i]}";
+            var localOnly = _profile.BuildMode == "Fast Local Test";
+            var checkedState = (i == 0 && _navigationSourceReady && _navigationSourceKey == NavigationSourceKey()) ||
+                (i == 2 && FreshEnvironment) || (i == 3 && FreshEnvironment && _iisAutoVerified && !localOnly) ||
+                (i == 4 && FreshEnvironment && _runtimesAutoVerified && (localOnly || _sqlInstances.Count > 0)) ||
+                (i == 5 && FreshSql && !localOnly) || (i == 6 && FreshLocation && !localOnly);
+            var notRequired = localOnly && (i is 3 or 5 or 6);
+            var checking = _backgroundVerifyCts is not null && (i is >= 2 and <= 6) && !checkedState && !notRequired;
+            var state = checkedState ? "Checked" : notRequired ? "Not required" : checking ? "Checking" : current ? "Current" : i < _pageIndex ? "Earlier" : "Pending";
+            var caption = $"{(checkedState ? "✓ " : current ? "▶ " : notRequired ? "– " : checking ? "… " : "")}{VisibleStageNumber(i):00}  {_steps[i]}";
             // Never label an earlier step as passed solely because of position.
             if (button.Text != caption) button.Text = caption;
             button.AccessibleDescription = state + "; checks are not deployment authorization.";
@@ -937,7 +980,7 @@ public sealed partial class WizardForm : Form
         {
             0 => navigationSourceReady && !string.IsNullOrWhiteSpace(_profile.ApplicationName),
             1 => CanLeaveTargetPage(),
-            2 => _scanCompleted,
+            2 => FreshEnvironment || _environmentScanTask is { IsCompleted: false },
             3 => localOnly || _iisState.Installed,
             4 => InstallersPageReady(),
             5 => localOnly || (!string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified),
@@ -965,9 +1008,11 @@ public sealed partial class WizardForm : Form
         // The active operation owns the mutable profile. Freeze page inputs,
         // while keeping the shell's cancellation and log commands available.
         _content.Enabled = canNavigate;
-        foreach (var button in _stepLabels) button.Enabled = canNavigate;
-        foreach (var action in new Control?[] { _saveProfileAction, _loadProfileAction, _lockSourceAction, _exportSourceAction })
-            if (action is { IsDisposed: false }) action.Enabled = canNavigate;
+        for (var index = 0; index < _stepLabels.Count; index++)
+            _stepLabels[index].Enabled = canNavigate && StageApplicable(index);
+        UpdateStepIndicator();
+        _stepIndicator.Text = $"Step {VisibleStageNumber(_pageIndex)} of {VisibleStageCount}";
+        if (_lockSourceAction is { IsDisposed: false } sourceLock) sourceLock.Enabled = canNavigate;
         RefreshDependencySummary();
         UpdateDashboard();
         StartBackgroundVerificationIfReady();
@@ -1045,8 +1090,7 @@ public sealed partial class WizardForm : Form
     private async Task AutoDeployAsync()
     {
         if (!CanNavigateInteractively()) return;
-        CancelBackgroundVerification();
-
+        // Auto Deploy joins the existing read-only worker instead of cancelling it.
         _autoDeployCts?.Dispose();
         _autoDeployCts = new CancellationTokenSource();
         var ct = _autoDeployCts.Token;
@@ -1066,41 +1110,31 @@ public sealed partial class WizardForm : Form
             for (var step = Math.Max(0, _pageIndex); step < _steps.Length; step++)
             {
                 ct.ThrowIfCancellationRequested();
+                if (!StageApplicable(step)) continue;
+                if (step is >= 2 and <= 6 && CanSkipVerifiedStage(step))
+                {
+                    AppendLog("[AUTO][REUSE] " + _steps[step] + " — current evidence reused.");
+                    if (step == 6 && _profile.BuildMode != "Fast Local Test") ValidateDeploymentLocationPage();
+                    continue;
+                }
                 ShowPage(step);
-                _autoDeploy.Text = $"Cancel Deploy ({step + 1}/{_steps.Length})";
-                AppendLog($"[AUTO] Checking step {step + 1}/{_steps.Length}: {_steps[step]}");
+                _autoDeploy.Text = $"Cancel Deploy ({VisibleStageNumber(step)}/{VisibleStageCount})";
+                AppendLog($"[AUTO] Checking step {VisibleStageNumber(step)}/{VisibleStageCount}: {_steps[step]}");
                 await Task.Delay(120, ct);
 
                 switch (step)
                 {
                     case 0:
-                        if (string.Equals(_profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase))
-                        {
-                            var preparedFolder = _profile.ReadyPublishFolder;
-                            var prepared = await Task.Run(() => DeploymentService.ValidatePreparedPublish(preparedFolder), ct);
-                            ct.ThrowIfCancellationRequested();
-                            if (!prepared.Ok) throw new InvalidOperationException(prepared.Detail);
-                        }
-                        else
-                        {
-                            var sourceFolder = _profile.SourceFolder;
-                            _profile.ApiProjectPath = await Task.Run(() =>
-                            {
-                                ct.ThrowIfCancellationRequested();
-                                if (!Directory.Exists(sourceFolder)) throw new InvalidOperationException("Select a valid source folder.");
-                                return _environment.DetectApiProject(sourceFolder)
-                                    ?? throw new InvalidOperationException("No ASP.NET Core Web project was found in this source.");
-                            }, ct);
-                            ct.ThrowIfCancellationRequested();
-                        }
-                        if (string.IsNullOrWhiteSpace(_profile.ApplicationName)) throw new InvalidOperationException("Application name is required.");
+                        await ValidateSourceForNavigationAsync(ct);
+                        StartBackgroundVerificationIfReady(allowNavigation: true);
                         break;
 
                     case 1:
-                        await ValidateTargetPage(ct);
+                        ValidateTargetIdentity();
                         break;
 
                     case 2:
+                        StartBackgroundVerificationIfReady(allowNavigation: true);
                         await ScanEnvironmentAsync(ct);
                         ct.ThrowIfCancellationRequested();
                         if (!_scanCompleted) throw new InvalidOperationException("Environment scan did not complete.");
@@ -1112,14 +1146,14 @@ public sealed partial class WizardForm : Form
                             AppendLog("[AUTO][LOCAL] IIS check skipped; Fast Local Test does not touch IIS.");
                             break;
                         }
-                        _iisState = await _environment.CheckIisAsync();
+                        await ScanEnvironmentAsync(ct);
                         if (!_iisState.Installed)
                             throw new InvalidOperationException("IIS is not installed. Automatic deployment stopped on the IIS step. Install/enable IIS here, then run Auto Deploy again.");
-                        if (_profile.TargetMode != "Remote IIS Server") await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct));
+                        // Authoritative IIS preflight still runs under the actual deployment lease.
                         break;
 
                     case 4:
-                        await RefreshRuntimeStatesAsync();
+                        await ScanEnvironmentAsync(ct);
                         var needsSdk = _profile.BuildMode != "Prepared IIS Publish";
                         var needsNode = needsSdk && _profile.RequiresNode;
                         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
@@ -1131,24 +1165,29 @@ public sealed partial class WizardForm : Form
 
                     case 5:
                         if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) { AppendLog("[AUTO][LOCAL] SQL & Database step skipped."); break; }
+                        await JoinBackgroundVerificationAsync(ct);
                         var hadSelectedSqlInstance = !string.IsNullOrWhiteSpace(_profile.SqlInstance);
-                        if (!hadSelectedSqlInstance && _sqlInstances.Count > 0)
+                        if (!hadSelectedSqlInstance && _sqlInstances.Count == 1)
                         {
                             _profile.SqlInstance = _sqlInstances[0].ServerName;
+                            _autoSelectedSqlInstance = true;
                             // Discovery may select a candidate for read-only connectivity,
                             // but never authorizes password mutation during this attempt.
                             _sqlResetAttempted = true;
                         }
                         if (string.IsNullOrWhiteSpace(_profile.SqlInstance)) throw new InvalidOperationException("No SQL Server instance is selected.");
                         if (string.IsNullOrWhiteSpace(_profile.DatabaseName)) throw new InvalidOperationException("Database name is required.");
-                        await VerifySqlWithTimedRecoveryAsync(ct, allowReset: hadSelectedSqlInstance);
+                        if (!FreshSql) await VerifySqlWithTimedRecoveryAsync(ct, allowReset: hadSelectedSqlInstance && !_autoSelectedSqlInstance);
+                        else AppendLog("[AUTO][REUSE] Administrative SQL connection recently verified.");
                         ct.ThrowIfCancellationRequested();
                         break;
 
                     case 6:
                         if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) { AppendLog("[AUTO][LOCAL] Deployment location step skipped."); break; }
                         ValidateDeploymentLocationPage();
+                        _verifiedLocation = CurrentLocationKey();
                         _deploymentLocationAutoVerified = true;
+                        _locationCheckedAt = Environment.TickCount64;
                         break;
 
                     case 7:
@@ -1166,7 +1205,7 @@ public sealed partial class WizardForm : Form
         }
         catch (OperationCanceledException)
         {
-            AppendLog($"[AUTO] CANCELLED by user at step {_pageIndex + 1}/{_steps.Length}: {_steps[Math.Clamp(_pageIndex, 0, _steps.Length - 1)]}");
+            AppendLog($"[AUTO] CANCELLED by user at step {VisibleStageNumber(_pageIndex)}/{VisibleStageCount}: {_steps[Math.Clamp(_pageIndex, 0, _steps.Length - 1)]}");
             _activity.Text = "Automatic deployment cancelled. You can go Back/Next or start Auto Deploy again.";
         }
         catch (Exception ex)
@@ -1190,7 +1229,7 @@ public sealed partial class WizardForm : Form
             }
             else
             {
-                AppendLog($"[AUTO] STOPPED at step {_pageIndex + 1}/{_steps.Length} — {_steps[Math.Clamp(_pageIndex, 0, _steps.Length - 1)]}: {GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message)}");
+                AppendLog($"[AUTO] STOPPED at step {VisibleStageNumber(_pageIndex)}/{VisibleStageCount} — {_steps[Math.Clamp(_pageIndex, 0, _steps.Length - 1)]}: {GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message)}");
                 MessageBox.Show(
                     this,
                     "Automatic deployment stopped at this step because it needs attention.\r\n\r\n" + GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message) + "\r\n\r\nYou can go Back, fix the current step, or press Auto Deploy again.",
@@ -1242,36 +1281,23 @@ public sealed partial class WizardForm : Form
             switch (_pageIndex)
             {
                 case 0:
-                    if (string.Equals(_profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var preparedFolder = _profile.ReadyPublishFolder;
-                        var prepared = await Task.Run(() => DeploymentService.ValidatePreparedPublish(preparedFolder));
-                        if (!prepared.Ok) throw new InvalidOperationException(prepared.Detail);
-                    }
-                    else
-                    {
-                        var sourceFolder = _profile.SourceFolder;
-                        _profile.ApiProjectPath = await Task.Run(() =>
-                        {
-                            if (!Directory.Exists(sourceFolder)) throw new InvalidOperationException("Select a valid project source folder.");
-                            return _environment.DetectApiProject(sourceFolder) ?? throw new InvalidOperationException("No ASP.NET Core Web project was found in this source.");
-                        });
-                    }
-                    if (string.IsNullOrWhiteSpace(_profile.ApplicationName)) throw new InvalidOperationException("Application identity could not be determined.");
+                    await ValidateSourceForNavigationAsync();
+                    StartBackgroundVerificationIfReady(allowNavigation: true);
                     break;
                 case 1:
-                    await ValidateTargetPage();
+                    ValidateTargetIdentity();
                     break;
                 case 2:
+                    await ScanEnvironmentAsync();
                     if (!_scanCompleted) throw new InvalidOperationException("Run the environment scan before continuing.");
                     break;
                 case 3:
                     if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
-                    _iisState = await _environment.CheckIisAsync();
+                    await ScanEnvironmentAsync();
                     if (!_iisState.Installed) throw new InvalidOperationException("IIS must be installed before continuing.");
                     break;
                 case 4:
-                    await RefreshRuntimeStatesAsync();
+                    await ScanEnvironmentAsync();
                     var needsSdk = _profile.BuildMode != "Prepared IIS Publish";
                     var needsNode = needsSdk && _profile.RequiresNode;
                     var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
@@ -1286,7 +1312,8 @@ public sealed partial class WizardForm : Form
                     if (string.IsNullOrWhiteSpace(_profile.DatabaseName)) throw new InvalidOperationException("Database name is required.");
                     if (!_sqlAdminConnectionVerified || !_databaseConnectionVerified) throw new InvalidOperationException("Verify SQL Server and database connectivity before continuing.");
                     _sqlResetAttempted = false;
-                    await VerifySqlWithTimedRecoveryAsync();
+                    if (!FreshSql) await VerifySqlWithTimedRecoveryAsync(allowReset: !_autoSelectedSqlInstance);
+                    else AppendLog("[AUTO-VERIFY][REUSE] Administrative SQL connection recently verified.");
                     break;
                 case 6:
                     if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
@@ -1298,15 +1325,12 @@ public sealed partial class WizardForm : Form
                     await DeployAsync();
                     return;
             }
-            var nextPage = _pageIndex + 1;
-            if (_pageIndex == 2)
+            var nextPage = AdjacentStage(_pageIndex, 1);
+            while (nextPage is >= 2 and <= 6 && CanSkipVerifiedStage(nextPage))
             {
-                if (_iisAutoVerified) nextPage = Math.Max(nextPage, 4);
-                if (_runtimesAutoVerified && nextPage == 4) nextPage = 5;
-                if (_sqlDatabaseAutoVerified && nextPage == 5) nextPage = 6;
-                if (_deploymentLocationAutoVerified && nextPage == 6) nextPage = 7;
-                if (nextPage > _pageIndex + 1)
-                    AppendLog($"[AUTO-VERIFY] Environment Scan skipped verified stages; continuing at {_steps[nextPage]}.");
+                AppendLog("[AUTO-VERIFY][REUSE] " + _steps[nextPage] + " — current evidence reused.");
+                if (nextPage == 6 && _profile.BuildMode != "Fast Local Test") ValidateDeploymentLocationPage();
+                nextPage = AdjacentStage(nextPage, 1);
             }
             ShowPage(nextPage);
         }
@@ -1333,20 +1357,49 @@ public sealed partial class WizardForm : Form
         _content.Controls.Add(body);
     }
 
-    private async Task ValidateTargetPage(CancellationToken ct = default)
+    private void ValidateTargetIdentity()
+    {
+        if (IsRemoteTarget)
+        {
+            if (!IPAddress.TryParse(_profile.TargetHost, out var ip) || ip.AddressFamily != AddressFamily.InterNetwork ||
+                string.IsNullOrWhiteSpace(_profile.RemoteUserName) || string.IsNullOrWhiteSpace(_profile.RemotePassword) ||
+                _profile.RemoteWinRmPort is < 1 or > 65535)
+                throw new InvalidOperationException("Remote IIS target requires a valid IPv4 address, credentials and WinRM port.");
+        }
+        else if (!_environment.IsLocalTarget(_profile.TargetHost))
+            throw new InvalidOperationException("Local deployment must target this computer.");
+    }
+
+    private async Task ValidateSourceForNavigationAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        // Reuse accepted preview for navigation only; final Review/Deploy
+        // still invokes authoritative source and target validation.
+        if (_navigationSourceReady && _navigationSourceKey == NavigationSourceKey() &&
+            (_pageIndex != 0 || _sourcePresenterFresh?.Invoke() == true) &&
+            (_profile.BuildMode == "Prepared IIS Publish" || !string.IsNullOrWhiteSpace(_profile.ApiProjectPath)))
+        {
+            ValidateProjectIdentity();
+            if (!IsRemoteTarget) ValidateTargetIdentity();
+            AppendLog("[AUTO-VERIFY][REUSE] Current source preview accepted for navigation.");
+            return;
+        }
+        await ValidateTargetPage(ct, validateTarget: !IsRemoteTarget);
+    }
+
+    private void ValidateProjectIdentity()
     {
         if (string.IsNullOrWhiteSpace(_profile.ApplicationName)) throw new InvalidOperationException("Application name is required.");
         if (string.IsNullOrWhiteSpace(_profile.SiteName)) throw new InvalidOperationException("IIS site name is required.");
         if (string.IsNullOrWhiteSpace(_profile.DatabaseName)) throw new InvalidOperationException("Database name is required.");
-        _profile.AppPoolName = _profile.SiteName;
+        if (string.IsNullOrWhiteSpace(_profile.AppPoolName)) _profile.AppPoolName = _profile.SiteName;
         SaveIdentitySettings(defer: false);
-        if (string.Equals(_profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!IPAddress.TryParse(_profile.TargetHost, out var ip) || ip.AddressFamily != AddressFamily.InterNetwork)
-                throw new InvalidOperationException("A valid IPv4 address is required for a remote IIS server.");
-        }
-        else if (!_environment.IsLocalTarget(_profile.TargetHost))
-            throw new InvalidOperationException("Local deployment must target this computer.");
+    }
+
+    private async Task ValidateTargetPage(CancellationToken ct = default, bool validateTarget = true)
+    {
+        ValidateProjectIdentity();
+        if (validateTarget) ValidateTargetIdentity();
         var mode = _profile.BuildMode;
         var source = _profile.SourceFolder;
         var publish = _profile.ReadyPublishFolder;
@@ -1384,6 +1437,7 @@ public sealed partial class WizardForm : Form
         _environmentPrefetchAttempt = null;
         _scanCompleted = false;
         _iisAutoVerified = _runtimesAutoVerified = _deploymentLocationAutoVerified = false;
+        _verifiedLocation = null;
         UpdateStepIndicator();
     }
 
@@ -1400,79 +1454,180 @@ public sealed partial class WizardForm : Form
     {
         var request = _backgroundVerifyCts;
         _backgroundVerifyCts = null;
-        if (request is not null)
-        {
-            _environmentPrefetchAttempt = null;
-            request.Cancel(); // Wizard owner disposes it when the operation returns.
-        }
+        _backgroundVerifyTask = null;
+        _backgroundSqlTask = null;
+        _activeLaterCheck = null;
+        _environmentPrefetchAttempt = null;
+        request?.Cancel(); // Worker owns disposal.
     }
 
-    private void StartBackgroundVerificationIfReady()
+    private bool CanSkipVerifiedStage(int stage)
     {
-        if (!IsHandleCreated || IsDisposed || Disposing || !CanNavigateInteractively() ||
+        if (IsRemoteTarget) return false;
+        var localOnly = _profile.BuildMode == "Fast Local Test";
+        return stage switch
+        {
+            2 => FreshEnvironment,
+            3 => localOnly || (FreshEnvironment && _iisAutoVerified),
+            4 => FreshEnvironment && _runtimesAutoVerified && (localOnly || _sqlInstances.Count > 0),
+            5 => localOnly || (FreshSql && !string.IsNullOrWhiteSpace(_profile.DatabaseName)),
+            6 => localOnly || FreshLocation,
+            _ => false
+        };
+    }
+
+    private void StartBackgroundVerificationIfReady(bool allowNavigation = false)
+    {
+        if (!IsHandleCreated || IsDisposed || Disposing || _operationRunning || _dependencySyncRunning || _pageActionRunning ||
+            (!allowNavigation && !CanNavigateInteractively()) ||
             !_navigationSourceReady || _navigationSourceKey != NavigationSourceKey() ||
             (_pageIndex == 0 && _sourcePresenterFresh?.Invoke() != true) ||
-            _profile.TargetMode == "Remote IIS Server" || _backgroundVerifyCts is not null) return;
-        var key = CurrentEnvironmentKey();
-        if (_environmentPrefetchAttempt == key) return;
+            _profile.TargetMode == "Remote IIS Server") return;
+        var key = CurrentLaterKey();
+        if (_backgroundVerifyCts is not null)
+        {
+            if (_activeLaterCheck == key) return;
+            CancelBackgroundVerification();
+        }
+        if (_environmentPrefetchAttempt == key &&
+            Environment.TickCount64 - _laterChecksCompletedAt < 120000) return;
         _environmentPrefetchAttempt = key;
+        _activeLaterCheck = key;
+        _verifiedLocation = null;
+        _deploymentLocationAutoVerified = false;
         var request = new CancellationTokenSource();
         _backgroundVerifyCts = request;
         UpdateDashboard();
-        _ = RunBackgroundAutoVerificationAsync(request);
+        _backgroundVerifyTask = RunBackgroundAutoVerificationAsync(request);
+    }
+
+    private async Task JoinBackgroundVerificationAsync(CancellationToken ct)
+    {
+        StartBackgroundVerificationIfReady(allowNavigation: true);
+        // Do not wait for unrelated path/installer workers at the SQL step.
+        if (_backgroundSqlTask is null && _backgroundVerifyTask is not null) await Task.Yield();
+        if (_backgroundSqlTask is { } task) await task.WaitAsync(ct);
     }
 
     private async Task RunBackgroundAutoVerificationAsync(CancellationTokenSource request)
     {
         var ct = request.Token;
+        var owner = _profile;
+        var captured = CurrentLaterKey();
+        bool Current() => !ct.IsCancellationRequested && !IsDisposed && !Disposing && ReferenceEquals(_backgroundVerifyCts, request) &&
+            ReferenceEquals(owner, _profile) && !_operationRunning && !_dependencySyncRunning && !_pageActionRunning;
         try
         {
-            // Yield before work so folder selection and pending paint messages finish.
             await Task.Yield();
             ct.ThrowIfCancellationRequested();
-            AppendLog("[AUTO-VERIFY] Read-only environment checks started; page navigation does not cancel them.");
-            await ScanEnvironmentAsync(ct);
-            ct.ThrowIfCancellationRequested();
-            if (IsDisposed || Disposing || !ReferenceEquals(_backgroundVerifyCts, request)) return;
-            // Never replace an explicitly selected SQL instance. Automatically
-            // select only an unambiguous single local instance before the SQL page.
-            if (CanNavigateInteractively() && _pageIndex < 5 && _sqlInstances.Count == 1 &&
-                string.IsNullOrWhiteSpace(_profile.SqlInstance))
-                _profile.SqlInstance = _sqlInstances[0].ServerName;
-            if (CanNavigateInteractively() && !string.IsNullOrWhiteSpace(_profile.SqlInstance) &&
-                !string.IsNullOrWhiteSpace(_profile.DatabaseName))
-            {
-                // SQL runs against an isolated snapshot, not mutable UI inputs.
-                // Adopt only real evidence for the unchanged current fingerprint.
-                var probe = _profile.SnapshotForHealth();
-                var fingerprint = _sql.Connections.Fingerprint(_profile);
-                var previousEvidence = _sql.Connections.State(_profile);
-                try
-                {
-                    await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(probe, ct), ct);
-                    ct.ThrowIfCancellationRequested();
-                    if (!IsDisposed && !Disposing && ReferenceEquals(_backgroundVerifyCts, request) &&
-                        CanNavigateInteractively() && _sql.Connections.TryAdoptSuccessfulVerification(_profile, probe, fingerprint, previousEvidence))
-                        _healthMonitor.ReportSqlSuccess("Background SQL administrative connection verified", _profile);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex) { AppendLog("[AUTO-VERIFY] SQL needs attention: " + SecretRedactor.Redact(ex.Message)); }
-            }
-            ct.ThrowIfCancellationRequested();
-            if (IsDisposed || Disposing || !ReferenceEquals(_backgroundVerifyCts, request)) return;
-            // Deployment location and all mutation/authorization checks remain
-            // explicit; background probing must not save or change target paths.
+            AppendLog("[AUTO-VERIFY] Independent read-only checks started; Next and Auto Deploy share the same results.");
+            var snapshot = owner.SnapshotForHealth();
+            var environmentTask = ScanEnvironmentAsync(ct);
+            var locationTask = ProbeLocationAsync(snapshot);
+            var installerTask = ProbeInstallersAsync(snapshot);
+            var sqlTask = ProbeSqlWhenReadyAsync(environmentTask);
+            _backgroundSqlTask = sqlTask;
+            await Task.WhenAll(environmentTask, sqlTask, locationTask, installerTask);
+            if (!Current()) return;
+            _laterChecksCompletedAt = Environment.TickCount64;
+            AppendLog("[AUTO-VERIFY] Background checks completed. Only unchecked/failed settings require attention.");
             UpdateStepIndicator();
             UpdateNavigationState();
-            AppendLog("[AUTO-VERIFY] Background checks completed. Pending configuration remains visible.");
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { AppendLog("[AUTO-VERIFY] Background verification stopped: " + SecretRedactor.Redact(ex.Message)); }
         finally
         {
-            if (ReferenceEquals(_backgroundVerifyCts, request)) _backgroundVerifyCts = null;
+            if (ReferenceEquals(_backgroundVerifyCts, request))
+            {
+                _backgroundVerifyCts = null;
+                _backgroundVerifyTask = null;
+                _backgroundSqlTask = null;
+                _activeLaterCheck = null;
+            }
             request.Dispose();
-            if (!IsDisposed && !Disposing) UpdateDashboard();
+            if (!IsDisposed && !Disposing) { UpdateStepIndicator(); UpdateDashboard(); }
+        }
+
+        async Task ProbeSqlWhenReadyAsync(Task inventory)
+        {
+            if (owner.BuildMode == "Fast Local Test") return;
+            if (string.IsNullOrWhiteSpace(owner.SqlInstance))
+            {
+                try { await inventory; }
+                catch (Exception ex) { if (Current() && ex is not OperationCanceledException) AppendLog("[AUTO-VERIFY] SQL inventory unavailable: " + SecretRedactor.Redact(ex.Message)); return; }
+                if (!Current() || _pageIndex >= 5 || _sqlInstances.Count != 1 || !string.IsNullOrWhiteSpace(owner.SqlInstance)) return;
+                owner.SqlInstance = _sqlInstances[0].ServerName;
+                _autoSelectedSqlInstance = true;
+                _activeLaterCheck = CurrentLaterKey();
+                _environmentPrefetchAttempt = _activeLaterCheck;
+            }
+            await ProbeSqlAsync();
+        }
+
+        async Task ProbeSqlAsync()
+        {
+            if (!Current() || owner.BuildMode == "Fast Local Test" || string.IsNullOrWhiteSpace(owner.SqlInstance) ||
+                string.IsNullOrWhiteSpace(owner.DatabaseName) || FreshSql) return;
+            var probe = owner.SnapshotForHealth();
+            var fingerprint = _sql.Connections.Fingerprint(owner);
+            var previousEvidence = _sql.Connections.State(owner);
+            try
+            {
+                await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(probe, ct), ct);
+                if (Current() && _sql.Connections.TryAdoptSuccessfulVerification(owner, probe, fingerprint, previousEvidence))
+                {
+                    _healthMonitor.ReportSqlSuccess("Background SQL administrative connection verified", owner);
+                    AppendLog("[AUTO-VERIFY] SQL administrative authentication verified; no database was modified.");
+                    UpdateStepIndicator();
+                    UpdateNavigationState();
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception ex) { if (Current()) AppendLog("[AUTO-VERIFY] SQL needs attention: " + SecretRedactor.Redact(ex.Message)); }
+        }
+
+        async Task ProbeLocationAsync(DeploymentProfile probe)
+        {
+            if (probe.BuildMode == "Fast Local Test") return;
+            try
+            {
+                await Task.Run(() => DeploymentService.ValidateLocationReadOnly(probe), ct);
+                if (!Current() || captured.Location != CurrentLocationKey()) return;
+                _verifiedLocation = captured.Location;
+                _deploymentLocationAutoVerified = true;
+                _locationCheckedAt = Environment.TickCount64;
+                AppendLog("[AUTO-VERIFY] Deployment location paths validated; IIS ownership will still be checked before activation.");
+                UpdateStepIndicator();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception ex) { if (Current()) AppendLog("[AUTO-VERIFY] Location needs attention: " + SecretRedactor.Redact(ex.Message)); }
+        }
+
+        async Task ProbeInstallersAsync(DeploymentProfile probe)
+        {
+            try
+            {
+                var paths = await Task.Run(() =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string Locate(string current, InstallerDescriptor package) => File.Exists(current) ? current :
+                        _prereq.FindCached(probe.InstallerCacheFolder, package) ?? "";
+                    return (Hosting: Locate(probe.HostingBundleInstallerPath, _prereq.HostingBundle(probe.TargetFrameworkMajor)),
+                        Sdk: Locate(probe.DotNetSdkInstallerPath, _prereq.DotNetSdk(probe.TargetFrameworkMajor)),
+                        Node: Locate(probe.NodeInstallerPath, _prereq.Node()),
+                        Sql: Locate(probe.SqlInstallerPath, _prereq.Sql(probe.SqlExpressVersion)));
+                }, ct);
+                if (!Current() || captured.InstallerRoot != owner.InstallerCacheFolder ||
+                    captured.SqlVersion != owner.SqlExpressVersion || captured.Environment != CurrentEnvironmentKey()) return;
+                if (owner.HostingBundleInstallerPath == probe.HostingBundleInstallerPath) owner.HostingBundleInstallerPath = paths.Hosting;
+                if (owner.DotNetSdkInstallerPath == probe.DotNetSdkInstallerPath) owner.DotNetSdkInstallerPath = paths.Sdk;
+                if (owner.NodeInstallerPath == probe.NodeInstallerPath) owner.NodeInstallerPath = paths.Node;
+                if (owner.SqlInstallerPath == probe.SqlInstallerPath) owner.SqlInstallerPath = paths.Sql;
+                AppendLog("[AUTO-VERIFY] Cached installer paths inspected (no downloads).");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception ex) { if (Current()) AppendLog("[AUTO-VERIFY] Installer lookup needs attention: " + SecretRedactor.Redact(ex.Message)); }
         }
     }
 
@@ -1487,7 +1642,7 @@ public sealed partial class WizardForm : Form
 
         // Merely visiting this page joins the wizard-owned prefetch. No busy
         // overlay and no duplicate scan; the manual refresh button remains.
-        if (!_autoDeployRunning)
+        if (IsHandleCreated && !_autoDeployRunning)
             BeginInvoke(new Action(() =>
             {
                 if (ReferenceEquals(scan, _scanView) && !scan.IsDisposed && _pageIndex == 2 && CanNavigateInteractively())
@@ -1533,6 +1688,7 @@ public sealed partial class WizardForm : Form
         CancelEnvironmentScan();
         _scanCompleted = false;
         _iisAutoVerified = _runtimesAutoVerified = _deploymentLocationAutoVerified = false;
+        _verifiedLocation = null;
         UpdateStepIndicator();
         var request = new CancellationTokenSource();
         _environmentScanCts = request;
@@ -1812,21 +1968,17 @@ public sealed partial class WizardForm : Form
     {
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
-        if (_profile.UseDefaultIisWebsite && !isFastLocalTest)
+        if (!isFastLocalTest && (_profile.UseDefaultIisWebsite ||
+            !_profile.CreateBackupBeforeDeployment || !_profile.KeepPreviousDeploymentForRollback))
         {
-            using var confirmDialog = new AutoYesConfirmationForm(
-                "Confirm default IIS website takeover",
-                @"Default IIS website mode deploys into C:\inetpub\wwwroot after a successful build. Another IIS site owning port 80 blocks deployment; it will not be stopped or replaced automatically. Confirm this folder is dedicated to the application. Persistent database/data folders are not deleted.",
-                5);
-            if (confirmDialog.ShowDialog(this) != DialogResult.Yes) return;
+            var protection = $"Backup: {(_profile.CreateBackupBeforeDeployment ? "ENABLED" : "DISABLED")}; Keep previous release: {(_profile.KeepPreviousDeploymentForRollback ? "ENABLED" : "DISABLED")}; Automatic rollback: {(_profile.KeepPreviousDeploymentForRollback ? "ENABLED" : "DISABLED")}. ";
+            if (!_profile.KeepPreviousDeploymentForRollback) protection += "Without rollback, a failed deployment may require manual recovery. ";
+            if (_profile.UseDefaultIisWebsite) protection += "\r\n\r\n" +
+                @"Default website: C:\inetpub\wwwroot, port 80. Confirm that the folder is dedicated to this application. Other site bindings are not taken over automatically. Persistent database/data are not deleted.";
+            if (MessageBox.Show(this, protection + "\r\n\r\nContinue with this deployment?", "Confirm deployment",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         }
-        if (!isFastLocalTest)
-        {
-            var protection = $"Backup: {(_profile.CreateBackupBeforeDeployment ? "ENABLED" : "DISABLED")}; Keep previous release: {(_profile.KeepPreviousDeploymentForRollback ? "ENABLED" : "DISABLED")}; Automatic rollback: {(_profile.KeepPreviousDeploymentForRollback ? "ENABLED" : "DISABLED")}. " +
-                "Without rollback, a failed deployment may require manual recovery. Continue?";
-            using var protectionDialog = new AutoYesConfirmationForm("Deployment protection policy", protection, 3);
-            if (protectionDialog.ShowDialog(this) != DialogResult.Yes) return;
-        }
+        CancelBackgroundVerification();
         using var request = new CancellationTokenSource();
         var ct = request.Token;
         var deploymentStopwatch = System.Diagnostics.Stopwatch.StartNew();
@@ -1857,6 +2009,8 @@ public sealed partial class WizardForm : Form
             };
             elapsedTimer.Start();
             _deploymentStatus = "DEPLOYMENT IN PROGRESS";
+            _projectOutcomeIsCurrent = true;
+            _persistentState.CurrentProjectHasRecordedResult = true;
             _persistentState.LastResult = "InProgress";
             UpdateDeploymentIndicator();
             SetDeploymentWork("Saving deployment state and profile");
@@ -1907,7 +2061,7 @@ public sealed partial class WizardForm : Form
             {
                 SetDeploymentWork("SQL connectivity");
                 AppendLog("[PREFLIGHT] Verifying SQL administrative connectivity...");
-                await VerifySqlWithTimedRecoveryAsync(ct);
+                await VerifySqlWithTimedRecoveryAsync(ct, allowReset: !_autoSelectedSqlInstance);
             }
             ct.ThrowIfCancellationRequested();
             SetDeploymentWork("Source preparation / build plan");
@@ -2617,7 +2771,7 @@ public sealed partial class WizardForm : Form
 
     private void WizardForm_FormClosing(object? sender, FormClosingEventArgs e)
     {
-        if (_diagnosticResetRunning)
+        if (_diagnosticResetRunning || _pageActionRunning)
         {
             e.Cancel = true;
             return; // Finish the bounded disk cleanup before tearing down its owner.

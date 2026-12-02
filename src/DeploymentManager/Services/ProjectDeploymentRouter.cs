@@ -6,7 +6,7 @@ namespace GenericWeb.DeploymentManager.Services;
 // A null route means the existing generic ASP.NET / prepared-publish path.
 // A claimed but invalid or unsupported contract is never a generic fallback.
 internal sealed record ProjectDeploymentRoute(string AdapterId, string Root,
-    string? ProjectFile, string? PackageFolder, string? Version, string Detail, bool Blocked = false);
+    string? ProjectFile, string? PackageFolder, string? Version, string Detail, bool Blocked = false, bool SupportsSQLite = false);
 
 internal interface IProjectDeploymentAdapter
 {

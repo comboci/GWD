@@ -288,10 +288,25 @@ public sealed partial class WizardForm
                     {
                         if (!contract.Blocked && contract.AdapterId == PortfolioHttpContractAdapter.ContractId)
                         {
-                            _profile.DatabaseMode = DatabaseContract.SqlServer;
-                            _profile.DatabaseProvider = "SqlServer";
+                            var keepSql = _profile.DatabaseSelectionSource == input && _profile.DatabaseProvider == "SqlServer";
+                            var sqlite = contract.SupportsSQLite && !keepSql;
+                            _profile.DatabaseMode = sqlite ? DatabaseContract.Local : DatabaseContract.SqlServer;
+                            _profile.DatabaseProvider = sqlite ? "SQLite" : "SqlServer";
                             _profile.ConnectionStringName = "Portfolio";
                             _profile.DatabaseSelectionSource = input;
+                            _profile.DatabaseName = sqlite ? "" : PortfolioDeployment.Site;
+                            if(sqlite)
+                            {
+                                _profile.SqlInstance = "";
+                                _profile.DatabaseCreationDirectory = "";
+                                _profile.DatabaseCreationInstance = _profile.DatabaseCreationName = "";
+                                _profile.DatabaseCreationPolicy = "Application initializes";
+                            }
+                            else
+                            {
+                                _profile.DatabaseFilePath="";
+                                if(string.IsNullOrWhiteSpace(_profile.SqlInstance)) _profile.SqlInstance="localhost";
+                            }
                             _profile.HttpPort = PortfolioDeployment.Port;
                             _profile.HostHeader = "";
                             _profile.HealthPath = "/api/health";
@@ -308,9 +323,10 @@ public sealed partial class WizardForm
                             app.Text = PortfolioHttpContractAdapter.AssemblyName;
                             site.Text = PortfolioDeployment.Site;
                             pool.Text = PortfolioDeployment.Pool;
-                            database.Text = PortfolioDeployment.Site;
+                            if(sqlite) _profile.DatabaseFilePath=Path.Combine(_profile.PortfolioAssetRoot,"database","Portfolio.db");
+                            database.Text = _profile.DatabaseName;
                             app.ReadOnly = site.ReadOnly = pool.ReadOnly = true;
-                            ShowDatabaseStatus("SQL Schema 3 / HTTP 5088");
+                            ShowDatabaseStatus(sqlite ? "SQLite (server-local Portfolio.db) / Schema 3 / HTTP 5088" : "SQL Schema 3 / HTTP 5088");
                         }
                         detectedRoot.Text = contract.Root;
                         detectedRoot.ForeColor = contract.Blocked ? Color.Firebrick : Color.ForestGreen;

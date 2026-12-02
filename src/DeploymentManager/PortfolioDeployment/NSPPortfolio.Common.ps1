@@ -111,6 +111,25 @@ function Read-NspRelease([string]$Root) {
     Assert-NspInventory $rootPath $m.files $script:NspManifest
     return $m
 }
+function Test-NspPackageSupportsSqlite([string]$Root) {
+    $rootPath=Get-SafeLocalPath $Root
+    if(-not(Test-Path -LiteralPath (Join-Path $rootPath 'Microsoft.Data.Sqlite.dll') -PathType Leaf)){return $false}
+    $deps=Get-Content -LiteralPath (Join-Path $rootPath 'NSP.Portfolio.Server.deps.json') -Raw|ConvertFrom-Json
+    if(-not @($deps.libraries.PSObject.Properties | Where-Object {$_.Name -cmatch '^Microsoft\.Data\.Sqlite/'}).Count){return $false}
+    $editor=Get-Content -LiteralPath (Join-Path $rootPath 'EditorSource/index.html') -Raw
+    return ($editor.Contains('SERVER_TRANSPORT_REQUIRED') -and $editor -notmatch 'indexedDB\s*\.\s*open\s*\(|showDirectoryPicker\s*\(|showSaveFilePicker\s*\(')
+}
+function Get-NspConfiguredProvider($Pool) {
+    $entries=@($Pool.GetCollection('environmentVariables') | Where-Object {$_.GetAttributeValue('name') -eq 'Portfolio__DatabaseProvider'})
+    if($entries.Count -eq 0){return 'SqlServer'} # legacy explicit SQL contract
+    if($entries.Count -ne 1){throw 'Ambiguous database provider.'}
+    $provider=[string]$entries[0].GetAttributeValue('value')
+    if($provider -cnotin @('SQLite','SqlServer')){throw 'Unsupported configured database provider.'}
+    return $provider
+}
+function Assert-NspDatabaseProvider($Pool,[string]$Expected) {
+    if((Get-NspConfiguredProvider $Pool) -cne $Expected){throw 'Installed database provider differs from request. No implicit data conversion is allowed.'}
+}
 function Copy-NspRelease([string]$Source,[string]$HostingRoot) {
     $m=Read-NspRelease $Source
     $releases=Join-Path (Get-SafeLocalPath $HostingRoot) 'releases'
@@ -181,9 +200,19 @@ function Assert-NspSite($Manager,[string]$HostingRoot) {
     }
     $data=Get-SafeLocalPath $map['Portfolio__DataRoot']
     Assert-SeparatePaths @($HostingRoot,$data)
-    $conn=[System.Data.SqlClient.SqlConnectionStringBuilder]::new($map['ConnectionStrings__Portfolio'])
-    if($conn['Initial Catalog'] -ne 'NSPPortfolio' -or -not $conn['Integrated Security'] -or -not $conn['Encrypt'] -or $conn['TrustServerCertificate']){
-        throw 'Unexpected production SQL identity or encryption policy.'
+    $provider=Get-NspConfiguredProvider $pool
+    if($provider -ceq 'SQLite'){
+        if(-not [string]::IsNullOrWhiteSpace($map['ConnectionStrings__Portfolio'])){throw 'SQLite target has an unexpected SQL connection.'}
+        $file=Join-Path $data 'database/Portfolio.db'
+        [void](Get-SafeLocalPath (Split-Path -Parent $file))
+        $item=Get-Item -LiteralPath $file
+        if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 100){throw 'SQLite database missing or unsafe.'}
+        if(-not(Test-NspPackageSupportsSqlite $p)){throw 'Active release does not support SQLite.'}
+    }else{
+        $conn=[System.Data.SqlClient.SqlConnectionStringBuilder]::new($map['ConnectionStrings__Portfolio'])
+        if($conn['Initial Catalog'] -ne 'NSPPortfolio' -or -not $conn['Integrated Security'] -or -not $conn['Encrypt'] -or $conn['TrustServerCertificate']){
+            throw 'Unexpected production SQL identity or encryption policy.'
+        }
     }
     $cfg=$Manager.GetApplicationHostConfiguration()
     $anon=$cfg.GetSection('system.webServer/security/authentication/anonymousAuthentication',$script:NspSite)
@@ -201,7 +230,7 @@ function Assert-NspHttpHost([string]$HttpHost,[string]$Ip) {
     $addresses=@([Net.Dns]::GetHostAddresses($HttpHost) | ForEach-Object {$_.IPAddressToString} | Select-Object -Unique)
     if ($addresses.Count -ne 1 -or $addresses[0] -ne $Ip) { throw 'HTTP hostname does not resolve uniquely to the selected IPv4 binding.' }
 }
-function Test-NspHttpHealth([string]$HttpHost,[string]$ExpectedReleaseId,[int]$Attempts=12) {
+function Test-NspHttpHealth([string]$HttpHost,[string]$ExpectedReleaseId,[int]$Attempts=12,[string]$ExpectedProvider="SqlServer") {
     if($ExpectedReleaseId -notmatch '^0\.4\.[0-9]+-[a-f0-9]{12}$'){throw 'Expected HTTP release identity is missing.'}
     $url='http://'+$HttpHost+':5088/api/health'
     $lastFailure='No HTTP response'
@@ -209,7 +238,9 @@ function Test-NspHttpHealth([string]$HttpHost,[string]$ExpectedReleaseId,[int]$A
         try {
             $r=Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 6 -MaximumRedirection 0 -ErrorAction Stop
             $json=$r.Content | ConvertFrom-Json
-            if ($r.StatusCode -eq 200 -and $json.status -eq 'ready' -and
+            $reportedProvider=$json.PSObject.Properties['databaseProvider']
+            $providerOk=if($null -eq $reportedProvider){$ExpectedProvider -ceq 'SqlServer'}else{[string]$reportedProvider.Value -ceq $ExpectedProvider}
+            if ($providerOk -and $r.StatusCode -eq 200 -and $json.status -eq 'ready' -and
                $json.service -eq 'NSP.Portfolio.Server' -and $json.schema -eq 3 -and $json.protocol -ceq 'http' -and
                $json.browserVersion -eq 348 -and $json.releaseId -ceq $ExpectedReleaseId -and
                $json.version -ceq $ExpectedReleaseId.Split('-')[0] -and

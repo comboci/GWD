@@ -1,6 +1,6 @@
 {
-  "version": "311.0.0",
+  "version": "312.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V311 candidate — one managed profile catalog, verified legacy migration/archive, delete and rename profile only; NOT ACCEPTED"
+  "commitNote": "V312 candidate — Portfolio dual-provider contract, server-only editor source, explicit SQLite fresh provisioning; NOT ACCEPTED"
 }

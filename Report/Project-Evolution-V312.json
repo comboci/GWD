@@ -1,0 +1,18 @@
+{
+  "version": "V312.0.0",
+  "parent": "c92c290846de3cbe4ff50f90d69984cca70eadea",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "portfolioBaseline": "7f50c7ab2cbecc002708520f97df43cc12d159d1",
+  "changes": [
+    "Recognize exact dual-provider .NET project and new server-only editor publish layout; retain strict legacy SQL contract and reject unexpected dependencies.",
+    "Populate project identity, independent IIS pool, SQLite database file in persistent root; no SQL database name for SQLite. Existing explicit SQL selection is preserved.",
+    "Dedicated provider selection; explicit one-time SQLite provisioning in new DataRoot with app initializer; no SQL instance required.",
+    "Provider-checked activation, health and release selection; no implicit provider conversion."
+  ],
+  "limitations": [
+    "Windows build and actual SQLite IIS acceptance pending.",
+    "Physical SQLite backup/restore explicitly blocked until provider-specific implementation is qualified.",
+    "No existing installation taken over, no production deployment or user data changes."
+  ],
+  "ownerEnvironmentChanged": false
+}

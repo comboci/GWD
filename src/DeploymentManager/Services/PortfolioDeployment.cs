@@ -17,6 +17,7 @@ public sealed record PortfolioDeploymentRequest
     public string HostingRoot { get; init; } = @"D:\NSPPortfolio";
     public string DataRoot { get; init; } = @"D:\NSPPortfolioData";
     public string BackupRoot { get; init; } = @"D:\NSPPortfolioBackups";
+    public string DatabaseProvider { get; init; } = "SqlServer";
     public string SqlInstance { get; init; } = "localhost";
     public string DatabaseCreationPolicy { get; init; } = "SQL Server default";
     public string DatabaseCreationDirectory { get; init; } = "";
@@ -57,11 +58,16 @@ public static class PortfolioDeployment
     public static void ValidateRequest(PortfolioDeploymentRequest request)
     {
         if(!Operations.Contains(request.Operation,StringComparer.Ordinal))throw new ArgumentException("Unsupported Portfolio operation.");
+        if(request.DatabaseProvider is not ("SQLite" or "SqlServer"))throw new ArgumentException("Unsupported Portfolio database provider.");
+        if(request.DatabaseProvider=="SQLite" && request.Operation is ("InitializeSql" or "Backup" or "RestoreDrill"))
+            throw new ArgumentException("This operation is not available for SQLite. SQL scripts must not be used on SQLite; physical backup/restore remains unqualified.");
         if(request.Operation is ("Validate" or "Health") && request.Apply)throw new ArgumentException("Validate and Health are read-only.");
         if(request.Operation is "Validate" or "Install" or "Update" or "FastUpdate")
         {
             if(string.IsNullOrWhiteSpace(request.PackageFolder)||!Path.IsPathFullyQualified(request.PackageFolder))
                 throw new ArgumentException("Choose the verified HTTP package's publish directory.");
+            if(request.DatabaseProvider=="SQLite"&&!PortfolioHttpContractAdapter.ValidatePackage(request.PackageFolder,CancellationToken.None).SupportsSQLite)
+                throw new ArgumentException("Selected package does not implement the qualified server-only SQLite contract.");
         }
         if(request.Operation is "Install" or "Activate" or "Update" or "FastUpdate" or "Health" or "Rollback")
         {

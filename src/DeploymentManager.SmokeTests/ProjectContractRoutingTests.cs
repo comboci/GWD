@@ -75,6 +75,26 @@ internal static class ProjectContractRoutingTests
         Check(Property(Detect(source),"Blocked") is true, "Unsupported declared adapter cannot fall through");
         Write(source, "gwd-deployment.json", "{\"schemaVersion\":1,\"adapter\":\"portfolio-http-schema3\"}");
         Check(Property(Detect(source),"Blocked") is false, "Explicit matching descriptor plus validated structure accepted");
+        var dualProject=File.ReadAllText(Path.Combine(source,project))
+            .Replace("<PackageReference Include=\"Microsoft.Data.SqlClient\" Version=\"6.1.8\" />","<PackageReference Include=\"Microsoft.Data.SqlClient\" Version=\"6.1.8\" /><PackageReference Include=\"Microsoft.Data.Sqlite\" Version=\"10.0.15\" />")
+            .Replace("<Content Include=\"../index.html\"","<EmbeddedResource Include=\"Sqlite/schema3.sql\" LogicalName=\"NSP.Portfolio.Server.sqlite-schema3.sql\" /><Content Include=\"Editor/portfolio-editor.html.in\"");
+        Write(source,project,dualProject);
+        Write(source,"index.html","<!doctype html><title>Server Only</title>");
+        Write(source,"server/Editor/portfolio-editor.html.in","<!doctype html><title>SERVER_TRANSPORT_REQUIRED</title>");
+        Write(source,"server/Sqlite/schema3.sql","PRAGMA user_version=3;");
+        Write(source,"server/PortfolioDatabase.cs","// InitializeSqliteAsync");
+        Write(source,"server/Program.cs","// --initialize-sqlite");
+        var dual=Detect(source);
+        Check(Property(dual,"Blocked") is false && Property(dual,"SupportsSQLite") is true,"Dual-provider server-only source selects SQLite-capable adapter");
+        Write(source,project,dualProject.Replace("Microsoft.Data.Sqlite","Unknown.Database"));
+        Check(Property(Detect(source),"Blocked") is true,"Unexpected additional provider still rejected");
+        Write(source,project,dualProject);
+        Write(source,"index.html","<script>legacy()</script>");
+        Check(Property(Detect(source),"Blocked") is true,"Executable root rejected for dual provider contract");
+        Write(source,"index.html","<!doctype html><title>Server Only</title>");
+        bool sqliteSqlBlocked=false;
+        try{PortfolioDeployment.ValidateRequest(new(){Operation="InitializeSql",DatabaseProvider="SQLite"});}catch(ArgumentException){sqliteSqlBlocked=true;}
+        Check(sqliteSqlBlocked,"SQLite cannot execute SQL provisioning");
         File.Delete(Path.Combine(source,"index.html"));
         Check(Property(Detect(source),"Blocked") is true, "Explicit descriptor alone cannot authorize an incomplete source");
         var badPackage = Path.Combine(root,"invalid-package");

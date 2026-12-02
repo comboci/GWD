@@ -19,6 +19,19 @@ internal sealed class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
     private static readonly string[] EmbeddedEditor = ["Editor/workspace-client.js", "Editor/sha256-http.js", "Editor/storage-bridge.js", "Editor/repository-bridge.js"];
     internal static readonly string[] PublishInputs = [AssemblyName + ".dll", AssemblyName + ".deps.json", AssemblyName + ".runtimeconfig.json", "web.config", .. EditorInputs.Select(p => "EditorSource/" + p)];
     public string Id => ContractId;
+    private const string ServerEditorInput = "Editor/portfolio-editor.html.in";
+    private const string SqliteSchemaInput = "Sqlite/schema3.sql";
+    private static bool SourceSupportsSQLite(string projectFile) => Xml(projectFile).Root!
+        .Elements("ItemGroup").Elements("PackageReference").Any(e => (string?)e.Attribute("Include") == "Microsoft.Data.Sqlite");
+    internal static bool PackageSupportsSQLite(string root)
+    {
+        if (!File.Exists(Path.Combine(root,"Microsoft.Data.Sqlite.dll"))) return false;
+        using var deps = JsonDocument.Parse(Text(Path.Combine(root, AssemblyName+".deps.json"), 8*1024*1024));
+        if (!deps.RootElement.GetProperty("libraries").EnumerateObject().Any(x => x.Name.StartsWith("Microsoft.Data.Sqlite/",StringComparison.Ordinal))) return false;
+        var editor = Text(Path.Combine(root,"EditorSource","index.html"), 4*1024*1024);
+        return !Regex.IsMatch(editor,@"indexedDB\s*\.\s*open\s*\(|showDirectoryPicker\s*\(|showSaveFilePicker\s*\(",RegexOptions.IgnoreCase)
+            && editor.Contains("SERVER_TRANSPORT_REQUIRED",StringComparison.Ordinal);
+    }
 
     private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
     private static string Text(string file, int maximum = 1024 * 1024)
@@ -65,12 +78,13 @@ internal sealed class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
                 Need(projectCandidates.Length == 1, "Expected one server MSBuild project manifest.");
                 var project = projectCandidates[0];
                 var version = ValidateSource(root, project, ct);
-                return new(Id, root, project, null, version, $"HTTP contract 2 / SQL Schema 3 / port 5088; source {version}");
+                var sqlite = SourceSupportsSQLite(project);
+                return new(Id, root, project, null, version, $"HTTP contract 2 / {(sqlite ? "SQLite or SQL Server" : "SQL Server")} Schema 3 / port 5088; source {version}", SupportsSQLite:sqlite);
             }
             Need(directPackage != nestedPackage, "Select exactly one complete prepared HTTP package.");
             var package = directPackage ? root : Path.Combine(root, "publish");
             var identity = ValidatePackage(package, ct);
-            return new(Id, root, null, package, identity.Version, "Verified HTTP package " + identity.ReleaseId);
+            return new(Id, root, null, package, identity.Version, "Verified HTTP package " + identity.ReleaseId + (identity.SupportsSQLite ? " / SQLite or SQL Server" : " / SQL Server"), SupportsSQLite:identity.SupportsSQLite);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or XmlException or JsonException or InvalidOperationException or ArgumentException or UnauthorizedAccessException or FormatException or KeyNotFoundException or OverflowException)
@@ -93,16 +107,32 @@ internal sealed class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
         var items = project.Elements("ItemGroup").SelectMany(e => e.Elements()).ToArray();
         Need(items.All(e => !e.HasElements && (e.Name == "PackageReference" || e.Name == "EmbeddedResource" || e.Name == "Content")), "Unsupported project references, external build targets or dynamic inputs.");
         var packages = items.Where(e => e.Name == "PackageReference").ToArray();
-        Need(packages.Length == 1 && (string?)packages[0].Attribute("Include") == "Microsoft.Data.SqlClient" && packages[0].Attributes().Count() == 2 &&
-            Regex.IsMatch((string?)packages[0].Attribute("Version") ?? "", @"\A[0-9]+\.[0-9]+\.[0-9]+\z"), "Unexpected dependency graph; this adapter recipe needs review.");
+        var names = packages.Select(e => (string?)e.Attribute("Include") ?? "").OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+        var sqlite = names.SequenceEqual(new[]{"Microsoft.Data.SqlClient","Microsoft.Data.Sqlite"},StringComparer.Ordinal);
+        Need((sqlite || names.SequenceEqual(new[]{"Microsoft.Data.SqlClient"},StringComparer.Ordinal)) &&
+            packages.All(e=>e.Attributes().Count()==2 && Regex.IsMatch((string?)e.Attribute("Version")??"",@"\A[0-9]+\.[0-9]+\.[0-9]+\z")), "Unexpected dependency graph; this adapter recipe needs review.");
         var content = items.Where(e => e.Name == "Content").ToArray();
         Need(content.Length == EditorInputs.Length && EditorInputs.All(p => content.Count(e =>
-            (string?)e.Attribute("Include") == "../" + p && (string?)e.Attribute("Link") == "EditorSource/" + p &&
+            (string?)e.Attribute("Include") == (sqlite && p=="index.html" ? ServerEditorInput : "../"+p) &&
+            (string?)e.Attribute("Link") == "EditorSource/" + p &&
             (string?)e.Attribute("TargetPath") == "EditorSource/" + p && (string?)e.Attribute("CopyToOutputDirectory") == "PreserveNewest" &&
             (string?)e.Attribute("CopyToPublishDirectory") == "PreserveNewest" && e.Attributes().Count() == 5) == 1), "Editor publish layout mismatch.");
         var resources = items.Where(e => e.Name == "EmbeddedResource").ToArray();
-        Need(resources.Length == EmbeddedEditor.Length && EmbeddedEditor.All(p => resources.Count(e =>
+        Need(resources.Length == EmbeddedEditor.Length + (sqlite ? 1 : 0) && EmbeddedEditor.All(p => resources.Count(e =>
             (string?)e.Attribute("Include") == p && (string?)e.Attribute("LogicalName") == AssemblyName + "." + Path.GetFileName(p) && e.Attributes().Count() == 2) == 1), "Embedded editor ABI mismatch.");
+        if(sqlite)
+        {
+            Need(resources.Count(e=>(string?)e.Attribute("Include")==SqliteSchemaInput &&
+                (string?)e.Attribute("LogicalName")==AssemblyName+".sqlite-schema3.sql" && e.Attributes().Count()==2)==1, "SQLite Schema 3 resource mismatch.");
+            var editor=Text(Path.Combine(server,ServerEditorInput),4*1024*1024);
+            var launcher=Text(Path.Combine(root,"index.html"));
+            Need(!Regex.IsMatch(launcher,@"<script\b",RegexOptions.IgnoreCase) &&
+                !Regex.IsMatch(editor,@"indexedDB\s*\.\s*open\s*\(|showDirectoryPicker\s*\(|showSaveFilePicker\s*\(",RegexOptions.IgnoreCase) &&
+                editor.Contains("SERVER_TRANSPORT_REQUIRED",StringComparison.Ordinal), "Server-only editor or root launcher contract mismatch.");
+            Need(Text(Path.Combine(server,SqliteSchemaInput)).Contains("PRAGMA user_version=3;",StringComparison.Ordinal), "SQLite schema version mismatch.");
+            Need(Text(Path.Combine(server,"PortfolioDatabase.cs")).Contains("InitializeSqliteAsync",StringComparison.Ordinal) &&
+                Text(Path.Combine(server,"Program.cs")).Contains("--initialize-sqlite",StringComparison.Ordinal), "Explicit SQLite initialization contract missing.");
+        }
         // V1 deliberately rejects unreviewed root/server build customizations.
         foreach (var dir in new[] { root, server })
             foreach (var name in new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "NuGet.Config", "nuget.config", "global.json", "Directory.Build.rsp", "MSBuild.rsp" })
@@ -129,7 +159,7 @@ internal sealed class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
         return version;
     }
 
-    internal sealed record PackageIdentity(string Version, string Commit, string ReleaseId);
+    internal sealed record PackageIdentity(string Version, string Commit, string ReleaseId, bool SupportsSQLite);
     internal sealed record ManifestFile(string path, long bytes, string sha256);
     internal static ManifestFile[] Inventory(string root, CancellationToken ct)
     {
@@ -166,7 +196,7 @@ internal sealed class PortfolioHttpContractAdapter : IProjectDeploymentAdapter
         }
         var inventory = Inventory(root, ct);
         Need(wanted.Count > 0 && inventory.Length == wanted.Count && inventory.All(f => wanted.TryGetValue(f.path, out var row) && row == f), "Release SHA256 inventory mismatch.");
-        return new(version!, commit!, id!);
+        return new(version!, commit!, id!, PackageSupportsSQLite(root));
     }
     public Form CreateWorkflow(ProjectDeploymentRoute route, string workspace, string repository, string dependencyMode) =>
         new PortfolioDeploymentForm(route, workspace, repository, dependencyMode);

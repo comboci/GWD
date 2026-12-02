@@ -7,6 +7,7 @@ namespace GenericWeb.DeploymentManager;
 public sealed class PortfolioDeploymentForm : Form
 {
     private readonly Dictionary<string,TextBox> fields=new();
+    private readonly ComboBox provider=new(){DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};
     private readonly ComboBox operation=new(){DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};
     private readonly Button plan=new(){Text="Check / Plan",AutoSize=true};
     private readonly Button apply=new(){Text="Apply",AutoSize=true,Enabled=false};
@@ -38,7 +39,7 @@ public sealed class PortfolioDeploymentForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent,40));
         var intro=new Label{AutoSize=true,MaximumSize=new Size(860,0),
-            Text="Dedicated local IIS workflow: NSPPortfolio / NSPPortfolioPool / NSPPortfolio database. HTTP 5088 only. Existing projects and port 80 are not modified. Start with Validate, Install, InitializeSql, Activate. Apply always requires a fresh successful plan."};
+            Text="Dedicated local IIS workflow: NSPPortfolio / NSPPortfolioPool. HTTP 5088 only. SQLite is the default for a fresh compatible project; SQL Server is optional. Validate, Install, then Activate (SQL Server only: InitializeSql first). Existing projects and port 80 are not modified. Apply requires a fresh successful plan."};
         root.Controls.Add(intro,0,0);
         var scroller=new Panel{Dock=DockStyle.Fill,AutoScroll=true};
         var table=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3,Padding=new Padding(0,4,0,4)};
@@ -51,6 +52,10 @@ public sealed class PortfolioDeploymentForm : Form
         }
         operation.Items.AddRange(PortfolioDeployment.Operations.Cast<object>().ToArray());operation.SelectedIndex=0;
         Row("Operation",operation);
+        provider.Items.Add("SqlServer");
+        if(sourceContract is null || sourceContract.SupportsSQLite) provider.Items.Insert(0,"SQLite");
+        provider.SelectedItem=sourceContract?.SupportsSQLite==true?"SQLite":"SqlServer";
+        Row("Database provider",provider);
         void Field(string key,string title,string initial="",bool folder=false)
         {
             var box=new TextBox{Text=initial,Dock=DockStyle.Fill};fields.Add(key,box);
@@ -73,7 +78,7 @@ public sealed class PortfolioDeploymentForm : Form
         }
         Field("PackageFolder","Verified publish folder",sourceContract?.PackageFolder??"",true);
         Field("HostingRoot","Hosting root",@"D:\NSPPortfolio");
-        Field("DataRoot","Asset root",@"D:\NSPPortfolioData");
+        Field("DataRoot","Persistent data / asset root",@"D:\NSPPortfolioData");
         Field("BackupRoot","Backup root",@"D:\NSPPortfolioBackups");
         Field("SqlInstance","Local SQL instance","localhost");
         Field("DatabaseCreationDirectory","SQL MDF/LDF folder (blank = server default)","",true);
@@ -91,6 +96,18 @@ public sealed class PortfolioDeploymentForm : Form
         actions.Controls.Add(plan);actions.Controls.Add(apply);actions.Controls.Add(status);root.Controls.Add(actions,0,2);
         root.Controls.Add(output,0,3);Controls.Add(root);
         operation.SelectedIndexChanged+=(_,_)=>InvalidatePlan();
+        void RefreshProvider()
+        {
+            var sqlite=provider.Text=="SQLite";
+            fields["SqlInstance"].Enabled=fields["DatabaseCreationDirectory"].Enabled=!sqlite;
+            var old=operation.Text;
+            operation.Items.Clear();
+            operation.Items.AddRange(PortfolioDeployment.Operations.Where(x=>!sqlite || x is not ("InitializeSql" or "Backup" or "RestoreDrill")).Cast<object>().ToArray());
+            operation.SelectedItem=operation.Items.Contains(old)?old:"Validate";
+            InvalidatePlan();
+        }
+        provider.SelectedIndexChanged+=(_,_)=>RefreshProvider();
+        RefreshProvider();
         plan.Click+=async(_,_)=>await Execute(false);
         apply.Click+=async(_,_)=>await Execute(true);
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;status.Text="Operation running. Do not interrupt an IIS or SQL mutation."; }};
@@ -100,16 +117,17 @@ public sealed class PortfolioDeploymentForm : Form
     {
         string Get(string name)=>fields[name].Text.Trim();
         string[] Split(string name)=>Get(name).Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
-        return new(){Operation=(string)operation.SelectedItem!,Apply=execute,PackageFolder=Get("PackageFolder"),
+        return new(){Operation=(string)operation.SelectedItem!,Apply=execute,DatabaseProvider=provider.Text,PackageFolder=Get("PackageFolder"),
             HostingRoot=Get("HostingRoot"),DataRoot=Get("DataRoot"),BackupRoot=Get("BackupRoot"),
-            SqlInstance=Get("SqlInstance"),IPAddress=Get("IPAddress"),HttpHost=Get("HttpHost"),
-            DatabaseCreationDirectory=Get("DatabaseCreationDirectory"),DatabaseCreationPolicy=Get("DatabaseCreationDirectory").Length==0?"SQL Server default":"Custom directory",
+            SqlInstance=provider.Text=="SQLite"?"":Get("SqlInstance"),IPAddress=Get("IPAddress"),HttpHost=Get("HttpHost"),
+            DatabaseCreationDirectory=provider.Text=="SQLite"?"":Get("DatabaseCreationDirectory"),DatabaseCreationPolicy=provider.Text=="SQLite"?"Application initializes":Get("DatabaseCreationDirectory").Length==0?"SQL Server default":"Custom directory",
             ManagerUsers=Split("ManagerUsers"),ManagerGroups=Split("ManagerGroups"),ReaderUsers=Split("ReaderUsers"),ReaderGroups=Split("ReaderGroups"),
             ReleaseId=Get("ReleaseId"),BackupFolder=Get("BackupFolder"),RestoreRoot=Get("RestoreRoot")};
     }
     internal void BindProjectProfile(GenericWeb.DeploymentManager.Models.DeploymentProfile profile,Func<Task<bool>> save)
     {
         projectProfile=profile;saveProfile=save;
+        if(provider.Items.Contains(profile.DatabaseProvider))provider.SelectedItem=profile.DatabaseProvider;
         void Set(string key,string value){if(!string.IsNullOrWhiteSpace(value))fields[key].Text=value;}
         Set("HostingRoot",profile.HostingRoot);Set("DataRoot",profile.PortfolioAssetRoot);Set("BackupRoot",profile.BackupRoot);
         Set("SqlInstance",profile.SqlInstance);Set("DatabaseCreationDirectory",profile.DatabaseCreationDirectory);
@@ -122,7 +140,9 @@ public sealed class PortfolioDeploymentForm : Form
     {
         if(projectProfile is not { } p)return;
         p.ApplicationName=PortfolioHttpContractAdapter.AssemblyName;p.SiteName=PortfolioDeployment.Site;p.AppPoolName=PortfolioDeployment.Pool;
-        p.DatabaseName=PortfolioDeployment.Site;p.DatabaseMode=DatabaseContract.SqlServer;p.DatabaseProvider="SqlServer";p.ConnectionStringName="Portfolio";
+        var sqlite=request.DatabaseProvider=="SQLite";
+        p.DatabaseName=sqlite?"":PortfolioDeployment.Site;p.DatabaseMode=sqlite?DatabaseContract.Local:DatabaseContract.SqlServer;p.DatabaseProvider=request.DatabaseProvider;p.ConnectionStringName="Portfolio";
+        p.DatabaseFilePath=sqlite?Path.Combine(request.DataRoot,"database","Portfolio.db"):"";
         p.HttpPort=5088;p.HostHeader="";p.HealthPath="/api/health";p.UseDefaultIisWebsite=false;p.TargetMode="Local Server";
         p.HostingRoot=request.HostingRoot;p.PortfolioAssetRoot=request.DataRoot;p.BackupRoot=request.BackupRoot;
         p.SqlInstance=request.SqlInstance;p.DatabaseCreationDirectory=request.DatabaseCreationDirectory;p.DatabaseCreationPolicy=request.DatabaseCreationPolicy;
@@ -140,7 +160,7 @@ public sealed class PortfolioDeploymentForm : Form
         if(MessageBox.Show(this,"Build the exact clean Git HEAD of this trusted source? This runs its normal .NET build in an isolated GWD workspace; it does not deploy or change IIS/SQL. The source must be trusted.","Confirm source build",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         var target=CaptureRequest(false);
         var mode=(string)dependencyPolicy.SelectedItem!;
-        InvalidatePlan();busy=true;plan.Enabled=apply.Enabled=operation.Enabled=preparePackage.Enabled=dependencyPolicy.Enabled=false;
+        InvalidatePlan();busy=true;plan.Enabled=apply.Enabled=operation.Enabled=preparePackage.Enabled=dependencyPolicy.Enabled=provider.Enabled=false;
         foreach(var f in fields.Values)f.ReadOnly=true;
         status.Text="Preparing verified HTTP package (no IIS/SQL action)...";
         try
@@ -154,7 +174,7 @@ public sealed class PortfolioDeploymentForm : Form
         catch(Exception ex){status.Text="Package preparation failed — no deployment performed.";output.AppendText(SecretRedactor.Redact(ex.Message)+Environment.NewLine);}
         finally
         {
-            busy=false;plan.Enabled=operation.Enabled=preparePackage.Enabled=dependencyPolicy.Enabled=true;
+            busy=false;plan.Enabled=operation.Enabled=preparePackage.Enabled=dependencyPolicy.Enabled=provider.Enabled=true;
             foreach(var f in fields.Values)f.ReadOnly=false;
         }
     }
@@ -174,7 +194,7 @@ public sealed class PortfolioDeploymentForm : Form
             if(request.Operation=="InitializeSql"&&MessageBox.Show(this,"For a missing database, use "+(request.DatabaseCreationDirectory.Length==0?"the SQL Server default MDF/LDF location":request.DatabaseCreationDirectory)+"? Existing database files are never relocated.","First database placement",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             if(MessageBox.Show(this,"Apply "+request.Operation+" to the dedicated Portfolio target? No changes to NSPOffice are intended.","Confirm Portfolio operation",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         }
-        approved=null;busy=true;plan.Enabled=apply.Enabled=preparePackage.Enabled=dependencyPolicy.Enabled=false;operation.Enabled=false;
+        approved=null;busy=true;plan.Enabled=apply.Enabled=preparePackage.Enabled=dependencyPolicy.Enabled=provider.Enabled=false;operation.Enabled=false;
         foreach(var f in fields.Values)f.ReadOnly=true;
         status.Text="Running "+request.Operation+(execute?" (Apply)":" (read-only plan)");
         output.AppendText(Environment.NewLine+"=== "+status.Text+" ==="+Environment.NewLine);
@@ -187,7 +207,7 @@ public sealed class PortfolioDeploymentForm : Form
         catch(Exception e){status.Text="Failed — review output.";output.AppendText(SecretRedactor.Redact(e.Message)+Environment.NewLine);}
         finally
         {
-            busy=false;operation.Enabled=true;plan.Enabled=true;preparePackage.Enabled=dependencyPolicy.Enabled=true;apply.Enabled=approved!=null;
+            busy=false;operation.Enabled=true;plan.Enabled=true;preparePackage.Enabled=dependencyPolicy.Enabled=provider.Enabled=true;apply.Enabled=approved!=null;
             foreach(var f in fields.Values)f.ReadOnly=false;
         }
     }

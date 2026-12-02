@@ -2,6 +2,7 @@
 param(
     [string]$HostingRoot='D:\NSPPortfolio',
     [Parameter(Mandatory)][string]$HttpHost,
+    [ValidateSet('SQLite','SqlServer')][string]$DatabaseProvider='SqlServer',
     [Parameter(ParameterSetName='New',Mandatory)][string]$PackageFolder,
     [Parameter(ParameterSetName='Retained',Mandatory)][ValidatePattern('^0\.4\.[0-9]+-[a-f0-9]{12}$')][string]$ReleaseId,
     [switch]$Apply,
@@ -16,6 +17,7 @@ try {
     $sm=Open-NspIis
     try {
         $previous=Assert-NspSite $sm $HostingRoot
+        Assert-NspDatabaseProvider $sm.ApplicationPools[$script:NspPool] $DatabaseProvider
         Assert-NspNoInterruptedActivation $HostingRoot
         $binding=$sm.Sites[$script:NspSite].Bindings[0].BindingInformation
         $ip=$binding.Substring(0,$binding.IndexOf(':'));Assert-NspHttpHost $HttpHost $ip
@@ -31,11 +33,15 @@ try {
             $new=Read-NspRelease $next
             if ($new.releaseId -cne $ReleaseId) { throw 'Retained release identity mismatch.' }
         }
+        if($DatabaseProvider -ceq 'SQLite'){
+            $candidate=if($PSCmdlet.ParameterSetName -eq 'New'){$source}else{$next}
+            if(-not(Test-NspPackageSupportsSqlite $candidate)){throw 'Requested release does not support installed SQLite provider.'}
+        }
         # A true no-op is permitted only for an identical already-running
         # immutable package with independent HTTP readiness and identity proof.
         if($Fast -and $PSCmdlet.ParameterSetName -eq 'New' -and $next -ieq $previous -and $previousRunning){
             Assert-NspInventory $previous $new.files $script:NspManifest
-            if(Test-NspHttpHealth $HttpHost $old.releaseId){
+            if(Test-NspHttpHealth $HttpHost $old.releaseId -ExpectedProvider $DatabaseProvider){
                 Assert-NspActiveRelease $HostingRoot $previous $old.releaseId
                 Write-Output ('FAST_NOOP: identical verified active release '+$old.releaseId+'; no stop, start, copy or database mutation.')
                 return
@@ -56,7 +62,7 @@ try {
         if ($next -ine $previous) { Set-NspReleasePath $HostingRoot $previous $next }
         Assert-NspActiveRelease $HostingRoot $next $new.releaseId
         Start-NspOnly $HostingRoot
-        if (-not (Test-NspHttpHealth $HttpHost $new.releaseId)) { throw 'HTTP readiness or running release identity failed.' }
+        if (-not (Test-NspHttpHealth $HttpHost $new.releaseId -ExpectedProvider $DatabaseProvider)) { throw 'HTTP readiness or running release identity failed.' }
         Assert-NspActiveRelease $HostingRoot $next $new.releaseId
         [pscustomobject]@{status='HEALTHY';old=$previous;next=$next;checkedUtc=[DateTime]::UtcNow.ToString('O')} |
             ConvertTo-Json | Set-Content -LiteralPath ($journal+'.result') -Encoding UTF8
@@ -72,7 +78,7 @@ try {
             if ($actual -ine $previous) { [void](Read-NspRelease $previous);Set-NspReleasePath $HostingRoot $actual $previous }
             if ($previousRunning -and $next -ine $previous) {
                 Assert-NspActiveRelease $HostingRoot $previous $old.releaseId
-                Start-NspOnly $HostingRoot;$recovered=Test-NspHttpHealth $HttpHost $old.releaseId
+                Start-NspOnly $HostingRoot;$recovered=Test-NspHttpHealth $HttpHost $old.releaseId -ExpectedProvider $DatabaseProvider
                 if(-not $recovered){Stop-NspOnly $HostingRoot}
             }
         } catch { Write-Warning ('Rollback not verified: '+$_.Exception.Message);try{Stop-NspOnly $HostingRoot}catch{Write-Warning 'Could not verify dedicated target stopped.'} }

@@ -16,7 +16,7 @@ const checks=[
  ['only profile archive, not website or data deletion',s.includes('return Archive(fresh,"DeletedProfiles"')&&!s.includes('Directory.Delete(')&&start.includes('No website, application pool, source, database, deployment files, logs or backups will be deleted.')],
  ['CLI no legacy resurrection and visible profile selector',cli.includes('appData.ListManagedProjectProfiles()')&&cli.includes('item["profileName"]=x.ProfileName')&&!cli.includes('appData.CreateLegacyProjectProfile(')],
  ['diagnostic cleanup protects migration archive and databases',d.includes('data.LegacyProjects, data.Profiles')&&d.includes('ProfileArchive')&&d.includes('p.DatabaseFilePath, p.DatabaseCreationDirectory, p.PortfolioAssetRoot')],
- ['version consistent and test registered',read('Directory.Build.props').includes('<DeploymentManagerVersion>311.0.0</DeploymentManagerVersion>')&&JSON.parse(read('deployment-manager.version.json')).version==='311.0.0'&&read('.github/workflows/portfolio-http.yml').includes('--v311-profile-catalog')]
+ ['version consistent and test registered',read('Directory.Build.props').includes('<DeploymentManagerVersion>'+JSON.parse(read('deployment-manager.version.json')).version+'</DeploymentManagerVersion>')&&Number(JSON.parse(read('deployment-manager.version.json')).version.split('.')[0])>=311&&read('.github/workflows/portfolio-http.yml').includes('--v311-profile-catalog')]
 ];
 for(const [name,ok] of checks){assert(ok,name);console.log('PASS: '+name);}
 console.log(checks.length+' source guards; runtime/Windows acceptance separate.');

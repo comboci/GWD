@@ -89,7 +89,7 @@ public sealed partial class WizardForm
             {
                 var evidence=await Task.Run(()=>new IisPortSafety(_runner).InspectAsync(profile,request.Token),request.Token);
                 if(!ReferenceEquals(request,portRequest)||request.IsCancellationRequested||view.IsDisposed||_pageIndex!=3||
-                    profile.HttpPort!=_profile.HttpPort||profile.HostHeader!=_profile.HostHeader||profile.SiteName!=_profile.SiteName)return;
+                    profile.HttpPort!=_profile.HttpPort||profile.HostHeader!=_profile.HostHeader||profile.SiteName!=_profile.SiteName||profile.AppPoolName!=_profile.AppPoolName)return;
                 portEvidence=evidence;RenderPort();
             }
             catch(OperationCanceledException)when(request.IsCancellationRequested){}
@@ -102,6 +102,15 @@ public sealed partial class WizardForm
         portTimer.Tick+=(_,_)=>{blink=!blink;if(portEvidence?.BlocksDeployment==true)RenderPort();};
         portPoll.Tick+=async(_,_)=>{if(portRequest is null&&!view.IsDisposed&&_pageIndex==3&&(portEvidence is null||portEvidence.BlocksDeployment||portEvidence.Potential))await CheckPortAsync();};
         view.Disposed+=(_,_)=>{portRequest?.Cancel();portTimer.Stop();portTimer.Dispose();portPoll.Stop();portPoll.Dispose();};
+        async Task EditIisIdentityAsync()
+        {
+            var site=view.TargetSite.Text.Trim();var pool=view.TargetPool.Text.Trim();
+            if(site==_profile.SiteName&&pool==_profile.AppPoolName)return;
+            _profile.SiteName=site;_profile.AppPoolName=pool;
+            InvalidateEnvironmentEvidence();UpdateNavigationState();await CheckPortAsync();
+        }
+        view.TargetSite.TextChanged+=async(_,_)=>await EditIisIdentityAsync();
+        view.TargetPool.TextChanged+=async(_,_)=>await EditIisIdentityAsync();
         targetPort.ValueChanged += async (_, _) => { _profile.HttpPort = _profile.UseDefaultIisWebsite ? 80 : (int)targetPort.Value; UpdateNavigationState();await CheckPortAsync(); };
         targetHost.TextChanged += async (_, _) => { _profile.HostHeader = _profile.UseDefaultIisWebsite ? string.Empty : targetHost.Text.Trim();await CheckPortAsync(); };
         portTimer.Start();portPoll.Start();

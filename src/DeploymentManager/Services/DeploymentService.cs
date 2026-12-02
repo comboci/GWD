@@ -203,7 +203,7 @@ public sealed partial class DeploymentService
             return new(true,$"Prepared Publish: VALID — Application: {entry.ApplicationBinary}; Runtime: {(entry.FrameworkMajor>0?".NET "+entry.FrameworkMajor:"self-contained / not independently established")}; Static root: {(entry.HasStaticRoot?"present":"not required by ANCM")}; Source Build Required: NO; Frontend Build Required: NO; .NET Publish Required: NO; Metadata: {(File.Exists(metadata)?"PASS":"not present")}",
                 entry.ApplicationBinary,File.Exists(metadata),entry.FrameworkMajor);
         }
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or JsonException or System.Xml.XmlException)
+        catch(Exception ex) when(ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or JsonException or System.Xml.XmlException)
         {
             return new(false,"Prepared Publish: INVALID — "+SecretRedactor.Redact(ex.Message));
         }

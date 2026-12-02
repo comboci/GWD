@@ -24,6 +24,8 @@ internal sealed class IisManagementView : UserControl
     internal NumericUpDown TargetPort { get; }
     internal TextBox TargetHost { get; }
     internal TextBox TargetHealth { get; }
+    internal TextBox TargetSite { get; }
+    internal TextBox TargetPool { get; }
     internal GroupBox Status { get; }
 
     internal IisManagementView(bool installed, string detail, bool defaultSite, int httpPort,
@@ -31,7 +33,8 @@ internal sealed class IisManagementView : UserControl
     {
         Dock = DockStyle.Fill;
         TabStop = false;
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3 };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4 };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -86,12 +89,14 @@ internal sealed class IisManagementView : UserControl
         TargetHost = new TextBox { Text = hostHeader, Dock = DockStyle.Fill, Enabled = !defaultSite };
         TargetHealth = new TextBox { Text = healthPath, Dock = DockStyle.Fill };
         AddRow(targetForm, "Hosted site folder", new TextBox { Text = hostingRoot, Dock = DockStyle.Fill, ReadOnly = true });
-        AddRow(targetForm, "IIS site name", new TextBox { Text = siteName, Dock = DockStyle.Fill, ReadOnly = true });
-        AddRow(targetForm, "Application pool", new TextBox { Text = appPoolName, Dock = DockStyle.Fill, ReadOnly = true });
+        TargetSite=new TextBox{Text=siteName,Dock=DockStyle.Fill};
+        TargetPool=new TextBox{Text=appPoolName,Dock=DockStyle.Fill};
+        AddRow(targetForm,"IIS site name",TargetSite);
+        AddRow(targetForm,"Application pool",TargetPool);
         AddRow(targetForm, "HTTP port", TargetPort); AddRow(targetForm, "Host header", TargetHost); AddRow(targetForm, "Health-check path", TargetHealth);
         targetSettings.Controls.Add(targetForm);
-        Management.Controls.Add(targetSettings, 0, 3); Management.RowCount = 4; Management.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.Controls.Add(Management, 0, 2);
+        root.Controls.Add(targetSettings,0,2); // standard settings never hidden by Advanced management
+        root.Controls.Add(Management, 0, 3);
         Controls.Add(root);
     }
 }

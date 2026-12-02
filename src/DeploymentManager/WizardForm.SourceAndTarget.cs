@@ -380,7 +380,7 @@ public sealed partial class WizardForm
                         detectedRoot.Text = result.ProjectFile is null ? result.Detail : result.SourceRoot + "\r\nWeb project: " + result.ProjectFile;
                         detectedRoot.ForeColor = result.Ready ? Color.ForestGreen : Color.Firebrick;
                     }
-                    app.ReadOnly = site.ReadOnly = pool.ReadOnly = false;
+                    app.ReadOnly = false;site.ReadOnly = pool.ReadOnly = true; // edit IIS identity only in IIS stage
                     if(result.Database is { } evidence)
                     {
                         DatabaseContract.AdoptDetection(_profile,evidence,input,preserveIdentity);

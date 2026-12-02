@@ -51,8 +51,8 @@ internal sealed class DeploymentSourceView : UserControl
         DetectedRoot = new Label { AutoSize = true, MaximumSize = new Size(850, 0), ForeColor = Color.DimGray };
         StartupProject = new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill,Enabled=false };
         App = new TextBox { Text = applicationName, Width = 260 };
-        SiteInput = new TextBox { Text = siteName, Width = 260 };
-        ApplicationPool = new TextBox { Text = appPoolName, Width = 260 };
+        SiteInput = new TextBox { Text = siteName, Width = 260, ReadOnly=true };
+        ApplicationPool = new TextBox { Text = appPoolName, Width = 260, ReadOnly=true };
         Database = new TextBox { Text = databaseName, Width = 260 };
         DatabaseSettings = new Button { Text = "Database / Connection Settings...", AutoSize = true };
         DatabaseStatus = new Label { Text = databaseMode, AutoSize = true, MaximumSize = new Size(800, 0) };
@@ -81,8 +81,8 @@ internal sealed class DeploymentSourceView : UserControl
         AddRow(form, "Detected source root", DetectedRoot);
         AddRow(form, "Startup web project", StartupProject);
         AddRow(form, "Application name", App);
-        AddRow(form, "IIS site name", SiteInput);
-        AddRow(form, "Application pool name", ApplicationPool);
+        AddRow(form, "Detected IIS site (edit in IIS)", SiteInput);
+        AddRow(form, "Detected application pool (edit in IIS)", ApplicationPool);
         AddRow(form, "Database name", Database);
         AddRow(form, "Database contract", Wrap(DatabaseStatus, DatabaseSettings));
         AddRow(form, "Deployment target", TargetMode);

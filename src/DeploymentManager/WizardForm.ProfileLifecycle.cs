@@ -196,9 +196,12 @@ public sealed partial class WizardForm
         var grid=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=2,Padding=new Padding(12)};
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         TextBox Add(string label,string value){var row=grid.RowCount++;var t=new TextBox{Text=value,Dock=DockStyle.Fill};grid.Controls.Add(new Label{Text=label,AutoSize=true},0,row);grid.Controls.Add(t,1,row);return t;}
-        var app=Add("Application Name",_profile.ApplicationName);var site=Add("IIS Site Name",_profile.SiteName);var pool=Add("Application Pool",_profile.AppPoolName);
-        var port=Add("HTTP port",_profile.HttpPort.ToString());var host=Add("Host Header",_profile.HostHeader);var health=Add("Health endpoint",_profile.HealthPath);
-        var hosting=Add("Hosting folder",_profile.HostingRoot);var deployment=Add("Persistent deployment root",_profile.DeploymentRoot);var backup=Add("Backup root",_profile.BackupRoot);
+        void Summary(string label,string value){var control=Add(label,value);control.ReadOnly=true;}
+        Summary("Application (Project Source)",_profile.ApplicationName);
+        Summary("IIS site (IIS stage)",_profile.SiteName);Summary("App pool (IIS stage)",_profile.AppPoolName);
+        Summary("HTTP port (IIS stage)",_profile.HttpPort.ToString());Summary("Host header (IIS stage)",_profile.HostHeader);Summary("Health endpoint (IIS stage)",_profile.HealthPath);
+        Summary("Hosting folder (Location stage)",_profile.HostingRoot);
+        var deployment=Add("Persistent deployment root",_profile.DeploymentRoot);var backup=Add("Backup root",_profile.BackupRoot);
         var repo=Add("Dependency repository",_profile.DeploymentRepositoryFolder);var work=Add("Build workspace",_profile.WorkspaceRoot);
         var n=grid.RowCount++;grid.Controls.Add(new Label{Text="Dependency policy (Project Source)",AutoSize=true},0,n);grid.Controls.Add(new Label{Text=NormalizeDependencyMode(_profile.DependencyResolutionMode),AutoSize=true},1,n);
         var database=new Button{Text="Database / Connection Settings...",AutoSize=true};
@@ -210,10 +213,7 @@ public sealed partial class WizardForm
         var ok=new Button{Text="Apply to project",AutoSize=true,DialogResult=DialogResult.OK};var cancel=new Button{Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel};
         buttons.Controls.AddRange([cancel,ok]);form.Controls.Add(buttons);form.CancelButton=cancel;
         if(form.ShowDialog(this)!=DialogResult.OK)return;
-        if(!int.TryParse(port.Text,out var number)||number is <1 or >65535||new[]{app.Text,site.Text,pool.Text}.Any(string.IsNullOrWhiteSpace))
-        {MessageBox.Show(this,"Valid application/site/pool and port required.");return;}
-        _profile.ApplicationName=app.Text.Trim();_profile.SiteName=site.Text.Trim();_profile.AppPoolName=pool.Text.Trim();_profile.HttpPort=number;_profile.HostHeader=host.Text.Trim();_profile.HealthPath=health.Text.Trim();
-        _profile.HostingRoot=hosting.Text.Trim();_profile.DeploymentRoot=deployment.Text.Trim();_profile.BackupRoot=backup.Text.Trim();
+        _profile.DeploymentRoot=deployment.Text.Trim();_profile.BackupRoot=backup.Text.Trim();
         _profile.DeploymentRepositoryFolder=repo.Text.Trim();_profile.WorkspaceRoot=work.Text.Trim();_profile.InstallerCacheFolder=Path.Combine(_profile.DeploymentRepositoryFolder,"Installers");
         DatabaseContract.CopySelection(staged,_profile);
         InvalidateEnvironmentEvidence();InvalidateDependencyReadiness("Project settings changed; recheck required.");

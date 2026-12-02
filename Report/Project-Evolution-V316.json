@@ -5,13 +5,15 @@
   "changes": [
     "Generic ANCM entry/runtime discovery and prepared publish validation",
     "Server-hosted content integrity in standard publish, activation and verification",
-    "Configured health endpoint used for API release verification"
+    "Configured health endpoint used for API release verification",
+    "Generic IIS site/pool editing centralized in the standard IIS stage; source and project settings show read-only identity; advanced management not required to access standard configuration"
   ],
   "limitations": [
     "Specialized Portfolio route remains until generic lifecycle and access-policy parity",
     "Persistent data/logs outside server-hosted payload required",
     "Self-contained runtime without external metadata is not inferred",
-    "No actual owner-host deployment; CI pending"
+    "No actual owner-host deployment; CI pending",
+    "Hosting folder remains in standard location stage; legacy Portfolio route still independent"
   ],
   "ownerEnvironmentChanged": false
 }

@@ -9,10 +9,10 @@ public sealed partial class DeploymentService
 {
     // Keep a package-only boundary until the common IIS/rollback engine knows
     // the hosting contract of each strategy. This is not a successful deploy.
-    internal const string TechnologyPackageOnlyMarker = ".gwd-package-only";
+    public const string TechnologyPackageOnlyMarker = ".gwd-package-only";
     private const string PackageIncompleteMarker = ".deployment-incomplete";
 
-    internal static TechnologyPackagePlan GetTechnologyPackagePlan(SourceDiscoveryResult source) => TechnologyPackagePlan.Inspect(source);
+    public static TechnologyPackagePlan GetTechnologyPackagePlan(SourceDiscoveryResult source) => TechnologyPackagePlan.Inspect(source);
 
     public async Task<string> PrepareTechnologyPackageAsync(DeploymentProfile selection,CancellationToken ct=default)
     {
@@ -92,7 +92,7 @@ public sealed partial class DeploymentService
             var entry=MapInput(work,plan.EntryRelative);
             string? nodeOutput=null;
             if(plan.RequiresNode)
-                nodeOutput=await BuildLockedBrowserPackageAsync(profile,plan,work,trace,ct);
+                nodeOutput=await BuildLockedBrowserPackageAsync(profile,plan,root,work,trace,ct);
             switch(plan.Strategy)
             {
                 case TechnologyBuildStrategy.DotNetPublish:
@@ -156,6 +156,8 @@ public sealed partial class DeploymentService
             Directory.CreateDirectory(finalAttempt);
             var payload=Path.Combine(finalAttempt,"payload");
             Directory.CreateDirectory(payload);
+            // Establish the non-deployable state before any payload bytes are copied.
+            File.WriteAllText(Path.Combine(payload,TechnologyPackageOnlyMarker),"Package-only output. Common IIS activation contract not yet qualified.");
             File.WriteAllText(Path.Combine(payload,PackageIncompleteMarker),"Package preparation incomplete.");
             CopyDirectory(generated,payload,ct);
             var copied=PackageInventory(payload,ct,allowIncompleteMarker:true);
@@ -164,12 +166,12 @@ public sealed partial class DeploymentService
             var receipt=new
             {
                 schemaVersion=1,strategy=plan.Strategy.ToString(),state="PACKAGE_PREPARED_NOT_DEPLOYED",
-                source=plan.ProjectRelative,createdUtc=DateTimeOffset.UtcNow,files=inventory,
+                source=plan.ProjectRelative,entry=plan.EntryRelative,frontend=plan.FrontendRelative,
+                createdUtc=DateTimeOffset.UtcNow,files=inventory,
                 sourceVerification="SHA256 workspace mirror",dependencyMode=profile.DependencyResolutionMode,
                 deploymentAuthorized=false
             };
             File.WriteAllText(Path.Combine(finalAttempt,"gwd-package-receipt.json"),JsonSerializer.Serialize(receipt,new JsonSerializerOptions{WriteIndented=true}));
-            File.WriteAllText(Path.Combine(payload,TechnologyPackageOnlyMarker),"Package-only output. Common IIS activation contract not yet qualified.");
             ct.ThrowIfCancellationRequested();
             File.Delete(Path.Combine(payload,PackageIncompleteMarker));
             _runner.Report("[PACKAGE] Package prepared and SHA-256 verified (NOT DEPLOYED): "+payload);
@@ -218,7 +220,7 @@ public sealed partial class DeploymentService
         throw new InvalidOperationException("No installed Visual Studio MSBuild with Web Application targets found. Install the Web Build Tools workload and required .NET Framework targeting pack.");
     }
 
-    private async Task<string> BuildLockedBrowserPackageAsync(DeploymentProfile profile,TechnologyPackagePlan plan,string work,BuildPerformanceTrace trace,CancellationToken ct)
+    private async Task<string> BuildLockedBrowserPackageAsync(DeploymentProfile profile,TechnologyPackagePlan plan,string sourceRoot,string work,BuildPerformanceTrace trace,CancellationToken ct)
     {
         var client=MapInput(work,plan.FrontendRelative);
         var candidates=plan.FrontendOutput.Length>0?new[]{MapInput(client,plan.FrontendOutput)}:
@@ -227,7 +229,7 @@ public sealed partial class DeploymentService
         foreach(var candidate in candidates)
             if(Directory.Exists(candidate)||File.Exists(candidate))
                 throw new IOException("Frontend output path already exists before build. Use a fresh generated output directory or declare frontend.output.");
-        var node=FindPackageTool("node.exe",work,Path.GetDirectoryName(work)!,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe"));
+        var node=FindPackageTool("node.exe",sourceRoot,Path.GetDirectoryName(work)!,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe"));
         var npmCli=Path.Combine(Path.GetDirectoryName(node)!,"node_modules","npm","bin","npm-cli.js");
         if(!File.Exists(npmCli))throw new FileNotFoundException("npm CLI was not found beside the installed node.exe.",npmCli);
         var cache=GetFastCachePaths(profile).NpmCache;
@@ -235,6 +237,9 @@ public sealed partial class DeploymentService
         var install=BuildNpmInstallArguments(profile.DependencyResolutionMode,cache,"ci",ignoreScripts:false);
         _runner.Report("[PACKAGE] npm ci uses the selected dependency policy; project scripts are trusted code, not sandboxed network execution.");
         await trace.MeasureAsync("Locked npm restore",()=>_runner.RunCheckedAsync(node,$"\"{npmCli}\" {install}",client,ct,TimeSpan.FromMinutes(20)));
+        foreach(var candidate in candidates)
+            if(Directory.Exists(candidate)||File.Exists(candidate))
+                throw new IOException("Dependency restore created the designated browser output. Fresh build output cannot be established.");
         await trace.MeasureAsync("Browser frontend build",()=>_runner.RunCheckedAsync(node,$"\"{npmCli}\" run build --loglevel=error",client,ct,TimeSpan.FromMinutes(30)));
         var roots=new List<string>();
         foreach(var candidate in candidates.Where(Directory.Exists))
@@ -317,7 +322,7 @@ public sealed partial class DeploymentService
         }
     }
 
-    internal static void ValidateTechnologyPayload(TechnologyBuildStrategy strategy,string output,CancellationToken ct=default)
+    public static void ValidateTechnologyPayload(TechnologyBuildStrategy strategy,string output,CancellationToken ct=default)
     {
         DeploymentPathSafety.RequirePlainTree(output);
         var files=Directory.EnumerateFiles(output,"*",SearchOption.AllDirectories).ToArray();
@@ -326,7 +331,7 @@ public sealed partial class DeploymentService
         {
             ct.ThrowIfCancellationRequested();
             if(GenericSourceDiscovery.IsPhpEvidence(Path.GetFileName(file)))throw new IOException("PHP output is outside the package scope.");
-            if(Path.GetFileName(file) is TechnologyPackageOnlyMarker or PackageIncompleteMarker)
+            if(new[]{TechnologyPackageOnlyMarker,PackageIncompleteMarker,".deployment-success"}.Contains(Path.GetFileName(file),StringComparer.OrdinalIgnoreCase))
                 throw new IOException("A generated package contains a reserved GWD state marker.");
         }
         if(strategy==TechnologyBuildStrategy.DotNetPublish)
@@ -363,7 +368,7 @@ public sealed partial class DeploymentService
         {
             ct.ThrowIfCancellationRequested();
             var name=Path.GetRelativePath(root,file);
-            if(allowIncompleteMarker&&name==PackageIncompleteMarker)continue;
+            if(allowIncompleteMarker&&(name==PackageIncompleteMarker||name==TechnologyPackageOnlyMarker))continue;
             if(!result.TryAdd(name.Replace('\\','/'),WorkspaceSynchronizer.Hash(file)))throw new IOException("Duplicate package file identity.");
         }
         return result;

@@ -1,0 +1,24 @@
+{
+  "version": "V326.0.0",
+  "parent": "56776fc097a278b8d389626dfeee6fd97c28ae26",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Expose read-only package plan and payload validation methods and public artifact marker for separate smoke assembly.",
+    "Write package-only marker before payload copy; reject that marker at prepared-publish, direct activation, IIS configuration and deployment success boundaries.",
+    "Reject package state markers case-insensitively and require fresh frontend output after npm restore as well as before restore.",
+    "Reject additional SSR/Node indicators including Angular SSR; correct user-facing detection status to distinguish package preparation from IIS activation.",
+    "Record source entry and frontend scope in package receipt; exclude incoming source when resolving node executable."
+  ],
+  "limitations": [
+    "V325 package-only limitations remain: no ordinary Next/Auto Deploy or CLI integration for new strategies, no SSR/non-npm/legacy Core/WASM/strict Git package qualification, no technology-specific IIS activation or rollback yet.",
+    "Windows compilation, runtime smoke, source guards and real tool execution NOT_RUN; no IIS or SQL mutations or Actions run."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

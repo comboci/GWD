@@ -2450,6 +2450,8 @@ public sealed partial class DeploymentService
     public async Task<string> ActivateStagingAsync(DeploymentProfile profile, string stagingFolder, CancellationToken ct = default)
     {
         if (!Directory.Exists(stagingFolder)) throw new DirectoryNotFoundException("Staging folder was not found: " + stagingFolder);
+        if(File.Exists(Path.Combine(stagingFolder,TechnologyPackageOnlyMarker)))
+            throw new IOException("Package-only output cannot be activated by the current IIS deployment engine.");
         await ValidateIisPreflightAsync(profile, ct);
         // Validate the new staging payload and persistent paths before STOP.
         // Recovery never uses an incremental hosted baseline.
@@ -3260,6 +3262,8 @@ public sealed partial class DeploymentService
 
     public async Task ConfigureIisAsync(DeploymentProfile profile, string publishFolder, CancellationToken ct = default)
     {
+        if(File.Exists(Path.Combine(publishFolder,TechnologyPackageOnlyMarker)))
+            throw new IOException("Package-only output cannot be configured on IIS.");
         if (_iisAttempt is null || _iisAttempt.IsDisposed) throw new IOException("IIS deployment target lock is required before CONFIGURE.");
         var iis = Iis();
         var states = await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
@@ -3731,6 +3735,8 @@ public sealed partial class DeploymentService
 
     public void MarkDeploymentSuccessful(string publishFolder)
     {
+        if(File.Exists(Path.Combine(publishFolder,TechnologyPackageOnlyMarker)))
+            throw new IOException("Package-only output cannot be marked as a successful deployment.");
         if (_iisAttempt is { RequiresFullRedeploy: true })
         {
             if (!HasIncompletePayload(publishFolder))

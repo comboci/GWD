@@ -191,7 +191,8 @@ public static partial class GenericSourceDiscovery
         Add("Webpack","webpack");
         Add("Parcel","parcel","parcel-bundler");
         Add("TypeScript","typescript");
-        Add("Node.js server","express","fastify","koa","@nestjs/core","@hapi/hapi");
+        Add("Node.js server","express","fastify","koa","@nestjs/core","@hapi/hapi","@angular/ssr","@angular/platform-server",
+            "@astrojs/node","@astrojs/vercel","@astrojs/netlify","@sveltejs/adapter-node","@remix-run/node","vite-plugin-ssr","vike");
         var dir=Path.GetDirectoryName(file)!;
         var configs=groups["Frontend configuration"].Where(x=>Paths.Equals(Path.GetDirectoryName(x),dir)).Select(Path.GetFileName).ToArray();
         if(configs.Any(x=>Paths.Equals(x,"angular.json"))&&!tech.Contains("Angular"))tech.Add("Angular");

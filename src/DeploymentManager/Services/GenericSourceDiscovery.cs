@@ -275,7 +275,7 @@ public static partial class GenericSourceDiscovery
                 standalone.Kind is WebTechnologyKind.JavaScriptFrontend or WebTechnologyKind.JavaScriptServer?standalone.EntryRoot:null,
                 false,standalone.Kind==WebTechnologyKind.Unknown?"No recognized web application entry was detected.":
                 standalone.Kind==WebTechnologyKind.Ambiguous?"Multiple possible web roots; select the intended application folder.":
-                "Technology recognized; its build/deployment engine is not implemented in this release.",standalone);
+                "Technology recognized; existing IIS deployment is not enabled. Review the separate package preparation plan.",standalone);
         }
         ct.ThrowIfCancellationRequested();
         var info=projects[selected];
@@ -283,7 +283,7 @@ public static partial class GenericSourceDiscovery
         {
             var technology=DescribeProjects(root,projects,selected,info.Kind,info.Label,null,null);
             return Result(selected,web,0,false,null,false,
-                "Technology recognized; its build/deployment engine is not implemented in this release.",technology);
+                "Technology recognized; existing IIS deployment is not enabled. Review the separate package preparation plan.",technology);
         }
         var major=FrameworkMajor(root,selected);
         var frontend=FindFrontend(root,selected,groups["Package manifests"].Where(p=>Paths.Equals(Path.GetFileName(p),"package.json")));

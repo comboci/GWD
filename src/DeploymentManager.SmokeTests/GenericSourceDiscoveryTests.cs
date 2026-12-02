@@ -158,6 +158,8 @@ internal static class GenericSourceDiscoveryTests
         Write(frontendOnly,"deployment.manifest.json","""{"schemaVersion":1,"frontend":{"root":"."}}""");
         Write(frontendOnly,"package.json","""{"scripts":{"build":"next build","start":"next start"},"dependencies":{"next":"15.0.0"}}""");
         Check(!DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(frontendOnly)).CanPrepare,"SSR cannot fall through to static packaging");
+        Write(frontendOnly,"package.json","""{"scripts":{"build":"ng build"},"dependencies":{"@angular/core":"20.0.0","@angular/ssr":"20.0.0"}}""");
+        Check(!DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(frontendOnly)).CanPrepare,"Angular SSR is not silently treated as a browser-only package");
         var staticPayload=Path.Combine(root,"static-payload-fixture");
         Write(staticPayload,"home.htm","<html>ok</html>");Write(staticPayload,"site.css","body{}");
         DeploymentService.ValidateTechnologyPayload(TechnologyBuildStrategy.StaticCopy,staticPayload);

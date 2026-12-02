@@ -1,12 +1,7 @@
 name: GWD Windows build, regression and Portfolio HTTP integration
+# Owner policy: no automatic cloud builds or tests on push.
+# Run manually only after the owner explicitly requests GitHub Actions.
 on:
-  push:
-    paths:
-      - 'src/DeploymentManager/**'
-      - 'src/DeploymentManager.SmokeTests/**'
-      - 'tests/**'
-      - 'Directory.Build.props'
-      - '.github/workflows/portfolio-http.yml'
   workflow_dispatch:
 permissions:
   contents: read

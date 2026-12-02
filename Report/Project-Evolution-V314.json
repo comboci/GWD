@@ -13,5 +13,12 @@
     "No live IIS/SQL acceptance; full generic lifecycle and neutral mode pending",
     "No production changes"
   ],
-  "ownerEnvironmentChanged": false
+  "ownerEnvironmentChanged": false,
+  "initialCi": {
+    "windowsBuild": "PASS",
+    "newDiscoveryTests": "PASS",
+    "legacyGuard": "FAILED_SUPERSEDED_IMPLEMENTATION_ASSERTION",
+    "runId": 46882588530
+  },
+  "followup": "Guard updated to verify equivalent discovery safety; direct Main per owner. New CI pending."
 }

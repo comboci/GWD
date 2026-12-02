@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V305-R",
+  "release": "V306-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -110,9 +110,9 @@
       "file": "src/DeploymentManager/Services/DeploymentService.cs",
       "historicalBlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
       "v289BlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
-      "currentBlobSha": "2ffc1652bdd3478416f4d6db0674c9254788d502",
+      "currentBlobSha": "e5fcf4695a1f6b0ea573301e6568e78381916fbc",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V304 dedicated HTTP-only Portfolio deployment changes retained; V305 adds read-only source SHA256 prefetch lifecycle and consumes only completed advisory inventory after workspace lease; V303 release identity, V302 fingerprints, and existing IIS/SQL/recovery gates remain."
+      "reason": "V306 combines a required locked offline npm workspace install with cache validation only for absent node_modules, retaining offline NuGet restore, installed-tree/tool checks, isolated manual validation, cancellation, and V305/V304 source, HTTP/IIS/SQL/recovery gates."
     },
     {
       "file": "src/DeploymentManager/Services/EmailNotificationService.cs",
@@ -241,7 +241,8 @@
     "tests/verify-v301-workspace-performance.cjs",
     "tests/verify-v302-fingerprint.cjs",
     "tests/verify-v303-release-metadata.cjs",
-    "tests/verify-v305-source-prefetch.cjs"
+    "tests/verify-v305-source-prefetch.cjs",
+    "tests/verify-v306-dependencies.cjs"
   ],
   "anchors": [
     {

@@ -308,6 +308,29 @@ internal static class WorkspaceSyncTests
         Check(UseWarm(CaptureWarm(), differentSource).Verified == 1 &&
             warmLogs.Any(l => l.Contains("Prefetch not adopted: source root changed")),
             "Different source root cannot consume speculative evidence");
+        // V306: combined offline clean installation is eligible only when
+        // npm must create node_modules and a real lockfile is present.
+        var depsRoot = Path.Combine(root, "offline-dependency-fixture");
+        Write(depsRoot, "package.json", "{\"name\":\"fixture\",\"version\":\"1.0.0\"}");
+        var combine = typeof(DeploymentService).GetMethod("CanCombineOfflineFrontendInstall", BindingFlags.Static | BindingFlags.NonPublic)!;
+        bool CanCombine() => (bool)combine.Invoke(null, new object[] { depsRoot })!;
+        Check(!CanCombine(), "Unlocked frontend retains isolated offline validation");
+        Write(depsRoot, "package-lock.json", "{}");
+        Check(CanCombine(), "Locked frontend with no node_modules qualifies for single clean workspace installation");
+        Directory.CreateDirectory(Path.Combine(depsRoot, "node_modules"));
+        Check(!CanCombine(), "Existing node_modules remains intact and uses ordinary dependency validation");
+        Directory.Delete(Path.Combine(depsRoot, "node_modules"));
+        Write(depsRoot, "node_modules", "not a directory");
+        Check(!CanCombine(), "Non-directory node_modules does not qualify");
+        File.Delete(Path.Combine(depsRoot, "node_modules"));
+        File.Delete(Path.Combine(depsRoot, "package-lock.json"));
+        Write(depsRoot, "npm-shrinkwrap.json", "{}");
+        Check(CanCombine(), "npm shrinkwrap is accepted as a locked clean-install input");
+        Directory.CreateDirectory(Path.Combine(depsRoot, "package-lock.json"));
+        Check(!CanCombine(), "Unsafe alternate lockfile cannot qualify for combined install");
+        Directory.Delete(Path.Combine(depsRoot, "package-lock.json"));
+        File.Delete(Path.Combine(depsRoot, "package.json"));
+        Check(!CanCombine(), "Missing frontend package manifest cannot qualify");
         Console.WriteLine("WORKSPACE REGRESSION TESTS COMPLETE");
     }
 }

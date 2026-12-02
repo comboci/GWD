@@ -1259,7 +1259,7 @@ public sealed partial class DeploymentService
         }
         else if (profile.OfflineBuild)
         {
-            var validation = await trace.MeasureAsync("Offline dependency validation", () => ValidateOfflinePackageAsync(profile, ct), "Validates NuGet/npm readiness for Offline Only mode.");
+            var validation = await trace.MeasureAsync("Offline dependency validation", () => ValidateOfflinePackageForBuildAsync(profile, ct), "Validates NuGet/npm readiness; combines a required clean locked npm install with validation when the stable workspace has no node_modules.");
             _runner.Report($"[OFFLINE] Offline Package Validation: {(validation.Ok ? "PASSED" : "FAILED")}");
             if (!validation.Ok)
             {
@@ -1718,10 +1718,12 @@ public sealed partial class DeploymentService
         var frontendWorkRequired = frontendChanged || dependenciesChanged || backendChanged;
         _runner.Report($"[LOCAL] Frontend changed: {frontendChanged}; Backend changed: {backendChanged}; Dependencies changed: {dependenciesChanged}");
 
+        var frontendInstalledDuringValidation = false;
         if (profile.OfflineBuild && !dependenciesReady)
         {
-            var validation = await trace.MeasureAsync("Offline dependency validation", () => ValidateOfflinePackageAsync(profile, ct), "Runs only when dependency fingerprints changed or no trusted state exists.");
+            var validation = await trace.MeasureAsync("Offline dependency validation", () => ValidateOfflinePackageForBuildAsync(profile, ct), "Runs only when dependency fingerprints changed or no trusted state exists; a required clean locked install can also prepare the build workspace.");
             if (!validation.Ok) throw new InvalidOperationException(validation.Detail);
+            frontendInstalledDuringValidation = validation.FrontendInstalledForBuild;
             dependenciesReady = true;
         }
         else
@@ -1734,8 +1736,10 @@ public sealed partial class DeploymentService
             var client = FindClientFolder(profile) ?? throw new InvalidOperationException("Node.js is required but no package.json was found under the selected source.");
             var npm = EnvironmentService.ResolveExecutable("npm.cmd", @"C:\Program Files\nodejs\npm.cmd");
             var health = trace.Measure("Frontend dependency check", () => CheckFrontendDependenciesFast(client), "Fast local node_modules/tool validation.");
-            if (!health.Ok || dependenciesChanged)
+            if (!health.Ok || (dependenciesChanged && !frontendInstalledDuringValidation))
                 await trace.MeasureAsync("Frontend dependency repair", () => RepairFrontendDependenciesAsync(npm, client, profile, ct), "Repairs only an incomplete or changed frontend dependency set.");
+            else if (frontendInstalledDuringValidation)
+                trace.AddSkipped("Frontend dependency repair", "Exact locked offline installation already completed in this build's validation stage; local tool check passed.");
             var build = await trace.MeasureAsync("Frontend incremental build", () => _runner.RunAsync(npm, "run build --loglevel=error", client, ct), "Runs only when the frontend fingerprint changed.");
             if (build.ExitCode != 0) ThrowBuildFailure(npm, build);
         }
@@ -1832,7 +1836,7 @@ public sealed partial class DeploymentService
             {
                 await _runner.RunCheckedAsync(npm, arguments, clientFolder, ct, TimeSpan.FromMinutes(2));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 if (LooksLikeBrokenNativeFrontendBinary(ex.ToString()))
                 {
@@ -1885,7 +1889,7 @@ public sealed partial class DeploymentService
             catch (Exception cleanupEx) { throw new InvalidOperationException("Could not remove the broken esbuild package from the stable workspace: " + folder + ". " + cleanupEx.Message, cleanupEx); }
         }
         try { await _runner.RunCheckedAsync(npm, arguments, clientFolder, ct, timeout); }
-        catch (Exception retryEx) { throw new InvalidOperationException("Automatic esbuild native-binary repair was attempted once, but npm still failed. The source folder was not modified; review Diagnostics for the retry output. " + retryEx.Message, retryEx); }
+        catch (Exception retryEx) when (retryEx is not OperationCanceledException) { throw new InvalidOperationException("Automatic esbuild native-binary repair was attempted once, but npm still failed. The source folder was not modified; review Diagnostics for the retry output. " + retryEx.Message, retryEx); }
     }
 
     private static string BuildNpmInstallArguments(string mode, string cache, string command, bool ignoreScripts)
@@ -1911,7 +1915,11 @@ public sealed partial class DeploymentService
 
     private static bool IsOfflineOnly(DeploymentProfile profile) => NormalizeDependencyMode(profile.DependencyResolutionMode) == "Offline Only";
 
-    public sealed record OfflinePackageValidation(bool Ok, string Detail);
+    public sealed record OfflinePackageValidation(bool Ok, string Detail)
+    {
+        // Per invocation only. Never persist as readiness or trust across builds.
+        internal bool FrontendInstalledForBuild { get; init; }
+    }
     private sealed record OfflinePaths(string Root, string NugetPackages, string NugetFeed, string Config, string NpmCache, string Metadata);
 
     private static OfflinePaths GetOfflinePaths(DeploymentProfile profile)
@@ -2146,7 +2154,85 @@ public sealed partial class DeploymentService
         return await ValidateOfflinePackageCoreAsync(profile, ct);
     }
 
-    private async Task<OfflinePackageValidation> ValidateOfflinePackageCoreAsync(DeploymentProfile profile, CancellationToken ct)
+    // Only the source-build pipeline calls this after verified stable workspace
+    // preparation. Public Prepare/Validate keeps its isolated cache test.
+    private Task<OfflinePackageValidation> ValidateOfflinePackageForBuildAsync(DeploymentProfile profile, CancellationToken ct)
+    {
+        if (!IsOfflineOnly(profile))
+            return Task.FromResult(new OfflinePackageValidation(false, "Offline dependency validation requires Offline Only mode."));
+        return ValidateOfflinePackageCoreAsync(profile, ct, installForBuild: true);
+    }
+
+    private static bool CanCombineOfflineFrontendInstall(string client)
+    {
+        try
+        {
+            // npm ci can replace node_modules. Only adopt when it is absent,
+            // not a file, populated tree, or even a dangling reparse point.
+            DeploymentPathSafety.Normalize(client);
+            var modules = Path.Combine(client, "node_modules");
+            try { _ = File.GetAttributes(modules); return false; }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+            bool RegularFile(string path)
+            {
+                if (!File.Exists(path)) return false;
+                return (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0;
+            }
+            if (!RegularFile(Path.Combine(client, "package.json"))) return false;
+            // Both lock names are recognized by npm. Reject unsafe existing
+            // alternatives rather than allowing npm to prefer a linked file.
+            var lockPresent = false;
+            foreach (var name in new[] { "npm-shrinkwrap.json", "package-lock.json" })
+            {
+                var path = Path.Combine(client, name);
+                FileAttributes attributes;
+                try { attributes = File.GetAttributes(path); }
+                catch (FileNotFoundException) { continue; }
+                catch (DirectoryNotFoundException) { continue; }
+                if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return false;
+                lockPresent = true;
+            }
+            return lockPresent;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<OfflinePackageValidation> InstallLockedOfflineFrontendForBuildAsync(string npm, string client,
+        string cache, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        // Recheck immediately before the actual npm operation; if the directory
+        // is no longer absent, use the isolated cache-validation path instead.
+        if (!CanCombineOfflineFrontendInstall(client))
+        {
+            var isolated = await ValidateNpmOfflineCacheFromCleanInstallAsync(npm, client, cache, ct);
+            return isolated.ExitCode == 0
+                ? new(true, "Offline npm cache validated in isolated temporary directory.")
+                : new(false, "Offline frontend dependency validation failed from a clean temporary install. " + isolated.Error);
+        }
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var args = BuildNpmInstallArguments("Offline Only", cache, "ci", ignoreScripts: false);
+        _runner.Report("[OFFLINE][COMBINED] Required clean locked npm installation in the verified build workspace; isolated duplicate extraction is skipped.");
+        var install = await _runner.RunAsync(npm, args, client, ct, TimeSpan.FromMinutes(5));
+        if (install.ExitCode != 0)
+        {
+            if (!LooksLikeBrokenNativeFrontendBinary(install.Output + "\n" + install.Error))
+                return new(false, "Offline locked frontend installation failed. No npm Internet fallback attempted. " + install.Error);
+            // Retain the existing bounded native-binary recovery behavior.
+            await RepairBrokenEsbuildAndRetryAsync(npm, args, client, ct, TimeSpan.FromMinutes(2));
+        }
+        ct.ThrowIfCancellationRequested();
+        _runner.Report($"[OFFLINE][COMBINED] Locked workspace installation succeeded; elapsedMs={timer.ElapsedMilliseconds}. Build-time dependency/tool checks remain required.");
+        return new OfflinePackageValidation(true, "Offline npm cache validated by actual locked workspace installation.")
+            { FrontendInstalledForBuild = true };
+    }
+
+    private async Task<OfflinePackageValidation> ValidateOfflinePackageCoreAsync(DeploymentProfile profile, CancellationToken ct,
+        bool installForBuild = false)
     {
         if (profile.BuildMode == "Prepared IIS Publish") return new(true, "Prepared publish folder is available; source build is skipped.");
         if (!File.Exists(profile.ApiProjectPath)) return new(false, "ASP.NET Core project file is missing.");
@@ -2171,6 +2257,13 @@ public sealed partial class DeploymentService
                 if (client is null) return new(false, "Frontend was detected but package.json is missing.");
                 var npm = EnvironmentService.ResolveExecutable("npm.cmd", @"C:\Program Files\nodejs\npm.cmd");
                 if (!Directory.Exists(paths.NpmCache)) return new(false, "Frontend npm offline cache is missing: " + paths.NpmCache);
+                if (installForBuild && profile.BuildMode is ("Full IIS Deploy" or "Fast Local Test") &&
+                    CanCombineOfflineFrontendInstall(client))
+                {
+                    var combined = await InstallLockedOfflineFrontendForBuildAsync(npm, client, paths.NpmCache, ct);
+                    if (!combined.Ok) return combined;
+                    return combined with { Detail = $"Offline Package: READY. {combined.Detail} Local dependency root: {paths.Root}" };
+                }
                 var install = await ValidateNpmOfflineCacheFromCleanInstallAsync(npm, client, paths.NpmCache, ct);
                 if (install.ExitCode != 0)
                     return new(false, "Offline frontend dependency validation failed from a clean temporary install. Required npm packages are unavailable in the local cache. Internet npm is disabled. " + install.Error);

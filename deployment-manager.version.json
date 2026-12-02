@@ -1,6 +1,6 @@
 {
-  "version": "305.0.0",
+  "version": "306.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V305 — read-only source SHA256 prefetch; preserves V304 dedicated HTTP-only Portfolio workflow; Windows acceptance pending"
+  "commitNote": "V306 — combine required locked offline npm workspace installation with validation; retain NuGet, dependency checks and V304 Portfolio HTTP workflow"
 }

@@ -177,8 +177,9 @@ internal static class GenericSourceDiscoveryTests
             staticPlan.SupportsStandardWorkflow("Fast Local Test")&&!staticPlan.SupportsStandardWorkflow("Prepared IIS Publish"),
             "Browser package has explicit standard source workflow modes only");
         var classicPlan=DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(classic,Path.Combine(classic,"Legacy.vbproj")));
-        Check(classicPlan.SupportsStandardWorkflow("Fast Local Test")&&!classicPlan.SupportsStandardWorkflow("Full IIS Deploy"),
-            "Classic package build allowed, classic IIS activation fails closed");
+        Check(classicPlan.SupportsStandardWorkflow("Fast Local Test")&&classicPlan.SupportsStandardWorkflow("Full IIS Deploy")&&
+            classicPlan.SupportsStandardWorkflow("Fast IIS Update")&&!classicPlan.SupportsStandardWorkflow("Prepared IIS Publish"),
+            "Classic source modes enabled; prepared and foreign payload promotion remain blocked");
         Check(DeploymentService.SelectBrowserEntry(new[]{"home.htm","css/site.css"})=="home.htm"&&
             DeploymentService.SelectBrowserEntry(new[]{"other.html","index.html"})=="index.html",
             "Static default document supports non-index and conventional index entry");
@@ -189,8 +190,31 @@ internal static class GenericSourceDiscoveryTests
               IisHostingContract.For(TechnologyBuildStrategy.StaticCopy) is {ManagedRuntimeVersion:"",ActivationQualified:true},
             "Modern Core and browser hosting map to No Managed Code");
         var clr=IisHostingContract.For(TechnologyBuildStrategy.ClassicMsBuild);
-        Check(clr.ManagedRuntimeVersion=="v4.0"&&clr.RequiredFeatures.Contains("IIS-ASPNET45")&&!clr.ActivationQualified,
-            "Classic CLR v4 target contract independent of activation readiness");
+        Check(clr.ManagedRuntimeVersion=="v4.0"&&clr.RequiredFeatures.Contains("IIS-ASPNET45")&&clr.ActivationQualified&&!clr.Enable32Bit,
+            "Classic activation contract requires CLR v4 x64 and ASP.NET IIS features");
+        var xmlFixture=Path.Combine(root,"classic-binding");
+        Write(xmlFixture,"web.config","""<configuration><appSettings><add key="Keep" value="Yes"/></appSettings><connectionStrings><clear/><add name="Main" providerName="System.Data.SqlClient" connectionString="Server=old;Database=old;User ID=old;Password=old;Encrypt=True"/></connectionStrings></configuration>""");
+        var classicConfig=Path.Combine(xmlFixture,"web.config");
+        var cp=new DeploymentProfile{DatabaseMode=DatabaseContract.SqlServer,DatabaseProvider="SqlServer",ConnectionStringName="Main",
+            DatabaseName="Synthetic",SqlInstance="localhost",UseWindowsAuthentication=true};
+        var original=File.ReadAllText(classicConfig);
+        var bound=ClassicDatabaseConfiguration.Bind(classicConfig,cp);
+        var boundXml=System.Xml.Linq.XDocument.Parse(bound);
+        var cs=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder((string)boundXml.Descendants("connectionStrings").Single().Elements("add").Single().Attribute("connectionString")!);
+        Check(cs.DataSource=="localhost"&&cs.InitialCatalog=="Synthetic"&&cs.IntegratedSecurity&&cs.Password==""&&
+            boundXml.Descendants("appSettings").Single().Elements("add").Single().Attribute("value")?.Value=="Yes"&&
+            File.ReadAllText(classicConfig)==original,"Classic XML bind preserves unrelated settings, removes embedded SQL credentials and never writes source");
+        bool rejectClassic=false;
+        cp.UseWindowsAuthentication=false;
+        try{ClassicDatabaseConfiguration.Bind(classicConfig,cp);}catch(IOException){rejectClassic=true;}
+        Check(rejectClassic,"Classic SQL auth cannot silently substitute administrative credentials");
+        cp.UseWindowsAuthentication=true;
+        Write(xmlFixture,"web.config","""<configuration><connectionStrings configSource="external.config"/></configuration>""");
+        rejectClassic=false;try{ClassicDatabaseConfiguration.Bind(classicConfig,cp);}catch(IOException){rejectClassic=true;}
+        Check(rejectClassic,"External connection configuration fails closed");
+        Check(DeploymentService.ValidateClassicHealthPath("/Default.aspx")=="/Default.aspx"&&DeploymentService.ValidateClassicHealthPath("/health")=="/health","Explicit classic application health routes accepted");
+        rejectClassic=false;try{DeploymentService.ValidateClassicHealthPath("/index.html");}catch(IOException){rejectClassic=true;}
+        Check(rejectClassic,"Static health path is not a classic application health proof");
         IisHostingContract.ValidateNewIdentity("Synthetic Web","SyntheticPool",5089,"test.example");
         IisHostingContract.RequireUnoccupied("Synthetic Web","SyntheticPool",5089,Array.Empty<IisSiteInfo>(),Array.Empty<IisAppPoolInfo>());
         bool occupied=false;

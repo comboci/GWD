@@ -12,7 +12,7 @@ public sealed record IisHostingContract(TechnologyBuildStrategy Strategy,string 
             =>new(strategy,"","Integrated",false,["IIS-StaticContent","IIS-DefaultDocument"],true),
         TechnologyBuildStrategy.ClassicMsBuild or TechnologyBuildStrategy.ClassicWebSiteCompiler
             =>new(strategy,"v4.0","Integrated",false,["IIS-StaticContent","IIS-DefaultDocument","IIS-ASPNET45",
-                "IIS-NetFxExtensibility45","IIS-ISAPIExtensions","IIS-ISAPIFilter"],false),
+                "IIS-NetFxExtensibility45","IIS-ISAPIExtensions","IIS-ISAPIFilter"],true),
         _=>throw new InvalidOperationException("No reviewed IIS runtime contract for this technology.")
     };
 

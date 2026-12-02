@@ -18,6 +18,13 @@ public sealed partial class DeploymentService
         var actual=await GetSitePhysicalPathAsync(profile,ct);
         if(string.IsNullOrWhiteSpace(actual)||!PathsEqual(actual,publishFolder))
             throw new IOException("Database preparation target path differs from configured IIS path.");
+        if(_classicActivation is not null||File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
+        {
+            RequireCurrentClassicRelease(profile,publishFolder,staging:false,ct);
+            await RequireClassicDatabaseAsync(profile,ct);
+            _runner.Report("[DATABASE] Classic web.config already bound in verified staging; existing database checked without creation, grants or schema mutation.");
+            return;
+        }
         // Validate published settings before SQL creation, then reapply them
         // after SQL provisioning because the verified runtime login can change.
         if(!DatabaseContract.NeedsSql(profile))WriteConnectionString(publishFolder,profile);
@@ -28,6 +35,13 @@ public sealed partial class DeploymentService
 
     public async Task VerifyDatabaseAfterStartupAsync(DeploymentProfile profile,CancellationToken ct=default)
     {
+        if(_classicActivation is not null||File.Exists(Path.Combine(profile.HostingRoot,ClassicReleaseManifest)))
+        {
+            RequireCurrentClassicRelease(profile,profile.HostingRoot,staging:false,ct);
+            await RequireClassicDatabaseAsync(profile,ct);
+            _runner.Report("[DATABASE][POST-START] Existing classic database selection verified; application schema and data rollback are not asserted.");
+            return;
+        }
         var detail=await DatabaseLifecycle.VerifyAfterStartupAsync(profile,_sql,ct);
         _runner.Report("[DATABASE][POST-START] "+detail);
     }

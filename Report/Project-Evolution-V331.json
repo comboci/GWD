@@ -1,0 +1,26 @@
+{
+  "version": "V331.0.0",
+  "parent": "2d3e826053608747b3a9e491f699a81e3eeec948",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Classic ASP.NET v4 x64 Integrated activation strategy uses common current-attempt staging, initial target authorization, IIS stop/backup/atomic swap/start/recovery, and success gate.",
+    "Classic web.config literal named connection transform; existing local integrated SQL with pre-provisioned mapped application-pool principal or existing external SQLite/ACE file only; no GWD database creation, login grants, migrations or schema changes.",
+    "SHA256 classic package manifest and current-attempt proof; verify live loopback HTTP release marker plus configured dynamic application health route; no optional root fallback, no claimed semantic version or schema verification.",
+    "Classic first install can use existing safe empty target or explicit initial provisioning after verified staging. Existing completed classic release only, same database binding. Runtime/pool checked before mutation and after STOP.",
+    "Synthetic regression fixtures authored for runtime mapping, named XML connection rewrite, external/unsupported auth rejection and dynamic health route."
+  ],
+  "limitations": [
+    "GUI mode/runtime/database page wiring follows in next commit; this commit is engine integration.",
+    "Classic x64 only, Compatible version modes, existing DB only, no SQL Authentication, no automatic ACL grants on external database, no migrations or nested/protected/external configs, no mutable content in hosted tree, no cross-technology migration, remote/CLI initial creation or interrupted initial recovery.",
+    "Database data rollback is not implemented; file/IIS rollback is distinct. App-owned health must be supplied; live running assembly semantic identity not proven.",
+    "Windows compilation, runtime tests, source guard execution, GitHub Actions, SQL/IIS mutation not run."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

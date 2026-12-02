@@ -80,10 +80,11 @@ public sealed partial class DeploymentService
         }
         else
         {
-            if(!runtime.ActivationQualified)throw new IOException("Classic CLR v4 activation is not qualified; prepare an empty target only.");
+            if(!runtime.ActivationQualified)throw new IOException("IIS activation strategy is not qualified.");
             if(!profile.CreateBackupBeforeDeployment||!profile.KeepPreviousDeploymentForRollback)
                 throw new IOException("Enable backup and automatic rollback before first installation.");
             if(package.IsBrowser)RequireBrowserProfile(profile);
+            if(package.IsClassic)RequireClassicProfile(profile);
             if(source.Ready&&(source.FrameworkMajor!=profile.TargetFrameworkMajor||source.RequiresNode!=profile.RequiresNode))
                 throw new IOException("Source runtime changed; recheck source selection.");
         }
@@ -179,6 +180,8 @@ public sealed partial class DeploymentService
         if(browser!=(plan.Strategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild))
             throw new IOException("Staged payload technology differs from authorized initial IIS target.");
         if(browser)RequireCurrentBrowserRelease(profile,staging,staging:true,ct);
+        else if(plan.Strategy is TechnologyBuildStrategy.ClassicMsBuild or TechnologyBuildStrategy.ClassicWebSiteCompiler)
+            RequireCurrentClassicRelease(profile,staging,staging:true,ct);
         else
         {
             if(!HasIncompletePayload(staging))throw new IOException("First-install staging is not marked as a current incomplete deployment.");

@@ -26,7 +26,8 @@ public sealed partial class DeploymentService
             _runner.Report("[LOCAL] Technology package validation only; IIS, databases and hosted files remain unchanged.");
             return await PrepareTechnologyPackageAsync(profile,ct);
         }
-        if(!plan.IsBrowser)throw new IOException("Classic ASP.NET deployment remains blocked; use Fast Local Test for package preparation.");
+        if(plan.IsClassic)return await PublishClassicWorkflowAsync(profile,source,plan,ct);
+        if(!plan.IsBrowser)throw new IOException("No supported technology activation strategy.");
         RequireBrowserProfile(profile);
         foreach(var root in new[]{source.Root,MapInput(source.Root,plan.EntryRelative)}.Distinct(StringComparer.OrdinalIgnoreCase))
         {

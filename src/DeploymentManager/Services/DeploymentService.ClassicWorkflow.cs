@@ -57,8 +57,8 @@ public sealed partial class DeploymentService
         if(profile.DatabaseMode==DatabaseContract.Local)
         {
             var file=DatabaseContract.RequireExistingLocalFile(profile);
-            DeploymentPathSafety.RequireSeparate(file,Path.Combine(profile.DeploymentRoot,"Staging"));
-            DeploymentPathSafety.RequireSeparate(file,Path.Combine(profile.DeploymentRoot,"BuildPackages"));
+            DeploymentPathSafety.RequireSeparate(Path.GetDirectoryName(file)!,Path.Combine(profile.DeploymentRoot,"Staging"));
+            DeploymentPathSafety.RequireSeparate(Path.GetDirectoryName(file)!,Path.Combine(profile.DeploymentRoot,"BuildPackages"));
         }
     }
 
@@ -97,13 +97,13 @@ public sealed partial class DeploymentService
         if(profile.DatabaseMode==DatabaseContract.Local)
         {
             var file=DatabaseContract.RequireExistingLocalFile(profile);
-            DeploymentPathSafety.RequireSeparate(file,Path.Combine(profile.DeploymentRoot,"Staging"));
-            DeploymentPathSafety.RequireSeparate(file,Path.Combine(profile.DeploymentRoot,"BuildPackages"));
+            DeploymentPathSafety.RequireSeparate(Path.GetDirectoryName(file)!,Path.Combine(profile.DeploymentRoot,"Staging"));
+            DeploymentPathSafety.RequireSeparate(Path.GetDirectoryName(file)!,Path.Combine(profile.DeploymentRoot,"BuildPackages"));
             return new(true,"Existing external SQLite/Access file checked; matching x64 provider and application-pool access must already be configured.");
         }
         if(!DatabaseContract.NeedsSql(profile)||!profile.UseWindowsAuthentication||
-            SqlServerService.LocalSaRecoveryInstance(profile.SqlInstance) is null)
-            throw new IOException("Classic SQL supports an existing local database with Windows Authentication only.");
+            SqlServerService.LocalSaRecoveryInstance(profile.SqlInstance) is null||string.IsNullOrWhiteSpace(profile.ConnectionStringName))
+            throw new IOException("Classic SQL supports an existing local database with named Windows-authenticated connection only.");
         // Use the ordinary verified administrative connection for read-only
         // inventory. Never place its credentials in the classic application.
         if(!(await _sql.InspectDatabasePlacementAsync(profile,ct)).Exists)
@@ -150,6 +150,8 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')),DB_N
             var prior=ReadClassicRelease(target,ct);
             if(prior.DatabaseBinding!=ClassicDatabaseBinding(profile))
                 throw new IOException("Classic database identity change requires separate migration and recovery review.");
+            if(prior.HealthPath!=profile.HealthPath)
+                throw new IOException("Changing an established classic health route requires explicit recovery review; rollback must verify the previous route.");
         }
     }
 

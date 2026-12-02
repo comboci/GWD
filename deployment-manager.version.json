@@ -1,6 +1,6 @@
 {
-  "version": "331.0.0",
+  "version": "332.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V331 candidate — classic CLR v4 activation and existing database binding; NOT ACCEPTED"
+  "commitNote": "V332 candidate — classic standard workflow, runtime and existing database controls; NOT ACCEPTED"
 }

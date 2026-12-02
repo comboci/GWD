@@ -1,0 +1,24 @@
+{
+  "version": "V332.0.0",
+  "parent": "37cce5ec272050e43d011c16354adcb0dc31ea7b",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Standard Next, Auto Deploy and Review recognize classic Full/Fast IIS modes; environment checks ASP.NET v4 IIS features instead of Core hosting bundle, and existing IIS stage verifies CLR v4 x64 Integrated pool.",
+    "Existing database page validates classic preexisting local Windows-authenticated SQL and mapped pool principal or existing external SQLite/Access files; disallows new DB storage/SQLite auto-initialization in classic path. Deployment preflight uses read-only existing DB checks, no timed SA reset.",
+    "Existing database deployment requires explicit operator acknowledgement of external database backup and schema-change limitations. Configuration and data separation retained; previous classic health route and DB binding cannot change during update.",
+    "Review and IIS labels communicate real classic runtime and dynamic Health Path requirement; no separate wizard."
+  ],
+  "limitations": [
+    "Classic deployment is source-authored candidate, not runtime-qualified. Requires compatible dedicated local Single Folder x64 pool, verified backup/rollback, app-owned dynamic health, existing databases only, no unreviewed migrations, and external mutable data. SQL login provisioning, SQL Authentication, remote IIS, strict version/Git modes, nested/protected/external configs, and interrupted first install recovery remain blocked.",
+    "Database rollback/restore does not follow file rollback. SQL placement, mapped principal and HTTP health do not prove application schema or database semantics. External file provider and ACL must be installed/configured independently.",
+    "Windows build, smoke tests, source guard execution, GitHub Actions, live IIS or SQL operations NOT_RUN; classic smoke fixtures authored in V331."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

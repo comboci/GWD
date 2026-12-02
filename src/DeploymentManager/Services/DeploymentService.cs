@@ -2637,7 +2637,7 @@ public sealed partial class DeploymentService
                 DeploymentPathSafety.RequirePlainTree(preparedRelease);
                 if(!browser&&!classic) PreservePersistentDirectories(profile, fullTarget, preparedRelease, ct);
                 // Copy old configuration before swapping, never after activation.
-                foreach (var relative in classic?Array.Empty<string>():profile.PreserveProductionFiles ?? Array.Empty<string>())
+                foreach (var relative in classic ? Array.Empty<string>() : (profile.PreserveProductionFiles ?? Array.Empty<string>()))
                 {
                     if (string.IsNullOrWhiteSpace(relative)) continue;
                     var previous = DeploymentPathSafety.RelativeFile(fullTarget, relative);

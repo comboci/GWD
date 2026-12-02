@@ -78,8 +78,11 @@ public sealed partial class WizardForm : Form
     private bool UsesModernDotNet => !BrowserWorkflow&&!ClassicWorkflow;
     private bool StandardModeAllowed => UsesModernDotNet||
         (BrowserWorkflow&&_profile.BuildMode is ("Fast Local Test" or "Full IIS Deploy" or "Fast IIS Update"))||
-        (ClassicWorkflow&&_profile.BuildMode=="Fast Local Test");
+        (ClassicWorkflow&&_profile.BuildMode is ("Fast Local Test" or "Full IIS Deploy" or "Fast IIS Update"));
     private bool BrowserDatabaseAllowed => !BrowserWorkflow||_profile.BuildMode=="Fast Local Test"||_profile.DatabaseMode==DatabaseContract.None;
+    private bool ClassicDatabaseAllowed => !ClassicWorkflow||_profile.BuildMode=="Fast Local Test"||
+        !DatabaseContract.NeedsSql(_profile)||(_profile.UseWindowsAuthentication&&SqlServerService.LocalSaRecoveryInstance(_profile.SqlInstance) is not null);
+    private bool TechnologyDatabaseAllowed => BrowserDatabaseAllowed&&ClassicDatabaseAllowed;
     private void ApplyWorkflowTechnology(SourcePreview preview)
     {
         _standardBuildStrategy=preview.PackagePlan is {CanPrepare:true} plan
@@ -1020,7 +1023,7 @@ public sealed partial class WizardForm : Form
             2 => FreshEnvironment || _environmentScanTask is { IsCompleted: false },
             3 => localOnly || _iisState.Installed,
             4 => InstallersPageReady(),
-            5 => BrowserDatabaseAllowed && _profile.DatabaseMode != DatabaseContract.Unknown && (localOnly || IsRemoteTarget || _profile.DatabaseMode == DatabaseContract.None || _profile.DatabaseMode == DatabaseContract.Local || (DatabaseContract.NeedsSql(_profile) && !string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified)),
+            5 => TechnologyDatabaseAllowed && _profile.DatabaseMode != DatabaseContract.Unknown && (localOnly || IsRemoteTarget || _profile.DatabaseMode == DatabaseContract.None || _profile.DatabaseMode == DatabaseContract.Local || (DatabaseContract.NeedsSql(_profile) && !string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified)),
             6 => localOnly || !string.IsNullOrWhiteSpace(_profile.HostingRoot),
             7 => true,
             _ => false
@@ -1083,7 +1086,7 @@ public sealed partial class WizardForm : Form
         return EnsureNavigationSourceReadiness();
     }
 
-    private bool CanAutoDeployStart() => StandardModeAllowed && BrowserDatabaseAllowed && _profile.DatabaseMode != DatabaseContract.Unknown && EnsureNavigationSourceReadiness();
+    private bool CanAutoDeployStart() => StandardModeAllowed && TechnologyDatabaseAllowed && _profile.DatabaseMode != DatabaseContract.Unknown && EnsureNavigationSourceReadiness();
 
     private static string NormalizeDependencyMode(string? mode)
     {
@@ -1213,8 +1216,9 @@ public sealed partial class WizardForm : Form
                         break;
 
                     case 5:
-                        if(!BrowserDatabaseAllowed)throw new InvalidOperationException("Browser-only IIS hosting requires No Database; a separate API's database is not provisioned here.");
+                        if(!TechnologyDatabaseAllowed)throw new InvalidOperationException("Browser hosting requires No Database; classic SQL requires an existing local Windows-authenticated database.");
                         DatabaseContract.RequireSelection(_profile);
+                        if(ClassicWorkflow){if(!await EnsureDatabasePlacementAsync(ct))return;break;}
                         if (_profile.DatabaseMode == DatabaseContract.None || IsRemoteTarget || string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
                         if (_profile.DatabaseMode == DatabaseContract.Local)
                         {
@@ -1375,8 +1379,9 @@ public sealed partial class WizardForm : Form
                         throw new InvalidOperationException("No SQL Server engine is installed. Download or choose a SQL Server Express installer before continuing.");
                     break;
                 case 5:
-                    if(!BrowserDatabaseAllowed)throw new InvalidOperationException("Browser-only IIS hosting requires No Database; correct the provider on this page.");
+                    if(!TechnologyDatabaseAllowed)throw new InvalidOperationException("Browser hosting requires No Database; classic SQL requires an existing local Windows-authenticated database.");
                     DatabaseContract.RequireSelection(_profile);
+                    if(ClassicWorkflow){if(!await EnsureDatabasePlacementAsync())return;break;}
                     if (_profile.DatabaseMode == DatabaseContract.None || IsRemoteTarget || string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
                     if (_profile.DatabaseMode == DatabaseContract.Local)
                     {
@@ -1514,6 +1519,9 @@ public sealed partial class WizardForm : Form
             if(!plan.SupportsStandardWorkflow(mode))throw new InvalidOperationException(plan.Detail+" Selected mode is not qualified for this technology.");
             if(requireDatabase&&plan.IsBrowser&&mode!="Fast Local Test"&&_profile.DatabaseMode!=DatabaseContract.None)
                 throw new InvalidOperationException("Browser-only IIS hosting requires No Database.");
+            if(requireDatabase&&plan.IsClassic&&mode!="Fast Local Test"&&DatabaseContract.NeedsSql(_profile)&&
+                (!_profile.UseWindowsAuthentication||SqlServerService.LocalSaRecoveryInstance(_profile.SqlInstance) is null))
+                throw new InvalidOperationException("Classic SQL requires a preexisting local SQL Server database and Windows Authentication.");
             return (Project: discovery.StartupProject, Major: discovery.FrameworkMajor, Node: plan.RequiresNode,Strategy:plan.Strategy);
         }, ct);
         ct.ThrowIfCancellationRequested();
@@ -1756,7 +1764,7 @@ public sealed partial class WizardForm : Form
     [
         new("Windows", _environment.GetWindowsDescription(), true),
         new("IIS Web Server", _iisState.Detail, _iisState.Installed),
-        new(BrowserWorkflow?"IIS Static Content / Default Document":ClassicWorkflow?"Classic ASP.NET (build only)":$"ASP.NET Core Hosting Bundle (.NET {_profile.TargetFrameworkMajor})", _hostingState.Detail, _hostingState.Installed),
+        new(BrowserWorkflow?"IIS Static Content / Default Document":ClassicWorkflow?"ASP.NET Framework / CLR v4 IIS":$"ASP.NET Core Hosting Bundle (.NET {_profile.TargetFrameworkMajor})", _hostingState.Detail, _hostingState.Installed),
         new(BrowserWorkflow?"Compiler (not required)":ClassicWorkflow?"Classic ASP.NET build tools":$".NET {_profile.TargetFrameworkMajor} SDK", _sdkState.Detail, _sdkState.Installed),
         new("Node.js / npm", _nodeState.Detail, _nodeState.Installed),
         new("Database", !DatabaseContract.NeedsSql(_profile) ? _profile.DatabaseMode+" — SQL Server not required" : _sqlInstances.Count > 0 ? string.Join("\r\n", _sqlInstances) :
@@ -1823,7 +1831,7 @@ public sealed partial class WizardForm : Form
             var classic=key.Strategy is TechnologyBuildStrategy.ClassicMsBuild or TechnologyBuildStrategy.ClassicWebSiteCompiler;
             var hostingTask = browser
                 ? key.Mode=="Fast Local Test"?Task.FromResult(new PrerequisiteState(true,"Not required — package-only test.")):Task.Run(()=>_deployment.CheckBrowserIisFeaturesAsync(ct),ct)
-                : classic?Task.FromResult(new PrerequisiteState(true,"Not required — classic package build only. IIS activation blocked.")):Task.Run(() => _environment.CheckHostingBundleAsync(major, ct), ct);
+                : classic?(key.Mode=="Fast Local Test"?Task.FromResult(new PrerequisiteState(true,"Not required — package-only test.")):Task.Run(()=>_deployment.CheckClassicRuntimeFeaturesAsync(ct),ct)):Task.Run(() => _environment.CheckHostingBundleAsync(major, ct), ct);
             var sdkTask = readyPublish||browser ? Task.FromResult(new PrerequisiteState(true, browser?"Not required — browser-only build.":"Not required — prepared publish.")) :
                 classic?Task.Run(()=>_deployment.CheckClassicBuildToolchainAsync(key.Strategy,key.Source,ct),ct):Task.Run(() => _environment.CheckDotNetSdkAsync(major), ct);
             var nodeTask = readyPublish ? Task.FromResult(new PrerequisiteState(true, "Not required — prepared publish.")) :
@@ -1973,6 +1981,9 @@ public sealed partial class WizardForm : Form
         }
         else if(BrowserWorkflow)
             await Task.Run(()=>_deployment.RequireBrowserPoolAsync(profile,ct),ct);
+        else if(ClassicWorkflow)
+            await Task.Run(()=>_deployment.RequireClassicPoolAsync(profile,ct),ct);
+        if(ClassicWorkflow)DeploymentService.ValidateClassicHealthPath(profile.HealthPath);
     }
 
     private async Task ShowDeploymentCleanupAsync()
@@ -2087,7 +2098,7 @@ public sealed partial class WizardForm : Form
         if (BlocksGenericWorkflow) throw new InvalidOperationException("Open the detected deployment workflow instead of generic Deploy.");
         RequireSavedProjectProfile();
         await Task.Run(() => PortfolioDeployment.RequireGenericTarget(_profile));
-        if(!StandardModeAllowed||!BrowserDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible.");
+        if(!StandardModeAllowed||!TechnologyDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible. Classic SQL requires existing local Windows Authentication.");
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         if (!isFastLocalTest && (_profile.UseDefaultIisWebsite ||
@@ -2099,6 +2110,12 @@ public sealed partial class WizardForm : Form
                 @"Default website: C:\inetpub\wwwroot, port 80. Confirm that the folder is dedicated to this application. Other site bindings are not taken over automatically. Persistent database/data are not deleted.";
             if (MessageBox.Show(this, protection + "\r\n\r\nContinue with this deployment?", "Confirm deployment",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        }
+        if(!isFastLocalTest&&ClassicWorkflow&&_profile.DatabaseMode!=DatabaseContract.None)
+        {
+            if(MessageBox.Show(this,
+                "Classic deployment uses the selected EXISTING database. GWD verifies placement/identity and binds web.config, but does not restore data or reverse application-written schema changes. Confirm you have an independently verified database backup and that the application will not perform an unreviewed migration.",
+                "Confirm existing database protection",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         }
         DeploymentService.InitialIisTargetPlan? initialTarget=null;
         if(!isFastLocalTest&&_profile.TargetMode=="Local Server"&&_profile.BuildMode=="Full IIS Deploy")
@@ -2196,7 +2213,8 @@ public sealed partial class WizardForm : Form
             {
                 SetDeploymentWork("SQL connectivity");
                 AppendLog("[PREFLIGHT] Verifying SQL administrative connectivity...");
-                await VerifySqlWithTimedRecoveryAsync(ct, allowReset: !_autoSelectedSqlInstance);
+                if(ClassicWorkflow)await Task.Run(()=>_deployment.RequireClassicDatabaseAsync(_profile,ct),ct);
+                else await VerifySqlWithTimedRecoveryAsync(ct, allowReset: !_autoSelectedSqlInstance);
             }
             ct.ThrowIfCancellationRequested();
             SetDeploymentWork("Source preparation / build plan");

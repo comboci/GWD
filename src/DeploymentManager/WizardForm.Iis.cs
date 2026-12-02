@@ -12,7 +12,7 @@ public sealed partial class WizardForm
         _pageTitle.Text = "IIS Web Server";
         _pageDescription.Text = BrowserWorkflow
             ?"Browser hosting uses No Managed Code / Integrated. Full IIS Deploy can prepare a new dedicated target after verified build and confirmation; existing pools are never converted."
-            :ClassicWorkflow?"Classic ASP.NET uses CLR v4.0 / Integrated and ASP.NET v4 IIS features. Explicit empty-target preparation is available here; classic application activation is not yet qualified."
+            :ClassicWorkflow?"Classic ASP.NET uses CLR v4.0 / Integrated / x64 / ApplicationPoolIdentity. Set an application-owned dynamic Health Path (e.g. /Default.aspx or /health). Use existing database and external persistent storage only. Prepare an empty target here if needed; Full IIS Deploy also supports confirmed first installation."
             :"Detect/enable IIS and manage dedicated sites. Full IIS Deploy can create a new dedicated target after verified build and explicit confirmation; existing sites and pools remain unchanged.";
         var view = new IisManagementView(_iisState.Installed, _iisState.Detail, _profile.UseDefaultIisWebsite,
             _profile.HttpPort, _profile.HostHeader, _profile.HealthPath, _profile.HostingRoot, _profile.SiteName, _profile.AppPoolName);

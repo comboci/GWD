@@ -71,7 +71,7 @@ public sealed partial class WizardForm
         var workflowDetail=alternativeReady
             ? packagePlan.IsBrowser
                 ? "Standard browser workflow available; local IIS activation requires dedicated compatible pool and verified rollback protection."
-                : "Standard Fast Local Test available; classic IIS activation is blocked."
+                : "Standard classic source workflow available; IIS activation requires CLR v4 x64 Integrated, explicit dynamic health route, verified rollback and existing database (or No Database)."
             : discovery.Detail;
         if(discovery.StartupProject is not { } api)
         {

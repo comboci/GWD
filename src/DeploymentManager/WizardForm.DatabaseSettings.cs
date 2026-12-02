@@ -129,8 +129,8 @@ public sealed partial class WizardForm
         var creation = new CheckBox
         {
             Text = "The application initializes its SQLite schema if this file is missing",
-            AutoSize = true, Enabled = owner.DatabaseProvider == "SQLite",
-            Checked = owner.DatabaseProvider == "SQLite" && owner.DatabaseCreationPolicy == "Application initializes"
+            AutoSize = true, Enabled = !ClassicWorkflow && owner.DatabaseProvider == "SQLite",
+            Checked = !ClassicWorkflow && owner.DatabaseProvider == "SQLite" && owner.DatabaseCreationPolicy == "Application initializes"
         };
         var status = new Label { Text = "Placement not checked for this visit.", AutoSize = true, MaximumSize = new Size(740, 0) };
         var check = new Button { Text = "Check database placement", AutoSize = true };
@@ -168,7 +168,7 @@ public sealed partial class WizardForm
             {
                 Title = "Choose existing database or intended SQLite filename",
                 Filter = owner.DatabaseProvider == "SQLite" ? "SQLite files (*.db;*.sqlite;*.sqlite3;*.db3)|*.db;*.sqlite;*.sqlite3;*.db3" : "Access files (*.mdb;*.accdb)|*.mdb;*.accdb",
-                CheckFileExists = owner.DatabaseProvider != "SQLite"
+                CheckFileExists = ClassicWorkflow || owner.DatabaseProvider != "SQLite"
             };
             if (picker.ShowDialog(this) == DialogResult.OK) file.Text = picker.FileName;
         };
@@ -176,7 +176,7 @@ public sealed partial class WizardForm
         {
             try
             {
-                var path = DatabaseContract.RequireLocalFile(owner);
+                var path = ClassicWorkflow ? DatabaseContract.RequireExistingLocalFile(owner) : DatabaseContract.RequireLocalFile(owner);
                 status.Text = File.Exists(path)
                     ? "Existing file placement checked. Application/provider runtime and schema verification remain separate."
                     : "New SQLite file location checked. No database has been created.";
@@ -206,7 +206,7 @@ public sealed partial class WizardForm
         var folder=new TextBox{Width=620,Enabled=false};
         var browse=new Button{Text="Browse directory...",AutoSize=true,Enabled=false};
         var confirm=new Button{Text="Confirm first database storage",AutoSize=true,Enabled=false};
-        panel.Controls.Add(new Label{Text="First database installation",AutoSize=true});
+        panel.Controls.Add(new Label{Text=ClassicWorkflow?"Existing classic database storage (read-only checks)":"First database installation",AutoSize=true});
         panel.Controls.Add(status);panel.Controls.Add(check);panel.Controls.Add(policy);
         panel.Controls.Add(folder);panel.Controls.Add(browse);panel.Controls.Add(confirm);
         body.Controls.Add(panel);
@@ -261,6 +261,11 @@ public sealed partial class WizardForm
                     status.Text="Existing database — files retained: "+string.Join("; ",placement.Files);
                     return;
                 }
+                if(ClassicWorkflow)
+                {
+                    status.Text="Classic deployment requires an existing database; automatic database creation is not qualified.";
+                    return;
+                }
                 inspectedFingerprint=fingerprint;
                 loading=true;
                 try
@@ -281,7 +286,7 @@ public sealed partial class WizardForm
             finally{if(!panel.IsDisposed)Refresh();}
         });
         confirm.Click+=(_,_)=>{
-            if(!CanNavigateInteractively())return;
+            if(!CanNavigateInteractively()||ClassicWorkflow)return;
             if(!Current()){Invalidate();return;}
             try
             {
@@ -304,7 +309,9 @@ public sealed partial class WizardForm
         var fingerprint=_sql.Connections.Fingerprint(owner);
         try
         {
-            var placement=await DatabaseLifecycle.RequirePlacementAsync(snapshot,_sql,ct);
+            var placement=ClassicWorkflow
+                ?await _deployment.RequireClassicDatabaseAsync(snapshot,ct)
+                :await DatabaseLifecycle.RequirePlacementAsync(snapshot,_sql,ct);
             ct.ThrowIfCancellationRequested();
             if(!ReferenceEquals(owner,_profile)||fingerprint!=_sql.Connections.Fingerprint(owner)||
                 snapshot.DatabaseMode!=owner.DatabaseMode||snapshot.DatabaseProvider!=owner.DatabaseProvider||

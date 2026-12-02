@@ -67,7 +67,7 @@ public sealed partial class WizardForm
             {
                 list.Controls.Add(new Label { AutoSize=true,MaximumSize=new Size(780,0),
                     Text=BrowserWorkflow?"Browser-only hosting: no .NET SDK or Hosting Bundle required. "+_hostingState.Detail:
-                    "Classic ASP.NET build tools: "+_sdkState.Detail+" Install the required Visual Studio Web Build Tools / Framework targeting pack manually if missing." });
+                    "Classic ASP.NET runtime: "+_hostingState.Detail+" Build tools: "+_sdkState.Detail+" Install required Visual Studio Web Build Tools / Framework targeting pack manually if missing. Enable ASP.NET IIS features on the IIS page." });
             }
 
             if(UsesModernDotNet||_profile.RequiresNode)
@@ -347,7 +347,7 @@ public sealed partial class WizardForm
         verifyDatabase.Click += async (_, _) => await BusyAsync(verifyDatabase, async () =>
         {
             _sqlResetAttempted = false;
-            try { await VerifySqlWithTimedRecoveryAsync(allowReset: !_autoSelectedSqlInstance); }
+            try { await VerifySqlWithTimedRecoveryAsync(allowReset: !ClassicWorkflow && !_autoSelectedSqlInstance); }
             finally { if (!password.IsDisposed) password.Text = _profile.SqlPassword; }
             databaseState.Text = "✓ Administrative SQL verified; database prepared at deploy";
             databaseState.ForeColor = Color.ForestGreen;
@@ -614,7 +614,7 @@ public sealed partial class WizardForm
             _profile.SqlUserName = user.Text.Trim();
             _profile.SqlPassword = password.Text;
             _sqlResetAttempted = false;
-            try { await VerifySqlWithTimedRecoveryAsync(allowReset: !_autoSelectedSqlInstance); }
+            try { await VerifySqlWithTimedRecoveryAsync(allowReset: !ClassicWorkflow && !_autoSelectedSqlInstance); }
             finally { if (!password.IsDisposed) password.Text = _profile.SqlPassword; }
             
             _healthMonitor.ReportSqlSuccess(_sql.Connections.State(_profile).Detail, _profile);

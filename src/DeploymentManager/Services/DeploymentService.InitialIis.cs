@@ -59,7 +59,8 @@ public sealed partial class DeploymentService
         catch(DirectoryNotFoundException){}
     }
 
-    // Read-only planning; classic is permitted only for explicit empty-target setup.
+    // Read-only planning for source-based first installation; the explicit classic
+    // empty-target action remains available to pre-provision an identity.
     internal async Task<InitialIisTargetPlan> PlanInitialIisTargetAsync(DeploymentProfile profile,CancellationToken ct=default,bool prepareClassicOnly=false)
     {
         PortfolioDeployment.RequireGenericTarget(profile);

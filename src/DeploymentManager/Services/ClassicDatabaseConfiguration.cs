@@ -25,7 +25,8 @@ public static class ClassicDatabaseConfiguration
             var root=doc.Root;
             if(root?.Name!="configuration"||doc.Descendants().Any(x=>x.Name.LocalName=="aspNetCore"))
                 throw new IOException("Invalid or incompatible classic configuration.");
-            if(root.Descendants("identity").Any(x=>((string?)x.Attribute("impersonate")??"false").Equals("true",StringComparison.OrdinalIgnoreCase)))
+            if(root.Descendants("identity").Any(x=>x.HasAttributes&&
+                !string.Equals((string?)x.Attribute("impersonate"),"false",StringComparison.OrdinalIgnoreCase)))
                 throw new IOException("Classic deployment requires application-pool identity; impersonation configuration must be reviewed separately.");
             var sections=root.Descendants("connectionStrings").ToArray();
             if(sections.Length>1||sections.Any(x=>x.Parent!=root||x.HasAttributes))

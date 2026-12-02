@@ -160,6 +160,11 @@ function Read-NspSqliteBackup([string]$Root,[string]$ExpectedHash='') {
     $Root=Get-SafeLocalPath $Root
     $manifestPath=Join-Path $Root 'backup-manifest.json'
     $m=Read-NspVerifiedManifest $manifestPath $ExpectedHash
+    Assert-NspSqliteBackupPayload $Root $m
+    return $m
+}
+function Assert-NspSqliteBackupPayload([string]$Root,$m) {
+    $Root=Get-SafeLocalPath $Root
     if($m.contract -ne 1 -or $m.provider -cne 'SQLite' -or $m.database -cne 'NSPPortfolio' -or $m.schema -ne 3){throw 'Wrong SQLite backup contract/provider.'}
     Assert-NspInventory $Root $m.files 'backup-manifest.json'
     if(@($m.files|Where-Object {$_.path -ceq 'database/Portfolio.db'}).Count -ne 1){throw 'Canonical SQLite database missing.'}
@@ -171,5 +176,4 @@ function Read-NspSqliteBackup([string]$Root,[string]$ExpectedHash='') {
     }
     if(-not(Test-Path -LiteralPath (Join-Path $Root 'assets') -PathType Container)){throw 'Backup assets directory missing.'}
     Assert-NspSqliteIntegrity (Join-Path $Root 'database/Portfolio.db') (Join-Path $Root 'assets')
-    return $m
 }

@@ -125,6 +125,24 @@ public static class PortfolioDeployment
     public static Task RunAsync(PortfolioDeploymentRequest request,IProgress<string> progress)
     {
         ValidateRequest(request);
+        // Enforce the same exclusive local path safety used by the generic
+        // engine at the actual script boundary, including direct API callers.
+        if(request.Operation!="Validate")
+        {
+            var roots=new[]{request.HostingRoot,request.DataRoot,request.BackupRoot};
+            foreach(var root in roots)_=DeploymentPathSafety.RequireExclusiveLocalTarget(root);
+            for(int i=0;i<roots.Length;i++)for(int j=i+1;j<roots.Length;j++)
+                DeploymentPathSafety.RequireSeparate(roots[i],roots[j]);
+        }
+        if(request.Operation is "Validate" or "Install" or "Update" or "FastUpdate")
+            _=DeploymentPathSafety.RequireExclusiveLocalTarget(request.PackageFolder);
+        if(request.Operation=="RestoreDrill")
+        {
+            _=DeploymentPathSafety.RequireExclusiveLocalTarget(request.BackupFolder);
+            _=DeploymentPathSafety.RequireExclusiveLocalTarget(request.RestoreRoot);
+            foreach(var path in new[]{request.HostingRoot,request.DataRoot,request.BackupRoot,request.BackupFolder})
+                DeploymentPathSafety.RequireSeparate(request.RestoreRoot,path);
+        }
         return TrustedContractScriptRunner.RunAsync(request,request.Apply,progress,typeof(PortfolioDeployment).Assembly,
             ResourcePrefix,ScriptFiles,ScriptFiles[0],"PORTFOLIO_OPERATION_OK "+request.Operation+" apply="+request.Apply);
     }

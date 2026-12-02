@@ -104,7 +104,8 @@ public sealed partial class WizardForm
             using var picker=new FolderBrowserDialog{Description="Choose a completed recovery point folder (not its payload)",SelectedPath=root,ShowNewFolderButton=false};
             if(picker.ShowDialog(this)!=DialogResult.OK)return;
             var point=picker.SelectedPath;
-            var manifest=await Task.Run(()=>_deployment.InspectRecoveryPoint(snapshot,point));
+            var inspected=await Task.Run(()=>_deployment.InspectRecoveryPointEvidence(snapshot,point));
+            var manifest=inspected.Manifest;
             var consequence=manifest.Database.State=="SqlServer"
                 ?"A NEW restricted SQL database will be restored on the same local instance "+manifest.Database.SqlServer+". It consumes disk space and is not automatically deleted. This is not a security-isolated SQL instance."
                 :"Files will be restored only to a new test folder; no existing database file is replaced.";
@@ -112,7 +113,7 @@ public sealed partial class WizardForm
                 $"Restore recovery point {manifest.Id} created {manifest.CreatedUtc:u}?\r\n{consequence}\r\nNo IIS site will be started or reconfigured; production data is not restored over its original location.",
                 "Confirm restore drill",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             CancelBackgroundVerification();
-            var restored=await Task.Run(()=>_deployment.RestoreRecoveryPointAsync(snapshot,point));
+            var restored=await Task.Run(()=>_deployment.RestoreRecoveryPointAsync(snapshot,point,expectedManifestSha:inspected.ManifestSha256));
             AppendLog("[RECOVERY] "+restored.Detail+" "+restored.Folder);
             if(!view.IsDisposed)MessageBox.Show(this,restored.Detail+"\r\n"+restored.Folder+
                 (restored.RestoredSqlDatabase.Length>0?"\r\nNew SQL database: "+restored.RestoredSqlDatabase:""),

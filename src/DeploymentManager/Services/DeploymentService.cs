@@ -19,6 +19,7 @@ public sealed partial class DeploymentService
     internal void CancelSourceInventoryPrefetch() => _sourceInventoryPrefetch.Cancel();
     private SmartDeployState? _lastPreparedState;
     private string? _activeRollbackFolder;
+    private string? _activeRollbackManifestSha;
     private string? _activeDisplacedFolder;
     private string? _activeDisplacedTarget;
     public DeploymentService(CommandRunner runner, SqlServerService sql, AppDataService appData) { _runner = runner; _sql = sql; _appData = appData; }
@@ -36,6 +37,7 @@ public sealed partial class DeploymentService
             throw new IOException("LOCAL_TARGET_SAFETY_BLOCK: a remote or unknown target profile cannot be executed by the local IIS engine.");
         ValidateDeploymentPaths(profile);
         _activeRollbackFolder = null;
+        _activeRollbackManifestSha = null;
         _activeDisplacedFolder = null;
         _activeDisplacedTarget = null;
         _filesChanged = false;
@@ -153,7 +155,8 @@ public sealed partial class DeploymentService
     public async Task ValidateIisPreflightAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
         ValidateDeploymentPaths(profile);
-        _activeRollbackFolder = null; // Never reuse a backup from a previous attempt.
+        _activeRollbackFolder = null;
+        _activeRollbackManifestSha = null; // Never reuse a backup from a previous attempt.
         IisStage("PREFLIGHT", "RUNNING");
         var port=await new IisPortSafety(_runner).InspectAsync(profile,ct);
         if(port.BlocksDeployment)throw new IOException(port.Detail);
@@ -2579,11 +2582,7 @@ public sealed partial class DeploymentService
             // The sidecar is outside the payload. Incomplete copies never become active
             // rollback sources, even when their directory already exists.
             var manifest = new RecoveryBackup(_iisAttempt!.Id, Path.GetFullPath(target), inventory);
-            using (var stream = new FileStream(rollback + ".complete.json", FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                JsonSerializer.Serialize(stream, manifest);
-                stream.Flush(flushToDisk: true);
-            }
+            _activeRollbackManifestSha = RecoveryPointContract.WriteComplete(rollback + ".complete.json", manifest);
             _activeRollbackFolder = rollback;
             _iisAttempt.Observe($"BACKUP_COMPLETE path={rollback}; manifest={rollback}.complete.json");
             _runner.Report($"[DEPLOY] BACKUP = PASS; SHA256 inventory verified; path={rollback}");
@@ -2775,7 +2774,7 @@ public sealed partial class DeploymentService
     {
         DeploymentPathSafety.RequireApplicationDirectory(target);
         DeploymentPathSafety.RequirePlainTree(target);
-        RequireCompleteRollback(rollback, target);
+        var approvedRollback = RequireCompleteRollback(rollback, target);
 
         var fullTarget = Path.GetFullPath(target).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var parent = Path.GetDirectoryName(fullTarget) ?? throw new IOException("Hosted path has no parent directory.");
@@ -2783,7 +2782,7 @@ public sealed partial class DeploymentService
         var displaced = Path.Combine(parent, Path.GetFileName(fullTarget) + ".gwd-displaced-" + Guid.NewGuid().ToString("N"));
         try
         {
-            CopyRecoveryPayloadWithDeadline(rollback, prepared);
+            CopyRecoveryPayloadWithDeadline(rollback, prepared, approvedRollback.Inventory);
             DeploymentPathSafety.RequirePlainTree(prepared);
             // Keep the current hosted service running until the recovery copy is ready.
             // Until the first folder move, any STOP or path-validation failure
@@ -3304,6 +3303,7 @@ public sealed partial class DeploymentService
             else _runner.Report("[CLEANUP] Retained current-attempt backup: " + backup);
         }
         _activeRollbackFolder = null;
+        _activeRollbackManifestSha = null;
     }
 
     private void EnforceOwnedPreviousReleaseLimit(DeploymentProfile profile, string target)
@@ -3599,7 +3599,7 @@ public sealed partial class DeploymentService
             // A missing/corrupt manifest must not take a potentially healthy site offline.
             var target = Path.GetFullPath(profile.HostingRoot);
             DeploymentPathSafety.RequireApplicationDirectory(target);
-            RequireCompleteRollback(rollback, target);
+            var approvedRollback = RequireCompleteRollback(rollback, target);
             _iisAttempt?.RecordRecovery("FILES_NOT_RESTORED / IIS_UNVERIFIED");
             DeploymentPathSafety.RequirePlainTree(target);
             // Prepare the recovery payload before touching the active folder. A failed
@@ -3609,7 +3609,7 @@ public sealed partial class DeploymentService
             var displaced = Path.Combine(parent, Path.GetFileName(target) + ".gwd-displaced-" + Guid.NewGuid().ToString("N"));
             try
             {
-                CopyRecoveryPayloadWithDeadline(rollback, prepared);
+                CopyRecoveryPayloadWithDeadline(rollback, prepared, approvedRollback.Inventory);
 
                 // Do not stop a potentially healthy site until the verified recovery copy is ready.
                 // A partially completed STOP or a failed state verification must not
@@ -4215,14 +4215,15 @@ public sealed partial class DeploymentService
 
     // The deadline applies to preparing the replacement, never to the directory swap.
     // File.Copy itself is synchronous; cancellation is checked between files only.
-    private static void CopyRecoveryPayloadWithDeadline(string source, string destination)
+    private static void CopyRecoveryPayloadWithDeadline(string source, string destination, Dictionary<string,string> approvedInventory)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         try
         {
-            var inventory = CaptureRecoveryInventory(source, deadline.Token);
-            CopyDirectory(source, destination, deadline.Token);
-            VerifyRecoveryInventory(destination, inventory, deadline.Token);
+            VerifyRecoveryInventory(source, approvedInventory, deadline.Token);
+            BackupIntegrity.CopyNewTree(source, destination, deadline.Token);
+            VerifyRecoveryInventory(destination, approvedInventory, deadline.Token);
+            VerifyRecoveryInventory(source, approvedInventory, deadline.Token);
         }
         catch (OperationCanceledException ex) when (deadline.IsCancellationRequested)
         {
@@ -4232,15 +4233,19 @@ public sealed partial class DeploymentService
 
     private sealed record RecoveryBackup(string AttemptId, string Target, Dictionary<string, string> Inventory);
 
-    private void RequireCompleteRollback(string rollback, string target)
+    private RecoveryBackup RequireCompleteRollback(string rollback, string target)
     {
-        if (_iisAttempt is null || _iisAttempt.IsDisposed || _activeRollbackFolder != rollback)
+        if (_iisAttempt is null || _iisAttempt.IsDisposed || _activeRollbackFolder != rollback ||
+            _activeRollbackManifestSha is null)
             throw new IOException("Rollback source is not owned by the current locked attempt.");
-        var manifest = JsonSerializer.Deserialize<RecoveryBackup>(File.ReadAllText(rollback + ".complete.json"));
-        if (manifest is null || manifest.AttemptId != _iisAttempt.Id || !PathsEqual(manifest.Target, target))
+        _iisAttempt.AssertOwnership();
+        using var receipt = RecoveryReceiptLease<RecoveryBackup>.Open(rollback + ".complete.json", _activeRollbackManifestSha);
+        var manifest=receipt.Value;
+        if (manifest.AttemptId != _iisAttempt.Id || !PathsEqual(manifest.Target, target) || manifest.Inventory is null)
             throw new IOException("Rollback completion manifest does not match this attempt and target.");
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         VerifyRecoveryInventory(rollback, manifest.Inventory, deadline.Token);
+        return manifest;
     }
 
     private static Dictionary<string, string> CaptureRecoveryInventory(string root, CancellationToken ct)

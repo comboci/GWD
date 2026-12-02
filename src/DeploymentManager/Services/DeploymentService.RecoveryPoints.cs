@@ -129,7 +129,7 @@ public sealed partial class DeploymentService
         _iisAttempt!.Observe("RECOVERY_POINT_INTENT "+folder);
         DeploymentCapacityGuard.Check(folder,DeploymentCapacityGuard.EstimateCopyBytes(source,ct),null,0);
         var original=CaptureRecoveryInventory(source,ct);
-        CopyDirectory(source,app,ct);
+        BackupIntegrity.CopyNewTree(source,app,ct);
         VerifyRecoveryInventory(app,original,ct);
         VerifyRecoveryInventory(source,original,ct);
         var database=await CaptureRecoveryDatabaseAsync(profile,payload,ct);
@@ -146,29 +146,38 @@ public sealed partial class DeploymentService
         var receipt=Path.Combine(folder,RecoveryPointContract.ManifestName);
         RecoveryPointContract.VerifyIdentity(profile,folder,manifest);
         ct.ThrowIfCancellationRequested();
-        RecoveryPointContract.WriteComplete(receipt,manifest);
+        _currentRecoveryPointManifestSha=RecoveryPointContract.WriteComplete(receipt,manifest);
         _currentRecoveryPoint=folder;
-        _currentRecoveryPointManifestSha=WorkspaceSynchronizer.Hash(receipt);
         _iisAttempt.Observe("RECOVERY_POINT_COMPLETE "+folder+"; DATABASE_STATE="+database.State+"; DATA_RESTORE_NOT_AUTOMATIC");
         _runner.Report("[RECOVERY POINT] Complete application + "+database.State+" database snapshot: "+folder);
     }
 
     public RecoveryPointManifest InspectRecoveryPoint(DeploymentProfile profile,string folder,CancellationToken ct=default)
+        =>InspectRecoveryPointEvidence(profile,folder,ct).Manifest;
+
+    public RecoveryPointInspection InspectRecoveryPointEvidence(DeploymentProfile profile,string folder,CancellationToken ct=default)
+    {
+        using var receipt=OpenRecoveryPoint(profile,folder);
+        VerifyRecoveryPointPayload(profile,folder,receipt.Value,ct);
+        return new(receipt.Value,receipt.Sha256);
+    }
+
+    private static RecoveryReceiptLease<RecoveryPointManifest> OpenRecoveryPoint(DeploymentProfile profile,string folder,string? expectedSha=null)
     {
         RecoveryPointContract.RequireSeparateFromProject(profile,RecoveryPointContract.Root(profile));
         folder=RecoveryPointContract.RequirePointFolder(profile,folder);
         DeploymentPathSafety.RequirePlainTree(folder);
         RequirePrivateRecoveryDirectory(folder);
-        var path=DeploymentPathSafety.RelativeFile(folder,RecoveryPointContract.ManifestName);
-        if(!File.Exists(path)||new FileInfo(path).Length is <1 or >32*1024*1024)
-            throw new IOException("Recovery point completion receipt missing or oversized.");
-        var manifest=JsonSerializer.Deserialize<RecoveryPointManifest>(File.ReadAllText(path),new JsonSerializerOptions{MaxDepth=16})
-            ??throw new IOException("Invalid recovery point completion receipt.");
+        return RecoveryReceiptLease<RecoveryPointManifest>.Open(
+            DeploymentPathSafety.RelativeFile(folder,RecoveryPointContract.ManifestName),expectedSha);
+    }
+
+    private static void VerifyRecoveryPointPayload(DeploymentProfile profile,string folder,RecoveryPointManifest manifest,CancellationToken ct)
+    {
         RecoveryPointContract.VerifyIdentity(profile,folder,manifest);
         var payload=DeploymentPathSafety.RelativeFile(folder,RecoveryPointContract.PayloadName);
         RequirePrivateRecoveryDirectory(payload);
         VerifyRecoveryInventory(payload,manifest.Inventory,ct);
-        return manifest;
     }
 
     private async Task RequireDeploymentRecoveryPointAsync(DeploymentProfile profile,CancellationToken ct)
@@ -177,17 +186,27 @@ public sealed partial class DeploymentService
         if(_currentRecoveryPoint is null||_currentRecoveryPointManifestSha is null||_iisAttempt is not {IsDisposed:false,Resolved:false})
             throw new IOException("Required recovery point missing; database preparation is blocked.");
         var point=_currentRecoveryPoint;
-        var manifest=InspectRecoveryPoint(profile,point,ct);
-        if(manifest.Attempt!=_iisAttempt.Id||
-            WorkspaceSynchronizer.Hash(Path.Combine(point,RecoveryPointContract.ManifestName))!=_currentRecoveryPointManifestSha)
+        using var receipt=OpenRecoveryPoint(profile,point,_currentRecoveryPointManifestSha);
+        var manifest=receipt.Value;
+        if(manifest.Attempt!=_iisAttempt.Id)
             throw new IOException("Current attempt recovery point identity changed.");
+        VerifyRecoveryPointPayload(profile,point,manifest,ct);
         var payload=Path.Combine(point,RecoveryPointContract.PayloadName);
         if(DatabaseContract.NeedsSql(profile))await RequireRecoverySqlIdentityAsync(profile,manifest.Database,payload,ct);
         else if(profile.DatabaseMode==DatabaseContract.Local)
         {
             var file=DatabaseContract.RequireLocalFile(profile);
             RecoveryPointContract.RequireNoFileDatabaseSidecars(file,profile.DatabaseProvider);
-            if(File.Exists(file)!=(manifest.Database.State=="File"))
+            bool exists;
+            try
+            {
+                var attributes=File.GetAttributes(file);
+                if((attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
+                    throw new IOException("Recovery database path is not a regular file.");
+                exists=true;
+            }
+            catch(FileNotFoundException){exists=false;}
+            if(exists!=(manifest.Database.State=="File"))
                 throw new IOException("File database appeared or disappeared after the recovery point; no new database is adopted.");
             if(manifest.Database.State=="File")
             {
@@ -261,7 +280,7 @@ public sealed partial class DeploymentService
         return _currentRecoveryPoint??throw new IOException("Recovery point completion missing.");
     }
 
-    public async Task<RecoveryDrillResult> RestoreRecoveryPointAsync(DeploymentProfile selection,string folder,CancellationToken ct=default)
+    public async Task<RecoveryDrillResult> RestoreRecoveryPointAsync(DeploymentProfile selection,string folder,CancellationToken ct=default,string? expectedManifestSha=null)
     {
         if(_iisAttempt is {IsDisposed:false})throw new IOException("Restore drill cannot run during IIS deployment.");
         var profile=selection.SnapshotForHealth();
@@ -270,7 +289,9 @@ public sealed partial class DeploymentService
             throw new IOException("Recovery drill requires a local project target.");
         folder=RecoveryPointContract.RequirePointFolder(profile,folder);
         await RequireRecoveryRootOutsideIisAsync(folder,ct);
-        var manifest=InspectRecoveryPoint(profile,folder,ct);
+        using var receipt=OpenRecoveryPoint(profile,folder,expectedManifestSha);
+        var manifest=receipt.Value;
+        VerifyRecoveryPointPayload(profile,folder,manifest,ct);
         var payload=DeploymentPathSafety.RelativeFile(folder,RecoveryPointContract.PayloadName);
         var root=RecoveryPointContract.DrillRoot(profile);
         RecoveryPointContract.RequireSeparateFromProject(profile,root);
@@ -290,7 +311,7 @@ public sealed partial class DeploymentService
         var originalApp=DeploymentPathSafety.RelativeFile(payload,"application");
         var appInventory=RecoveryPointContract.ApplicationInventory(manifest);
         VerifyRecoveryInventory(originalApp,appInventory,ct);
-        CopyDirectory(originalApp,app,ct);
+        BackupIntegrity.CopyNewTree(originalApp,app,ct);
         VerifyRecoveryInventory(app,appInventory,ct);
         string databaseFile="",sqlDatabase="";
         if(manifest.Database.State=="File")
@@ -304,19 +325,21 @@ public sealed partial class DeploymentService
         }
         else if(manifest.Database.State=="SqlServer")
             sqlDatabase=await RestoreSqlDrillAsync(profile,manifest.Database,payload,drill,RecoveryPointContract.DatabaseArtifactHash(manifest),ct);
-        _=InspectRecoveryPoint(profile,folder,ct);
+        VerifyRecoveryPointPayload(profile,folder,manifest,ct);
         VerifyRecoveryInventory(app,appInventory,ct);
         ct.ThrowIfCancellationRequested();
         var detail=manifest.Database.State switch
         {
             "SqlServer"=>"Application files and NEW restricted SQL database restored; DBCC CHECKDB completed. No IIS or production DB replacement.",
-            "File"=>"Application files and database file restored to new folder; SHA256 verified. Application/provider schema test still required.",
+            "File"=>manifest.Database.Provider=="SQLite"
+                ?"Application files and SQLite database restored to new folder; SHA256 and native structural integrity verified. Application schema/behavior test still required."
+                :"Application files and database file restored to new folder; SHA256 verified. Application/provider schema test still required.",
             "Absent"=>"Application files restored; prior database was absent. No database dropped or created.",
             _=>"Application files restored; No Database selected."
         };
         RecoveryPointContract.WriteComplete(Path.Combine(drill,RecoveryPointContract.DrillReceiptName),new
         {
-            schemaVersion=1,recoveryPoint=manifest.Id,attempt=manifest.Attempt,createdUtc=DateTimeOffset.UtcNow,
+            schemaVersion=1,recoveryPoint=manifest.Id,attempt=manifest.Attempt,sourceManifestSha256=receipt.Sha256,createdUtc=DateTimeOffset.UtcNow,
             state="RESTORE_DRILL_COMPLETE_NOT_ACTIVATED",application=app,databaseFile,sqlDatabase,detail
         });
         _runner.Report("[RECOVERY][DRILL] "+detail+" "+drill);

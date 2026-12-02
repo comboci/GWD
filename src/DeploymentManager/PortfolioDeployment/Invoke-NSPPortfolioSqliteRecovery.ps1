@@ -73,10 +73,12 @@ try {
         try{if((Get-NspBackupTargetProof $sm) -cne $targetProof){throw 'Backup target changed during snapshot; no completed manifest.'}}finally{$sm.Dispose()}
         $manifest=[ordered]@{contract=1;provider='SQLite';database='NSPPortfolio';schema=3;snapshotMode='OnlineBackupApi';id=$id;createdUtc=[DateTime]::UtcNow.ToString('O');files=@(Get-NspInventory $dest 'backup-manifest.json')}
         Assert-NspInventory $dest $manifest.files 'backup-manifest.json'
+        # All final validation must precede publication; a failed check must
+        # never leave a completed manifest authorizing RestoreDrill.
+        Assert-NspSqliteBackupPayload $dest $manifest
         $pending=$dest+'.manifest.tmp'
         $manifest|ConvertTo-Json -Depth 6|Set-Content -LiteralPath $pending -Encoding UTF8
         [IO.File]::Move($pending,(Join-Path $dest 'backup-manifest.json'))
-        [void](Read-NspSqliteBackup $dest)
         Write-Output ('SQLite backup verified (integrity, foreign keys, inventory and asset hashes): '+$dest)
     }else{
         $manifest=Read-NspSqliteBackup $BackupFolder $ExpectedBackupManifestHash

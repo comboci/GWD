@@ -109,6 +109,55 @@ internal static class FullRedeployRecoveryTests
         Check(true, "private intended AppPool ACL accepted");
         acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null), FileSystemRights.ReadData, AccessControlType.Allow));
         Refuses(() => inspect.Invoke(null, [acl, pool]), "Everyone read access rejected");
+        // Generic recovery primitives, isolated from production IIS/SQL.
+        var backupSource=Path.Combine(sandbox,"backup-source");
+        var backupTarget=Path.Combine(sandbox,"backup-target");
+        Directory.CreateDirectory(Path.Combine(backupSource,"empty"));
+        File.WriteAllText(Path.Combine(backupSource,"record.bin"),"original");
+        var approved=BackupIntegrity.Capture(backupSource);
+        BackupIntegrity.CopyNewTree(backupSource,backupTarget);
+        BackupIntegrity.Verify(backupTarget,approved);
+        Check(Directory.Exists(Path.Combine(backupTarget,"empty")),"new-tree backup preserves empty directories");
+        Refuses(()=>BackupIntegrity.CopyNewTree(backupSource,backupTarget),"existing recovery destination refused");
+        File.WriteAllText(Path.Combine(backupSource,"record.bin"),"tampered");
+        Refuses(()=>BackupIntegrity.Verify(backupSource,approved),"changed backup cannot be rebaselined as approved");
+        Check(File.ReadAllText(Path.Combine(backupTarget,"record.bin"))=="original","approved copied payload unchanged");
+
+        var receiptPath=Path.Combine(sandbox,"receipt.json");
+        var receiptModel=new BackupIntegrity.Manifest(Guid.NewGuid().ToString("N"),"fixture",backupTarget,approved);
+        File.WriteAllText(receiptPath,System.Text.Json.JsonSerializer.Serialize(receiptModel));
+        var receiptHash=WorkspaceSynchronizer.Hash(receiptPath);
+        var receiptType=typeof(DeploymentService).Assembly.GetType("GenericWeb.DeploymentManager.Services.RecoveryReceiptLease`1")!
+            .MakeGenericType(typeof(BackupIntegrity.Manifest));
+        var openReceipt=receiptType.GetMethod("Open",BindingFlags.Static|BindingFlags.NonPublic)!;
+        using(var held=(IDisposable)openReceipt.Invoke(null,[receiptPath,receiptHash])!)
+        {
+            Refuses(()=>File.WriteAllText(receiptPath,"changed"),"approved receipt locked against overwrite");
+            Refuses(()=>File.Delete(receiptPath),"approved receipt locked against deletion");
+        }
+        File.AppendAllText(receiptPath," ");
+        Refuses(()=>openReceipt.Invoke(null,[receiptPath,receiptHash]),"changed receipt SHA rejected");
+        File.WriteAllText(receiptPath,"{\"Id\":\"one\",\"id\":\"two\"}");
+        Refuses(()=>openReceipt.Invoke(null,[receiptPath,null]),"duplicate case-insensitive receipt fields rejected");
+
+        var database=Path.Combine(sandbox,"generic.db");
+        using(var compressed=new MemoryStream(Convert.FromBase64String("H4sIAAAAAAAC/wsO9MksSVVIyy/KTSxRMGZgYmBkZHBQUGBgYGCGYhhgAmIWJD4jA2HAzKBXVcgL0szoz8C4G0gMb5DFxC4uLs7YaFySmJSTmpyRmZMCJpidg1wdQ1wVQhydfFwVwEIamSkKnn4hru6uQQoBQZ6+jkGRCt6ukToKBYlFqXkl8UjSQa5urkGufs6uwVBJoF5NTWdGNnFJScZksFUQcQjJhGIZXAc22zRBccPI+IcBiEbBCANMjEwMkPj/zQBEo2BkAWZGZgZOAArI4UwABgAA")))
+        using(var gzip=new System.IO.Compression.GZipStream(compressed,System.IO.Compression.CompressionMode.Decompress))
+        using(var output=new FileStream(database,FileMode.CreateNew))
+            gzip.CopyTo(output);
+        var databaseHash=WorkspaceSynchronizer.Hash(database);
+        SqliteSnapshotIntegrity.Verify(database);
+        Check(WorkspaceSynchronizer.Hash(database)==databaseHash,"generic native SQLite verification preserves bytes");
+        var sqliteCopy=Path.Combine(sandbox,"generic-copy.db");
+        RecoveryPointContract.CopyExclusiveFileDatabase(database,sqliteCopy,"SQLite");
+        Check(WorkspaceSynchronizer.Hash(sqliteCopy)==databaseHash,"generic cold SQLite copy verified");
+        var badDatabase=Path.Combine(sandbox,"corrupt.db");
+        var damaged=File.ReadAllBytes(database);damaged[100]=255;File.WriteAllBytes(badDatabase,damaged);
+        Refuses(()=>SqliteSnapshotIntegrity.Verify(badDatabase),"SQLite corrupt page rejected despite valid header");
+        File.WriteAllText(database+"-wal","synthetic");
+        Refuses(()=>SqliteSnapshotIntegrity.Verify(database),"SQLite WAL sidecar blocks cold verification");
+        Check(File.ReadAllText(database+"-wal")=="synthetic","SQLite sidecar preserved");
+        File.Delete(database+"-wal");
         Console.WriteLine(count + " synthetic full-redeploy recovery checks. No real IIS, SQL or production data touched.");
     }
 }

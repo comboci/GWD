@@ -1,0 +1,31 @@
+{
+  "version": "V340.0.0",
+  "parent": "c7bffa7821a9f01935bdb1a7ff49034cd84a1641",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Generic non-Portfolio RecoveryReceiptLease reads bounded JSON and SHA256 from the same locked bytes, rejects duplicate properties and binds GUI RestoreDrill to the inspected receipt. Preserve original manifest across the operation; record its SHA in the drill receipt.",
+    "Generic IIS rollback stores the original completed backup manifest SHA and uses its approved inventory before and after no-overwrite copy, instead of rebaselining later source contents. Retain the current attempt lease and existing health/commit recovery policy.",
+    "Share new-tree copy logic with generic recovery point capture and restore. Fail closed if destination exists; use CreateNew, bounded copy chunks, cancellation and flush. Database existence uses File.GetAttributes instead of File.Exists when checking snapshot consistency.",
+    "Generic SQLite cold recovery verifies structural integrity of the isolated copied database using trusted Windows system SQLite, no application-specific schema/FK assumptions. Preserve exclusive stopped source and exact SHA required by generic coordinated application/database recovery; no raw WAL copy.",
+    "Portfolio direct script boundary now checks exclusive local roots and restore isolation using generic path safety. Complete online SQLite backup validation before manifest publication so a failed final validation cannot publish a completed receipt.",
+    "Add Windows smoke regressions and portable native SQLite fixtures; retain V339 online backup algorithm for Portfolio and preserve all existing providers and deployment contracts."
+  ],
+  "validation": {
+    "nativeV339": "PASS 8/8; actual Linux test rerun; executed Git blob e59e12e99779987468cd3a37744c51e06c517b94.",
+    "nativeV340": "PASS 8/8; actual native SQLite 3.46.1 via Python; executed and committed Git blob identical c9b8c5321aba93c49cf5d95eb66d8e5653c0062d. Does not execute Windows C# wrapper.",
+    "sourceReadback": "PASS 16/16 targeted checks on candidate Git blobs; 28 pre-tree source assertions also passed. Full Node suite and compiled C# tests NOT_RUN.",
+    "windowsBuild": "NOT_RUN",
+    "windowsSmoke": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sqlServer": "NOT_RUN",
+    "powershellRuntime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "fullNodeSuite": "NOT_RUN",
+    "existingTestV339Blob": "Verified exact match e59e12e99779987468cd3a37744c51e06c517b94."
+  },
+  "limitations": [
+    "Generic non-Portfolio recovery remains stopped-site coordinated backup with byte-exact database snapshot, not online database-only backup. V339 native online backup remains in Portfolio. Arbitrary project-specific schema/auth adapters and online generic consistency model not completed.",
+    "Windows system SQLite >=3.22 with required APIs; applications relying on custom collations/extensions may require a separate reviewed verifier. Structural integrity is not application-level acceptance; no generic FK enforcement. No live production restore, no new deployment or SQL mutation in this session.",
+    "Recovery leases deny cooperating process writes to receipts; external administrators and noncooperating filesystem mutations are not a distributed transaction. No hard I/O timeout claimed; incomplete destination directories retained for investigation."
+  ]
+}

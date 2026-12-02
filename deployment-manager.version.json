@@ -1,6 +1,6 @@
 {
-  "version": "339.0.0",
+  "version": "340.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V339 candidate — shared trusted contract runner, online SQLite WAL backup, target proof for both providers; NOT ACCEPTED"
+  "commitNote": "V340 candidate — generic receipt-bound recovery, verified SQLite snapshots, no-overwrite restore, path safeguards; NOT ACCEPTED"
 }

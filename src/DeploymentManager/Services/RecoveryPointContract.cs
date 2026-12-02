@@ -12,6 +12,7 @@ public sealed record RecoveryPointManifest(int SchemaVersion,string Id,string At
     string Project,string Site,string Pool,string HostingRoot,string PreviousPhysicalPath,string DatabaseBinding,
     RecoveryDatabaseSnapshot Database,Dictionary<string,string> Inventory);
 public sealed record RecoveryDrillResult(string Folder,string ApplicationFolder,string DatabaseFile,string RestoredSqlDatabase,string Detail);
+public sealed record RecoveryPointInspection(RecoveryPointManifest Manifest,string ManifestSha256);
 
 public static class RecoveryPointContract
 {
@@ -51,17 +52,21 @@ public static class RecoveryPointContract
             DeploymentPathSafety.RequireSeparate(root,Path.GetDirectoryName(Path.GetFullPath(p.DatabaseFilePath))!);
     }
 
-    internal static void WriteComplete<T>(string path,T value)
+    internal static string WriteComplete<T>(string path,T value)
     {
         path=DeploymentPathSafety.Normalize(path);
         var temporary=path+"."+Guid.NewGuid().ToString("N")+".tmp";
-        using(var stream=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        string hash;
+        using(var stream=new FileStream(temporary,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None))
         {
             JsonSerializer.Serialize(stream,value,new JsonSerializerOptions{WriteIndented=true});
             stream.Flush(true);
+            stream.Position=0;
+            hash=Convert.ToHexString(SHA256.HashData(stream));
         }
         // Never replace an existing completion receipt.
         File.Move(temporary,path);
+        return hash;
     }
 
     public static string RequirePointFolder(DeploymentProfile p,string folder)
@@ -98,7 +103,7 @@ public static class RecoveryPointContract
         var previous=DeploymentPathSafety.Normalize(m.PreviousPhysicalPath);
         if(!DeploymentPathSafety.Contains(DeploymentPathSafety.Normalize(p.HostingRoot),previous))
             throw new IOException("Recovery point previous payload is outside the project hosting root.");
-        if(!m.Inventory.ContainsKey("D:application"))
+        if(!m.Inventory.ContainsKey("D:application")||!m.Inventory.TryGetValue("D:.",out var rootHash)||rootHash!="")
             throw new IOException("Recovery point application inventory is missing.");
         if(db.File.Length>0&&!m.Inventory.Keys.Any(x=>Paths.Equals(x,"F:"+db.File.Replace('/',Path.DirectorySeparatorChar))))
             throw new IOException("Recovery point database artifact is missing.");
@@ -177,5 +182,8 @@ public static class RecoveryPointContract
         RequireNoFileDatabaseSidecars(source,provider);
         if(Convert.ToHexString(hash.GetHashAndReset())!=WorkspaceSynchronizer.Hash(destination))
             throw new IOException("Database copy SHA256 mismatch.");
+        // Verify only the new isolated copy. The source remains exclusively held;
+        // SQLite application schema/FK policy is deliberately not inferred.
+        if(provider=="SQLite")SqliteSnapshotIntegrity.Verify(destination,ct);
     }
 }

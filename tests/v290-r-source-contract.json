@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V307-R",
+  "release": "V308-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -66,9 +66,9 @@
       "file": "src/DeploymentManager/Services/BuildPerformanceTrace.cs",
       "historicalBlobSha": "1b212f460da5b3ec9265e785e9a7e3ffb303c8a9",
       "v289BlobSha": "1b212f460da5b3ec9265e785e9a7e3ffb303c8a9",
-      "currentBlobSha": "a5fa1b377383045a6ef27a8c8626db100cafccf7",
+      "currentBlobSha": "ed3ea87b5d7bbe1981edc4cc6ec85bdcbf0e5b16",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V297 reports immutable active stage timing and measured item counts; completed-stage and failure evidence retained."
+      "reason": "V308 accurately marks negative dependency probe and OfflinePackageValidation results FAILED while preserving measured duration, command failure, redaction, success and skip reporting; no deployment policy changes."
     },
     {
       "file": "src/DeploymentManager/Services/CodeQualitySession.cs",
@@ -243,7 +243,8 @@
     "tests/verify-v303-release-metadata.cjs",
     "tests/verify-v305-source-prefetch.cjs",
     "tests/verify-v306-dependencies.cjs",
-    "tests/verify-v307-restore-build.cjs"
+    "tests/verify-v307-restore-build.cjs",
+    "tests/verify-v308-audit.cjs"
   ],
   "anchors": [
     {

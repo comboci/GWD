@@ -51,10 +51,7 @@ public sealed class BuildPerformanceTrace
         {
             var result = action();
             sw.Stop();
-            if (result is CommandResult command && command.ExitCode != 0)
-                Add(name, sw.Elapsed, detail + $" Process exit code: {command.ExitCode}.", "FAILED");
-            else
-                Add(name, sw.Elapsed, detail);
+            AddMeasuredResult(name, sw.Elapsed, detail, result);
             return result;
         }
         catch (Exception ex) { sw.Stop(); Add(name, sw.Elapsed, AppendError(detail, ex), "FAILED"); throw; }
@@ -78,10 +75,7 @@ public sealed class BuildPerformanceTrace
             sw.Stop();
             // RunAsync returns nonzero exit codes instead of throwing (including retryable failures).
             // Preserve the result for the caller's retry/error policy, but never label it DONE.
-            if (result is CommandResult command && command.ExitCode != 0)
-                Add(name, sw.Elapsed, detail + $" Process exit code: {command.ExitCode}.", "FAILED");
-            else
-                Add(name, sw.Elapsed, detail);
+            AddMeasuredResult(name, sw.Elapsed, detail, result);
             return result;
         }
         catch (Exception ex) { sw.Stop(); Add(name, sw.Elapsed, AppendError(detail, ex), "FAILED"); throw; }
@@ -104,6 +98,18 @@ public sealed class BuildPerformanceTrace
         _total.Stop();
         Volatile.Write(ref _currentWork, null);
         CompletedAt = DateTime.Now;
+    }
+
+    private void AddMeasuredResult<T>(string name, TimeSpan elapsed, string detail, T result)
+    {
+        if (result is CommandResult command && command.ExitCode != 0)
+            Add(name, elapsed, detail + $" Process exit code: {command.ExitCode}.", "FAILED");
+        else if (result is DeploymentService.OfflinePackageValidation offline && !offline.Ok)
+            Add(name, elapsed, detail + " Validation failed: " + offline.Detail, "FAILED");
+        else if (result is ValueTuple<bool, string> probe && !probe.Item1)
+            Add(name, elapsed, detail + " Validation failed: " + probe.Item2, "FAILED");
+        else
+            Add(name, elapsed, detail);
     }
 
     private void Add(string name, TimeSpan elapsed, string detail, string status = "DONE")

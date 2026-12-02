@@ -107,7 +107,19 @@ public sealed partial class DeploymentService
             _iisAttempt is not { IsDisposed: false, MutationStarted: false, Resolved: false, RequiresFullRedeploy: false })
         {
             if (workspace.BuildMode == "Fast IIS Update")
-                _runner.Report("[FAST][BASELINE] Reuse requires local Single Folder, Offline Only, Node frontend, backup and rollback retention, and a normal owned IIS attempt.");
+            {
+                var reasons = new List<string>();
+                if (workspace.TargetMode != "Local Server") reasons.Add("target is not Local Server");
+                if (workspace.DeploymentLayout != "Single Folder") reasons.Add("layout is not Single Folder");
+                if (!workspace.RequiresNode) reasons.Add("Node frontend is not declared");
+                if (!IsOfflineOnly(workspace)) reasons.Add("dependency mode is not Offline Only");
+                if (!workspace.CreateBackupBeforeDeployment) reasons.Add("backup is disabled");
+                if (!workspace.KeepPreviousDeploymentForRollback) reasons.Add("rollback retention is disabled");
+                if (verifiedInputs is null || verifiedInputs.Count == 0) reasons.Add("verified source inventory is unavailable");
+                if (_iisAttempt is not { IsDisposed: false, MutationStarted: false, Resolved: false, RequiresFullRedeploy: false })
+                    reasons.Add("normal owned IIS attempt is unavailable");
+                _runner.Report("[FAST][BASELINE] Verified reuse ineligible: " + string.Join("; ", reasons) + ".");
+            }
             return null;
         }
         try
@@ -316,9 +328,16 @@ public sealed partial class DeploymentService
                 !ExistsRegularFile(Path.Combine(owned, ".smart-deploy-state.json"))) return;
             using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(owned, "gwd-release-integrity.json")));
             if (!manifest.RootElement.TryGetProperty("uiVersionVerified", out var evidence) || evidence.ValueKind != JsonValueKind.True)
+            {
+                _runner.Report("[FAST][CACHE] Candidate not retained: app-owned gwd-ui-version.json did not establish the matching source release. Compatible mode is not verified reuse evidence.");
                 return;
+            }
             var state = JsonSerializer.Deserialize<SmartDeployState>(File.ReadAllText(Path.Combine(owned, ".smart-deploy-state.json")));
-            if (state is null || !state.DependenciesValidated) return;
+            if (state is null || !state.DependenciesValidated)
+            {
+                _runner.Report("[FAST][CACHE] Candidate not retained: successful dependency readiness evidence is missing.");
+                return;
+            }
             var verified = VerifyActivatedDeployment(profile, owned);
             if (!verified.Ok) return;
             _pendingFastArtifact = new(owned, proof, InventoryDigest(CaptureRecoveryInventory(owned, ct)));

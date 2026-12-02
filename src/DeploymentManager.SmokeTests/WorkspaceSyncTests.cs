@@ -70,7 +70,13 @@ internal static class WorkspaceSyncTests
             Write(workspace, archive + "/retained.txt", "old local evidence");
         }
         var env = new EnvironmentService(runner);
-        Check(env.DetectApiProject(incoming) == profile.ApiProjectPath, "Discovery chooses actual API rather than a copied archive project");
+        // Path.Combine with a slash-delimited relative fixture can retain '/'
+        // on Windows; directory enumeration returns canonical '\\' paths.
+        // Compare the actual normalized path, not separator spelling.
+        var detectedApi = env.DetectApiProject(incoming);
+        Check(detectedApi is not null &&
+            string.Equals(Path.GetFullPath(detectedApi), Path.GetFullPath(profile.ApiProjectPath), StringComparison.OrdinalIgnoreCase),
+            "Discovery chooses actual API rather than a copied archive project");
         // Root package-lock.json is not package.json. Only archived folders have npm manifests.
         Check(!env.DetectNodeRequirement(incoming, profile.ApiProjectPath), "Archived npm manifests do not require Node");
         Check(DeploymentService.ResolveCanonicalSourceRoot(incoming, Path.Combine(incoming, ".closeout", "OldApi", "OldApi.csproj")) == incoming,
@@ -211,7 +217,7 @@ internal static class WorkspaceSyncTests
         var fingerprintProfile = new DeploymentProfile { SourceFolder = fpRoot, ApiProjectPath = Path.Combine(fpRoot, "src/App.cs") };
         var compute = typeof(DeploymentService).GetMethod("ComputeSmartState", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var state = compute.Invoke(deployment, new object[] { fingerprintProfile, "frontend-output" })!;
-        string Legacy(params string[] paths) => (string)hashFiles.Invoke(null, new object[] { paths.Select(p => Path.Combine(fpRoot, p)).ToArray(), fpRoot })!;
+        string Legacy(params string[] paths) => (string)hashFiles.Invoke(null, new object[] { paths.Select(p => Path.GetFullPath(Path.Combine(fpRoot, p))).ToArray(), fpRoot })!;
         string Property(string name) => (string)state.GetType().GetProperty(name)!.GetValue(state)!;
         Check(Property("FrontendHash") == Legacy("src/App.cs", "src/custom.xyz", "db/Migrations/init.sql", "Directory.Build.props",
                 "client/package.json", "client/package-lock.json", "client/app.ts", "client/inner/package.json", "client/inner/nested.ts",
@@ -363,6 +369,20 @@ internal static class WorkspaceSyncTests
         Check(File.ReadAllText(configPath).Contains("<clear />") && File.GetLastWriteTimeUtc(configPath) != stableConfigTime &&
             !Directory.EnumerateFiles(Path.GetDirectoryName(configPath)!, "*.tmp").Any(),
             "Changed NuGet configuration is replaced with complete content and no temporary files");
+        // V308: a result that says Ok=false must never look DONE in a
+        // benchmark simply because the dependency probe returned normally.
+        var outcomeTrace = new BuildPerformanceTrace("Fast IIS Update", "Offline Only");
+        outcomeTrace.Measure("Probe", () => (Ok: false, Detail: "missing local tool"));
+        outcomeTrace.MeasureAsync("Offline validation", () =>
+            Task.FromResult(new DeploymentService.OfflinePackageValidation(false, "package unavailable"))).GetAwaiter().GetResult();
+        outcomeTrace.MeasureAsync("Healthy probe", () => Task.FromResult((Ok: true, Detail: "available"))).GetAwaiter().GetResult();
+        outcomeTrace.Measure("Process", () => new CommandResult(2, "", "failure"));
+        outcomeTrace.AddSkipped("Skipped", "not required");
+        outcomeTrace.Complete();
+        Check(outcomeTrace.Stages.Select(stage => stage.Status).SequenceEqual(new[] { "FAILED", "FAILED", "DONE", "FAILED", "SKIPPED" }) &&
+            outcomeTrace.Stages[0].Detail.Contains("missing local tool") &&
+            outcomeTrace.Stages[1].Detail.Contains("package unavailable"),
+            "Performance reports distinguish negative dependency results, nonzero exits, success and skipped stages");
         Console.WriteLine("WORKSPACE REGRESSION TESTS COMPLETE");
     }
 }

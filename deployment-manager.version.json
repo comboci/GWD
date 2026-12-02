@@ -1,6 +1,6 @@
 {
-  "version": "307.0.0",
+  "version": "308.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V307 — configuration-aligned restore, unchanged NuGet config preservation, same-invocation local restore evidence and Portfolio PowerShell SQL keyword correction"
+  "commitNote": "V308 — audit Workspace path normalization, truthful performance status, actionable Fast fallback diagnostics and isolated benchmark; Windows acceptance pending"
 }

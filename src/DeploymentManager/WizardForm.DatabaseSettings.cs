@@ -41,15 +41,94 @@ public sealed partial class WizardForm
         DatabaseContract.CopySelection(staged,owner);return true;
     }
 
+    // File-based providers use the ordinary database stage, not a project-specific
+    // workflow. The profile is the single source of settings; no database is created here.
+    private void BuildLocalDatabasePage()
+    {
+        _pageTitle.Text = "Database — " + _profile.DatabaseProvider;
+        _pageDescription.Text = "Verify the configured connection and persistent database location. Existing files are never replaced by this stage.";
+        var owner = _profile;
+        var body = VerticalPanel();
+        var provider = new Label { Text = "Detected provider: " + owner.DatabaseProvider, AutoSize = true };
+        var key = new TextBox { Text = owner.ConnectionStringName, Width = 420 };
+        var file = new TextBox { Text = owner.DatabaseFilePath, Width = 620 };
+        var browse = new Button { Text = "Choose database file...", AutoSize = true };
+        var creation = new CheckBox
+        {
+            Text = "The application initializes its SQLite schema if this file is missing",
+            AutoSize = true, Enabled = owner.DatabaseProvider == "SQLite",
+            Checked = owner.DatabaseProvider == "SQLite" && owner.DatabaseCreationPolicy == "Application initializes"
+        };
+        var status = new Label { Text = "Placement not checked for this visit.", AutoSize = true, MaximumSize = new Size(740, 0) };
+        var check = new Button { Text = "Check database placement", AutoSize = true };
+        body.Controls.Add(provider);
+        body.Controls.Add(new Label { Text = "Connection string name (from project settings)", AutoSize = true });
+        body.Controls.Add(key);
+        body.Controls.Add(new Label { Text = "Persistent database file (absolute path)", AutoSize = true });
+        body.Controls.Add(file);
+        body.Controls.Add(browse);
+        body.Controls.Add(creation);
+        body.Controls.Add(new Label
+        {
+            Text = "Keep this file outside the source, build workspace, hosting, repository and backup trees. The parent directory must already exist. Access requires an existing database. SQLite creation requires explicit application-owned initialization. This check does not verify the application schema or runtime permissions.",
+            AutoSize = true, MaximumSize = new Size(740, 0)
+        });
+        body.Controls.Add(check);
+        body.Controls.Add(status);
+        void Changed()
+        {
+            owner.ConnectionStringName = key.Text.Trim();
+            owner.DatabaseFilePath = file.Text.Trim();
+            owner.DatabaseCreationPolicy = creation.Enabled && creation.Checked ? "Application initializes" : "";
+            owner.DatabaseSelectionSource = owner.BuildMode == "Prepared IIS Publish" ? owner.ReadyPublishFolder : owner.SourceFolder;
+            status.Text = "Settings changed — placement not checked.";
+            status.ForeColor = Color.DimGray;
+            UpdateNavigationState();
+        }
+        key.TextChanged += (_, _) => { creation.Checked = false; Changed(); };
+        file.TextChanged += (_, _) => { creation.Checked = false; Changed(); };
+        creation.CheckedChanged += (_, _) => Changed();
+        browse.Click += (_, _) =>
+        {
+            using var picker = new OpenFileDialog
+            {
+                Title = "Choose existing database or intended SQLite filename",
+                Filter = owner.DatabaseProvider == "SQLite" ? "SQLite files (*.db;*.sqlite;*.sqlite3;*.db3)|*.db;*.sqlite;*.sqlite3;*.db3" : "Access files (*.mdb;*.accdb)|*.mdb;*.accdb",
+                CheckFileExists = owner.DatabaseProvider != "SQLite"
+            };
+            if (picker.ShowDialog(this) == DialogResult.OK) file.Text = picker.FileName;
+        };
+        check.Click += (_, _) =>
+        {
+            try
+            {
+                var path = DatabaseContract.RequireLocalFile(owner);
+                status.Text = File.Exists(path)
+                    ? "Existing file placement checked. Application/provider runtime and schema verification remain separate."
+                    : "New SQLite file location checked. No database has been created.";
+                status.ForeColor = Color.ForestGreen;
+            }
+            catch (Exception ex)
+            {
+                status.Text = SecretRedactor.Redact(ex.Message);
+                status.ForeColor = Color.Firebrick;
+            }
+        };
+        _content.Controls.Add(body);
+    }
+
     private async Task<bool> EnsureDatabasePlacementAsync(CancellationToken ct=default)
     {
         DatabaseContract.RequireSelection(_profile);
         if(_profile.BuildMode=="Fast Local Test"||_profile.DatabaseMode==DatabaseContract.None)return true;
         if(_profile.DatabaseMode==DatabaseContract.Local)
         {
-            if(string.IsNullOrWhiteSpace(_profile.DatabaseFilePath)||!File.Exists(_profile.DatabaseFilePath)&&_profile.DatabaseCreationPolicy!="Application initializes")
-                if(!EditDatabaseConfiguration(_profile,this))return false;
-            DatabaseContract.RequireLocalFile(_profile);
+            // Review and deployment revalidate the same profile. Never open a
+            // second settings editor or infer consent for a missing database here.
+            ct.ThrowIfCancellationRequested();
+            try { DatabaseContract.RequireLocalFile(_profile); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
+            { throw new InvalidOperationException("Return to the Database stage: " + SecretRedactor.Redact(ex.Message), ex); }
             return true;
         }
         if(!DatabaseContract.NeedsSql(_profile))return false;

@@ -83,6 +83,25 @@ internal static class ProjectWorkflowTests
         current.TargetMode = "Remote IIS Server";
         Check((int)Method("AdjacentStage", Instance).Invoke(form, [0, 1])! == 1 &&
             (bool)Method("StageApplicable", Instance).Invoke(form, [1])!, "Remote retains its own stage");
+        current.TargetMode = "Local Server";
+        current.BuildMode = "Full IIS Deploy";
+        foreach (var provider in new[] { "SQLite", "Access" })
+        {
+            current.DatabaseMode = DatabaseContract.Local;
+            current.DatabaseProvider = provider;
+            Check((bool)Method("StageApplicable", Instance).Invoke(form, [5])! &&
+                  (int)Method("AdjacentStage", Instance).Invoke(form, [4, 1])! == 5 &&
+                  (int)Method("AdjacentStage", Instance).Invoke(form, [6, -1])! == 5 &&
+                  !(bool)Method("CanSkipVerifiedStage", Instance).Invoke(form, [5])!,
+                provider + " retains the normal database stage in both directions and cannot auto-skip placement");
+        }
+        current.DatabaseMode = DatabaseContract.None;
+        Check(!(bool)Method("StageApplicable", Instance).Invoke(form, [5])! &&
+              (int)Method("AdjacentStage", Instance).Invoke(form, [4, 1])! == 6,
+              "explicit no-database profile skips database stage");
+        current.DatabaseMode = DatabaseContract.SqlServer;
+        Check((bool)Method("StageApplicable", Instance).Invoke(form, [5])!,
+              "SQL Server retains the existing database stage");
         current.SqlPassword = "synthetic-retired-secret";
         Field("_scanCompleted").SetValue(form, true);
         Method("ResetProjectSession", Instance).Invoke(form, [blank, false]);

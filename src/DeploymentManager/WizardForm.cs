@@ -875,7 +875,7 @@ public sealed partial class WizardForm : Form
             var checkedState = (i == 0 && _navigationSourceReady && _navigationSourceKey == NavigationSourceKey()) ||
                 (i == 2 && FreshEnvironment) || (i == 3 && FreshEnvironment && _iisAutoVerified && !localOnly) ||
                 (i == 4 && FreshEnvironment && _runtimesAutoVerified && (localOnly || _sqlInstances.Count > 0)) ||
-                (i == 5 && FreshSql && !localOnly) || (i == 6 && FreshLocation && !localOnly);
+                (i == 5 && DatabaseContract.NeedsSql(_profile) && FreshSql && !localOnly) || (i == 6 && FreshLocation && !localOnly);
             var notRequired = localOnly && (i is 3 or 5 or 6);
             var checking = _backgroundVerifyCts is not null && (i is >= 2 and <= 6) && !checkedState && !notRequired;
             var state = checkedState ? "Checked" : notRequired ? "Not required" : checking ? "Checking" : current ? "Current" : i < _pageIndex ? "Earlier" : "Pending";
@@ -1009,7 +1009,7 @@ public sealed partial class WizardForm : Form
             2 => FreshEnvironment || _environmentScanTask is { IsCompleted: false },
             3 => localOnly || _iisState.Installed,
             4 => InstallersPageReady(),
-            5 => localOnly || !DatabaseContract.NeedsSql(_profile) || (!string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified),
+            5 => localOnly || _profile.DatabaseMode == DatabaseContract.Local || (DatabaseContract.NeedsSql(_profile) && !string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified),
             6 => localOnly || !string.IsNullOrWhiteSpace(_profile.HostingRoot),
             7 => true,
             _ => false
@@ -1202,7 +1202,15 @@ public sealed partial class WizardForm : Form
                         break;
 
                     case 5:
-                        if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase) || !DatabaseContract.NeedsSql(_profile)) { AppendLog("[AUTO] SQL Server step not applicable."); break; }
+                        if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) { AppendLog("[AUTO] Database step not required for compile-only mode."); break; }
+                        if (_profile.DatabaseMode == DatabaseContract.Local)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            DatabaseContract.RequireLocalFile(_profile);
+                            AppendLog("[DATABASE] Local database placement checked; application schema/runtime acceptance remains separate.");
+                            break;
+                        }
+                        DatabaseContract.RequireSelection(_profile);
                         await JoinBackgroundVerificationAsync(ct);
                         var hadSelectedSqlInstance = !string.IsNullOrWhiteSpace(_profile.SqlInstance);
                         if (!hadSelectedSqlInstance && _sqlInstances.Count == 1)
@@ -1355,6 +1363,13 @@ public sealed partial class WizardForm : Form
                     break;
                 case 5:
                     if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
+                    if (_profile.DatabaseMode == DatabaseContract.Local)
+                    {
+                        DatabaseContract.RequireLocalFile(_profile);
+                        AppendLog("[DATABASE] Local database placement checked; no file created or modified.");
+                        break;
+                    }
+                    DatabaseContract.RequireSelection(_profile);
                     if (string.IsNullOrWhiteSpace(_profile.SqlInstance)) throw new InvalidOperationException("Select or install a SQL Server instance.");
                     if (string.IsNullOrWhiteSpace(_profile.DatabaseName)) throw new InvalidOperationException("Database name is required.");
                     if (!_sqlAdminConnectionVerified || !_databaseConnectionVerified) throw new InvalidOperationException("Verify SQL Server and database connectivity before continuing.");
@@ -1520,7 +1535,7 @@ public sealed partial class WizardForm : Form
             2 => FreshEnvironment,
             3 => localOnly || (FreshEnvironment && _iisAutoVerified),
             4 => FreshEnvironment && _runtimesAutoVerified && (localOnly || !DatabaseContract.NeedsSql(_profile) || _sqlInstances.Count > 0),
-            5 => localOnly || !DatabaseContract.NeedsSql(_profile) || (FreshSql && !string.IsNullOrWhiteSpace(_profile.DatabaseName)),
+            5 => localOnly || (DatabaseContract.NeedsSql(_profile) && FreshSql && !string.IsNullOrWhiteSpace(_profile.DatabaseName)),
             6 => localOnly || FreshLocation,
             _ => false
         };

@@ -26,7 +26,7 @@ public sealed partial class WizardForm
 
     private bool IsRemoteTarget => string.Equals(_profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase);
     private bool StageApplicable(int index) => (index != 1 || IsRemoteTarget) &&
-        (index != 5 || _profile.DatabaseMode == "Unknown" || Services.DatabaseContract.NeedsSql(_profile));
+        (index != 5 || _profile.DatabaseMode == Services.DatabaseContract.Unknown || Services.DatabaseContract.NeedsSql(_profile) || _profile.DatabaseMode == Services.DatabaseContract.Local);
     private int VisibleStageCount => _steps.Length - (IsRemoteTarget ? 0 : 1) - (StageApplicable(5) ? 0 : 1);
     private int VisibleStageNumber(int index) => Enumerable.Range(0,index+1).Count(StageApplicable);
     private int AdjacentStage(int index, int direction)

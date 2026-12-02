@@ -243,6 +243,11 @@ public sealed partial class WizardForm
 
     private void BuildSqlPage()
     {
+        if (_profile.DatabaseMode == DatabaseContract.Local)
+        {
+            BuildLocalDatabasePage();
+            return;
+        }
         _pageTitle.Text = "SQL Server & Database";
         _pageDescription.Text = "Configure and verify SQL Server and the application database in one place. Healthy connections are verified automatically; repair and recovery tools remain available under troubleshooting.";
         

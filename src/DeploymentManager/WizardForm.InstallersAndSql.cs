@@ -67,12 +67,14 @@ public sealed partial class WizardForm
                     _nodeState = await _environment.CheckNodeAsync(_profile.RequiresNode);
                 }));
 
-            var sqlState = _sqlInstances.Count > 0
+            var sqlState = _sqlAdminConnectionVerified
+                ? new PrerequisiteState(true, "Selected SQL endpoint is verified. No local SQL installer is required.")
+                : _sqlInstances.Count > 0
                 ? new PrerequisiteState(true, "Already Installed — " + InstalledSqlSummary() + ". No replacement SQL Server package is required.")
                 : new PrerequisiteState(File.Exists(_profile.SqlInstallerPath), File.Exists(_profile.SqlInstallerPath) ? "Installer ready for the next step." : "SQL Server is missing; choose or download an installer.");
             if(DatabaseContract.NeedsSql(_profile))
                 list.Controls.Add(InstallerCard(sqlPackage, () => _profile.SqlInstallerPath, x => _profile.SqlInstallerPath = x,
-                    sqlState, required: _sqlInstances.Count == 0, installAction: null, disableInstallerActionsWhenInstalled: true));
+                    sqlState, required: !_sqlAdminConnectionVerified && _sqlInstances.Count == 0, installAction: null, disableInstallerActionsWhenInstalled: true));
             }
             finally
             {
@@ -106,7 +108,7 @@ public sealed partial class WizardForm
                 (_prereq.HostingBundle(_profile.TargetFrameworkMajor), () => _profile.HostingBundleInstallerPath, x => _profile.HostingBundleInstallerPath=x, !_hostingState.Installed),
                 (_prereq.DotNetSdk(_profile.TargetFrameworkMajor), () => _profile.DotNetSdkInstallerPath, x => _profile.DotNetSdkInstallerPath=x, _profile.BuildMode != "Prepared IIS Publish" && !_sdkState.Installed),
                 (_prereq.Node(), () => _profile.NodeInstallerPath, x => _profile.NodeInstallerPath=x, _profile.BuildMode != "Prepared IIS Publish" && _profile.RequiresNode && !_nodeState.Installed),
-                (_prereq.Sql(_profile.SqlExpressVersion), () => _profile.SqlInstallerPath, x => _profile.SqlInstallerPath=x, DatabaseContract.NeedsSql(_profile) && _sqlInstances.Count==0)
+                (_prereq.Sql(_profile.SqlExpressVersion), () => _profile.SqlInstallerPath, x => _profile.SqlInstallerPath=x, DatabaseContract.NeedsSql(_profile) && !_sqlAdminConnectionVerified && _sqlInstances.Count==0)
             };
             foreach (var item in packages.Where(x => x.needed && !File.Exists(x.get())))
             {
@@ -195,7 +197,7 @@ public sealed partial class WizardForm
             if (answer == DialogResult.Yes) _prereq.OpenOfficialPage(package.OfficialPageUrl);
             throw;
         }
-        finally { _progress.Value = (int)Math.Round((_pageIndex / (double)(_steps.Length - 1)) * 100); }
+        finally { _progress.Value = (int)Math.Round(((VisibleStageNumber(_pageIndex) - 1) / (double)(VisibleStageCount - 1)) * 100); }
     }
 
     private void AutoLocateCachedInstallers()
@@ -243,6 +245,11 @@ public sealed partial class WizardForm
 
     private void BuildSqlPage()
     {
+        if (_profile.DatabaseMode is DatabaseContract.Unknown or DatabaseContract.None)
+        {
+            BuildUnresolvedDatabasePage();
+            return;
+        }
         if (_profile.DatabaseMode == DatabaseContract.Local)
         {
             BuildLocalDatabasePage();
@@ -258,6 +265,7 @@ public sealed partial class WizardForm
             recentSql, recentSql ? _healthMonitor.Latest?.SqlDetail ?? "Not verified" : "Not verified",
             _profile.DatabaseName, _databaseConnectionVerified);
         var body = view.Body;
+        AddDatabaseTypeSelector(body);
         var existingRadio = view.ExistingRadio;
         var existing = view.Existing;
         var installRadio = view.InstallRadio;
@@ -284,11 +292,46 @@ public sealed partial class WizardForm
         var verifyDatabase = view.VerifyDatabase;
         var databaseState = view.DatabaseState;
         var invalidatePlacement=AddSqlPlacementControls(body);
+        var key = new TextBox { Name = "DatabaseConnectionKey", Text = _profile.ConnectionStringName, Width = 350 };
+        var server = new TextBox { Name = "DatabaseServer", Text = _profile.SqlInstance, Width = 500 };
+        bool applyingServer = false;
+        void ShowServer(string endpoint)
+        {
+            applyingServer = true;
+            try { server.Text = endpoint; }
+            finally { applyingServer = false; }
+        }
+        var keyRow = Wrap(new Label { Text = "Connection string name", AutoSize = true }, key);
+        var serverRow = Wrap(new Label { Text = "SQL server / instance", AutoSize = true }, server);
+        body.Controls.Add(keyRow); body.Controls.SetChildIndex(keyRow, 1);
+        body.Controls.Add(serverRow); body.Controls.SetChildIndex(serverRow, 2);
+        if (!string.IsNullOrWhiteSpace(server.Text))
+        {
+            existing.SelectedIndex = _sqlInstances.FindIndex(x => string.Equals(x.ServerName, server.Text, StringComparison.OrdinalIgnoreCase));
+            existingRadio.Checked = true; installRadio.Checked = false;
+        }
+        var sqlVersion = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
+        sqlVersion.Items.AddRange(CompatibleSqlVersions().Cast<object>().ToArray());
+        sqlVersion.SelectedItem = _profile.SqlExpressVersion;
+        var download = new Button { Text = "Download SQL installer", AutoSize = true, Enabled = !IsRemoteTarget };
+        body.Controls.Add(Wrap(sqlVersion, download));
+        sqlVersion.SelectionChangeCommitted += (_, _) =>
+        {
+            _profile.SqlExpressVersion = sqlVersion.Text;
+            _profile.SqlInstallerPath = installer.Text = _prereq.FindCached(_profile.InstallerCacheFolder, _prereq.Sql(_profile.SqlExpressVersion)) ?? "";
+            UpdateNavigationState();
+        };
+        download.Click += async (_, _) => await BusyAsync(download, async () =>
+        {
+            if (IsRemoteTarget) return;
+            _profile.SqlInstallerPath = installer.Text = await DownloadPackageAsync(_prereq.Sql(_profile.SqlExpressVersion));
+        });
+        key.TextChanged += (_, _) => { _profile.ConnectionStringName = key.Text.Trim(); UpdateNavigationState(); };
         databaseName.TextChanged += (_, _) => { _profile.DatabaseName = databaseName.Text.Trim(); invalidatePlacement(); databaseState.Text = "Not verified"; databaseState.ForeColor = Color.Firebrick; UpdateNavigationState(); };
         verifyDatabase.Click += async (_, _) => await BusyAsync(verifyDatabase, async () =>
         {
             _sqlResetAttempted = false;
-            try { await VerifySqlWithTimedRecoveryAsync(); }
+            try { await VerifySqlWithTimedRecoveryAsync(allowReset: !_autoSelectedSqlInstance); }
             finally { if (!password.IsDisposed) password.Text = _profile.SqlPassword; }
             databaseState.Text = "✓ Administrative SQL verified; database prepared at deploy";
             databaseState.ForeColor = Color.ForestGreen;
@@ -311,26 +354,24 @@ public sealed partial class WizardForm
         {
             _profile.UseWindowsAuthentication = windowsAuth.Checked;
             user.Enabled = password.Enabled = showPassword.Enabled = generate.Enabled = copy.Enabled = true;
-            resetSa.Enabled = existingRadio.Checked && existing.Items.Count > 0;
-            emergency.Enabled = existingRadio.Checked && existing.Items.Count > 0;
+            resetSa.Enabled = emergency.Enabled = !IsRemoteTarget && existingRadio.Checked && existing.SelectedItem is SqlInstanceInfo && SqlServerService.LocalSaRecoveryInstance(_profile.SqlInstance) is not null;
         }
 
         void SyncSelection()
         {
-            existing.Enabled = existingRadio.Checked;
-            installer.Enabled = browse.Enabled = instanceName.Enabled = install.Enabled = installRadio.Checked;
+            existing.Enabled = server.Enabled = existingRadio.Checked;
+            installer.Enabled = browse.Enabled = instanceName.Enabled = install.Enabled = !IsRemoteTarget && installRadio.Checked;
             if (existingRadio.Checked && existing.SelectedItem is SqlInstanceInfo info)
             {
                 if (!string.Equals(_profile.SqlInstance, info.ServerName, StringComparison.OrdinalIgnoreCase))
                     _autoSelectedSqlInstance = true;
                 _profile.SqlInstance = info.ServerName;
+                ShowServer(info.ServerName);
             }
-            if (installRadio.Checked)
-                _profile.SqlInstance = string.Empty;
-            resetSa.Enabled = existingRadio.Checked && existing.Items.Count > 0;
-            emergency.Enabled = existingRadio.Checked && existing.Items.Count > 0;
-            repairConnectivity.Enabled = existingRadio.Checked && existing.Items.Count > 0;
-            refreshDiagnostics.Enabled = existingRadio.Checked && existing.Items.Count > 0;
+            if (installRadio.Checked && string.IsNullOrWhiteSpace(server.Text)) _profile.SqlInstance = string.Empty;
+            var local = !IsRemoteTarget && existingRadio.Checked && existing.SelectedItem is SqlInstanceInfo && SqlServerService.LocalSaRecoveryInstance(_profile.SqlInstance) is not null;
+            resetSa.Enabled = emergency.Enabled = repairConnectivity.Enabled = local;
+            refreshDiagnostics.Enabled = existingRadio.Checked && !string.IsNullOrWhiteSpace(_profile.SqlInstance);
         }
 
         var sqlDiagnosticGeneration = 0;
@@ -359,14 +400,28 @@ public sealed partial class WizardForm
         }
 
         existingRadio.CheckedChanged += (_, _) => { SyncSelection(); InvalidateSqlVerification(); };
-        installRadio.CheckedChanged += (_, _) => { SyncSelection(); InvalidateSqlVerification(); };
+        installRadio.CheckedChanged += (_, _) => { if (installRadio.Checked) { existing.SelectedIndex = -1; ShowServer(""); _profile.SqlInstance = ""; _profile.SqlPassword = ""; password.Text = ""; _profile.SqlCredentialConfigured = false; } SyncSelection(); InvalidateSqlVerification(); };
+        server.TextChanged += (_, _) =>
+        {
+            if (applyingServer) return;
+            var endpoint = server.Text.Trim();
+            if (!string.Equals(_profile.SqlInstance, endpoint, StringComparison.OrdinalIgnoreCase))
+            { _profile.SqlPassword = ""; password.Text = ""; _profile.SqlCredentialConfigured = false; }
+            _profile.SqlInstance = endpoint;
+            if (existing.SelectedItem is SqlInstanceInfo selected && !string.Equals(selected.ServerName, _profile.SqlInstance, StringComparison.OrdinalIgnoreCase)) existing.SelectedIndex = -1;
+            _autoSelectedSqlInstance = false;
+            InvalidateSqlVerification(); SyncAuth();
+            repairConnectivity.Enabled = resetSa.Enabled;
+            refreshDiagnostics.Enabled = existingRadio.Checked && !string.IsNullOrWhiteSpace(_profile.SqlInstance);
+        };
         existing.SelectedIndexChanged += (_, _) =>
         {
             if (existing.SelectedItem is SqlInstanceInfo info)
             {
                 if (!string.Equals(_profile.SqlInstance, info.ServerName, StringComparison.OrdinalIgnoreCase))
-                    _autoSelectedSqlInstance = true;
+                { _autoSelectedSqlInstance = true; _profile.SqlPassword = ""; password.Text = ""; _profile.SqlCredentialConfigured = false; }
                 _profile.SqlInstance = info.ServerName;
+                ShowServer(info.ServerName);
             }
             InvalidateSqlVerification();
         };
@@ -416,9 +471,9 @@ public sealed partial class WizardForm
             var match = _sqlInstances.FindIndex(x => string.Equals(x.ServerName, selected, StringComparison.OrdinalIgnoreCase));
             if (existing.Items.Count > 0)
             {
-                existing.SelectedIndex = match >= 0 ? match : existing.Items.Count == 1 ? 0 : -1;
+                existing.SelectedIndex = match >= 0 ? match : string.IsNullOrWhiteSpace(selected) && existing.Items.Count == 1 ? 0 : -1;
                 existingRadio.Checked = true;
-                if (existing.SelectedIndex < 0) _profile.SqlInstance = "";
+                if (existing.SelectedIndex < 0) { _profile.SqlInstance = selected; ShowServer(selected); }
             }
             SyncSelection();
             if (!string.IsNullOrWhiteSpace(_profile.SqlInstance))
@@ -439,6 +494,7 @@ public sealed partial class WizardForm
 
         install.Click += async (_, _) => await BusyAsync(install, async () =>
         {
+            if (IsRemoteTarget) throw new InvalidOperationException("Local SQL installation is not available for a remote IIS target.");
             if (!File.Exists(_profile.SqlInstallerPath))
                 throw new InvalidOperationException("Choose or download a SQL Server installer first.");
             if (string.IsNullOrWhiteSpace(instanceName.Text))
@@ -529,7 +585,7 @@ public sealed partial class WizardForm
             _profile.SqlUserName = user.Text.Trim();
             _profile.SqlPassword = password.Text;
             _sqlResetAttempted = false;
-            try { await VerifySqlWithTimedRecoveryAsync(); }
+            try { await VerifySqlWithTimedRecoveryAsync(allowReset: !_autoSelectedSqlInstance); }
             finally { if (!password.IsDisposed) password.Text = _profile.SqlPassword; }
             
             _healthMonitor.ReportSqlSuccess(_sql.Connections.State(_profile).Detail, _profile);
@@ -542,12 +598,32 @@ public sealed partial class WizardForm
         SyncSelection();
         SyncAuth();
 
-        if (!IsHandleCreated) return;
+        if (!IsHandleCreated || IsRemoteTarget || _profile.BuildMode == "Fast Local Test") return;
         BeginInvoke(async () =>
         {
             if (body.IsDisposed || _pageIndex != 5 || !CanNavigateInteractively()) return;
-            await JoinBackgroundVerificationAsync(CancellationToken.None);
-            if (body.IsDisposed || _pageIndex != 5 || !CanNavigateInteractively() || string.IsNullOrWhiteSpace(_profile.SqlInstance)) return;
+            try
+            {
+                await JoinBackgroundVerificationAsync(CancellationToken.None);
+                if (body.IsDisposed || _pageIndex != 5 || !CanNavigateInteractively()) return;
+                await ScanEnvironmentAsync(); // join the current inventory; no duplicate host scan
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) { AppendLog("[SQL] Inventory unavailable: " + SecretRedactor.Redact(ex.Message)); return; }
+            if (body.IsDisposed || _pageIndex != 5 || !CanNavigateInteractively()) return;
+            // The early page may be built before the source preflight inventory finishes.
+            var selectedServer = _profile.SqlInstance;
+            if (_sqlInstances.Count > 0)
+            {
+                existing.Items.Clear();
+                existing.Items.AddRange(_sqlInstances.Cast<object>().ToArray());
+                existing.SelectedIndex = _sqlInstances.FindIndex(x => string.Equals(x.ServerName, selectedServer, StringComparison.OrdinalIgnoreCase));
+                if (existing.SelectedIndex < 0 && string.IsNullOrWhiteSpace(selectedServer) && existing.Items.Count == 1)
+                    existing.SelectedIndex = 0;
+                if (existing.SelectedIndex >= 0 || !string.IsNullOrWhiteSpace(selectedServer)) existingRadio.Checked = true;
+                SyncSelection();
+            }
+            if (string.IsNullOrWhiteSpace(_profile.SqlInstance)) return;
             if (_sqlAdminConnectionVerified)
             {
                 verified.Text = _sql.Connections.State(_profile).Detail;

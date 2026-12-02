@@ -12,7 +12,7 @@ namespace GenericWeb.DeploymentManager.Services;
 public static class DatabaseContract
 {
     public const string SqlServer="SQL Server", Local="Local Database", None="No Database", Unknown="Unknown";
-    public sealed record Detection(string Mode,string Provider,string Key,string Name,string SuggestedFile,string Detail,string SqlInstance="");
+    public sealed record Detection(string Mode,string Provider,string Key,string Name,string SuggestedFile,string Detail,string SqlInstance="",bool? IntegratedSecurity=null,string SqlUser="");
     public static bool NeedsSql(DeploymentProfile p)=>p.DatabaseMode==SqlServer;
 
     public static void ValidateMode(DeploymentProfile p)
@@ -199,7 +199,7 @@ public static class DatabaseContract
                     {
                         var sql=new SqlConnectionStringBuilder(entry.Value);
                         if(!string.IsNullOrWhiteSpace(sql.DataSource))
-                            found.Add(new(SqlServer,"SqlServer",entry.Key,sql.InitialCatalog,"","SQL Server connection detected.",sql.DataSource));
+                            found.Add(new(SqlServer,"SqlServer",entry.Key,sql.InitialCatalog,"","SQL Server connection detected.",sql.DataSource,sql.IntegratedSecurity,sql.UserID));
                     }
                     catch(ArgumentException){ }
                 }
@@ -234,10 +234,16 @@ public static class DatabaseContract
     public static void AdoptDetection(DeploymentProfile p,Detection d,string source,bool preserve)
     {
         if(preserve && (p.DatabaseSelectionSource.Length==0||p.DatabaseSelectionSource==source) && p.DatabaseMode!=Unknown)return;
+        p.SqlPassword="";p.SqlCredentialConfigured=false;
         p.DatabaseMode=d.Mode;p.DatabaseProvider=d.Provider;p.ConnectionStringName=d.Key;p.DatabaseName=d.Name;
         p.DatabaseFilePath="";p.DatabaseCreationPolicy="";p.DatabaseCreationDirectory="";p.DatabaseCreationInstance="";p.DatabaseCreationName="";
         p.DatabaseSelectionSource=source;
-        if(d.Mode==SqlServer)p.SqlInstance=d.SqlInstance;
+        if(d.Mode==SqlServer)
+        {
+            p.SqlInstance=d.SqlInstance;
+            p.UseWindowsAuthentication=d.IntegratedSecurity??true;
+            p.SqlUserName=d.SqlUser;
+        }
         if(d.Mode==Local&&Path.IsPathFullyQualified(d.SuggestedFile))p.DatabaseFilePath=d.SuggestedFile;
         if(d.Mode!=SqlServer){p.SqlInstance="";p.DatabaseName="";}
     }
@@ -329,6 +335,8 @@ public static class DatabaseContract
         var path=RequireLocalFile(p);
         if(string.IsNullOrWhiteSpace(existing))throw new IOException("The named source connection is empty; a valid provider-specific template is required.");
         var cs=new DbConnectionStringBuilder{ConnectionString=existing};
+        if(p.DatabaseProvider=="SQLite" && new[]{"Initial Catalog","Database","Integrated Security","Trusted_Connection","Server","Provider"}.Any(cs.ContainsKey))
+            throw new IOException("The named source connection is not a compatible SQLite template; changing provider does not convert it.");
         if(p.DatabaseProvider=="Access"&&(!cs.TryGetValue("Provider",out var provider)||
             !(Convert.ToString(provider)??"").Contains("OLEDB",StringComparison.OrdinalIgnoreCase)))
             throw new IOException("Access connection has no reviewed OLE DB provider.");

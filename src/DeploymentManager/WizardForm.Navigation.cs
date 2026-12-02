@@ -13,12 +13,16 @@ public sealed partial class WizardForm
         new("Environment Scan", static wizard => wizard.BuildScanPage()),
         new("IIS", static wizard => wizard.BuildIisPage()),
         new("Installers & Runtimes", static wizard => wizard.BuildInstallersPage()),
-        new("SQL Server & Database", static wizard => wizard.BuildSqlPage()),
+        new("Database / Connection Settings", static wizard => wizard.BuildSqlPage()),
         new("Deployment Location", static wizard => wizard.BuildDeploymentLocationPage()),
         new("Review & Deploy", static wizard => wizard.BuildReviewPage()),
     };
 
     private readonly string[] _steps = Stages.Select(stage => stage.Caption).ToArray();
+    // Stable stage IDs are independent of their presentation and traversal order.
+    private static readonly int[] StageOrder = [0, 5, 1, 2, 3, 4, 6, 7];
+    private bool _databaseStageRequested;
+    private static int StagePosition(int index) => Array.IndexOf(StageOrder, index);
 
     private bool CanNavigateInteractively() =>
         !IsDisposed && !Disposing && !_operationRunning && !_autoDeployRunning &&
@@ -26,13 +30,21 @@ public sealed partial class WizardForm
 
     private bool IsRemoteTarget => string.Equals(_profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase);
     private bool StageApplicable(int index) => (index != 1 || IsRemoteTarget) &&
-        (index != 5 || _profile.DatabaseMode == Services.DatabaseContract.Unknown || Services.DatabaseContract.NeedsSql(_profile) || _profile.DatabaseMode == Services.DatabaseContract.Local);
-    private int VisibleStageCount => _steps.Length - (IsRemoteTarget ? 0 : 1) - (StageApplicable(5) ? 0 : 1);
-    private int VisibleStageNumber(int index) => Enumerable.Range(0,index+1).Count(StageApplicable);
+        (index != 5 || _databaseStageRequested || _pageIndex == 5 || _profile.DatabaseMode != Services.DatabaseContract.None);
+    private int VisibleStageCount => StageOrder.Count(StageApplicable);
+    private int VisibleStageNumber(int index) => StageOrder.Take(StagePosition(index)+1).Count(StageApplicable);
     private int AdjacentStage(int index, int direction)
     {
-        do { index += direction; } while (index >= 0 && index < _steps.Length && !StageApplicable(index));
-        return Math.Clamp(index, 0, _steps.Length - 1);
+        var position = StagePosition(index);
+        do { position += direction; } while (position >= 0 && position < StageOrder.Length && !StageApplicable(StageOrder[position]));
+        return StageOrder[Math.Clamp(position, 0, StageOrder.Length - 1)];
+    }
+
+    private void OpenDatabaseStage()
+    {
+        if (!CanNavigateInteractively() || BlocksGenericWorkflow || !EnsureNavigationSourceReadiness()) return;
+        _databaseStageRequested = true;
+        ShowPage(5);
     }
 
     // Keep the original one-argument entry point for existing smoke tests.
@@ -61,6 +73,7 @@ public sealed partial class WizardForm
             // Flush the outgoing view while its controls and page identity still exist.
             DisposeContentControls();
             _pageIndex = requested;
+            if (requested != 5) _databaseStageRequested = false;
             if (_lastLoggedPageIndex != _pageIndex)
             {
                 if (_lastLoggedPageIndex >= 0)

@@ -1,6 +1,6 @@
 {
-  "version": "321.0.0",
+  "version": "322.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V321 candidate — read-only legacy web.config database discovery; NOT ACCEPTED"
+  "commitNote": "V322 candidate — database settings second in standard workflow; Windows acceptance pending"
 }

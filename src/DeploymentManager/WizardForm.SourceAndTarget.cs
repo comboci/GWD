@@ -46,17 +46,12 @@ public sealed partial class WizardForm
         void ShowDatabaseStatus(string detail = "")
         {
             view.DatabaseStatus.Text = _profile.DatabaseMode + (detail.Length == 0 ? "" : " — " + detail);
-            database.ReadOnly = _profile.DatabaseMode != DatabaseContract.SqlServer || CurrentProjectContract is not null;
-            view.DatabaseSettings.Enabled = CurrentProjectContract is null;
+            database.ReadOnly = true;
+            // No-database projects skip the page normally; explicit review can reopen it.
+            view.DatabaseSettings.Visible = CurrentProjectContract is null && _profile.DatabaseMode == DatabaseContract.None;
+            view.DatabaseSettings.Enabled = view.DatabaseSettings.Visible;
         }
-        view.DatabaseSettings.Click += (_, _) =>
-        {
-            if(!CanNavigateInteractively() || !EditDatabaseConfiguration(_profile,this)) return;
-            database.Text = _profile.DatabaseName;
-            ShowDatabaseStatus();
-            InvalidateEnvironmentEvidence();
-            UpdateNavigationState();
-        };
+        view.DatabaseSettings.Click += (_, _) => OpenDatabaseStage();
         ShowDatabaseStatus();
         var buildMode = view.BuildMode;
         var targetMode = view.TargetMode;
@@ -400,6 +395,10 @@ public sealed partial class WizardForm
         {
             if(applyingStartupChoices||startupProject.SelectedItem is not string selected||!CanNavigateInteractively())return;
             _profile.ApiProjectPath=selected;
+            // A different startup application must get its own database detection.
+            _profile.DatabaseMode=DatabaseContract.Unknown;
+            _profile.DatabaseSelectionSource="";
+            _profile.SqlPassword=""; _profile.SqlCredentialConfigured=false;
             InvalidateNavigationSourceReadiness();InvalidateEnvironmentEvidence();
             RunSourcePreflight();
         };
@@ -461,6 +460,8 @@ public sealed partial class WizardForm
             _offlineDependenciesReady = false;
             _offlineDependenciesDetail = "Source changed; dependency readiness must be rechecked if required.";
             _profile.ApiProjectPath = string.Empty;
+            _profile.SqlPassword = ""; _profile.SqlCredentialConfigured = false;
+            _autoSelectedSqlInstance = false;
             InvalidateEnvironmentEvidence();
             RunSourcePreflight(preserveIdentity: false, followWithEnvironment: true);
         };
@@ -474,7 +475,7 @@ public sealed partial class WizardForm
         };
         site.TextChanged += (_, _) => { _profile.SiteName = site.Text.Trim(); UpdateNavigationState(); };
         pool.TextChanged += (_, _) => { _profile.AppPoolName = pool.Text.Trim(); UpdateNavigationState(); };
-        database.TextChanged += (_, _) => { _profile.DatabaseName = _profile.DatabaseMode == DatabaseContract.SqlServer ? database.Text.Trim() : ""; UpdateNavigationState(); };
+        // Database name is only a detected, read-only summary on this page.
         void RefreshModeMeaning() => modeMeaning.Text = _profile.BuildMode switch
         {
             "Fast Local Test" => "Compile/test only. The IIS website is NOT updated, so the browser can still show the previously hosted version.",

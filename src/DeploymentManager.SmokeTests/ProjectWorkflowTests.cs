@@ -76,6 +76,7 @@ internal static class ProjectWorkflowTests
         using var form = (WizardForm)Activator.CreateInstance(type, Instance, null, [false], null)!;
         var current = (DeploymentProfile)Field("_profile").GetValue(form)!;
         current.TargetMode = "Local Server";
+        current.DatabaseMode = DatabaseContract.None;
         Check((int)Method("AdjacentStage", Instance).Invoke(form, [0, 1])! == 2 &&
             (int)Method("AdjacentStage", Instance).Invoke(form, [2, -1])! == 0 &&
             !(bool)Method("StageApplicable", Instance).Invoke(form, [1])!,
@@ -90,18 +91,44 @@ internal static class ProjectWorkflowTests
             current.DatabaseMode = DatabaseContract.Local;
             current.DatabaseProvider = provider;
             Check((bool)Method("StageApplicable", Instance).Invoke(form, [5])! &&
-                  (int)Method("AdjacentStage", Instance).Invoke(form, [4, 1])! == 5 &&
-                  (int)Method("AdjacentStage", Instance).Invoke(form, [6, -1])! == 5 &&
+                  (int)Method("AdjacentStage", Instance).Invoke(form, [0, 1])! == 5 &&
+                  (int)Method("AdjacentStage", Instance).Invoke(form, [5, -1])! == 0 &&
+                  (int)Method("AdjacentStage", Instance).Invoke(form, [5, 1])! == 2 &&
+                  (int)Method("AdjacentStage", Instance).Invoke(form, [2, -1])! == 5 &&
                   !(bool)Method("CanSkipVerifiedStage", Instance).Invoke(form, [5])!,
                 provider + " retains the normal database stage in both directions and cannot auto-skip placement");
         }
         current.DatabaseMode = DatabaseContract.None;
         Check(!(bool)Method("StageApplicable", Instance).Invoke(form, [5])! &&
-              (int)Method("AdjacentStage", Instance).Invoke(form, [4, 1])! == 6,
+              (int)Method("AdjacentStage", Instance).Invoke(form, [0, 1])! == 2,
               "explicit no-database profile skips database stage");
         current.DatabaseMode = DatabaseContract.SqlServer;
         Check((bool)Method("StageApplicable", Instance).Invoke(form, [5])!,
               "SQL Server retains the existing database stage");
+        Check((int)Method("VisibleStageNumber", Instance).Invoke(form, [5])! == 2 && (int)Method("AdjacentStage", Instance).Invoke(form, [0, 1])! == 5, "SQL Server is visible page two with stable stage ID");
+        current.TargetMode = "Remote IIS Server";
+        Check((int)Method("AdjacentStage", Instance).Invoke(form, [5, 1])! == 1 && (int)Method("AdjacentStage", Instance).Invoke(form, [1, -1])! == 5, "remote configuration follows database settings");
+        current.TargetMode = "Local Server";
+        current.DatabaseMode = DatabaseContract.Unknown;
+        Check((int)Method("AdjacentStage", Instance).Invoke(form, [0, 1])! == 5, "unknown provider can proceed to explicit correction");
+        current.DatabaseMode = DatabaseContract.SqlServer;
+        current.DatabaseProvider = "SqlServer"; current.DatabaseName = "OldDb"; current.SqlInstance = "OldServer"; current.SqlPassword = "old-test";
+        // Render without a message pump or server operations, then inspect the preselected provider.
+        Method("ShowPage", Instance).Invoke(form, [5]);
+        static IEnumerable<Control> Descendants(Control root) => root.Controls.Cast<Control>().SelectMany(c => new[] { c }.Concat(Descendants(c)));
+        var selector = Descendants(form).OfType<ComboBox>().Single(c=>c.Name=="DatabaseTypeOverride");
+        var endpoint = Descendants(form).OfType<TextBox>().Single(c=>c.Name=="DatabaseServer");
+        Check(selector.Text=="SQL Server" && endpoint.Text=="OldServer", "database page preselects provider and preserves detected non-local SQL endpoint");
+        Method("ApplyDatabaseTypeOverride", Instance).Invoke(form, ["SQLite"]);
+        Check(current.DatabaseMode == DatabaseContract.Local && current.DatabaseProvider == "SQLite" && current.SqlInstance == "" && current.DatabaseName == "" && current.SqlPassword == "" && !current.SqlCredentialConfigured, "provider override clears incompatible credentials and placement");
+        Method("RebuildCurrentPage", Instance).Invoke(form, null);
+        Check(Descendants(form).OfType<ComboBox>().Single(c=>c.Name=="DatabaseTypeOverride").Text=="SQLite" && !Descendants(form).OfType<TextBox>().Any(c=>c.Name=="DatabaseServer"), "SQLite shows only file database settings in same stage");
+        Method("ApplyDatabaseTypeOverride", Instance).Invoke(form, ["No Database"]);
+        Check(current.DatabaseMode == DatabaseContract.None && current.ConnectionStringName == "" && current.DatabaseFilePath == "", "explicit no database clears provider-specific selection");
+        Method("RebuildCurrentPage", Instance).Invoke(form, null);
+        Check((int)Method("AdjacentStage", Instance).Invoke(form, [5, 1])! == 2, "leaving explicit no-database page proceeds to environment");
+        Method("ShowPage", Instance).Invoke(form, [2]);
+        Check(!(bool)Method("StageApplicable", Instance).Invoke(form, [5])!, "no-database stage disappears after leaving");
         current.SqlPassword = "synthetic-retired-secret";
         Field("_scanCompleted").SetValue(form, true);
         Method("ResetProjectSession", Instance).Invoke(form, [blank, false]);

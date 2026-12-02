@@ -41,6 +41,72 @@ public sealed partial class WizardForm
         DatabaseContract.CopySelection(staged,owner);return true;
     }
 
+    private string DatabaseTypeChoice() => _profile.DatabaseMode switch
+    {
+        DatabaseContract.SqlServer => "SQL Server",
+        DatabaseContract.Local when _profile.DatabaseProvider == "SQLite" => "SQLite",
+        DatabaseContract.Local when _profile.DatabaseProvider == "Access" => "Access",
+        DatabaseContract.None => "No Database",
+        _ => "Unknown"
+    };
+
+    // A provider override changes only the deployment profile. Never convert or
+    // overwrite a source connection, a database file, or database credentials.
+    private void ApplyDatabaseTypeOverride(string choice)
+    {
+        if (choice == DatabaseTypeChoice()) return;
+        if (choice is not ("SQL Server" or "SQLite" or "Access" or "No Database" or "Unknown"))
+            throw new ArgumentException("Unsupported database choice.", nameof(choice));
+        CancelBackgroundVerification();
+        _profile.DatabaseMode = choice switch
+        {
+            "SQL Server" => DatabaseContract.SqlServer,
+            "SQLite" or "Access" => DatabaseContract.Local,
+            "No Database" => DatabaseContract.None,
+            _ => DatabaseContract.Unknown
+        };
+        _profile.DatabaseProvider = choice == "SQL Server" ? "SqlServer" : choice is "SQLite" or "Access" ? choice : "";
+        if (_profile.DatabaseMode is DatabaseContract.None or DatabaseContract.Unknown) _profile.ConnectionStringName = "";
+        _profile.DatabaseName = _profile.SqlInstance = _profile.DatabaseFilePath = "";
+        _profile.DatabaseCreationPolicy = _profile.DatabaseCreationDirectory = _profile.DatabaseCreationName = _profile.DatabaseCreationInstance = "";
+        _profile.SqlPassword = ""; _profile.SqlCredentialConfigured = false;
+        _profile.SqlUserName = ""; _profile.UseWindowsAuthentication = true;
+        _profile.DatabaseSelectionSource = NavigationSourceKey().Folder;
+        _autoSelectedSqlInstance = false;
+        _sql.Connections.Invalidate(_profile, "Database provider changed");
+        InvalidateEnvironmentEvidence();
+    }
+
+    private void AddDatabaseTypeSelector(FlowLayoutPanel body)
+    {
+        var mode = new ComboBox { Name = "DatabaseTypeOverride", DropDownStyle = ComboBoxStyle.DropDownList, Width = 240 };
+        mode.Items.AddRange(["Unknown", "SQL Server", "SQLite", "Access", "No Database"]);
+        mode.SelectedItem = DatabaseTypeChoice();
+        var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        row.Controls.Add(new Label { Text = "Database technology (detected or saved; change only if necessary)", AutoSize = true });
+        row.Controls.Add(mode);
+        row.Controls.Add(new Label { Text = "Changing provider does not migrate data or convert application code. A compatible source connection is required.", AutoSize = true, MaximumSize = new Size(740, 0) });
+        body.Controls.Add(row);
+        body.Controls.SetChildIndex(row, 0);
+        mode.SelectionChangeCommitted += (_, _) =>
+        {
+            if (!CanNavigateInteractively() || mode.SelectedItem is not string choice || choice == DatabaseTypeChoice()) return;
+            ApplyDatabaseTypeOverride(choice);
+            RebuildCurrentPage();
+        };
+    }
+
+    private void BuildUnresolvedDatabasePage()
+    {
+        _pageTitle.Text = "Database / Connection Settings";
+        _pageDescription.Text = _profile.DatabaseMode == DatabaseContract.None
+            ? "No database selected. Next skips this stage for subsequent navigation."
+            : "No authoritative provider was found. Review the source configuration or explicitly correct the provider here.";
+        var body = VerticalPanel();
+        AddDatabaseTypeSelector(body);
+        _content.Controls.Add(body);
+    }
+
     // File-based providers use the ordinary database stage, not a project-specific
     // workflow. The profile is the single source of settings; no database is created here.
     private void BuildLocalDatabasePage()
@@ -61,8 +127,9 @@ public sealed partial class WizardForm
         };
         var status = new Label { Text = "Placement not checked for this visit.", AutoSize = true, MaximumSize = new Size(740, 0) };
         var check = new Button { Text = "Check database placement", AutoSize = true };
+        AddDatabaseTypeSelector(body);
         body.Controls.Add(provider);
-        body.Controls.Add(new Label { Text = "Connection string name (from project settings)", AutoSize = true });
+        body.Controls.Add(new Label { Text = "Connection string name", AutoSize = true });
         body.Controls.Add(key);
         body.Controls.Add(new Label { Text = "Persistent database file (absolute path)", AutoSize = true });
         body.Controls.Add(file);

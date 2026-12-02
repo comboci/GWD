@@ -357,6 +357,9 @@ public sealed partial class WizardForm : Form
             _stepLabels.Add(label);
             _stepPanel.Controls.Add(label);
         }
+        // The list remains indexed by stable stage ID; only sidebar order changes.
+        for (var position = 0; position < StageOrder.Length; position++)
+            _stepPanel.Controls.SetChildIndex(_stepLabels[StageOrder[position]], position + 2);
         _stepPanel.ClientSizeChanged += (_, _) =>
         {
             var width = _stepPanel.ClientSize.Width - _stepPanel.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 6;
@@ -867,11 +870,11 @@ public sealed partial class WizardForm : Form
             var localOnly = _profile.BuildMode == "Fast Local Test";
             var checkedState = (i == 0 && _navigationSourceReady && _navigationSourceKey == NavigationSourceKey()) ||
                 (i == 2 && FreshEnvironment) || (i == 3 && FreshEnvironment && _iisAutoVerified && !localOnly) ||
-                (i == 4 && FreshEnvironment && _runtimesAutoVerified && (localOnly || _sqlInstances.Count > 0)) ||
+                (i == 4 && FreshEnvironment && _runtimesAutoVerified && (localOnly || !DatabaseContract.NeedsSql(_profile) || _sqlAdminConnectionVerified || _sqlInstances.Count > 0)) ||
                 (i == 5 && DatabaseContract.NeedsSql(_profile) && FreshSql && !localOnly) || (i == 6 && FreshLocation && !localOnly);
-            var notRequired = localOnly && (i is 3 or 5 or 6);
+            var notRequired = localOnly && (i is 3 or 6);
             var checking = _backgroundVerifyCts is not null && (i is >= 2 and <= 6) && !checkedState && !notRequired;
-            var state = checkedState ? "Checked" : notRequired ? "Not required" : checking ? "Checking" : current ? "Current" : i < _pageIndex ? "Earlier" : "Pending";
+            var state = checkedState ? "Checked" : notRequired ? "Not required" : checking ? "Checking" : current ? "Current" : StagePosition(i) < StagePosition(_pageIndex) ? "Earlier" : "Pending";
             var caption = $"{(checkedState ? "✓ " : current ? "▶ " : notRequired ? "– " : checking ? "… " : "")}{VisibleStageNumber(i):00}  {_steps[i]}";
             // Never label an earlier step as passed solely because of position.
             if (button.Text != caption) button.Text = caption;
@@ -997,12 +1000,12 @@ public sealed partial class WizardForm : Form
         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         bool canNext = _pageIndex switch
         {
-            0 => navigationSourceReady && !string.IsNullOrWhiteSpace(_profile.ApplicationName) && _profile.DatabaseMode != DatabaseContract.Unknown,
+            0 => navigationSourceReady && !string.IsNullOrWhiteSpace(_profile.ApplicationName),
             1 => CanLeaveTargetPage(),
             2 => FreshEnvironment || _environmentScanTask is { IsCompleted: false },
             3 => localOnly || _iisState.Installed,
             4 => InstallersPageReady(),
-            5 => localOnly || _profile.DatabaseMode == DatabaseContract.Local || (DatabaseContract.NeedsSql(_profile) && !string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified),
+            5 => _profile.DatabaseMode != DatabaseContract.Unknown && (localOnly || IsRemoteTarget || _profile.DatabaseMode == DatabaseContract.None || _profile.DatabaseMode == DatabaseContract.Local || (DatabaseContract.NeedsSql(_profile) && !string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified)),
             6 => localOnly || !string.IsNullOrWhiteSpace(_profile.HostingRoot),
             7 => true,
             _ => false
@@ -1114,7 +1117,7 @@ public sealed partial class WizardForm : Form
         var runtimeOk = (localOnly || _hostingState.Installed)
             && (!needsSdk || _sdkState.Installed)
             && (!needsNode || _nodeState.Installed);
-        var sqlReady = localOnly || !DatabaseContract.NeedsSql(_profile) || _sqlInstances.Count > 0 || File.Exists(_profile.SqlInstallerPath);
+        var sqlReady = localOnly || !DatabaseContract.NeedsSql(_profile) || _sqlAdminConnectionVerified || _sqlInstances.Count > 0 || File.Exists(_profile.SqlInstallerPath);
         return runtimeOk && sqlReady;
     }
 
@@ -1138,7 +1141,7 @@ public sealed partial class WizardForm : Form
 
         try
         {
-            for (var step = Math.Max(0, _pageIndex); step < _steps.Length; step++)
+            foreach (var step in StageOrder.Skip(Math.Max(0, StagePosition(_pageIndex))))
             {
                 ct.ThrowIfCancellationRequested();
                 if (!StageApplicable(step)) continue;
@@ -1190,12 +1193,13 @@ public sealed partial class WizardForm : Form
                         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
                         if ((!localOnly && !_hostingState.Installed) || (needsSdk && !_sdkState.Installed) || (needsNode && !_nodeState.Installed))
                             throw new InvalidOperationException("One or more required runtimes/build prerequisites are missing. Automatic deployment stopped on Installers & Runtimes. Prepare/install the missing prerequisite, then run Auto Deploy again.");
-                        if (!localOnly && DatabaseContract.NeedsSql(_profile) && _sqlInstances.Count == 0 && !File.Exists(_profile.SqlInstallerPath))
+                        if (!localOnly && DatabaseContract.NeedsSql(_profile) && !_sqlAdminConnectionVerified && _sqlInstances.Count == 0 && !File.Exists(_profile.SqlInstallerPath))
                             throw new InvalidOperationException("SQL Server is not installed and no SQL Server installer is prepared. Automatic deployment stopped on Installers & Runtimes.");
                         break;
 
                     case 5:
-                        if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) { AppendLog("[AUTO] Database step not required for compile-only mode."); break; }
+                        DatabaseContract.RequireSelection(_profile);
+                        if (_profile.DatabaseMode == DatabaseContract.None || IsRemoteTarget || string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
                         if (_profile.DatabaseMode == DatabaseContract.Local)
                         {
                             ct.ThrowIfCancellationRequested();
@@ -1203,7 +1207,6 @@ public sealed partial class WizardForm : Form
                             AppendLog("[DATABASE] Local database placement checked; application schema/runtime acceptance remains separate.");
                             break;
                         }
-                        DatabaseContract.RequireSelection(_profile);
                         await JoinBackgroundVerificationAsync(ct);
                         var hadSelectedSqlInstance = !string.IsNullOrWhiteSpace(_profile.SqlInstance);
                         if (!hadSelectedSqlInstance && _sqlInstances.Count == 1)
@@ -1264,7 +1267,7 @@ public sealed partial class WizardForm : Form
                 _offlineDependenciesReady = false;
                 _offlineDependenciesDetail = GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message);
                 AppendLog("[AUTO][OFFLINE] Missing/incomplete local dependency repository detected by the real build. Returning to Deployment Settings.");
-                ShowPage(1);
+                ShowPage(0);
                 MessageBox.Show(
                     this,
                     "A dependency required by the real build is missing from the Offline Repository.\r\n\r\n" +
@@ -1352,18 +1355,18 @@ public sealed partial class WizardForm : Form
                     var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
                     if ((!localOnly && !_hostingState.Installed) || (needsSdk && !_sdkState.Installed) || (needsNode && !_nodeState.Installed))
                         throw new InvalidOperationException("Install all prerequisites required by the selected build mode before continuing.");
-                    if (!localOnly && DatabaseContract.NeedsSql(_profile) && _sqlInstances.Count == 0 && !File.Exists(_profile.SqlInstallerPath))
+                    if (!localOnly && DatabaseContract.NeedsSql(_profile) && !_sqlAdminConnectionVerified && _sqlInstances.Count == 0 && !File.Exists(_profile.SqlInstallerPath))
                         throw new InvalidOperationException("No SQL Server engine is installed. Download or choose a SQL Server Express installer before continuing.");
                     break;
                 case 5:
-                    if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
+                    DatabaseContract.RequireSelection(_profile);
+                    if (_profile.DatabaseMode == DatabaseContract.None || IsRemoteTarget || string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
                     if (_profile.DatabaseMode == DatabaseContract.Local)
                     {
                         DatabaseContract.RequireLocalFile(_profile);
                         AppendLog("[DATABASE] Local database placement checked; no file created or modified.");
                         break;
                     }
-                    DatabaseContract.RequireSelection(_profile);
                     if (string.IsNullOrWhiteSpace(_profile.SqlInstance)) throw new InvalidOperationException("Select or install a SQL Server instance.");
                     if (string.IsNullOrWhiteSpace(_profile.DatabaseName)) throw new InvalidOperationException("Database name is required.");
                     if (!_sqlAdminConnectionVerified || !_databaseConnectionVerified) throw new InvalidOperationException("Verify SQL Server and database connectivity before continuing.");
@@ -1399,7 +1402,7 @@ public sealed partial class WizardForm : Form
         }
         catch (Exception ex)
         {
-            if (_pageIndex <= 1) InvalidateNavigationSourceReadiness();
+            if (_pageIndex is 0 or 1) InvalidateNavigationSourceReadiness();
             MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Cannot continue", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             AppendLog("ERROR: " + GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message));
         }
@@ -1443,27 +1446,35 @@ public sealed partial class WizardForm : Form
             (_pageIndex != 0 || _sourcePresenterFresh?.Invoke() == true) &&
             (_profile.BuildMode == "Prepared IIS Publish" || !string.IsNullOrWhiteSpace(_profile.ApiProjectPath)))
         {
-            ValidateProjectIdentity();
+            ValidateSourceIdentity();
             if (!IsRemoteTarget) ValidateTargetIdentity();
             AppendLog("[AUTO-VERIFY][REUSE] Current source preview accepted for navigation.");
             return;
         }
-        await ValidateTargetPage(ct, validateTarget: !IsRemoteTarget);
+        await ValidateTargetPageCore(ct, validateTarget: !IsRemoteTarget, requireDatabase: false);
     }
 
     private void ValidateProjectIdentity()
     {
+        ValidateSourceIdentity();
+        DatabaseContract.RequireSelection(_profile);
+    }
+
+    private void ValidateSourceIdentity()
+    {
         if (string.IsNullOrWhiteSpace(_profile.ApplicationName)) throw new InvalidOperationException("Application name is required.");
         if (string.IsNullOrWhiteSpace(_profile.SiteName)) throw new InvalidOperationException("IIS site name is required.");
-        DatabaseContract.RequireSelection(_profile);
         if (string.IsNullOrWhiteSpace(_profile.AppPoolName)) throw new InvalidOperationException("Application pool name is required.");
         // Project identity belongs to the project profile, never global defaults.
     }
 
-    private async Task ValidateTargetPage(CancellationToken ct = default, bool validateTarget = true)
+    private Task ValidateTargetPage(CancellationToken ct = default, bool validateTarget = true) =>
+        ValidateTargetPageCore(ct, validateTarget, requireDatabase: true);
+
+    private async Task ValidateTargetPageCore(CancellationToken ct, bool validateTarget, bool requireDatabase)
     {
         await Task.Run(() => ProjectDeploymentRouter.RequireGenericSource(_profile), ct);
-        ValidateProjectIdentity();
+        if (requireDatabase) ValidateProjectIdentity(); else ValidateSourceIdentity();
         if (validateTarget) ValidateTargetIdentity();
         var mode = _profile.BuildMode;
         var source = _profile.SourceFolder;
@@ -1529,9 +1540,9 @@ public sealed partial class WizardForm : Form
         {
             2 => FreshEnvironment,
             3 => localOnly || (FreshEnvironment && _iisAutoVerified),
-            4 => FreshEnvironment && _runtimesAutoVerified && (localOnly || !DatabaseContract.NeedsSql(_profile) || _sqlInstances.Count > 0),
+            4 => FreshEnvironment && _runtimesAutoVerified && (localOnly || !DatabaseContract.NeedsSql(_profile) || _sqlAdminConnectionVerified || _sqlInstances.Count > 0),
             // Connectivity alone does not establish database placement.
-            5 => localOnly,
+            5 => false,
             6 => localOnly || FreshLocation,
             _ => false
         };
@@ -1622,7 +1633,7 @@ public sealed partial class WizardForm : Form
             {
                 try { await inventory; }
                 catch (Exception ex) { if (Current() && ex is not OperationCanceledException) AppendLog("[AUTO-VERIFY] SQL inventory unavailable: " + SecretRedactor.Redact(ex.Message)); return; }
-                if (!Current() || _pageIndex >= 5 || _sqlInstances.Count != 1 || !string.IsNullOrWhiteSpace(owner.SqlInstance)) return;
+                if (!Current() || StagePosition(_pageIndex) >= StagePosition(5) || _sqlInstances.Count != 1 || !string.IsNullOrWhiteSpace(owner.SqlInstance)) return;
                 owner.SqlInstance = _sqlInstances[0].ServerName;
                 _autoSelectedSqlInstance = true;
                 _activeLaterCheck = CurrentLaterKey();

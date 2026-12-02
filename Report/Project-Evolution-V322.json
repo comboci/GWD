@@ -1,0 +1,23 @@
+{
+  "version": "V322.0.0",
+  "parent": "1a712693bfbaa0ccec042081dab5cb61812ee1d0",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Stable internal stage IDs, separate presentation/traversal order: source, database, remote (if applicable), environment, IIS, installers, location, review.",
+    "Database provider detected from source, inline manual override, no-database skip, explicit correction for unknown; incompatible credentials and placement cleared.",
+    "Existing SQL/SQLite/Access page actions retained; SQL installer download and editable server/connection key now available on the earlier database page.",
+    "Background source/environment checks retained; provider changes invalidate stale evidence; final deployment validation retained."
+  ],
+  "limitations": [
+    "Specialized Portfolio routing still active pending shared lifecycle parity. PHP excluded. General static/legacy/frontend build and remote IIS support still open.",
+    "Windows build, runtime smoke checks, GitHub Actions, SQL/IIS mutation NOT RUN; source changes require validation."
+  ],
+  "validation": {
+    "sourceChecks": "Anchored edits; regression fixtures authored",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

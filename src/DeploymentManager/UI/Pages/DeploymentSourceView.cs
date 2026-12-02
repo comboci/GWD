@@ -54,8 +54,8 @@ internal sealed class DeploymentSourceView : UserControl
         App = new TextBox { Text = applicationName, Width = 260 };
         SiteInput = new TextBox { Text = siteName, Width = 260, ReadOnly=true };
         ApplicationPool = new TextBox { Text = appPoolName, Width = 260, ReadOnly=true };
-        Database = new TextBox { Text = databaseName, Width = 260 };
-        DatabaseSettings = new Button { Text = "Database / Connection Settings...", AutoSize = true };
+        Database = new TextBox { Text = databaseName, Width = 260, ReadOnly = true, TabStop = false };
+        DatabaseSettings = new Button { Text = "Review database settings", AutoSize = true, Visible = false };
         DatabaseStatus = new Label { Text = databaseMode, AutoSize = true, MaximumSize = new Size(800, 0) };
         BuildMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
         BuildMode.Items.AddRange(new object[] { "Fast Local Test", "Fast IIS Update", "Full IIS Deploy", "Visual Studio prepared", "Prepared IIS Publish" });
@@ -84,8 +84,8 @@ internal sealed class DeploymentSourceView : UserControl
         AddRow(form, "Application name", App);
         AddRow(form, "Detected IIS site (edit in IIS)", SiteInput);
         AddRow(form, "Detected application pool (edit in IIS)", ApplicationPool);
-        AddRow(form, "Database name", Database);
-        AddRow(form, "Database contract", Wrap(DatabaseStatus, DatabaseSettings));
+        AddRow(form, "Detected database name", Database);
+        AddRow(form, "Detected database technology", Wrap(DatabaseStatus, DatabaseSettings));
         AddRow(form, "Deployment target", TargetMode);
         AddRow(form, "Build / deployment mode", BuildMode);
         AddRow(form, "Selected behavior", ModeMeaning);

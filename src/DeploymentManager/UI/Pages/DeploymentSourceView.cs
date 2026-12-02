@@ -10,7 +10,10 @@ internal sealed class DeploymentSourceView : UserControl
     internal Label DetectedRoot { get; }
     internal TextBox App { get; }
     internal TextBox SiteInput { get; }
+    internal TextBox ApplicationPool { get; }
     internal TextBox Database { get; }
+    internal Button DatabaseSettings { get; }
+    internal Label DatabaseStatus { get; }
     internal ComboBox BuildMode { get; }
     internal ComboBox TargetMode { get; }
     internal Label ModeMeaning { get; }
@@ -28,7 +31,7 @@ internal sealed class DeploymentSourceView : UserControl
 
     internal DeploymentSourceView(string sourceFolder, bool sourceLocked, string applicationName,
         string siteName, string databaseName, string selectedBuildMode, string selectedDependencyMode,
-        string readyPublishFolder, string repositoryFolder, string workspaceRoot, string targetModeValue = "Local Server")
+        string readyPublishFolder, string repositoryFolder, string workspaceRoot, string targetModeValue = "Local Server", string appPoolName = "", string databaseMode = "Unknown")
     {
         Dock = DockStyle.Top;
         AutoSize = true;
@@ -46,7 +49,10 @@ internal sealed class DeploymentSourceView : UserControl
         DetectedRoot = new Label { AutoSize = true, MaximumSize = new Size(850, 0), ForeColor = Color.DimGray };
         App = new TextBox { Text = applicationName, Width = 260 };
         SiteInput = new TextBox { Text = siteName, Width = 260 };
+        ApplicationPool = new TextBox { Text = appPoolName, Width = 260 };
         Database = new TextBox { Text = databaseName, Width = 260 };
+        DatabaseSettings = new Button { Text = "Database / Connection Settings...", AutoSize = true };
+        DatabaseStatus = new Label { Text = databaseMode, AutoSize = true, MaximumSize = new Size(800, 0) };
         BuildMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
         BuildMode.Items.AddRange(new object[] { "Fast Local Test", "Fast IIS Update", "Full IIS Deploy", "Visual Studio prepared", "Prepared IIS Publish" });
         BuildMode.SelectedItem = BuildMode.Items.Cast<object>().FirstOrDefault(x => string.Equals(x.ToString(), selectedBuildMode, StringComparison.OrdinalIgnoreCase)) ?? BuildMode.Items[0];
@@ -69,7 +75,9 @@ internal sealed class DeploymentSourceView : UserControl
         AddRow(form, "Detected source root", DetectedRoot);
         AddRow(form, "Application name", App);
         AddRow(form, "IIS site name", SiteInput);
+        AddRow(form, "Application pool name", ApplicationPool);
         AddRow(form, "Database name", Database);
+        AddRow(form, "Database contract", Wrap(DatabaseStatus, DatabaseSettings));
         AddRow(form, "Deployment target", TargetMode);
         AddRow(form, "Build / deployment mode", BuildMode);
         AddRow(form, "Selected behavior", ModeMeaning);

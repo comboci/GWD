@@ -19,14 +19,30 @@ public sealed partial class WizardForm
         _pageDescription.Text = "Choose the incoming source and build mode. Source preflight runs automatically. Persistent repository, workspace and offline actions are in the Dependencies menu." ;
         var view = new UI.Pages.DeploymentSourceView(_profile.SourceFolder, _sourceLocked, _profile.ApplicationName,
             _profile.SiteName, _profile.DatabaseName, _profile.BuildMode, NormalizeDependencyMode(_profile.DependencyResolutionMode),
-            _profile.ReadyPublishFolder, _profile.DeploymentRepositoryFolder, _profile.WorkspaceRoot, _profile.TargetMode);
+            _profile.ReadyPublishFolder, _profile.DeploymentRepositoryFolder, _profile.WorkspaceRoot, _profile.TargetMode, _profile.AppPoolName, _profile.DatabaseMode);
         var source = view.Source;
         var browse = view.Browse;
         var lockSource = view.LockSource;
         var detectedRoot = view.DetectedRoot;
         var app = view.App;
         var site = view.SiteInput;
+        var pool = view.ApplicationPool;
         var database = view.Database;
+        void ShowDatabaseStatus(string detail = "")
+        {
+            view.DatabaseStatus.Text = _profile.DatabaseMode + (detail.Length == 0 ? "" : " — " + detail);
+            database.ReadOnly = _profile.DatabaseMode != DatabaseContract.SqlServer || CurrentProjectContract is not null;
+            view.DatabaseSettings.Enabled = CurrentProjectContract is null;
+        }
+        view.DatabaseSettings.Click += (_, _) =>
+        {
+            if(!CanNavigateInteractively() || !EditDatabaseConfiguration(_profile,this)) return;
+            database.Text = _profile.DatabaseName;
+            ShowDatabaseStatus();
+            InvalidateEnvironmentEvidence();
+            UpdateNavigationState();
+        };
+        ShowDatabaseStatus();
         var buildMode = view.BuildMode;
         var targetMode = view.TargetMode;
         var modeMeaning = view.ModeMeaning;
@@ -213,7 +229,7 @@ public sealed partial class WizardForm
             var prepared = string.Equals(mode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase);
             var input = prepared ? selectedPrepared : selectedSource;
             ClearProjectContract(pending: input.Length > 0);
-            var expected = (App: app.Text, Site: site.Text, Db: database.Text);
+            var expected = (App: app.Text, Site: site.Text, Pool: pool.Text, Db: database.Text);
             preparedPublish.Enabled = browsePreparedPublish.Enabled = prepared;
             view.SetPreparedMode(prepared);
             if (!string.Equals(watchedPath, input, StringComparison.OrdinalIgnoreCase) || watcherPrepared != prepared)
@@ -270,6 +286,32 @@ public sealed partial class WizardForm
                     AcceptProjectContract(result.Contract, prepared, input);
                     if (result.Contract is { } contract)
                     {
+                        if (!contract.Blocked && contract.AdapterId == PortfolioHttpContractAdapter.ContractId)
+                        {
+                            _profile.DatabaseMode = DatabaseContract.SqlServer;
+                            _profile.DatabaseProvider = "SqlServer";
+                            _profile.ConnectionStringName = "Portfolio";
+                            _profile.DatabaseSelectionSource = input;
+                            _profile.HttpPort = PortfolioDeployment.Port;
+                            _profile.HostHeader = "";
+                            _profile.HealthPath = "/api/health";
+                            _profile.UseDefaultIisWebsite = false;
+                            _profile.TargetMode = "Local Server";
+                            _profile.ApiProjectPath = contract.ProjectFile ?? "";
+                            _profile.RequiresNode = false;
+                            _profile.TargetFrameworkMajor = 10;
+                            if(!string.Equals(_profile.ApplicationName,PortfolioHttpContractAdapter.AssemblyName,StringComparison.Ordinal))
+                            {
+                                _profile.HostingRoot=@"D:\NSPPortfolio";_profile.BackupRoot=@"D:\NSPPortfolioBackups";
+                                _profile.PortfolioAssetRoot=@"D:\NSPPortfolioData";
+                            }
+                            app.Text = PortfolioHttpContractAdapter.AssemblyName;
+                            site.Text = PortfolioDeployment.Site;
+                            pool.Text = PortfolioDeployment.Pool;
+                            database.Text = PortfolioDeployment.Site;
+                            app.ReadOnly = site.ReadOnly = pool.ReadOnly = true;
+                            ShowDatabaseStatus("SQL Schema 3 / HTTP 5088");
+                        }
                         detectedRoot.Text = contract.Root;
                         detectedRoot.ForeColor = contract.Blocked ? Color.Firebrick : Color.ForestGreen;
                         sourceTestResult.Text = string.Join(Environment.NewLine, result.Lines);
@@ -295,12 +337,21 @@ public sealed partial class WizardForm
                         detectedRoot.Text = result.ProjectFile is null ? result.Detail : result.SourceRoot + "\r\nWeb project: " + result.ProjectFile;
                         detectedRoot.ForeColor = result.Ready ? Color.ForestGreen : Color.Firebrick;
                     }
+                    app.ReadOnly = site.ReadOnly = pool.ReadOnly = false;
+                    if(result.Database is { } evidence)
+                    {
+                        DatabaseContract.AdoptDetection(_profile,evidence,input,preserveIdentity);
+                        database.Text = _profile.DatabaseName;
+                        ShowDatabaseStatus(evidence.Detail);
+                    }
                     if (result.SuggestedIdentity is { Length: > 0 } inferred)
                     {
                         var simple = new string(inferred.Where(char.IsLetterOrDigit).ToArray());
                         if (app.Text == expected.App && (string.IsNullOrWhiteSpace(app.Text) || (!preserveIdentity && !prepared))) app.Text = inferred;
                         if (site.Text == expected.Site && (string.IsNullOrWhiteSpace(site.Text) || (!preserveIdentity && !prepared))) site.Text = simple;
-                        if (database.Text == expected.Db && (string.IsNullOrWhiteSpace(database.Text) || (!preserveIdentity && !prepared))) database.Text = simple;
+                        // Pool has its own identity and never tracks subsequent Site edits.
+                        if (pool.Text == expected.Pool && string.IsNullOrWhiteSpace(pool.Text)) pool.Text = simple + "Pool";
+                        // A database name must come from an actual connection/manifest or user selection, not the app name.
                     }
                     sourceTestResult.Text = string.Join(Environment.NewLine, result.Lines);
                     sourceTestResult.ForeColor = result.Failures == 0 ? Color.ForestGreen : Color.Firebrick;
@@ -400,8 +451,9 @@ public sealed partial class WizardForm
                 _profile.HostingRoot = UpdateAutoHostingRootForApplicationName(_profile.HostingRoot, previous, _profile.ApplicationName);
             UpdateNavigationState();
         };
-        site.TextChanged += (_, _) => { _profile.SiteName = site.Text.Trim(); _profile.AppPoolName = _profile.SiteName; UpdateNavigationState(); };
-        database.TextChanged += (_, _) => { _profile.DatabaseName = database.Text.Trim(); UpdateNavigationState(); };
+        site.TextChanged += (_, _) => { _profile.SiteName = site.Text.Trim(); UpdateNavigationState(); };
+        pool.TextChanged += (_, _) => { _profile.AppPoolName = pool.Text.Trim(); UpdateNavigationState(); };
+        database.TextChanged += (_, _) => { _profile.DatabaseName = _profile.DatabaseMode == DatabaseContract.SqlServer ? database.Text.Trim() : ""; UpdateNavigationState(); };
         void RefreshModeMeaning() => modeMeaning.Text = _profile.BuildMode switch
         {
             "Fast Local Test" => "Compile/test only. The IIS website is NOT updated, so the browser can still show the previously hosted version.",

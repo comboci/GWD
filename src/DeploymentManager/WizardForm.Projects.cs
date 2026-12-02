@@ -32,7 +32,7 @@ public sealed partial class WizardForm
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    private static (DeploymentProfile Profile, bool SourceLocked) ReadProjectProfileFile(string path)
+    internal static (DeploymentProfile Profile, bool SourceLocked) ReadProjectProfileFile(string path)
     {
         using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (input.Length is < 2 or > 2097152) throw new InvalidDataException("Profile is empty or too large.");
@@ -53,8 +53,13 @@ public sealed partial class WizardForm
             foreach (var property in typeof(DeploymentProfile).GetProperties())
             {
                 if (Attribute.IsDefined(property, typeof(JsonIgnoreAttribute))) continue;
-                if (!root.TryGetProperty(property.Name, out var value) || value.ValueKind == JsonValueKind.Null)
+                if (!root.TryGetProperty(property.Name, out var value))
+                {
+                    if (V310OptionalProfileFields.Contains(property.Name)) continue;
                     throw new InvalidDataException("Profile is missing required field: " + property.Name);
+                }
+                if (value.ValueKind == JsonValueKind.Null)
+                    throw new InvalidDataException("Profile has a null field: " + property.Name);
             }
             profile = root.Deserialize<DeploymentProfile>() ?? throw new InvalidDataException("Profile is empty.");
             locked = sourceLocked.GetBoolean();
@@ -91,6 +96,7 @@ public sealed partial class WizardForm
             profile.PreviousDeploymentRetentionCount is < 1 or > 20 ||
             profile.DeploymentLayout is not ("Single Folder" or "Versioned Folders"))
             throw new InvalidDataException("Profile has an unsupported mode, port, layout or retention count.");
+        DatabaseContract.ValidateMode(profile);
         profile.DependencyResolutionMode = NormalizeDependencyMode(profile.DependencyResolutionMode);
         profile.OfflineBuild = profile.DependencyResolutionMode == "Offline Only";
         profile.SqlPassword = "";
@@ -102,24 +108,7 @@ public sealed partial class WizardForm
     private async Task SaveProfileFromMenuAsync()
     {
         if (!CanNavigateInteractively()) return;
-        try
-        {
-            Directory.CreateDirectory(ProfilesFolder);
-            using var dialog = new SaveFileDialog { Title = "Save deployment profile",
-                Filter = "Deployment profile (*.json)|*.json", InitialDirectory = ProfilesFolder,
-                FileName = SanitizeFileName(_profile.ApplicationName) + ".json", AddExtension = true, DefaultExt = "json" };
-            if (dialog.ShowDialog(this) != DialogResult.OK || !CanNavigateInteractively()) return;
-            _pageActionRunning = true;
-            UpdateNavigationState();
-            var snapshot = _profile.SnapshotForHealth();
-            var locked = _sourceLocked;
-            var path = dialog.FileName;
-            await Task.Run(() => WriteProjectProfileFile(path, snapshot, locked));
-            AppendLog("[PROFILE] Saved complete project configuration: " + path + " (credentials excluded).");
-            NotifyUi(UiNoticeKind.Success, "Profile saved (credentials excluded).");
-        }
-        catch (Exception ex) { MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Profile save failed", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-        finally { _pageActionRunning = false; if (!IsDisposed && !Disposing) UpdateNavigationState(); }
+        await SaveSelectedProjectAsync(choosePath: true);
     }
 
     private async Task LoadProfileFromMenuAsync()
@@ -130,14 +119,14 @@ public sealed partial class WizardForm
             Directory.CreateDirectory(ProfilesFolder);
             using var dialog = new OpenFileDialog { Title = "Load deployment profile",
                 Filter = "Deployment profile (*.json)|*.json", InitialDirectory = ProfilesFolder };
-            if (dialog.ShowDialog(this) != DialogResult.OK || !CanNavigateInteractively() || !DrainSettingsSaves()) return;
+            if (dialog.ShowDialog(this) != DialogResult.OK || !CanNavigateInteractively() || !await ConfirmProjectSwitchAsync() || !DrainSettingsSaves()) return;
             _pageActionRunning = true;
             UpdateNavigationState();
             var path = dialog.FileName;
             // Validate the entire file before replacing live state.
             var imported = await Task.Run(() => ReadProjectProfileFile(path));
             if (IsDisposed || Disposing) return;
-            ResetProjectSession(imported.Profile, imported.SourceLocked);
+            ApplyLoadedProject(path, imported);
             AppendLog("[PROFILE] Loaded: " + path + " (credentials must be entered again; global dependency policies unchanged).");
             NotifyUi(UiNoticeKind.Info, "Profile loaded. Source and target checks will be performed again.");
         }
@@ -155,14 +144,16 @@ public sealed partial class WizardForm
             TargetHost = Environment.MachineName, TargetMode = "Local Server",
             DeploymentRepositoryFolder = repository, WorkspaceRoot = workspace,
             InstallerCacheFolder = Path.Combine(repository, "Installers"),
-            DependencyResolutionMode = mode, OfflineBuild = mode == "Offline Only", BuildMode = "Fast Local Test"
+            DependencyResolutionMode = mode, OfflineBuild = mode == "Offline Only", BuildMode = "Fast Local Test",
+            DatabaseMode = "Unknown"
         };
     }
 
     private async Task NewProjectAsync()
     {
         if (!CanNavigateInteractively()) return;
-        if (MessageBox.Show(this, "Start a new blank project? Unsaved project selections and session credentials will be cleared. Saved profiles, shared settings, logs on disk, IIS, databases, backups and recovery evidence will not be deleted.",
+        if (!await ConfirmProjectSwitchAsync()) return;
+        if (MessageBox.Show(this, "Start a new blank project? Session credentials will be cleared. Saved profiles, shared settings, logs on disk, IIS, databases, backups and recovery evidence will not be deleted.",
             "New Project", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes ||
             !CanNavigateInteractively() || !DrainSettingsSaves()) return;
         _pageActionRunning = true;
@@ -173,7 +164,8 @@ public sealed partial class WizardForm
             var fresh = await Task.Run(() => CreateBlankProject(_appData.GetDeploymentRepositoryFolder(), _appData.GetWorkspaceRoot(), policies));
             if (IsDisposed || Disposing) return;
             ResetProjectSession(fresh, false);
-            AppendLog("[PROJECT] New project created; previous operational evidence and saved profiles retained.");
+            _savedProfileFingerprint = ProfileFingerprint();
+            AppendLog("[PROJECT] New project created; previous operational evidence and saved profiles retained. Auto Deploy OFF.");
         }
         catch (Exception ex) { MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "New Project failed", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         finally { _pageActionRunning = false; if (!IsDisposed && !Disposing) UpdateNavigationState(); }
@@ -198,6 +190,10 @@ public sealed partial class WizardForm
         previous.RemotePassword = "";
         _profile = next;
         _sourceLocked = locked;
+        _selectedProjectPath = null;
+        _savedProfileFingerprint = null;
+        _savedProfileFileHash = null;
+        _autoDeployAllowed = false;
         _sqlResetAttempted = false;
         _sql.Connections.Invalidate(_profile, "New or loaded project — verification required");
         _healthMonitor.ResetForProfile(_profile);

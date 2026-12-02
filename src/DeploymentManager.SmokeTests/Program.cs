@@ -14,6 +14,11 @@ internal static class Program
 
         try
         {
+            if(args.Contains("--v310-workflow"))
+            {
+                V310WorkflowTests.Run(testRoot);
+                return 0;
+            }
             if (args.Contains("--project-contract-routing"))
             {
                 ProjectContractRoutingTests.Run(testRoot);

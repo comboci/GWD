@@ -18,6 +18,8 @@ public sealed record PortfolioDeploymentRequest
     public string DataRoot { get; init; } = @"D:\NSPPortfolioData";
     public string BackupRoot { get; init; } = @"D:\NSPPortfolioBackups";
     public string SqlInstance { get; init; } = "localhost";
+    public string DatabaseCreationPolicy { get; init; } = "SQL Server default";
+    public string DatabaseCreationDirectory { get; init; } = "";
     public string IPAddress { get; init; } = "";
     public string HttpHost { get; init; } = "";
     public string[] ManagerUsers { get; init; } = [];
@@ -80,6 +82,15 @@ public static class PortfolioDeployment
             throw new ArgumentException("Specify the backup package and a new isolated restore directory.");
         if(request.Operation!="Validate"&&new[]{request.HostingRoot,request.DataRoot,request.BackupRoot}.Any(p=>!Path.IsPathFullyQualified(p)))
             throw new ArgumentException("Hosting, data and backup roots must be absolute local paths.");
+        if(request.Operation=="InitializeSql"&&request.DatabaseCreationPolicy is not ("SQL Server default" or "Custom directory"))
+            throw new ArgumentException("Select first database storage policy.");
+        if(request.Operation=="InitializeSql"&&request.DatabaseCreationPolicy=="Custom directory")
+        {
+            var directory=DeploymentPathSafety.RequireExclusiveLocalTarget(request.DatabaseCreationDirectory);
+            if(!Directory.Exists(directory))throw new IOException("Choose an existing dedicated SQL storage directory.");
+            foreach(var other in new[]{request.HostingRoot,request.DataRoot,request.BackupRoot,request.PackageFolder}.Where(p=>!string.IsNullOrWhiteSpace(p)))
+                DeploymentPathSafety.RequireSeparate(directory,other);
+        }
         // The embedded PowerShell contract independently verifies real IIS,
         // paths, manifests, principals, SQL and backup/restore invariants.
     }

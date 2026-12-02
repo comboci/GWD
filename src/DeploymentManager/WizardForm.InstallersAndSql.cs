@@ -70,8 +70,9 @@ public sealed partial class WizardForm
             var sqlState = _sqlInstances.Count > 0
                 ? new PrerequisiteState(true, "Already Installed — " + InstalledSqlSummary() + ". No replacement SQL Server package is required.")
                 : new PrerequisiteState(File.Exists(_profile.SqlInstallerPath), File.Exists(_profile.SqlInstallerPath) ? "Installer ready for the next step." : "SQL Server is missing; choose or download an installer.");
-            list.Controls.Add(InstallerCard(sqlPackage, () => _profile.SqlInstallerPath, x => _profile.SqlInstallerPath = x,
-                sqlState, required: _sqlInstances.Count == 0, installAction: null, disableInstallerActionsWhenInstalled: true));
+            if(DatabaseContract.NeedsSql(_profile))
+                list.Controls.Add(InstallerCard(sqlPackage, () => _profile.SqlInstallerPath, x => _profile.SqlInstallerPath = x,
+                    sqlState, required: _sqlInstances.Count == 0, installAction: null, disableInstallerActionsWhenInstalled: true));
             }
             finally
             {
@@ -81,7 +82,7 @@ public sealed partial class WizardForm
             UpdateNavigationState();
         }
 
-        cacheText.TextChanged += (_, _) => { _profile.InstallerCacheFolder = cacheText.Text.Trim(); if (!string.IsNullOrWhiteSpace(_profile.InstallerCacheFolder)) SaveFolderSetting("repository", _profile.InstallerCacheFolder, _appData.SaveInstallerCacheFolder, defer: true); AutoLocateCachedInstallers(); RebuildCards(); };
+        cacheText.TextChanged += (_, _) => { _profile.InstallerCacheFolder = cacheText.Text.Trim(); AutoLocateCachedInstallers(); RebuildCards(); };
         browseCache.Click += (_, _) =>
         {
             using var dialog = new FolderBrowserDialog { Description = "Choose a reusable installer cache folder", SelectedPath = BrowseStartFolder(cacheText.Text, BrowseContext.Repository) };
@@ -105,7 +106,7 @@ public sealed partial class WizardForm
                 (_prereq.HostingBundle(_profile.TargetFrameworkMajor), () => _profile.HostingBundleInstallerPath, x => _profile.HostingBundleInstallerPath=x, !_hostingState.Installed),
                 (_prereq.DotNetSdk(_profile.TargetFrameworkMajor), () => _profile.DotNetSdkInstallerPath, x => _profile.DotNetSdkInstallerPath=x, _profile.BuildMode != "Prepared IIS Publish" && !_sdkState.Installed),
                 (_prereq.Node(), () => _profile.NodeInstallerPath, x => _profile.NodeInstallerPath=x, _profile.BuildMode != "Prepared IIS Publish" && _profile.RequiresNode && !_nodeState.Installed),
-                (_prereq.Sql(_profile.SqlExpressVersion), () => _profile.SqlInstallerPath, x => _profile.SqlInstallerPath=x, _sqlInstances.Count==0)
+                (_prereq.Sql(_profile.SqlExpressVersion), () => _profile.SqlInstallerPath, x => _profile.SqlInstallerPath=x, DatabaseContract.NeedsSql(_profile) && _sqlInstances.Count==0)
             };
             foreach (var item in packages.Where(x => x.needed && !File.Exists(x.get())))
             {
@@ -277,6 +278,15 @@ public sealed partial class WizardForm
         var databaseName = view.DatabaseName;
         var verifyDatabase = view.VerifyDatabase;
         var databaseState = view.DatabaseState;
+        var placement = new Button { Text = "Check / choose first database storage...", AutoSize = true };
+        body.Controls.Add(placement);
+        placement.Click += async (_,_) => await BusyAsync(placement,async () =>
+        {
+            await _sql.TestConnectionWithSafeFallbackAsync(_profile);
+            if(await EnsureDatabasePlacementAsync())
+                databaseState.Text = "Storage checked — save project profile before deployment";
+            UpdateNavigationState();
+        });
         databaseName.TextChanged += (_, _) => { _profile.DatabaseName = databaseName.Text.Trim();   databaseState.Text = "Not verified"; databaseState.ForeColor = Color.Firebrick; UpdateNavigationState(); };
         verifyDatabase.Click += async (_, _) => await BusyAsync(verifyDatabase, async () =>
         {

@@ -1,6 +1,6 @@
 {
-  "version": "309.0.0",
+  "version": "310.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V309 candidate — contract-based auto-detection, dedicated HTTP Schema 3 source preparation and isolated acceptance; NOT ACCEPTED"
+  "commitNote": "V310 candidate — startup and profile lifecycle, independent project/database settings, first database placement and IIS inventory/port safety; fixes V309 test compilation; NOT ACCEPTED"
 }

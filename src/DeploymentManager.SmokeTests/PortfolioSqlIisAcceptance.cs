@@ -111,8 +111,10 @@ internal static class PortfolioSqlIisAcceptance
             Check(Directory.GetFiles(request.HostingRoot,"activation-*.json").Length==journalsBefore,"Same-release FastUpdate creates no activation journal and performs no release switch");
             await Run("FastUpdate",package:b);await Run("FastUpdate",true,package:b);await Live(b);
             await Run("Rollback",id:ReleaseId(a));await Run("Rollback",true,id:ReleaseId(a));await Live(a);
-            Check(allSites.SequenceEqual(await IisInventory("site","SITE","SITE.NAME",PortfolioDeployment.Site)),"Unrelated IIS site inventory (including any port 80 binding) unchanged");
-            Check(allPools.SequenceEqual(await IisInventory("apppool","APPPOOL","APPPOOL.NAME",PortfolioDeployment.Pool)),"Unrelated IIS pools unchanged");
+            var finalSites=await IisInventory("site","SITE","SITE.NAME",PortfolioDeployment.Site);
+            var finalPools=await IisInventory("apppool","APPPOOL","APPPOOL.NAME",PortfolioDeployment.Pool);
+            Check(Enumerable.SequenceEqual(allSites,finalSites),"Unrelated IIS site inventory (including any port 80 binding) unchanged");
+            Check(Enumerable.SequenceEqual(allPools,finalPools),"Unrelated IIS pools unchanged");
             Check(await Scalar(sql,"NSPPortfolio","SELECT MAX([Version]) FROM dbo.PB_Schema;")==3,"SQL Schema 3 unchanged through update and release rollback");
             Console.WriteLine("PORTFOLIO REAL SQL/IIS ACCEPTANCE COMPLETE; dedicated VM retained for inspection.");
         }

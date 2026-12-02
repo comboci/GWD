@@ -51,6 +51,12 @@ public sealed partial class WizardForm
             UpdateNavigationState();
             using var dialog = ProjectDeploymentRouter.CreateWorkflow(route, _profile.WorkspaceRoot,
                 _profile.DeploymentRepositoryFolder, _profile.DependencyResolutionMode);
+            if(dialog is PortfolioDeploymentForm portfolio)
+                portfolio.BindProjectProfile(_profile,async ()=>
+                {
+                    if(!ProjectProfileSaved&&!await SaveSelectedProjectAsync(false))return false;
+                    RequireSavedProjectProfile();return true;
+                });
             dialog.ShowDialog(this);
         }
         catch (Exception ex) { MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Deployment workflow", MessageBoxButtons.OK, MessageBoxIcon.Warning); }

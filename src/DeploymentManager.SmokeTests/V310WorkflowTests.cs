@@ -1,0 +1,81 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using GenericWeb.DeploymentManager;
+using GenericWeb.DeploymentManager.Models;
+using GenericWeb.DeploymentManager.Services;
+
+namespace GenericWeb.DeploymentManager.SmokeTests;
+
+// Synthetic source/profile and inventory fixtures. No SQL, IIS or application
+// data mutations; actual provider/schema/permissions and IIS require isolated acceptance.
+internal static class V310WorkflowTests
+{
+    internal static void Run(string root)
+    {
+        int count=0;
+        void Check(bool ok,string detail){if(!ok)throw new InvalidOperationException(detail);count++;Console.WriteLine("PASS: "+detail);}
+        void Reject(Action action,string detail){bool rejected=false;try{action();}catch(InvalidOperationException){rejected=true;}catch(IOException){rejected=true;}Check(rejected,detail);}
+        void Write(string folder,string file,string content){var path=Path.Combine(folder,file);Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,content);}
+        var source=Path.Combine(root,"synthetic-source");
+        var api=Path.Combine(source,"App.csproj");
+        Write(source,"App.csproj","<Project Sdk=\"Microsoft.NET.Sdk.Web\"/>");
+        Write(source,"appsettings.json","{\"ConnectionStrings\":{\"App\":\"\"}}");
+        Check(DatabaseContract.Detect(source,api).Mode==DatabaseContract.Unknown,"empty connection string is not a no-database declaration");
+        Write(source,"deployment.manifest.json","{\"schemaVersion\":1,\"database\":{\"provider\":\"SqlServer\",\"connectionStringName\":\"App\"}}");
+        Check(DatabaseContract.Detect(source,api) is {Mode:DatabaseContract.SqlServer,Key:"App",Name:""},"SQL declaration recognized without fabricating a database name");
+        Write(source,"deployment.manifest.json","{\"schemaVersion\":1,\"database\":{\"provider\":\"SQLite\",\"connectionStringName\":\"App\"}}");
+        Write(source,"appsettings.json","{\"ConnectionStrings\":{\"App\":\"Data Source=Data/app.sqlite;Mode=ReadWriteCreate\"}}");
+        var detection=DatabaseContract.Detect(source,api);
+        Check(detection is {Mode:DatabaseContract.Local,Provider:"SQLite",Key:"App"},"SQLite provider, connection name and file declaration identified");
+        Write(source,"deployment.manifest.json","{\"schemaVersion\":1,\"database\":{\"provider\":\"Access\",\"connectionStringName\":\"App\"}}");
+        Write(source,"appsettings.json","{\"ConnectionStrings\":{\"App\":\"Provider=Microsoft.ACE.OLEDB.12.0;Data Source=Data/app.mdb\"}}");
+        Check(DatabaseContract.Detect(source,api) is {Mode:DatabaseContract.Local,Provider:"Access",Key:"App"},"Access MDB provider and file declaration identified");
+        Write(source,"deployment.manifest.json","{\"schemaVersion\":1,\"database\":{\"provider\":\"none\"}}");
+        Write(source,"appsettings.json","{}");
+        Check(DatabaseContract.Detect(source,api).Mode==DatabaseContract.None,"explicit compatible no-database manifest recognized");
+        Write(source,"deployment.manifest.json","{\"schemaVersion\":999,\"database\":{\"provider\":\"none\"}}");
+        Check(DatabaseContract.Detect(source,api).Mode==DatabaseContract.Unknown,"unsupported manifest schema does not authorize no-database mode");
+
+        var data=Path.Combine(root,"external-db");Directory.CreateDirectory(data);
+        var profile=new DeploymentProfile{ApplicationName="Fixture",SiteName="FixtureSite",AppPoolName="IndependentPool",
+            SourceFolder=source,ApiProjectPath=api,HostingRoot=Path.Combine(root,"host"),DeploymentRoot=Path.Combine(root,"deploy"),
+            BackupRoot=Path.Combine(root,"backup"),DeploymentRepositoryFolder=Path.Combine(root,"repo"),WorkspaceRoot=Path.Combine(root,"workspace"),
+            DatabaseMode=DatabaseContract.Local,DatabaseProvider="SQLite",ConnectionStringName="App",DatabaseName="",SqlInstance="",
+            DatabaseFilePath=Path.Combine(data,"app.sqlite"),DatabaseSelectionSource=source,DatabaseCreationPolicy="Application initializes"};
+        Check(DatabaseContract.RequireLocalFile(profile)==profile.DatabaseFilePath&&!File.Exists(profile.DatabaseFilePath),"missing SQLite path accepted only with explicit app initialization; no database created by GWD");
+        var rewritten=DatabaseContract.RewriteLocalConnection("Data Source=old.sqlite;Mode=ReadWriteCreate",profile);
+        Check(new System.Data.Common.DbConnectionStringBuilder{ConnectionString=rewritten}["data source"].ToString()==profile.DatabaseFilePath,"connection string rewrites exact data source path");
+        Reject(()=>DatabaseContract.RewriteLocalConnection("Data Source=old.sqlite;Mode=ReadOnly",profile),"missing read-only SQLite file blocks creation");
+        profile.DatabaseProvider="Access";profile.DatabaseFilePath=Path.Combine(data,"app.mdb");profile.DatabaseCreationPolicy="";
+        Check(DatabaseContract.ValidateLocalFileSelection(profile)==profile.DatabaseFilePath,"intended missing MDB path can be saved");
+        Reject(()=>DatabaseContract.RequireLocalFile(profile),"missing Access database blocked; no fabricated MDB");
+        profile.DatabaseProvider="SQLite";profile.DatabaseFilePath=Path.Combine(data,"app.sqlite");profile.DatabaseCreationPolicy="Application initializes";
+        var write=typeof(WizardForm).GetMethod("WriteProjectProfileFile",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var read=typeof(WizardForm).GetMethod("ReadProjectProfileFile",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var saved=Path.Combine(root,"profile-v310.json");
+        write.Invoke(null,[saved,profile,true]);
+        var loaded=((DeploymentProfile Profile,bool SourceLocked))read.Invoke(null,[saved])!;
+        Check(loaded.SourceLocked&&loaded.Profile.AppPoolName=="IndependentPool"&&loaded.Profile.DatabaseMode==DatabaseContract.Local&&loaded.Profile.DatabaseFilePath==profile.DatabaseFilePath&&loaded.Profile.ConnectionStringName=="App","profile round-trip retains independent app pool, provider, file and connection key");
+        loaded.Profile.SiteName="RenamedSite";
+        Check(loaded.Profile.AppPoolName=="IndependentPool","site and pool remain independent profile fields");
+        profile.DatabaseMode=DatabaseContract.SqlServer;profile.DatabaseProvider="SqlServer";profile.DatabaseName="FixtureDB";profile.SqlInstance="localhost";profile.DatabaseFilePath="";
+        profile.DatabaseCreationPolicy="SQL Server default";profile.DatabaseCreationName="FixtureDB";profile.DatabaseCreationInstance="localhost";
+        Check(SqlServerService.HasCreationSelection(profile),"first database placement is scoped to the selected instance and database");
+        profile.SqlInstance=@"localhost\Other";
+        Check(!SqlServerService.HasCreationSelection(profile),"changing SQL instance invalidates creation approval");
+        profile.DatabaseMode=DatabaseContract.Unknown;
+        Reject(()=>DatabaseContract.RequireSelection(profile),"unknown database mode blocks deployment");
+
+        var own=new IisPortSafety.Binding("FixtureSite","Started","http","*",5088,"");
+        Check(!IisPortSafety.Evaluate(5088,"FixtureSite","",[own],true,false).BlocksDeployment,"same-site HTTP update not treated as conflict");
+        Check(IisPortSafety.Evaluate(5088,"Other","",[own],true,false) is {BlocksDeployment:true,Conflict:true},"overlapping HTTP binding blocks deployment");
+        Check(IisPortSafety.Evaluate(5088,"Other","named.example",[own],true,false) is {BlocksDeployment:false,Potential:true},"distinct host header classified as potential overlap");
+        Check(IisPortSafety.Evaluate(5088,"Other","",Array.Empty<IisPortSafety.Binding>(),false,true) is {BlocksDeployment:false,Potential:true},"URL reservation alone is not a definite conflict");
+        Check(IisPortSafety.Evaluate(5088,"Other","",Array.Empty<IisPortSafety.Binding>(),true,false).BlocksDeployment,"unaccounted TCP listener blocks deployment");
+        Check(IisInventoryParser.ParseSiteNames("<appcmd />").Count==0,"successful empty IIS inventory proves absence");
+        bool bad=false;try{IisInventoryParser.ParseSiteNames("<invalid />");}catch(FormatException){bad=true;}
+        Check(bad,"invalid IIS inventory cannot prove absence");
+        Console.WriteLine($"{count} V310 synthetic workflow/database/inventory checks; Windows UI, provider runtime, SQL and IIS acceptance remain separate.");
+    }
+}

@@ -63,6 +63,24 @@ public sealed class DeploymentProfile
 
     public string SqlInstance { get; set; } = string.Empty;
     public string DatabaseName { get; set; } = "NSPOfficeAutomation";
+    // Existing profiles without a mode preserve the legacy SQL Server behavior.
+    // New projects start Unknown and require source evidence or an explicit choice.
+    public string DatabaseMode { get; set; } = "SQL Server";
+    public string DatabaseProvider { get; set; } = "";
+    public string ConnectionStringName { get; set; } = "";
+    public string DatabaseFilePath { get; set; } = "";
+    public string DatabaseCreationDirectory { get; set; } = "";
+    public string DatabaseCreationPolicy { get; set; } = "";
+    public string DatabaseCreationInstance { get; set; } = "";
+    public string DatabaseCreationName { get; set; } = "";
+    public string DatabaseSelectionSource { get; set; } = "";
+    public string PortfolioAssetRoot { get; set; } = "";
+    public string PortfolioIPAddress { get; set; } = "";
+    public string PortfolioHttpHost { get; set; } = "";
+    public string PortfolioManagerUsers { get; set; } = "";
+    public string PortfolioManagerGroups { get; set; } = "";
+    public string PortfolioReaderUsers { get; set; } = "";
+    public string PortfolioReaderGroups { get; set; } = "";
     public bool UseWindowsAuthentication { get; set; } = true;
     public string SqlUserName { get; set; } = "sa";
     [JsonIgnore]

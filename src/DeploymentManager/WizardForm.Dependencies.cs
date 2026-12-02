@@ -73,7 +73,7 @@ public sealed partial class WizardForm
             UpdateNavigationState();
             await Task.Run(() => _appData.SaveBuildDependencyModes(selected));
             _dependencyModes = selected;
-            ApplyCurrentDependencyMode(selected.ForBuild(_profile.BuildMode));
+            // Global defaults affect new projects/build-mode selections, not the current override.
             InvalidateDependencyReadiness("Build dependency policy changed; readiness must be rechecked.");
             AppendLog("[DEPENDENCIES] Per-build-mode policies saved.");
         }
@@ -121,16 +121,7 @@ public sealed partial class WizardForm
         if (!CanNavigateInteractively() || !DrainSettingsSaves()) return;
         using var dialog = new SettingsForm(_appData);
         if (dialog.ShowDialog(owner) != DialogResult.OK) return;
-        var before = (_profile.DeploymentRepositoryFolder, _profile.WorkspaceRoot);
-        _profile.DeploymentRepositoryFolder = _appData.GetDeploymentRepositoryFolder();
-        _profile.WorkspaceRoot = _appData.GetWorkspaceRoot();
-        if (before != (_profile.DeploymentRepositoryFolder, _profile.WorkspaceRoot))
-        {
-            _profile.InstallerCacheFolder = Path.Combine(_profile.DeploymentRepositoryFolder, "Installers");
-            InvalidateDependencyReadiness("Repository or workspace changed; readiness must be checked again.");
-            if (_pageIndex == 4) RebuildCurrentPage();
-            else if (_pageIndex == _steps.Length - 1) BuildReviewPageRefresh();
-        }
+        // Existing project path overrides remain untouched; new projects use the updated defaults.
         AppendLog("Settings updated. Release output: " + _appData.GetManagerReleaseRoot());
         NotifyUi(UiNoticeKind.Info, "Settings saved.");
         RefreshDependencySummary();
@@ -165,7 +156,6 @@ public sealed partial class WizardForm
         var source = new TextBox { ReadOnly = true, Dock = DockStyle.Fill, Text = _profile.SourceFolder };
         var repository = new TextBox { ReadOnly = true, Dock = DockStyle.Fill, Text = _profile.DeploymentRepositoryFolder };
         var workspace = new TextBox { ReadOnly = true, Dock = DockStyle.Fill, Text = _profile.WorkspaceRoot };
-        var paths = new Button { Text = "Edit repository / workspace...", AutoSize = true };
         var sync = new Button { Text = "Sync Missing Online Once", AutoSize = true };
         var test = new Button { Text = "Test Offline Build", AutoSize = true };
         var status = new TextBox { ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, Height = 110, Dock = DockStyle.Fill };
@@ -177,10 +167,9 @@ public sealed partial class WizardForm
         AddRow(grid, "Build mode", new Label { Text = _profile.BuildMode, AutoSize = true });
         AddRow(grid, "Dependency mode", mode);
         AddRow(grid, "Mode policy", new Label { AutoSize = true, MaximumSize = new Size(640, 0),
-            Text = "Current profile override; persistent defaults are edited under Dependencies > Build Mode Policies. Offline Only never falls back to the Internet." });
+            Text = "Read-only project policy. Edit overrides in Project Settings and defaults in File > Settings. Offline Only never falls back to the Internet." });
         AddRow(grid, "Shared Dependency Repository", repository);
         AddRow(grid, "Stable Build Workspace", workspace);
-        AddRow(grid, "Persistent paths", paths);
         AddRow(grid, "Dependency actions", Wrap(sync, test));
         AddRow(grid, "Dependency status", status);
         AddRow(grid, "Dependency sync", progress);
@@ -196,8 +185,7 @@ public sealed partial class WizardForm
         {
             if (window.IsDisposed || window.Disposing) return;
             var running = active is not null;
-            mode.Enabled = DependencySourceBuild && !running;
-            paths.Enabled = !running;
+            mode.Enabled = false; // The project override is edited only in Project Settings.
             sync.Enabled = !running && DependencySourceBuild && _profile.DependencyResolutionMode != "Online" && !string.IsNullOrWhiteSpace(_profile.SourceFolder);
             test.Enabled = !running && DependencySourceBuild && _profile.DependencyResolutionMode == "Offline Only" && !string.IsNullOrWhiteSpace(_profile.SourceFolder);
             repository.Text = _profile.DeploymentRepositoryFolder;
@@ -214,17 +202,6 @@ public sealed partial class WizardForm
             }
         }
 
-        mode.SelectedIndexChanged += (_, _) =>
-        {
-            if (active is not null || !DependencySourceBuild) return;
-            var selected = NormalizeDependencyMode(mode.SelectedItem?.ToString());
-            if (selected == _profile.DependencyResolutionMode) return;
-            RememberExplicitDependencyMode(selected);
-            InvalidateDependencyReadiness("Dependency mode changed; readiness must be checked again.");
-            RefreshControls();
-            RefreshDependencySummary();
-        };
-        paths.Click += (_, _) => { OpenManagerSettings(window); RefreshControls(); };
 
         async Task RunDependencyAsync(bool synchronize)
         {

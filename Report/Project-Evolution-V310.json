@@ -1,0 +1,24 @@
+{
+  "version": "V310.0.0",
+  "parent": "4f8a707a529d6cfb0500e0e802a18a5818fa075a",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "mission": "COMPREHENSIVE WORKFLOW, UX & DEPLOYMENT SAFETY",
+  "changes": [
+    "Start window and shared recent-project inventory",
+    "Explicit profile save and auto-deploy policy",
+    "Separate project/global settings entry points",
+    "Independent application pool",
+    "Provider-aware database detection, profile file location, SQL initial MDF/LDF placement",
+    "Strict IIS missing-resource detection, port conflict warning",
+    "Portfolio profile settings and SQL placement",
+    "Fix two V309 compiler errors in acceptance fixture"
+  ],
+  "blocked": [
+    "Destructive Clean IIS Websites (inventory only)",
+    "Generic fresh IIS auto-provisioning (safe initial-target ownership/recovery not implemented)",
+    "Access/MDB automatic creation without valid provider/template",
+    "Actual Windows, IIS and SQL acceptance and EXE pending CI",
+    "Actual owner-machine Visual Studio/GWD benchmark"
+  ],
+  "ownerEnvironmentChanged": false
+}

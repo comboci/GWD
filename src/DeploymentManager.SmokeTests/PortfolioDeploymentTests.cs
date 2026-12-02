@@ -68,7 +68,10 @@ internal static class PortfolioDeploymentTests
         await Run("Install");
         Check(!Directory.Exists(request.HostingRoot),"IIS install plan leaves target absent");
         await Run("Install",true);
-        await Run("InitializeSql"); // Plan only: actual SQL is deliberately not changed by fixture.
+        // Synthetic fixture has no SQL. The real InitializeSql Plan now
+        // checks SQL connectivity and file inventory, so it is exercised only
+        // by the independent real SQL/IIS acceptance harness.
+        Console.WriteLine("NOT_RUN: SQL placement plan in synthetic IIS-only fixture.");
         using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false}){Timeout=TimeSpan.FromSeconds(8)};
         async Task Live(string expected)
         {

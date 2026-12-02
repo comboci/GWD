@@ -461,10 +461,72 @@ END;";
     public async Task CreateDatabaseAndAppPoolLoginAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
         PortfolioDeployment.RequireGenericTarget(profile);
+        DatabaseContract.RequireSelection(profile);
+        if(!DatabaseContract.NeedsSql(profile))return;
         var fingerprint = Connections.Fingerprint(profile);
         try { await PrepareDatabaseAsync(profile, ct); }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { Connections.Invalidate(profile, ex.Message, fingerprint); throw; }
+    }
+
+    public sealed record DatabasePlacement(bool Exists,string[] Files,string DefaultDataPath,string DefaultLogPath);
+
+    public static bool HasCreationSelection(DeploymentProfile profile) =>
+        profile.DatabaseCreationPolicy is ("SQL Server default" or "Custom directory") &&
+        string.Equals(profile.DatabaseCreationInstance,profile.SqlInstance,StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(profile.DatabaseCreationName,profile.DatabaseName,StringComparison.Ordinal);
+
+    public async Task<DatabasePlacement> InspectDatabasePlacementAsync(DeploymentProfile profile,CancellationToken ct=default)
+    {
+        DatabaseContract.RequireSelection(profile);
+        if(!DatabaseContract.NeedsSql(profile))throw new InvalidOperationException("SQL Server database placement is not applicable.");
+        await using var master=await Connections.OpenAsync(profile,"master",ct);
+        return await ReadDatabasePlacementAsync(master,profile.DatabaseName.Trim(),ct);
+    }
+
+    private static async Task<DatabasePlacement> ReadDatabasePlacementAsync(SqlConnection master,string name,CancellationToken ct)
+    {
+        await using var query=master.CreateCommand();
+        query.CommandText="""
+SELECT DB_ID(@db),CONVERT(nvarchar(4000),SERVERPROPERTY('InstanceDefaultDataPath')),
+CONVERT(nvarchar(4000),SERVERPROPERTY('InstanceDefaultLogPath')),
+CASE WHEN IS_SRVROLEMEMBER('sysadmin')=1 OR HAS_PERMS_BY_NAME(NULL,NULL,'ALTER ANY DATABASE')=1 THEN 1 ELSE 0 END;
+""";
+        query.Parameters.AddWithValue("@db",name);
+        bool exists;bool canProveAbsent;string data;string log;
+        await using(var reader=await query.ExecuteReaderAsync(ct))
+        {
+            if(!await reader.ReadAsync(ct))throw new IOException("SQL database inventory returned no result.");
+            exists=!reader.IsDBNull(0);data=reader.IsDBNull(1)?"":reader.GetString(1);log=reader.IsDBNull(2)?"":reader.GetString(2);canProveAbsent=reader.GetInt32(3)==1;
+        }
+        if(!exists&&!canProveAbsent)throw new IOException("Database absence cannot be proven with this SQL principal. No creation is authorized.");
+        var files=new List<string>();
+        if(exists)
+        {
+            await using var details=master.CreateCommand();
+            details.CommandText="SELECT physical_name FROM sys.master_files WHERE database_id=DB_ID(@db) ORDER BY file_id;";
+            details.Parameters.AddWithValue("@db",name);
+            await using var reader=await details.ExecuteReaderAsync(ct);
+            while(await reader.ReadAsync(ct))files.Add(reader.GetString(0));
+            if(files.Count==0)throw new IOException("Database exists but its file inventory is unavailable.");
+        }
+        return new(exists,files.ToArray(),data,log);
+    }
+
+    private static string BuildCreateDatabaseCommand(DeploymentProfile profile)
+    {
+        var name=profile.DatabaseName.Trim();
+        if(!HasCreationSelection(profile))throw new InvalidOperationException("FIRST_DATABASE_PLACEMENT_REQUIRED: choose and save SQL Server default or an explicit storage directory for this instance/database before deployment.");
+        var create=$"IF DB_ID(N'{Lit(name)}') IS NULL CREATE DATABASE {Id(name)}";
+        if(profile.DatabaseCreationPolicy=="SQL Server default")return create+";";
+        if(!IsLocalInstance(profile.SqlInstance))throw new IOException("Custom database storage is supported only for a verified local SQL instance.");
+        if(!System.Text.RegularExpressions.Regex.IsMatch(name,@"\A[A-Za-z0-9_-]{1,120}\z"))throw new IOException("Custom storage requires a database name safe for Windows filenames.");
+        var directory=DatabaseContract.ValidateExternalDatabaseDirectory(profile,profile.DatabaseCreationDirectory);
+        var mdf=DeploymentPathSafety.Normalize(Path.Combine(directory,name+".mdf"));
+        var ldf=DeploymentPathSafety.Normalize(Path.Combine(directory,name+"_log.ldf"));
+        if(File.Exists(mdf)||Directory.Exists(mdf)||File.Exists(ldf)||Directory.Exists(ldf))
+            throw new IOException("Database files already exist. GWD will not attach, overwrite or relocate them automatically.");
+        return create+$" ON PRIMARY (NAME=N'{Lit(name)}', FILENAME=N'{Lit(mdf)}') LOG ON (NAME=N'{Lit(name+"_log")}', FILENAME=N'{Lit(ldf)}');";
     }
 
     private async Task PrepareDatabaseAsync(DeploymentProfile profile, CancellationToken ct)
@@ -475,9 +537,15 @@ END;";
         _runner.Report($"[DATABASE] Ensuring database '{dbName}' exists...");
         await using (var master = await Connections.OpenAsync(profile, "master", ct))
         {
-            await using var create = master.CreateCommand();
-            create.CommandText = $"IF DB_ID(N'{Lit(dbName)}') IS NULL CREATE DATABASE {Id(dbName)};";
-            await create.ExecuteNonQueryAsync(ct);
+            var placement=await ReadDatabasePlacementAsync(master,dbName,ct);
+            if(placement.Exists)
+                _runner.Report("[DATABASE] Existing database file placement retained: "+string.Join("; ",placement.Files));
+            else
+            {
+                await using var create=master.CreateCommand();
+                create.CommandText=BuildCreateDatabaseCommand(profile);
+                await create.ExecuteNonQueryAsync(ct);
+            }
         }
 
         // CREATE DATABASE and USE/CREATE USER must not share one batch. Reconnect to the

@@ -2,6 +2,11 @@
 param(
     [string]$SqlInstance='localhost',
     [string]$MigrationFolder=(Join-Path $PSScriptRoot 'Sql'),
+    [ValidateSet('SQL Server default','Custom directory')][string]$DatabaseCreationPolicy='SQL Server default',
+    [string]$DatabaseCreationDirectory='',
+    [string]$HostingRoot='D:\NSPPortfolio',
+    [string]$DataRoot='D:\NSPPortfolioData',
+    [string]$BackupRoot='D:\NSPPortfolioBackups',
     [switch]$Apply
 )
 . "$PSScriptRoot\NSPPortfolio.Common.ps1"
@@ -10,7 +15,34 @@ Assert-NspLocalSql $SqlInstance
 $MigrationFolder=Get-SafeLocalPath $MigrationFolder
 $names=@('001_baseline.sql','002_workspace_receipts.sql','003_page_assets.sql')
 foreach($name in $names){if(-not(Test-Path -LiteralPath (Join-Path $MigrationFolder $name) -PathType Leaf)){throw ('Missing migration '+$name)}}
-if(-not $Apply){Write-Output 'PLAN: create/use only NSPPortfolio; migrations 001/002/003; least-privilege IIS AppPool\NSPPortfolioPool. No SQL changes.';return}
+function Get-NspDatabasePlacement($Master){
+    $rows=Get-NspSqlTable $Master "SELECT DB_ID(N'NSPPortfolio') AS Id,CASE WHEN IS_SRVROLEMEMBER('sysadmin')=1 OR HAS_PERMS_BY_NAME(NULL,NULL,'ALTER ANY DATABASE')=1 THEN 1 ELSE 0 END AS CanProveAbsent;"
+    if($rows.Rows.Count -ne 1){throw 'Database inventory unavailable.'}
+    if(-not $rows.Rows[0].IsNull('Id')){
+        $files=Get-NspSqlTable $Master "SELECT physical_name FROM sys.master_files WHERE database_id=DB_ID(N'NSPPortfolio') ORDER BY file_id;"
+        if($files.Rows.Count -eq 0){throw 'Existing database file inventory unavailable.'}
+        Write-Host ('Existing NSPPortfolio files retained: '+(($files.Rows|ForEach-Object{[string]$_.physical_name}) -join '; '))
+        return $null
+    }
+    if([int]$rows.Rows[0].CanProveAbsent -ne 1){throw 'Database absence cannot be proven.'}
+    $statement="IF DB_ID(N'NSPPortfolio') IS NULL CREATE DATABASE [NSPPortfolio]"
+    if($DatabaseCreationPolicy -eq 'Custom directory'){
+        $folder=Get-SafeLocalPath $DatabaseCreationDirectory
+        Assert-SeparatePaths @($folder,$HostingRoot,$DataRoot,$BackupRoot)
+        if(-not(Test-Path -LiteralPath $folder -PathType Container)){throw 'Choose an existing dedicated database directory.'}
+        $mdf=Join-Path $folder 'NSPPortfolio.mdf';$ldf=Join-Path $folder 'NSPPortfolio_log.ldf'
+        if((Test-Path -LiteralPath $mdf) -or (Test-Path -LiteralPath $ldf)){throw 'Database files already exist; no overwrite or attach.'}
+        $statement+=' ON PRIMARY (NAME=N''NSPPortfolio'', FILENAME='+ (Quote-NspSqlString $mdf)+') LOG ON (NAME=N''NSPPortfolio_log'', FILENAME='+ (Quote-NspSqlString $ldf)+')'
+    }
+    return $statement+';'
+}
+if(-not $Apply){
+    # Plan queries actual SQL and never creates a database. Existing files are retained.
+    $master=Open-NspSql $SqlInstance
+    try{$statement=Get-NspDatabasePlacement $master;if($statement){Write-Host ('PLAN: first database placement: '+($statement -join ' '))}}
+    finally{$master.Dispose()}
+    Write-Output 'PLAN: only NSPPortfolio; migrations 001/002/003; least-privilege runtime. No SQL changes.';return
+}
 Assert-Administrator
 $lock=[Threading.Mutex]::new($false,'Global\NSPPortfolioDeploymentV1');$locked=$false
 try {
@@ -23,10 +55,8 @@ try {
     }finally{$sm.Dispose()}
     $master=Open-NspSql $SqlInstance
     try {
-        Invoke-NspSql $master @'
-IF DB_ID(N'NSPPortfolio') IS NULL
-    CREATE DATABASE [NSPPortfolio];
-'@
+        $statement=Get-NspDatabasePlacement $master
+        if($statement){Invoke-NspSql $master $statement}
     }finally{$master.Dispose()}
     $db=Open-NspSql $SqlInstance 'NSPPortfolio'
     try {

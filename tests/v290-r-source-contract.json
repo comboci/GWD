@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V309-R",
+  "release": "V310-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -19,9 +19,9 @@
       "file": "src/DeploymentManager.Cli/Program.cs",
       "historicalBlobSha": "f5e47bf6a77796a82af330d5fa51871b1213679c",
       "v289BlobSha": "f5e47bf6a77796a82af330d5fa51871b1213679c",
-      "currentBlobSha": "e2b4aae043b2c15fc675153f0c559b968f9bc646",
+      "currentBlobSha": "c9d8e7a175cf3416686cb7fdf358736014535eaa",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V293 explicit recovery lease and shared staging/backup path for recovery, HTTP no-redirect probes."
+      "reason": "V310 explicitly validates database mode and persisted first SQL placement before CLI deployment, and skips SQL provisioning for local-file/no-database profiles."
     },
     {
       "file": "src/DeploymentManager/Models/DeploymentHistoryModels.cs",
@@ -35,9 +35,9 @@
       "file": "src/DeploymentManager/Models/DeploymentProfile.cs",
       "historicalBlobSha": "223d8c018cc27fac2d5987c2a385ab290c58dee2",
       "v289BlobSha": "3af1486ac40ee71434fab41dfc5c1356b7a7ba3e",
-      "currentBlobSha": "4706fd2524e529c11bbfbf26e94a4e99188b7dfa",
+      "currentBlobSha": "93a59ad010607353b171044746ee00dd6a5fb2e3",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V297 ordinary dependency default Hybrid; existing explicitly specified modes remain available."
+      "reason": "V310 adds backward-compatible database provider/location/creation and dedicated Portfolio profile fields; credentials remain excluded."
     },
     {
       "file": "src/DeploymentManager/Services/AppDataService.cs",
@@ -110,9 +110,9 @@
       "file": "src/DeploymentManager/Services/DeploymentService.cs",
       "historicalBlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
       "v289BlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
-      "currentBlobSha": "529509881ebf65aeec86cc296908ebe190878692",
+      "currentBlobSha": "0e3a67dfd33e235ef54157678e0a046850f8f392",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V309 rechecks contract at publish and dependency preparation boundaries; V305–V307 restore/build and existing IIS/SQL safety remain."
+      "reason": "V310 requires resolved database selection, rewrites only the selected connection key for new contracts, preserves legacy SQL aliases, and uses strict missing-site and port inventory while retaining V305–V309 build and recovery safeguards."
     },
     {
       "file": "src/DeploymentManager/Services/EmailNotificationService.cs",
@@ -246,7 +246,8 @@
     "tests/verify-v306-dependencies.cjs",
     "tests/verify-v307-restore-build.cjs",
     "tests/verify-v308-audit.cjs",
-    "tests/verify-v309-contract-routing.cjs"
+    "tests/verify-v309-contract-routing.cjs",
+    "tests/verify-v310-workflow.cjs"
   ],
   "anchors": [
     {

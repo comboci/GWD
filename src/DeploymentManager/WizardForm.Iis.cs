@@ -65,10 +65,49 @@ public sealed partial class WizardForm
             catch (Exception ex) { AppendLog("[RECOVERY] " + ex.Message); MessageBox.Show(this, ex.Message, "Recovery review blocked", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             finally { _operationRunning = false; recoveryReview.Enabled = true; UpdateNavigationState(); }
         };
-        targetPort.ValueChanged += (_, _) => { _profile.HttpPort = _profile.UseDefaultIisWebsite ? 80 : (int)targetPort.Value; UpdateNavigationState(); };
-        targetHost.TextChanged += (_, _) => _profile.HostHeader = _profile.UseDefaultIisWebsite ? string.Empty : targetHost.Text.Trim();
+        var portTimer = new System.Windows.Forms.Timer { Interval=900 };
+        var portPoll = new System.Windows.Forms.Timer { Interval=6000 };
+        CancellationTokenSource? portRequest=null;
+        IisPortSafety.Result? portEvidence=null;
+        bool blink=false;
+        void RenderPort()
+        {
+            if(view.IsDisposed||status.IsDisposed||portEvidence is null)return;
+            UpdateStatusCard(status,"IIS / HTTP port "+_profile.HttpPort,portEvidence.Detail,!portEvidence.BlocksDeployment);
+            if(status.Controls["StatusText"] is Label label)
+            {
+                label.Text=portEvidence.BlocksDeployment?(portEvidence.Conflict?"PORT CONFLICT":"PORT CHECK BLOCKED"):portEvidence.Potential?"PORT WARNING":"● Ready";
+                label.ForeColor=portEvidence.BlocksDeployment?(blink?Color.Firebrick:Color.DarkRed):portEvidence.Potential?Color.DarkOrange:Color.ForestGreen;
+            }
+        }
+        async Task CheckPortAsync()
+        {
+            portRequest?.Cancel();
+            var request=new CancellationTokenSource();portRequest=request;
+            var profile=_profile.SnapshotForHealth();
+            try
+            {
+                var evidence=await Task.Run(()=>new IisPortSafety(_runner).InspectAsync(profile,request.Token),request.Token);
+                if(!ReferenceEquals(request,portRequest)||request.IsCancellationRequested||view.IsDisposed||_pageIndex!=3||
+                    profile.HttpPort!=_profile.HttpPort||profile.HostHeader!=_profile.HostHeader||profile.SiteName!=_profile.SiteName)return;
+                portEvidence=evidence;RenderPort();
+            }
+            catch(OperationCanceledException)when(request.IsCancellationRequested){}
+            catch(Exception ex)
+            {
+                if(ReferenceEquals(request,portRequest)&&!view.IsDisposed){portEvidence=new(true,false,true,"Port inventory unavailable: "+SecretRedactor.Redact(ex.Message));RenderPort();}
+            }
+            finally{if(ReferenceEquals(request,portRequest))portRequest=null;request.Dispose();}
+        }
+        portTimer.Tick+=(_,_)=>{blink=!blink;if(portEvidence?.BlocksDeployment==true)RenderPort();};
+        portPoll.Tick+=async(_,_)=>{if(portRequest is null&&!view.IsDisposed&&_pageIndex==3&&(portEvidence is null||portEvidence.BlocksDeployment||portEvidence.Potential))await CheckPortAsync();};
+        view.Disposed+=(_,_)=>{portRequest?.Cancel();portTimer.Stop();portTimer.Dispose();portPoll.Stop();portPoll.Dispose();};
+        targetPort.ValueChanged += async (_, _) => { _profile.HttpPort = _profile.UseDefaultIisWebsite ? 80 : (int)targetPort.Value; UpdateNavigationState();await CheckPortAsync(); };
+        targetHost.TextChanged += async (_, _) => { _profile.HostHeader = _profile.UseDefaultIisWebsite ? string.Empty : targetHost.Text.Trim();await CheckPortAsync(); };
+        portTimer.Start();portPoll.Start();
         targetHealth.TextChanged += (_, _) => { _profile.HealthPath = targetHealth.Text.Trim(); _healthMonitor.SubmitProfile(_profile); };
         _content.Controls.Add(view);
+        _=CheckPortAsync();
 
         async Task RefreshIisStatus()
         {
@@ -76,6 +115,7 @@ public sealed partial class WizardForm
             if (view.IsDisposed || view.Disposing || status.IsDisposed || _pageIndex != 3) return;
             _iisState = result;
             UpdateStatusCard(status, "IIS status", _iisState.Detail, _iisState.Installed);
+            if(_iisState.Installed)await CheckPortAsync();
             install.Enabled = !_iisState.Installed; advanced.Enabled = _iisState.Installed;
             if (!_iisState.Installed) { advanced.Checked = false; management.Visible = false; }
             UpdateNavigationState();

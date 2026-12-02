@@ -40,7 +40,11 @@ internal static class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => SaveCrash(e.Exception, "UI thread");
         AppDomain.CurrentDomain.UnhandledException += (_, e) => SaveCrash(e.ExceptionObject as Exception ?? new Exception(e.ExceptionObject?.ToString()), "AppDomain");
-        Application.Run(new WizardForm());
+        using var start = new StartWindow(new Services.AppDataService());
+        if (start.ShowDialog() != DialogResult.OK) return;
+        using var main = new WizardForm();
+        main.InitializeStartupProject(start.SelectedProfile);
+        Application.Run(main);
     }
 
     private static void SaveCrash(Exception exception, string source)

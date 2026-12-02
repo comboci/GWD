@@ -1,0 +1,211 @@
+using System.Data.Common;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using GenericWeb.DeploymentManager.Models;
+using Microsoft.Data.SqlClient;
+
+namespace GenericWeb.DeploymentManager.Services;
+
+public static class DatabaseContract
+{
+    public const string SqlServer="SQL Server", Local="Local Database", None="No Database", Unknown="Unknown";
+    public sealed record Detection(string Mode,string Provider,string Key,string Name,string SuggestedFile,string Detail);
+    public static bool NeedsSql(DeploymentProfile p)=>p.DatabaseMode==SqlServer;
+
+    public static void ValidateMode(DeploymentProfile p)
+    {
+        if(p.DatabaseMode is not (SqlServer or Local or None or Unknown))throw new InvalidDataException("Unknown database mode value.");
+        if(p.DatabaseProvider is not ("" or "SqlServer" or "SQLite" or "Access"))throw new InvalidDataException("Unsupported database provider.");
+        if(p.DatabaseMode==Local && p.DatabaseProvider is not ("SQLite" or "Access"))throw new InvalidDataException("Select SQLite or Access for a local database.");
+    }
+
+    private static bool Has(JsonElement element,string name,out JsonElement value)
+    {
+        value=default;
+        if(element.ValueKind!=JsonValueKind.Object)return false;
+        var found=element.EnumerateObject().Where(x=>x.Name.Equals(name,StringComparison.OrdinalIgnoreCase)).ToArray();
+        if(found.Length>1)throw new InvalidDataException("Ambiguous configuration property: "+name);
+        if(found.Length==0)return false;value=found[0].Value;return true;
+    }
+    private static string Read(JsonElement element,string name)=>Has(element,name,out var val)&&val.ValueKind==JsonValueKind.String?val.GetString()??"":"";
+    private static JsonDocument ReadJson(string path)
+    {
+        DeploymentPathSafety.Normalize(path);
+        if(new FileInfo(path).Length>2*1024*1024)throw new IOException("Configuration too large to inspect.");
+        return JsonDocument.Parse(File.ReadAllText(path),new JsonDocumentOptions{AllowTrailingCommas=true,CommentHandling=JsonCommentHandling.Skip,MaxDepth=32});
+    }
+    private static string Provider(string value)=>value.Trim().ToLowerInvariant() switch
+    {
+        "sqlserver" or "sql server" =>"SqlServer",
+        "sqlite" or "microsoft.data.sqlite" =>"SQLite",
+        "access" or "mdb" or "oledb" or "ace" or "jet" =>"Access",
+        "none" or "no database" =>"None",
+        _=>""
+    };
+    private static bool FileExtensionMatches(string path,string provider)=>provider=="SQLite"?
+        new[]{".db",".sqlite",".sqlite3",".db3"}.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase):
+        new[]{".mdb",".accdb"}.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase);
+    private static string DataSource(DbConnectionStringBuilder cs)
+    {
+        foreach(var key in new[]{"Data Source","DataSource","Filename","File Name"})
+            if(cs.TryGetValue(key,out var v))return Convert.ToString(v)??"";
+        return "";
+    }
+
+    public static Detection Detect(string root,string? project)
+    {
+        var unknown=new Detection(Unknown,"","","","","No authoritative database declaration; select the database type explicitly. An empty connection string is not proof of no database.");
+        if(!Directory.Exists(root))return unknown;
+        try
+        {
+            string declared="",declaredKey="";
+            var manifest=Path.Combine(root,"deployment.manifest.json");
+            if(File.Exists(manifest))
+            {
+                using var doc=ReadJson(manifest);
+                if(Has(doc.RootElement,"database",out var database))
+                {
+                    if(!Has(doc.RootElement,"schemaVersion",out var schema)||!schema.TryGetInt32(out var schemaNumber)||schemaNumber!=1)
+                        return unknown with{Detail="Unsupported database manifest schema."};
+                    if(database.ValueKind!=JsonValueKind.Object)return unknown with{Detail="Invalid database manifest."};
+                    declared=Provider(Read(database,"provider"));declaredKey=Read(database,"connectionStringName");
+                    if(declared.Length==0)return unknown with{Detail="Unrecognized database provider in manifest."};
+                }
+            }
+            var directory=string.IsNullOrWhiteSpace(project)?root:Path.GetDirectoryName(Path.GetFullPath(project))??root;
+            var settings=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            foreach(var dir in new[]{root,directory}.Distinct(StringComparer.OrdinalIgnoreCase))
+                foreach(var name in new[]{"appsettings.json","appsettings.Production.json"})
+                {
+                    var path=Path.Combine(dir,name);if(!File.Exists(path))continue;
+                    using var doc=ReadJson(path);
+                    if(!Has(doc.RootElement,"ConnectionStrings",out var strings)||strings.ValueKind!=JsonValueKind.Object)continue;
+                    foreach(var property in strings.EnumerateObject())
+                        if(property.Value.ValueKind==JsonValueKind.String)settings[property.Name]=property.Value.GetString()??"";
+                }
+            var projectText=File.Exists(project)&&new FileInfo(project!).Length<=1024*1024?File.ReadAllText(project!):"";
+            var sqlDependency=projectText.Contains("SqlServer",StringComparison.OrdinalIgnoreCase)||projectText.Contains("SqlClient",StringComparison.OrdinalIgnoreCase);
+            var sqliteDependency=projectText.Contains("Sqlite",StringComparison.OrdinalIgnoreCase);
+            var accessDependency=projectText.Contains("OleDb",StringComparison.OrdinalIgnoreCase);
+            var found=new List<Detection>();
+            foreach(var entry in settings)
+            {
+                if(declaredKey.Length>0&&!entry.Key.Equals(declaredKey,StringComparison.OrdinalIgnoreCase))continue;
+                if(string.IsNullOrWhiteSpace(entry.Value))continue;
+                var cs=new DbConnectionStringBuilder{ConnectionString=entry.Value};
+                var data=DataSource(cs);
+                var isAccess=cs.TryGetValue("Provider",out var provider)&&Convert.ToString(provider) is string p&&
+                    (p.Contains("ACE.OLEDB",StringComparison.OrdinalIgnoreCase)||p.Contains("Jet.OLEDB",StringComparison.OrdinalIgnoreCase));
+                if(isAccess&&FileExtensionMatches(data,"Access"))
+                    found.Add(new(Local,"Access",entry.Key,"",data,"Access/Jet/ACE file connection detected."));
+                else if((declared=="SQLite"||sqliteDependency)&&FileExtensionMatches(data,"SQLite"))
+                    found.Add(new(Local,"SQLite",entry.Key,"",data,"SQLite provider and file connection detected."));
+                else if(declared=="SqlServer"||sqlDependency)
+                {
+                    try
+                    {
+                        var sql=new SqlConnectionStringBuilder(entry.Value);
+                        if(!string.IsNullOrWhiteSpace(sql.DataSource))
+                            found.Add(new(SqlServer,"SqlServer",entry.Key,sql.InitialCatalog,"","SQL Server connection detected."));
+                    }
+                    catch(ArgumentException){ }
+                }
+            }
+            if(declared=="None")
+                return found.Count==0&&settings.Count==0&&!sqlDependency&&!sqliteDependency&&!accessDependency?
+                    new(None,"","","","","Explicit manifest declares no database."):unknown with{Detail="No-database declaration conflicts with connection or provider evidence."};
+            if(found.Count==1&&(declared.Length==0||found[0].Provider==declared))return found[0];
+            if(found.Count>1)return unknown with{Detail="Multiple possible database connections; select the intended connection key explicitly."};
+            if(declared=="SqlServer"&&declaredKey.Length>0)return new(SqlServer,"SqlServer",declaredKey,"","","SQL Server declared by manifest; connection details must be supplied.");
+            if((declared is "SQLite" or "Access")&&declaredKey.Length>0)
+                return new(Local,declared,declaredKey,"","","Local database declared by manifest; select the real database file.");
+            if(sqlDependency&&!sqliteDependency&&!accessDependency)
+                return new(SqlServer,"SqlServer","","","","SQL Server dependency detected; select the connection key and database.");
+            return unknown;
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException or InvalidOperationException)
+        {return unknown with{Detail="Database configuration could not be established: "+ex.GetType().Name};}
+    }
+
+    public static void AdoptDetection(DeploymentProfile p,Detection d,string source,bool preserve)
+    {
+        if(preserve && (p.DatabaseSelectionSource.Length==0||p.DatabaseSelectionSource==source) && p.DatabaseMode!=Unknown)return;
+        p.DatabaseMode=d.Mode;p.DatabaseProvider=d.Provider;p.ConnectionStringName=d.Key;p.DatabaseName=d.Name;
+        p.DatabaseFilePath="";p.DatabaseCreationPolicy="";p.DatabaseCreationDirectory="";p.DatabaseCreationInstance="";p.DatabaseCreationName="";
+        p.DatabaseSelectionSource=source;
+        if(d.Mode==Local&&Path.IsPathFullyQualified(d.SuggestedFile)&&File.Exists(d.SuggestedFile))p.DatabaseFilePath=d.SuggestedFile;
+        if(d.Mode!=SqlServer){p.SqlInstance="";p.DatabaseName="";}
+    }
+    public static void CopySelection(DeploymentProfile from,DeploymentProfile to)
+    {
+        to.DatabaseMode=from.DatabaseMode;to.DatabaseProvider=from.DatabaseProvider;to.ConnectionStringName=from.ConnectionStringName;
+        to.DatabaseName=from.DatabaseName;to.SqlInstance=from.SqlInstance;to.DatabaseFilePath=from.DatabaseFilePath;
+        to.DatabaseCreationDirectory=from.DatabaseCreationDirectory;to.DatabaseCreationPolicy=from.DatabaseCreationPolicy;
+        to.DatabaseCreationName=from.DatabaseCreationName;to.DatabaseCreationInstance=from.DatabaseCreationInstance;to.DatabaseSelectionSource=from.DatabaseSelectionSource;
+    }
+    public static void RequireSelection(DeploymentProfile p)
+    {
+        ValidateMode(p);
+        if(p.DatabaseMode==Unknown)throw new InvalidOperationException("Database type is Unknown. Choose SQL Server, Local Database or No Database in Database / Connection Settings.");
+        if(NeedsSql(p)&&string.IsNullOrWhiteSpace(p.DatabaseName))throw new InvalidOperationException("SQL Server database name is required.");
+        if(NeedsSql(p)&&p.DatabaseSelectionSource.Length>0&&string.IsNullOrWhiteSpace(p.ConnectionStringName))
+            throw new InvalidOperationException("Select the exact SQL Server connection string name; legacy aliases are not inferred for a new project.");
+        if(p.DatabaseMode==Local&&string.IsNullOrWhiteSpace(p.ConnectionStringName))throw new InvalidOperationException("Select the exact connection string key for the local database.");
+        if(p.DatabaseMode==None&&(!string.IsNullOrWhiteSpace(p.DatabaseName)||!string.IsNullOrWhiteSpace(p.SqlInstance)||!string.IsNullOrWhiteSpace(p.DatabaseFilePath)))
+            throw new InvalidOperationException("No Database is selected but database settings remain; clear them explicitly.");
+    }
+    public static string ValidateExternalDatabaseDirectory(DeploymentProfile p,string directory)
+    {
+        var full=DeploymentPathSafety.RequireExclusiveLocalTarget(directory);
+        if(!Directory.Exists(full))throw new IOException("Choose an existing dedicated database directory. Grant the appropriate SQL service or application identity access; GWD will not grant broad permissions.");
+        foreach(var other in new[]{p.SourceFolder,p.ReadyPublishFolder,p.WorkspaceRoot,p.DeploymentRepositoryFolder,p.HostingRoot,p.BackupRoot}.Where(x=>!string.IsNullOrWhiteSpace(x)))
+            DeploymentPathSafety.RequireSeparate(full,other);
+        return full;
+    }
+    public static string ValidateLocalFileSelection(DeploymentProfile p)
+    {
+        RequireSelection(p);
+        if(p.DatabaseMode!=Local)throw new InvalidOperationException("Local database mode required.");
+        if(!Path.IsPathFullyQualified(p.DatabaseFilePath))throw new IOException("Choose an absolute local database file location.");
+        var file=DeploymentPathSafety.Normalize(p.DatabaseFilePath);
+        ValidateExternalDatabaseDirectory(p,Path.GetDirectoryName(file)!);
+        if(!FileExtensionMatches(file,p.DatabaseProvider)||Directory.Exists(file))throw new IOException("Database extension or file path is incompatible with its provider.");
+        return file;
+    }
+    public static string RequireLocalFile(DeploymentProfile p)
+    {
+        var file=ValidateLocalFileSelection(p);
+        if(File.Exists(file))
+        {
+            if(p.DatabaseProvider=="SQLite")
+            {
+                using var input=File.OpenRead(file);var header=new byte[16];
+                if(input.Read(header,0,header.Length)!=header.Length||!header.SequenceEqual(System.Text.Encoding.ASCII.GetBytes("SQLite format 3\0")))
+                    throw new IOException("Existing file does not have a valid SQLite header.");
+            }
+            // Access format/driver/schema require a real application/provider test.
+            return file;
+        }
+        if(p.DatabaseProvider!="SQLite"||p.DatabaseCreationPolicy!="Application initializes")
+            throw new IOException("Database file does not exist. Select an existing valid Access/MDB file or explicitly confirm that the SQLite application initializes its own schema. GWD never invents a database schema.");
+        return file;
+    }
+    public static string RewriteLocalConnection(string existing,DeploymentProfile p)
+    {
+        var path=RequireLocalFile(p);
+        if(string.IsNullOrWhiteSpace(existing))throw new IOException("The named source connection is empty; a valid provider-specific template is required.");
+        var cs=new DbConnectionStringBuilder{ConnectionString=existing};
+        if(p.DatabaseProvider=="Access"&&(!cs.TryGetValue("Provider",out var provider)||
+            !(Convert.ToString(provider)??"").Contains("OLEDB",StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("Access connection has no reviewed OLE DB provider.");
+        var keys=cs.Keys.Cast<string>().Where(k=>new[]{"Data Source","DataSource","Filename","File Name"}.Contains(k,StringComparer.OrdinalIgnoreCase)).ToArray();
+        if(keys.Length!=1)throw new IOException("Connection string does not contain one unambiguous file-path key.");
+        if(!File.Exists(path)&&cs.TryGetValue("Mode",out var mode)&&
+            !(Convert.ToString(mode)??"").Equals("ReadWriteCreate",StringComparison.OrdinalIgnoreCase))
+            throw new IOException("SQLite connection mode does not allow creation of the selected missing file.");
+        cs[keys[0]]=path;
+        // Never synthesize credentials or change the application's schema/creation flags.
+        return cs.ConnectionString;
+    }
+}

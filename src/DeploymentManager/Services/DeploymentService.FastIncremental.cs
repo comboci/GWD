@@ -43,6 +43,8 @@ public sealed partial class DeploymentService
         profile.TargetFrameworkMajor, profile.RequiresNode, profile.DependencyResolutionMode,
         profile.WorkspaceRoot, profile.DeploymentRepositoryFolder, profile.DeploymentRoot, profile.BackupRoot,
         profile.DatabaseName, profile.SqlInstance, profile.UseWindowsAuthentication, profile.SqlUserName,
+        profile.DatabaseMode, profile.DatabaseProvider, profile.ConnectionStringName, profile.DatabaseFilePath,
+        profile.DatabaseCreationDirectory, profile.DatabaseCreationPolicy,
         profile.PreserveProductionFiles, profile.PreserveProductionDirectories,
         profile.DataProtectionKeyRingPath, profile.DataProtectionRequiresUserProfile,
         profile.ApiVersionContractMode, profile.UiVersionContractMode, profile.GitSourceVerificationMode

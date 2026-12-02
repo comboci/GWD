@@ -1,0 +1,208 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using GenericWeb.DeploymentManager.Models;
+using GenericWeb.DeploymentManager.Services;
+
+namespace GenericWeb.DeploymentManager;
+
+public sealed partial class WizardForm
+{
+    private static readonly HashSet<string> V310OptionalProfileFields = new(StringComparer.Ordinal)
+    {
+        nameof(DeploymentProfile.DatabaseMode),nameof(DeploymentProfile.DatabaseProvider),nameof(DeploymentProfile.ConnectionStringName),
+        nameof(DeploymentProfile.DatabaseFilePath),nameof(DeploymentProfile.DatabaseCreationDirectory),nameof(DeploymentProfile.DatabaseCreationPolicy),
+        nameof(DeploymentProfile.DatabaseCreationInstance),nameof(DeploymentProfile.DatabaseCreationName),nameof(DeploymentProfile.DatabaseSelectionSource),
+        nameof(DeploymentProfile.PortfolioAssetRoot),nameof(DeploymentProfile.PortfolioIPAddress),nameof(DeploymentProfile.PortfolioHttpHost),
+        nameof(DeploymentProfile.PortfolioManagerUsers),nameof(DeploymentProfile.PortfolioManagerGroups),nameof(DeploymentProfile.PortfolioReaderUsers),nameof(DeploymentProfile.PortfolioReaderGroups)
+    };
+    private string? _selectedProjectPath, _savedProfileFingerprint, _savedProfileFileHash;
+    private bool _autoDeployAllowed;
+    private string ProfileFingerprint() => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+        JsonSerializer.Serialize(new{profile=_profile,locked=_sourceLocked}))));
+    private bool ProjectHasUnsavedChanges => _savedProfileFingerprint != ProfileFingerprint();
+    private bool ProjectProfileSaved => _selectedProjectPath is not null && File.Exists(_selectedProjectPath) && !ProjectHasUnsavedChanges;
+    private void RequireSavedProjectProfile()
+    {
+        if(!ProjectProfileSaved || WorkspaceSynchronizer.Hash(_selectedProjectPath!)!=_savedProfileFileHash)
+            throw new IOException("The current project profile must be saved and unchanged on disk before deployment.");
+    }
+
+    internal void InitializeStartupProject(string? path)
+    {
+        try
+        {
+            if(path is not null)
+            {
+                ApplyLoadedProject(path,ReadProjectProfileFile(path));
+                return;
+            }
+        }
+        catch(Exception ex){MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Profile unavailable; starting a new project",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+        ResetProjectSession(CreateBlankProject(_appData.GetDeploymentRepositoryFolder(),_appData.GetWorkspaceRoot(),_dependencyModes),false);
+        _savedProfileFingerprint=ProfileFingerprint();
+        UpdateNavigationState();
+    }
+    private void ApplyLoadedProject(string path,(DeploymentProfile Profile,bool SourceLocked) loaded)
+    {
+        if(string.IsNullOrWhiteSpace(loaded.Profile.ApplicationName))throw new InvalidDataException("Profile identity is incomplete.");
+        var fileHash=WorkspaceSynchronizer.Hash(path);
+        ResetProjectSession(loaded.Profile,loaded.SourceLocked);
+        _selectedProjectPath=Path.GetFullPath(path);
+        _savedProfileFingerprint=ProfileFingerprint();_savedProfileFileHash=fileHash;
+        _autoDeployAllowed=true;
+        new RecentProjectStore(_appData).RecordUse(path);
+        UpdateNavigationState();
+    }
+    private async Task<bool> SaveSelectedProjectAsync(bool choosePath)
+    {
+        // This method is also called from the explicit Auto Deploy/Next review
+        // flow while navigation owns the UI. A save is never an Apply command.
+        if(_operationRunning||_dependencySyncRunning)return false;
+        if(!DrainSettingsSaves())return false;
+        var path=_selectedProjectPath;
+        try
+        {
+            DatabaseContract.ValidateMode(_profile);
+            if(string.IsNullOrWhiteSpace(_profile.ApplicationName))throw new InvalidOperationException("Set the application name before saving.");
+            if(choosePath||string.IsNullOrWhiteSpace(path))
+            {
+                Directory.CreateDirectory(ProfilesFolder);
+                using var dialog=new SaveFileDialog{Title="Save Project Profile",Filter="Deployment profile (*.json)|*.json",
+                    InitialDirectory=ProfilesFolder,FileName=path??SanitizeFileName(_profile.ApplicationName)+".json",AddExtension=true,DefaultExt="json",OverwritePrompt=true};
+                if(dialog.ShowDialog(this)!=DialogResult.OK)return false;
+                path=Path.GetFullPath(dialog.FileName);
+            }
+            if(string.Equals(path,_selectedProjectPath,StringComparison.OrdinalIgnoreCase) && (!File.Exists(path)||WorkspaceSynchronizer.Hash(path!)!=_savedProfileFileHash))
+                throw new IOException("The saved profile changed or disappeared outside GWD. Reload it or Save As a different file.");
+            var captured=_profile.SnapshotForHealth();var locked=_sourceLocked;var fingerprint=ProfileFingerprint();
+            var wasBusy=_pageActionRunning;_pageActionRunning=true;
+            UpdateNavigationState();
+            try
+            {
+                var expectedFileHash=File.Exists(path!)?WorkspaceSynchronizer.Hash(path!):null;
+                await Task.Run(()=>
+                {
+                    using var lease=new Mutex(false,@"Global\NSP.GWD.ProjectProfileWriter.V1");
+                    bool acquired=false;
+                    try
+                    {
+                        try{acquired=lease.WaitOne(TimeSpan.FromSeconds(5));}catch(AbandonedMutexException){acquired=true;}
+                        if(!acquired)throw new IOException("Another profile writer is active.");
+                        var actual=File.Exists(path!)?WorkspaceSynchronizer.Hash(path!):null;
+                        if(actual!=expectedFileHash)throw new IOException("Profile changed while saving; reload or Save As.");
+                        WriteProjectProfileFile(path!,captured,locked);
+                    }
+                    finally{if(acquired)lease.ReleaseMutex();}
+                });
+                var verified=await Task.Run(()=>ReadProjectProfileFile(path!));
+                if(JsonSerializer.Serialize(verified.Profile)!=JsonSerializer.Serialize(captured)||verified.SourceLocked!=locked)
+                    throw new IOException("Saved profile verification differs.");
+                _selectedProjectPath=path;_savedProfileFingerprint=fingerprint;_savedProfileFileHash=WorkspaceSynchronizer.Hash(path!);
+                new RecentProjectStore(_appData).RecordUse(path!);
+                AppendLog("[PROFILE] Verified saved project: "+path+" (credentials excluded).");
+                return !ProjectHasUnsavedChanges;
+            }
+            finally{_pageActionRunning=wasBusy;if(!IsDisposed&&!Disposing)UpdateNavigationState();}
+        }
+        catch(Exception ex){MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Profile save blocked",MessageBoxButtons.OK,MessageBoxIcon.Error);return false;}
+    }
+    private async Task OfferReviewSaveAsync()
+    {
+        if(IsDisposed||Disposing||_pageIndex!=_steps.Length-1||!CanNavigateInteractively()||ProjectProfileSaved||BlocksGenericWorkflow)return;
+        // Only explicit arrival at Review offers save. It does not deploy.
+        _pageActionRunning=true;
+        try
+        {
+            UpdateNavigationState();
+            if(await EnsureDatabasePlacementAsync())await SaveSelectedProjectAsync(false);
+        }
+        catch(Exception ex){MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Review settings incomplete",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+        finally{_pageActionRunning=false;if(!IsDisposed&&!Disposing)UpdateNavigationState();}
+    }
+
+    private async Task<bool> ConfirmProjectSwitchAsync()
+    {
+        if(!ProjectHasUnsavedChanges)return true;
+        var result=MessageBox.Show(this,"Save the current project's changes before switching? Yes = Save, No = discard changes, Cancel = keep current project.",
+            "Unsaved project",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button3);
+        return result==DialogResult.No||(result==DialogResult.Yes&&await SaveSelectedProjectAsync(false));
+    }
+    private void PopulateRecentProjects(ToolStripMenuItem menu)
+    {
+        menu.DropDownItems.Clear();
+        foreach(var entry in new RecentProjectStore(_appData).List())
+        {
+            var item=new ToolStripMenuItem(entry.Name+" — "+(entry.LastUseUtc==DateTime.MinValue?"Unknown":entry.LastUseUtc.ToLocalTime().ToString("g"))){Enabled=entry.Valid&&CanNavigateInteractively(),ToolTipText=entry.Path+Environment.NewLine+entry.Detail};
+            item.Click+=async(_,_)=>await LoadRecentProjectAsync(entry.Path);
+            menu.DropDownItems.Add(item);
+        }
+        if(menu.DropDownItems.Count==0)menu.DropDownItems.Add(new ToolStripMenuItem("No saved projects"){Enabled=false});
+    }
+    private async Task LoadRecentProjectAsync(string path)
+    {
+        if(!CanNavigateInteractively()||!await ConfirmProjectSwitchAsync()||!DrainSettingsSaves())return;
+        _pageActionRunning=true;
+        try
+        {
+            UpdateNavigationState();
+            var imported=await Task.Run(()=>ReadProjectProfileFile(path));
+            if(!IsDisposed&&!Disposing)ApplyLoadedProject(path,imported);
+        }
+        catch(Exception ex){MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Profile load failed",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+        finally{_pageActionRunning=false;if(!IsDisposed&&!Disposing)UpdateNavigationState();}
+    }
+
+    private void OpenGlobalSettingsHub()
+    {
+        if(!CanNavigateInteractively()||!DrainSettingsSaves())return;
+        using var form=new Form{Text="Settings — global defaults",StartPosition=FormStartPosition.CenterParent,Width=540,Height=260};
+        var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(16)};
+        panel.Controls.Add(new Label{Text="These settings apply to new projects. Existing saved profiles are not rewritten.",AutoSize=true,MaximumSize=new Size(480,0)});
+        var paths=new Button{Text="Repository / Workspace / Release paths...",AutoSize=true};
+        var modes=new Button{Text="Build Mode / Dependency Policies...",AutoSize=true};
+        var close=new Button{Text="Close",DialogResult=DialogResult.Cancel,AutoSize=true};
+        paths.Click+=(_,_)=>OpenManagerSettings(form);
+        modes.Click+=async(_,_)=>await OpenBuildDependencyPoliciesAsync();
+        panel.Controls.AddRange([paths,modes,close]);form.Controls.Add(panel);form.CancelButton=close;form.ShowDialog(this);
+    }
+
+    private void OpenProjectSettings()
+    {
+        if(!CanNavigateInteractively())return;
+        if(CurrentProjectContract is {Blocked:false})
+        {
+            MessageBox.Show(this,"Use the detected contract workflow to edit its dedicated target and database storage settings.","Project Settings",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            return;
+        }
+        using var form=new Form{Text="Project Settings",StartPosition=FormStartPosition.CenterParent,Width=760,Height=640};
+        var scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true};
+        var grid=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=2,Padding=new Padding(12)};
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        TextBox Add(string label,string value){var row=grid.RowCount++;var t=new TextBox{Text=value,Dock=DockStyle.Fill};grid.Controls.Add(new Label{Text=label,AutoSize=true},0,row);grid.Controls.Add(t,1,row);return t;}
+        var app=Add("Application Name",_profile.ApplicationName);var site=Add("IIS Site Name",_profile.SiteName);var pool=Add("Application Pool",_profile.AppPoolName);
+        var port=Add("HTTP port",_profile.HttpPort.ToString());var host=Add("Host Header",_profile.HostHeader);var health=Add("Health endpoint",_profile.HealthPath);
+        var hosting=Add("Hosting folder",_profile.HostingRoot);var deployment=Add("Persistent deployment root",_profile.DeploymentRoot);var backup=Add("Backup root",_profile.BackupRoot);
+        var repo=Add("Dependency repository",_profile.DeploymentRepositoryFolder);var work=Add("Build workspace",_profile.WorkspaceRoot);
+        var mode=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};mode.Items.AddRange(["Offline Only","Hybrid","Online"]);mode.SelectedItem=NormalizeDependencyMode(_profile.DependencyResolutionMode);
+        var n=grid.RowCount++;grid.Controls.Add(new Label{Text="Project dependency override",AutoSize=true},0,n);grid.Controls.Add(mode,1,n);
+        var database=new Button{Text="Database / Connection Settings...",AutoSize=true};
+        var staged=_profile.SnapshotForHealth();
+        database.Click+=(_,_)=>{EditDatabaseConfiguration(staged,form);};
+        n=grid.RowCount++;grid.Controls.Add(database,1,n);
+        scroll.Controls.Add(grid);form.Controls.Add(scroll);
+        var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=50,FlowDirection=FlowDirection.RightToLeft};
+        var ok=new Button{Text="Apply to project",AutoSize=true,DialogResult=DialogResult.OK};var cancel=new Button{Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel};
+        buttons.Controls.AddRange([cancel,ok]);form.Controls.Add(buttons);form.CancelButton=cancel;
+        if(form.ShowDialog(this)!=DialogResult.OK)return;
+        if(!int.TryParse(port.Text,out var number)||number is <1 or >65535||new[]{app.Text,site.Text,pool.Text}.Any(string.IsNullOrWhiteSpace))
+        {MessageBox.Show(this,"Valid application/site/pool and port required.");return;}
+        _profile.ApplicationName=app.Text.Trim();_profile.SiteName=site.Text.Trim();_profile.AppPoolName=pool.Text.Trim();_profile.HttpPort=number;_profile.HostHeader=host.Text.Trim();_profile.HealthPath=health.Text.Trim();
+        _profile.HostingRoot=hosting.Text.Trim();_profile.DeploymentRoot=deployment.Text.Trim();_profile.BackupRoot=backup.Text.Trim();
+        _profile.DeploymentRepositoryFolder=repo.Text.Trim();_profile.WorkspaceRoot=work.Text.Trim();_profile.InstallerCacheFolder=Path.Combine(_profile.DeploymentRepositoryFolder,"Installers");
+        DatabaseContract.CopySelection(staged,_profile);
+        RememberExplicitDependencyMode(mode.Text);
+        InvalidateEnvironmentEvidence();InvalidateDependencyReadiness("Project settings changed; recheck required.");
+        RebuildCurrentPage();UpdateNavigationState();
+    }
+}

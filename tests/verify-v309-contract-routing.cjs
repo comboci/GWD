@@ -22,7 +22,7 @@ const checks=[
  ['same-release fast no-op requires verified inventory and live HTTP before any stop',ordered(activate,'if($Fast -and','Assert-NspInventory $previous $new.files','Test-NspHttpHealth','Assert-NspActiveRelease','FAST_NOOP','Stop-NspOnly')],
  ['HTTP 5088 and exact health location retained',common.includes("$script:NspPort = 5088")&&install.includes("@('/api/health','/api/v1/health')")&&install.includes("$healthAnonymous.SetAttributeValue('userName','')")&&!install.includes(".Add($script:NspSite,'https'")],
  ['real SQL/IIS harness refuses non-disposable or occupied database',test.includes('GWD_ISOLATED_SQL_IIS_CONFIRM')&&test.includes('database_id > 4')&&test.includes('TrustServerCertificate"]=false')&&test.includes('InitializeSql",true')&&test.includes('RestoreDrill",true')],
- ['version explicitly candidate 309',read('deployment-manager.version.json').includes('309.0.0')&&read('deployment-manager.version.json').includes('NOT ACCEPTED')]
+ ['successor candidate retains explicit acceptance status',Number(JSON.parse(read('deployment-manager.version.json')).version.split('.')[0])>=309&&read('deployment-manager.version.json').includes('NOT ACCEPTED')]
 ];
 for(const [name,ok] of checks){assert.ok(ok,name);console.log('PASS: '+name)}
 console.log(checks.length+' source guards; runtime/Windows acceptance NOT_RUN by source guard.');

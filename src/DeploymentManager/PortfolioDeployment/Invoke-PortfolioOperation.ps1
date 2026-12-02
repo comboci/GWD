@@ -28,7 +28,7 @@ try {
         }
         & "$PSScriptRoot\Install-NSPPortfolioIis.ps1" @common @p -Apply:$apply
     }elseif($op -eq 'InitializeSql'){
-        & "$PSScriptRoot\Initialize-NSPPortfolioSql.ps1" -SqlInstance $sql -MigrationFolder "$PSScriptRoot\Sql" -Apply:$apply
+        & "$PSScriptRoot\Initialize-NSPPortfolioSql.ps1" -SqlInstance $sql -MigrationFolder "$PSScriptRoot\Sql" -DatabaseCreationPolicy ([string]$request.DatabaseCreationPolicy) -DatabaseCreationDirectory ([string]$request.DatabaseCreationDirectory) -HostingRoot $hosting -DataRoot $data -BackupRoot $backup -Apply:$apply
     }elseif($op -eq 'Activate'){
         & "$PSScriptRoot\Activate-NSPPortfolioRelease.ps1" -HostingRoot $hosting -HttpHost $hostName -Apply:$apply
     }elseif($op -in @('Update','FastUpdate')){

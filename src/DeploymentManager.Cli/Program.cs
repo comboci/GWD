@@ -159,6 +159,14 @@ internal static class CliApplication
         profile.BuildMode = mode == "fast" ? "Fast IIS Update" : "Full IIS Deploy";
         var (runner, deployment, sql) = CreateEngine();
         runner.Output += line => Console.Error.WriteLine(Redact(line));
+        DatabaseContract.RequireSelection(profile);
+        if(DatabaseContract.NeedsSql(profile))
+        {
+            var placement=await sql.InspectDatabasePlacementAsync(profile);
+            if(!placement.Exists&&!SqlServerService.HasCreationSelection(profile))
+                throw new CliFailure(2,"First database storage selection must be saved in the project profile before deployment.");
+        }
+        else if(profile.DatabaseMode==DatabaseContract.Local)DatabaseContract.RequireLocalFile(profile);
         using var iisAttempt = deployment.BeginIisAttempt(profile, allowFullRedeployRecovery: true);
         await deployment.ValidateIisPreflightAsync(profile);
         deployment.IisStage("BUILD", "RUNNING");
@@ -214,7 +222,8 @@ internal static class CliApplication
             deployment.IisStage("CONFIGURE", "RUNNING");
             await deployment.ConfigureIisAsync(profile, target);
             deployment.IisStage("CONFIGURE", "PASS");
-            if (!string.IsNullOrWhiteSpace(profile.SqlInstance)) await sql.CreateDatabaseAndAppPoolLoginAsync(profile);
+            if (DatabaseContract.NeedsSql(profile)) await sql.CreateDatabaseAndAppPoolLoginAsync(profile);
+            deployment.WriteConnectionString(target,profile);
             deployment.IisStage("START", "RUNNING");
             await deployment.RestartAppAsync(profile);
             deployment.IisStage("START", "PASS");

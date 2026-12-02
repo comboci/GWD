@@ -118,9 +118,9 @@ public sealed partial class WizardForm : Form
     private bool FreshLocation => _deploymentLocationAutoVerified && _verifiedLocation == CurrentLocationKey() &&
         Environment.TickCount64 - _locationCheckedAt < 120000;
     private long _environmentCheckedAt;
-    private sealed record EnvironmentCheckKey(string Mode, string Source, string Prepared, string TargetMode, string TargetHost, int Major, bool Node);
+    private sealed record EnvironmentCheckKey(string Mode, string Source, string Prepared, string TargetMode, string TargetHost, int Major, bool Node, string DatabaseMode);
     private EnvironmentCheckKey CurrentEnvironmentKey() => new(_profile.BuildMode, _profile.SourceFolder,
-        _profile.ReadyPublishFolder, _profile.TargetMode, _profile.TargetHost, _profile.TargetFrameworkMajor, _profile.RequiresNode);
+        _profile.ReadyPublishFolder, _profile.TargetMode, _profile.TargetHost, _profile.TargetFrameworkMajor, _profile.RequiresNode, _profile.DatabaseMode);
     // Navigation consumes only the latest source readiness snapshot. Actual deploy
     // and Next validation still perform their original authoritative checks.
     private (bool Prepared, string Folder)? _navigationSourceKey;
@@ -526,7 +526,7 @@ public sealed partial class WizardForm : Form
         fileMenu.DropDownOpening += (_, _) => newProjectMenu.Enabled = saveMenu.Enabled = loadMenu.Enabled = CanNavigateInteractively();
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         var settingsMenu = new ToolStripMenuItem("Settings");
-        settingsMenu.Click += (_, _) => OpenManagerSettings(this);
+        settingsMenu.Click += (_, _) => OpenGlobalSettingsHub();
 
         fileMenu.DropDownItems.Add(settingsMenu);
         var databaseMenu = new ToolStripMenuItem("Database Management");
@@ -551,10 +551,23 @@ public sealed partial class WizardForm : Form
         fileMenu.DropDownItems.Add(portfolioMenu);
         fileMenu.DropDownOpening += (_, _) => portfolioMenu.Enabled = CanNavigateInteractively();
         menu.Items.Add(fileMenu);
+        var projectMenu = new ToolStripMenuItem("&Project");
+        var recentMenu = new ToolStripMenuItem("Recent Projects");
+        recentMenu.DropDownOpening += (_, _) => PopulateRecentProjects(recentMenu);
+        projectMenu.DropDownItems.Add(recentMenu);
+        projectMenu.DropDownItems.Add(new ToolStripMenuItem("Project Settings...", null, (_, _) => OpenProjectSettings()));
+        var autoPolicy = new ToolStripMenuItem("Auto Deploy enabled") { CheckOnClick = false };
+        autoPolicy.Click += (_, _) => { if (CanNavigateInteractively()) { _autoDeployAllowed = !_autoDeployAllowed; UpdateNavigationState(); } };
+        projectMenu.DropDownOpening += (_, _) => { autoPolicy.Checked = _autoDeployAllowed; autoPolicy.Enabled = CanNavigateInteractively(); };
+        projectMenu.DropDownItems.Add(autoPolicy);
+        menu.Items.Add(projectMenu);
         var actionsMenu = new ToolStripMenuItem("&Actions");
         var cleanupMenu = new ToolStripMenuItem("Clean Previous Versions");
         cleanupMenu.Click += async (_, _) => { if (CanNavigateInteractively()) await CleanupPreviousVersionsAsync(); };
         actionsMenu.DropDownItems.Add(cleanupMenu);
+        var cleanIisMenu = new ToolStripMenuItem("Clean IIS Websites...");
+        cleanIisMenu.Click += async (_, _) => { if (CanNavigateInteractively()) await ShowCleanIisInventoryAsync(); };
+        actionsMenu.DropDownItems.Add(cleanIisMenu);
         var deploymentCleanupMenu = new ToolStripMenuItem("Deployment Cleanup...");
         deploymentCleanupMenu.Click += async (_, _) => { if (CanNavigateInteractively()) await ShowDeploymentCleanupAsync(); };
         actionsMenu.DropDownItems.Add(deploymentCleanupMenu);
@@ -601,9 +614,7 @@ public sealed partial class WizardForm : Form
         };
         actionsMenu.DropDownItems.Add(emailNotificationsMenu);
         var dependenciesMenu = new ToolStripMenuItem("&Dependencies");
-        dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Build Mode Policies...", null, async (_, _) => await OpenBuildDependencyPoliciesAsync()));
-        dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Settings & Status...", null, (_, _) => OpenDependencyCenter()));
-        dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Repository / Workspace...", null, (_, _) => OpenManagerSettings(this)));
+        dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Status...", null, (_, _) => OpenDependencyCenter()));
         dependenciesMenu.DropDownItems.Add(new ToolStripSeparator());
         dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Sync Missing Online Once...", null, (_, _) => OpenDependencyCenter(1)));
         dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Test Offline Build...", null, (_, _) => OpenDependencyCenter(2)));
@@ -991,12 +1002,12 @@ public sealed partial class WizardForm : Form
         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         bool canNext = _pageIndex switch
         {
-            0 => navigationSourceReady && !string.IsNullOrWhiteSpace(_profile.ApplicationName),
+            0 => navigationSourceReady && !string.IsNullOrWhiteSpace(_profile.ApplicationName) && _profile.DatabaseMode != DatabaseContract.Unknown,
             1 => CanLeaveTargetPage(),
             2 => FreshEnvironment || _environmentScanTask is { IsCompleted: false },
             3 => localOnly || _iisState.Installed,
             4 => InstallersPageReady(),
-            5 => localOnly || (!string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified),
+            5 => localOnly || !DatabaseContract.NeedsSql(_profile) || (!string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified),
             6 => localOnly || !string.IsNullOrWhiteSpace(_profile.HostingRoot),
             7 => true,
             _ => false
@@ -1019,7 +1030,15 @@ public sealed partial class WizardForm : Form
             _autoDeploy.Enabled = _autoDeployCts?.IsCancellationRequested != true &&
                 _deploymentCts?.IsCancellationRequested != true && !_deploymentCancelConfirmationOpen;
         else
-            _autoDeploy.Enabled = !BlocksGenericWorkflow && CanNavigateInteractively() && CanAutoDeployStart();
+        {
+            _autoDeploy.Enabled = !BlocksGenericWorkflow && CanNavigateInteractively() && CanAutoDeployStart() && _autoDeployAllowed;
+            _autoDeploy.Text = _autoDeployAllowed ? "Auto Deploy" : "Auto Deploy: OFF";
+        }
+        if (_pageIndex == _steps.Length - 1 && !_operationRunning && !_autoDeployRunning && !BlocksGenericWorkflow)
+        {
+            _next.Enabled = CanNavigateInteractively();
+            _next.Text = ProjectProfileSaved ? "Deploy" : "Save Project Profile";
+        }
         var canNavigate = CanNavigateInteractively();
         // The active operation owns the mutable profile. Freeze page inputs,
         // while keeping the shell's cancellation and log commands available.
@@ -1051,7 +1070,7 @@ public sealed partial class WizardForm : Form
         return EnsureNavigationSourceReadiness();
     }
 
-    private bool CanAutoDeployStart() => EnsureNavigationSourceReadiness();
+    private bool CanAutoDeployStart() => _profile.DatabaseMode != DatabaseContract.Unknown && EnsureNavigationSourceReadiness();
 
     private static string NormalizeDependencyMode(string? mode)
     {
@@ -1099,13 +1118,13 @@ public sealed partial class WizardForm : Form
         var runtimeOk = (localOnly || _hostingState.Installed)
             && (!needsSdk || _sdkState.Installed)
             && (!needsNode || _nodeState.Installed);
-        var sqlReady = localOnly || _sqlInstances.Count > 0 || File.Exists(_profile.SqlInstallerPath);
+        var sqlReady = localOnly || !DatabaseContract.NeedsSql(_profile) || _sqlInstances.Count > 0 || File.Exists(_profile.SqlInstallerPath);
         return runtimeOk && sqlReady;
     }
 
     private async Task AutoDeployAsync()
     {
-        if (!CanNavigateInteractively() || BlocksGenericWorkflow) return;
+        if (!CanNavigateInteractively() || BlocksGenericWorkflow || !_autoDeployAllowed) return;
         // Auto Deploy joins the existing read-only worker instead of cancelling it.
         _autoDeployCts?.Dispose();
         _autoDeployCts = new CancellationTokenSource();
@@ -1175,12 +1194,12 @@ public sealed partial class WizardForm : Form
                         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
                         if ((!localOnly && !_hostingState.Installed) || (needsSdk && !_sdkState.Installed) || (needsNode && !_nodeState.Installed))
                             throw new InvalidOperationException("One or more required runtimes/build prerequisites are missing. Automatic deployment stopped on Installers & Runtimes. Prepare/install the missing prerequisite, then run Auto Deploy again.");
-                        if (!localOnly && _sqlInstances.Count == 0 && !File.Exists(_profile.SqlInstallerPath))
+                        if (!localOnly && DatabaseContract.NeedsSql(_profile) && _sqlInstances.Count == 0 && !File.Exists(_profile.SqlInstallerPath))
                             throw new InvalidOperationException("SQL Server is not installed and no SQL Server installer is prepared. Automatic deployment stopped on Installers & Runtimes.");
                         break;
 
                     case 5:
-                        if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) { AppendLog("[AUTO][LOCAL] SQL & Database step skipped."); break; }
+                        if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase) || !DatabaseContract.NeedsSql(_profile)) { AppendLog("[AUTO] SQL Server step not applicable."); break; }
                         await JoinBackgroundVerificationAsync(ct);
                         var hadSelectedSqlInstance = !string.IsNullOrWhiteSpace(_profile.SqlInstance);
                         if (!hadSelectedSqlInstance && _sqlInstances.Count == 1)
@@ -1210,7 +1229,14 @@ public sealed partial class WizardForm : Form
                         // Direct navigation to Review is not validation evidence.
                         await ValidateTargetPage(ct);
                         ct.ThrowIfCancellationRequested();
-                        if (!string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) ValidateIisSitePage();
+                        if (!string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) await ValidateIisSitePageAsync(ct);
+                        if (!await EnsureDatabasePlacementAsync(ct)) return;
+                        if (!ProjectProfileSaved)
+                        {
+                            await SaveSelectedProjectAsync(choosePath: false);
+                            AppendLog("[PROFILE] Review required after save. Press Deploy explicitly.");
+                            return;
+                        }
                         AppendLog("[AUTO] Starting deployment after target validation; engine safety checks remain authoritative.");
                         await DeployAsync();
                         return;
@@ -1321,7 +1347,7 @@ public sealed partial class WizardForm : Form
                     var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
                     if ((!localOnly && !_hostingState.Installed) || (needsSdk && !_sdkState.Installed) || (needsNode && !_nodeState.Installed))
                         throw new InvalidOperationException("Install all prerequisites required by the selected build mode before continuing.");
-                    if (!localOnly && _sqlInstances.Count == 0 && !File.Exists(_profile.SqlInstallerPath))
+                    if (!localOnly && DatabaseContract.NeedsSql(_profile) && _sqlInstances.Count == 0 && !File.Exists(_profile.SqlInstallerPath))
                         throw new InvalidOperationException("No SQL Server engine is installed. Download or choose a SQL Server Express installer before continuing.");
                     break;
                 case 5:
@@ -1339,7 +1365,13 @@ public sealed partial class WizardForm : Form
                     break;
                 case 7:
                     await ValidateTargetPage();
-                    if (!string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) ValidateIisSitePage();
+                    if (!string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) await ValidateIisSitePageAsync();
+                    if (!await EnsureDatabasePlacementAsync()) return;
+                    if (!ProjectProfileSaved)
+                    {
+                        await SaveSelectedProjectAsync(choosePath: false);
+                        return; // Save never triggers deployment.
+                    }
                     await DeployAsync();
                     return;
             }
@@ -1410,9 +1442,9 @@ public sealed partial class WizardForm : Form
     {
         if (string.IsNullOrWhiteSpace(_profile.ApplicationName)) throw new InvalidOperationException("Application name is required.");
         if (string.IsNullOrWhiteSpace(_profile.SiteName)) throw new InvalidOperationException("IIS site name is required.");
-        if (string.IsNullOrWhiteSpace(_profile.DatabaseName)) throw new InvalidOperationException("Database name is required.");
-        if (string.IsNullOrWhiteSpace(_profile.AppPoolName)) _profile.AppPoolName = _profile.SiteName;
-        SaveIdentitySettings(defer: false);
+        DatabaseContract.RequireSelection(_profile);
+        if (string.IsNullOrWhiteSpace(_profile.AppPoolName)) throw new InvalidOperationException("Application pool name is required.");
+        // Project identity belongs to the project profile, never global defaults.
     }
 
     private async Task ValidateTargetPage(CancellationToken ct = default, bool validateTarget = true)
@@ -1489,8 +1521,8 @@ public sealed partial class WizardForm : Form
         {
             2 => FreshEnvironment,
             3 => localOnly || (FreshEnvironment && _iisAutoVerified),
-            4 => FreshEnvironment && _runtimesAutoVerified && (localOnly || _sqlInstances.Count > 0),
-            5 => localOnly || (FreshSql && !string.IsNullOrWhiteSpace(_profile.DatabaseName)),
+            4 => FreshEnvironment && _runtimesAutoVerified && (localOnly || !DatabaseContract.NeedsSql(_profile) || _sqlInstances.Count > 0),
+            5 => localOnly || !DatabaseContract.NeedsSql(_profile) || (FreshSql && !string.IsNullOrWhiteSpace(_profile.DatabaseName)),
             6 => localOnly || FreshLocation,
             _ => false
         };
@@ -1576,7 +1608,7 @@ public sealed partial class WizardForm : Form
 
         async Task ProbeSqlWhenReadyAsync(Task inventory)
         {
-            if (owner.BuildMode == "Fast Local Test") return;
+            if (owner.BuildMode == "Fast Local Test" || !DatabaseContract.NeedsSql(owner)) return;
             if (string.IsNullOrWhiteSpace(owner.SqlInstance))
             {
                 try { await inventory; }
@@ -1592,7 +1624,7 @@ public sealed partial class WizardForm : Form
 
         async Task ProbeSqlAsync()
         {
-            if (!Current() || owner.BuildMode == "Fast Local Test" || string.IsNullOrWhiteSpace(owner.SqlInstance) ||
+            if (!Current() || owner.BuildMode == "Fast Local Test" || !DatabaseContract.NeedsSql(owner) || string.IsNullOrWhiteSpace(owner.SqlInstance) ||
                 string.IsNullOrWhiteSpace(owner.DatabaseName) || FreshSql) return;
             var probe = owner.SnapshotForHealth();
             var fingerprint = _sql.Connections.Fingerprint(owner);
@@ -1682,8 +1714,8 @@ public sealed partial class WizardForm : Form
         new($"ASP.NET Core Hosting Bundle (.NET {_profile.TargetFrameworkMajor})", _hostingState.Detail, _hostingState.Installed),
         new($".NET {_profile.TargetFrameworkMajor} SDK", _sdkState.Detail, _sdkState.Installed),
         new("Node.js / npm", _nodeState.Detail, _nodeState.Installed),
-        new("SQL Server Engine", _sqlInstances.Count > 0 ? string.Join("\r\n", _sqlInstances) :
-            _scanCompleted ? "No SQL Server Database Engine instance detected." : "Not scanned", _sqlInstances.Count > 0)
+        new("Database", !DatabaseContract.NeedsSql(_profile) ? _profile.DatabaseMode+" — SQL Server not required" : _sqlInstances.Count > 0 ? string.Join("\r\n", _sqlInstances) :
+            _scanCompleted ? "No SQL Server Database Engine instance detected." : "Not scanned", !DatabaseContract.NeedsSql(_profile) || _sqlInstances.Count > 0)
     ];
 
     private async Task ScanEnvironmentAsyncWithoutToken()
@@ -1747,7 +1779,7 @@ public sealed partial class WizardForm : Form
                 Task.Run(() => _environment.CheckDotNetSdkAsync(major), ct);
             var nodeTask = readyPublish ? Task.FromResult(new PrerequisiteState(true, "Not required — prepared publish.")) :
                 Task.Run(() => _environment.CheckNodeAsync(requiresNode), ct);
-            var sqlTask = Task.Run(() => _sql.DetectInstancesAsync(ct), ct);
+            var sqlTask = key.DatabaseMode == DatabaseContract.SqlServer ? Task.Run(() => _sql.DetectInstancesAsync(ct), ct) : Task.FromResult(new List<SqlInstanceInfo>());
             await Task.WhenAll(iisTask, hostingTask, sdkTask, nodeTask, sqlTask);
             var iisState = await iisTask;
             var hostingState = await hostingTask;
@@ -1830,7 +1862,7 @@ public sealed partial class WizardForm : Form
         if (string.IsNullOrWhiteSpace(_profile.HostingRoot)) throw new InvalidOperationException("Choose a hosted site folder before continuing.");
         if (!Path.IsPathRooted(_profile.HostingRoot)) throw new InvalidOperationException("The hosted site folder must be an absolute Windows path.");
         if (_profile.UseDefaultIisWebsite) { _profile.HostingRoot = @"C:\inetpub\wwwroot"; _profile.DeploymentLayout = "Single Folder"; _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
-        SaveHostingSettings(defer: false);
+        // Hosting selection is saved only with the project profile.
     }
 
     private void BuildIisSitePage()
@@ -1875,13 +1907,15 @@ public sealed partial class WizardForm : Form
         Update();
     }
 
-    private void ValidateIisSitePage()
+    private async Task ValidateIisSitePageAsync(CancellationToken ct=default)
     {
         if (string.IsNullOrWhiteSpace(_profile.SiteName)) throw new InvalidOperationException("IIS site name is required.");
         if (string.IsNullOrWhiteSpace(_profile.AppPoolName)) throw new InvalidOperationException("Application pool name is required.");
         if (_profile.UseDefaultIisWebsite) { _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
-        if (!_environment.IsPortUsableForSite(_profile.HttpPort, _profile.SiteName, out var portDetail))
-            throw new InvalidOperationException($"Port {_profile.HttpPort} cannot be used. {portDetail}. Choose another port or stop/reconfigure the conflicting service.");
+        // Authoritative fresh inventory, including HTTP.sys reservations. No binding mutation.
+        var profile = _profile.SnapshotForHealth();
+        var port = await Task.Run(() => new IisPortSafety(_runner).InspectAsync(profile,ct),ct);
+        if(port.BlocksDeployment)throw new InvalidOperationException(port.Detail);
     }
 
     private async Task ShowDeploymentCleanupAsync()
@@ -1907,6 +1941,8 @@ public sealed partial class WizardForm : Form
             try
             {
                 var candidates = await _deployment.DiscoverDeploymentCleanupAsync(_profile);
+                if(candidates.Count==0)
+                    list.Items.Add(new ListViewItem(new[]{"No Previous Deployment Found","","","","Not Applicable"}));
                 foreach (var candidate in candidates)
                 {
                     var item = new ListViewItem(new[] { candidate.Kind, candidate.Path, candidate.ModifiedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), (candidate.Bytes / 1073741824d).ToString("F2"), candidate.Kind.Contains("unverified", StringComparison.OrdinalIgnoreCase) ? "UNVERIFIED — LOCKED" : candidate.IsActive ? "ACTIVE — LOCKED" : "Verified / review" }) { Tag = candidate };
@@ -1992,6 +2028,7 @@ public sealed partial class WizardForm : Form
     private async Task DeployAsync()
     {
         if (BlocksGenericWorkflow) throw new InvalidOperationException("Open the detected deployment workflow instead of generic Deploy.");
+        RequireSavedProjectProfile();
         await Task.Run(() => PortfolioDeployment.RequireGenericTarget(_profile));
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
@@ -2084,7 +2121,7 @@ public sealed partial class WizardForm : Form
             if (!isRemote && !isFastLocalTest) previousSitePath = await Task.Run(() => _deployment.GetSitePhysicalPathAsync(_profile, ct));
             AppendLog($"Starting deployment. Target mode: {_profile.TargetMode}; Build mode: {_profile.BuildMode}; Dependency mode: {_profile.DependencyResolutionMode}; Offline build: {_profile.OfflineBuild}");
             if (isRemote) { AppendLog("[REMOTE] Checking/bootstrapping target prerequisites..."); await _remote.BootstrapAsync(_profile, ct); }
-            if (!isFastLocalTest && !isRemote)
+            if (!isFastLocalTest && !isRemote && DatabaseContract.NeedsSql(_profile))
             {
                 SetDeploymentWork("SQL connectivity");
                 AppendLog("[PREFLIGHT] Verifying SQL administrative connectivity...");
@@ -2128,8 +2165,12 @@ public sealed partial class WizardForm : Form
                 await Task.Run(() => _deployment.ConfigureIisAsync(_profile, publish, ct));
                 _deployment.IisStage("CONFIGURE", "PASS");
                 SetDeploymentWork("Database preparation");
-                AppendLog("Preparing database and IIS application-pool login...");
-                await Task.Run(() => _sql.CreateDatabaseAndAppPoolLoginAsync(_profile, ct));
+                if(DatabaseContract.NeedsSql(_profile))
+                {
+                    AppendLog("Preparing database and IIS application-pool login...");
+                    await Task.Run(() => _sql.CreateDatabaseAndAppPoolLoginAsync(_profile, ct));
+                }
+                else AppendLog("[DATABASE] SQL Server provisioning not applicable: "+_profile.DatabaseMode);
                 await Task.Run(() => _deployment.WriteConnectionString(publish, _profile));
                 SetDeploymentWork("Starting IIS");
                 _deployment.IisStage("START", "RUNNING");
@@ -2807,6 +2848,8 @@ public sealed partial class WizardForm : Form
             ? "A deployment/install operation is currently running. Closing now may interrupt it.\r\n\r\nDo you want to exit?"
             : "Do you want to close Deployment Manager?";
         if (MessageBox.Show(this, warning, "Confirm exit", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        { e.Cancel = true; return; }
+        if (ProjectHasUnsavedChanges && MessageBox.Show(this, "The project has unsaved changes. Close without saving this project profile?", "Unsaved project", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
         { e.Cancel = true; return; }
         if (!DrainSettingsSaves(closing: true)) { e.Cancel = true; return; }
         if (_settingsWriter.FailureCount > 0 && MessageBox.Show(this,

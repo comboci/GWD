@@ -17,6 +17,8 @@ public sealed class PortfolioDeploymentForm : Form
     private readonly ProjectDeploymentRoute? sourceContract;
     private readonly string workspaceRoot;
     private readonly string repositoryRoot;
+    private GenericWeb.DeploymentManager.Models.DeploymentProfile? projectProfile;
+    private Func<Task<bool>>? saveProfile;
     private readonly Button preparePackage = new(){Text="Prepare package from source",AutoSize=true};
     private readonly ComboBox dependencyPolicy = new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=150};
 
@@ -74,6 +76,7 @@ public sealed class PortfolioDeploymentForm : Form
         Field("DataRoot","Asset root",@"D:\NSPPortfolioData");
         Field("BackupRoot","Backup root",@"D:\NSPPortfolioBackups");
         Field("SqlInstance","Local SQL instance","localhost");
+        Field("DatabaseCreationDirectory","SQL MDF/LDF folder (blank = server default)","",true);
         Field("IPAddress","Local server IPv4");
         Field("HttpHost","HTTP host / IPv4");
         Field("ManagerUsers","Manager users (; separated)");
@@ -100,9 +103,36 @@ public sealed class PortfolioDeploymentForm : Form
         return new(){Operation=(string)operation.SelectedItem!,Apply=execute,PackageFolder=Get("PackageFolder"),
             HostingRoot=Get("HostingRoot"),DataRoot=Get("DataRoot"),BackupRoot=Get("BackupRoot"),
             SqlInstance=Get("SqlInstance"),IPAddress=Get("IPAddress"),HttpHost=Get("HttpHost"),
+            DatabaseCreationDirectory=Get("DatabaseCreationDirectory"),DatabaseCreationPolicy=Get("DatabaseCreationDirectory").Length==0?"SQL Server default":"Custom directory",
             ManagerUsers=Split("ManagerUsers"),ManagerGroups=Split("ManagerGroups"),ReaderUsers=Split("ReaderUsers"),ReaderGroups=Split("ReaderGroups"),
             ReleaseId=Get("ReleaseId"),BackupFolder=Get("BackupFolder"),RestoreRoot=Get("RestoreRoot")};
     }
+    internal void BindProjectProfile(GenericWeb.DeploymentManager.Models.DeploymentProfile profile,Func<Task<bool>> save)
+    {
+        projectProfile=profile;saveProfile=save;
+        void Set(string key,string value){if(!string.IsNullOrWhiteSpace(value))fields[key].Text=value;}
+        Set("HostingRoot",profile.HostingRoot);Set("DataRoot",profile.PortfolioAssetRoot);Set("BackupRoot",profile.BackupRoot);
+        Set("SqlInstance",profile.SqlInstance);Set("DatabaseCreationDirectory",profile.DatabaseCreationDirectory);
+        Set("IPAddress",profile.PortfolioIPAddress);Set("HttpHost",profile.PortfolioHttpHost);
+        Set("ManagerUsers",profile.PortfolioManagerUsers);Set("ManagerGroups",profile.PortfolioManagerGroups);
+        Set("ReaderUsers",profile.PortfolioReaderUsers);Set("ReaderGroups",profile.PortfolioReaderGroups);
+        if(sourceContract?.PackageFolder is null)Set("PackageFolder",profile.ReadyPublishFolder);
+    }
+    private void StoreProjectSettings(PortfolioDeploymentRequest request)
+    {
+        if(projectProfile is not { } p)return;
+        p.ApplicationName=PortfolioHttpContractAdapter.AssemblyName;p.SiteName=PortfolioDeployment.Site;p.AppPoolName=PortfolioDeployment.Pool;
+        p.DatabaseName=PortfolioDeployment.Site;p.DatabaseMode=DatabaseContract.SqlServer;p.DatabaseProvider="SqlServer";p.ConnectionStringName="Portfolio";
+        p.HttpPort=5088;p.HostHeader="";p.HealthPath="/api/health";p.UseDefaultIisWebsite=false;p.TargetMode="Local Server";
+        p.HostingRoot=request.HostingRoot;p.PortfolioAssetRoot=request.DataRoot;p.BackupRoot=request.BackupRoot;
+        p.SqlInstance=request.SqlInstance;p.DatabaseCreationDirectory=request.DatabaseCreationDirectory;p.DatabaseCreationPolicy=request.DatabaseCreationPolicy;
+        p.DatabaseCreationName=p.DatabaseName;p.DatabaseCreationInstance=p.SqlInstance;
+        p.PortfolioIPAddress=request.IPAddress;p.PortfolioHttpHost=request.HttpHost;
+        p.PortfolioManagerUsers=string.Join(";",request.ManagerUsers);p.PortfolioManagerGroups=string.Join(";",request.ManagerGroups);
+        p.PortfolioReaderUsers=string.Join(";",request.ReaderUsers);p.PortfolioReaderGroups=string.Join(";",request.ReaderGroups);
+        p.ReadyPublishFolder=request.PackageFolder;p.DependencyResolutionMode=dependencyPolicy.Text;p.OfflineBuild=p.DependencyResolutionMode=="Offline Only";
+    }
+
     private async Task PrepareSourcePackageAsync()
     {
         var contract=sourceContract;
@@ -136,6 +166,12 @@ public sealed class PortfolioDeploymentForm : Form
         {
             if(approved==null||System.Text.Json.JsonSerializer.Serialize(approved)!=System.Text.Json.JsonSerializer.Serialize(request with{Apply=false}))
             {InvalidatePlan();return;}
+            if(projectProfile is not null && saveProfile is not null)
+            {
+                StoreProjectSettings(request);
+                if(!await saveProfile())return;
+            }
+            if(request.Operation=="InitializeSql"&&MessageBox.Show(this,"For a missing database, use "+(request.DatabaseCreationDirectory.Length==0?"the SQL Server default MDF/LDF location":request.DatabaseCreationDirectory)+"? Existing database files are never relocated.","First database placement",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             if(MessageBox.Show(this,"Apply "+request.Operation+" to the dedicated Portfolio target? No changes to NSPOffice are intended.","Confirm Portfolio operation",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         }
         approved=null;busy=true;plan.Enabled=apply.Enabled=preparePackage.Enabled=dependencyPolicy.Enabled=false;operation.Enabled=false;

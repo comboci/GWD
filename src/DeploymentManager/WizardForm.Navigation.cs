@@ -25,9 +25,10 @@ public sealed partial class WizardForm
         !_dependencySyncRunning && !_navigationInProgress && !_pageActionRunning;
 
     private bool IsRemoteTarget => string.Equals(_profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase);
-    private bool StageApplicable(int index) => index != 1 || IsRemoteTarget;
-    private int VisibleStageCount => _steps.Length - (IsRemoteTarget ? 0 : 1);
-    private int VisibleStageNumber(int index) => index + 1 - (!IsRemoteTarget && index > 1 ? 1 : 0);
+    private bool StageApplicable(int index) => (index != 1 || IsRemoteTarget) &&
+        (index != 5 || _profile.DatabaseMode == "Unknown" || Services.DatabaseContract.NeedsSql(_profile));
+    private int VisibleStageCount => _steps.Length - (IsRemoteTarget ? 0 : 1) - (StageApplicable(5) ? 0 : 1);
+    private int VisibleStageNumber(int index) => Enumerable.Range(0,index+1).Count(StageApplicable);
     private int AdjacentStage(int index, int direction)
     {
         do { index += direction; } while (index >= 0 && index < _steps.Length && !StageApplicable(index));
@@ -83,6 +84,8 @@ public sealed partial class WizardForm
         }
         finally { _content.ResumeLayout(true); }
         UpdateNavigationState();
+        if (_pageIndex == _steps.Length - 1 && !_autoDeployRunning && !ProjectProfileSaved && IsHandleCreated)
+            BeginInvoke(new Action(async () => await OfferReviewSaveAsync()));
     }
 
     private void DisposeContentControls()

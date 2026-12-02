@@ -150,11 +150,18 @@ public sealed partial class DeploymentService
         ValidateDeploymentPaths(profile);
         _activeRollbackFolder = null; // Never reuse a backup from a previous attempt.
         IisStage("PREFLIGHT", "RUNNING");
+        var port=await new IisPortSafety(_runner).InspectAsync(profile,ct);
+        if(port.BlocksDeployment)throw new IOException(port.Detail);
+        var present=await GetSitePhysicalPathAsync(profile,ct);
+        if(present is null)
+            throw new IOException(profile.BuildMode=="Fast IIS Update"
+                ? "FAST_BASELINE_MISSING: site Not Present. No update without a verified baseline."
+                : "INITIAL_TARGET_NOT_PRESENT: this generic update engine requires explicitly provisioned new stopped site/pool; use the IIS preparation step. No existing resource was changed.");
         var state = await Iis().ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
         ReportIis($"[PREFLIGHT] IIS observation; initial_site={state.Site}; initial_pool={state.Pool}; stopped_policy=allow_verified_stop_then_start");
 
         await Iis().CheckedAsync($"list site /name:\"{profile.SiteName}\"", ct);
-        var actualPath = await GetSitePhysicalPathAsync(profile, ct);
+        var actualPath = present; // Already established from the strict inventory above.
         if (string.IsNullOrWhiteSpace(actualPath)) throw new IOException("IIS physical path is unknown; deployment blocked.");
         if (string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) && !PathsEqual(actualPath, profile.HostingRoot))
             throw new IOException("IIS physical path does not match the selected hosting folder; deployment blocked before backup.");
@@ -482,6 +489,8 @@ public sealed partial class DeploymentService
             profile.SiteName, profile.AppPoolName, profile.HostingRoot, profile.DeploymentLayout,
             profile.HttpPort, profile.HostHeader, profile.HealthPath,
             profile.UseDefaultIisWebsite, profile.SqlInstance, profile.DatabaseName,
+            profile.DatabaseMode, profile.DatabaseProvider, profile.ConnectionStringName, profile.DatabaseFilePath,
+            profile.DatabaseCreationDirectory, profile.DatabaseCreationPolicy,
             profile.UseWindowsAuthentication, profile.SqlUserName,
             profile.DependencyResolutionMode, profile.OfflineBuild,
             profile.UiVersionContractMode, profile.ApiVersionContractMode,
@@ -1018,6 +1027,8 @@ public sealed partial class DeploymentService
     public async Task<string> PublishAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
         PortfolioDeployment.RequireGenericTarget(profile);
+        DatabaseContract.RequireSelection(profile);
+        if(profile.DatabaseMode==DatabaseContract.Local && profile.BuildMode!="Fast Local Test")DatabaseContract.RequireLocalFile(profile);
         _lastPreparedState = null;
         _pendingFastArtifact = null;
         _fastArtifactReused = false;
@@ -3221,10 +3232,18 @@ public sealed partial class DeploymentService
     {
         var appcmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "inetsrv", "appcmd.exe");
         if (!File.Exists(appcmd)) throw new IOException("IIS management unavailable.");
-        var result = await Iis().CheckedAsync($"list vdir /vdir.name:\"{profile.SiteName}/\" /text:physicalPath", ct);
-        if (result.ExitCode != 0) return null;
-        var value = result.Output.Trim();
-        return string.IsNullOrWhiteSpace(value) ? null : value.Trim('"');
+        var iis=Iis();
+        var inventory=await iis.CheckedAsync("list site /xml",ct);
+        var names=IisInventoryParser.ParseSiteNames(inventory.Output);
+        if(!names.Contains(profile.SiteName,StringComparer.OrdinalIgnoreCase))
+        {
+            _runner.Report("[IIS] Not Present: selected site absent from successful complete inventory.");
+            return null;
+        }
+        var directories=IisInventoryParser.ParseVirtualDirectories((await iis.CheckedAsync("list vdir /xml",ct)).Output);
+        if(!directories.TryGetValue(profile.SiteName+"/",out var value)||string.IsNullOrWhiteSpace(value))
+            throw new IOException("IIS inventory is inconsistent: an existing site has no established root directory.");
+        return value;
     }
 
     private async Task RunRollbackCommandCheckedAsync(string executable, string arguments, string operation)
@@ -4046,8 +4065,9 @@ public sealed partial class DeploymentService
     internal static void ValidateLocationReadOnly(DeploymentProfile profile)
     {
         if (profile.TargetMode != "Local Server" || string.IsNullOrWhiteSpace(profile.ApplicationName) ||
-            string.IsNullOrWhiteSpace(profile.SiteName) || string.IsNullOrWhiteSpace(profile.DatabaseName))
+            string.IsNullOrWhiteSpace(profile.SiteName))
             throw new InvalidOperationException("Local deployment identity is incomplete.");
+        DatabaseContract.RequireSelection(profile);
         if (profile.UseDefaultIisWebsite &&
             (!string.Equals(profile.HostingRoot.TrimEnd('\\'), @"C:\inetpub\wwwroot", StringComparison.OrdinalIgnoreCase) ||
                 profile.HttpPort != 80 || profile.DeploymentLayout != "Single Folder"))
@@ -4079,6 +4099,10 @@ public sealed partial class DeploymentService
 
     public void WriteConnectionString(string publishFolder, DeploymentProfile profile)
     {
+        DatabaseContract.RequireSelection(profile);
+        if(profile.DatabaseMode==DatabaseContract.None)return;
+        var named=!string.IsNullOrWhiteSpace(profile.ConnectionStringName);
+        var matched=false;
         foreach (var name in new[] { "appsettings.json", "appsettings.Production.json" })
         {
             var path = Path.Combine(publishFolder, name);
@@ -4087,9 +4111,25 @@ public sealed partial class DeploymentService
             // Never silently replace it with a new object and discard existing settings.
             var node = JsonNode.Parse(File.ReadAllText(path)) as JsonObject
                 ?? throw new InvalidDataException("Application settings must contain a JSON object: " + path);
-            node["ConnectionStrings"] ??= new JsonObject();
-            node["ConnectionStrings"]!["DefaultConnection"] = _sql.BuildConnectionString(profile);
-            node["ConnectionStrings"]!["NSPOffice"] = _sql.BuildConnectionString(profile);
+            if(named)
+            {
+                if(node["ConnectionStrings"] is not JsonObject strings)continue;
+                var keys=strings.Select(pair=>pair.Key).Where(key=>key.Equals(profile.ConnectionStringName,StringComparison.OrdinalIgnoreCase)).ToArray();
+                if(keys.Length==0)continue;
+                if(keys.Length!=1)throw new IOException("Ambiguous connection key in published settings.");
+                var key=keys[0];
+                strings[key]=profile.DatabaseMode==DatabaseContract.Local
+                    ? DatabaseContract.RewriteLocalConnection(strings[key]?.GetValue<string>()??"",profile)
+                    : _sql.BuildConnectionString(profile);
+                matched=true;
+            }
+            else
+            {
+                // Legacy SQL Server profiles retain their historical aliases.
+                node["ConnectionStrings"] ??= new JsonObject();
+                node["ConnectionStrings"]!["DefaultConnection"] = _sql.BuildConnectionString(profile);
+                node["ConnectionStrings"]!["NSPOffice"] = _sql.BuildConnectionString(profile);
+            }
             // A failed write must not truncate a live configuration file.
             // Keep the temporary file beside the target for same-volume atomic replacement.
             var temporary = path + ".gwd-" + Guid.NewGuid().ToString("N") + ".tmp";
@@ -4107,6 +4147,7 @@ public sealed partial class DeploymentService
                 }
             }
         }
+        if(named&&!matched)throw new IOException("Selected connection string key was not present in the published settings; no key was fabricated.");
     }
 
     public sealed record CleanupCandidate(string Path, DateTime ModifiedUtc, long Bytes, bool IsActive, string Kind);
@@ -4116,7 +4157,10 @@ public sealed partial class DeploymentService
         if (_iisAttempt is { IsDisposed: false }) throw new IOException("Cleanup blocked during an active deployment attempt.");
         var activeIisPath = await GetSitePhysicalPathAsync(profile, ct);
         if (string.IsNullOrWhiteSpace(activeIisPath))
-            throw new IOException("Cleanup scan blocked: IIS active physical path could not be established.");
+        {
+            _runner.Report("[CLEANUP] No Previous Deployment Found (site Not Present). Unknown directories are retained; no deletion authorized.");
+            return Array.Empty<CleanupCandidate>();
+        }
         var active = Path.GetFullPath(activeIisPath);
         if (!Directory.Exists(active)) throw new IOException("Cleanup blocked: active IIS directory does not exist.");
         var hosting = Path.GetFullPath(profile.HostingRoot);

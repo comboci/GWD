@@ -29,7 +29,7 @@ public sealed partial class WizardForm
             _profile.DeploymentLayout = choice.Layout;
             _profile.CleanupPreviousDeployments = choice.CleanupOlder;
             if (_profile.UseDefaultIisWebsite) { _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
-            SaveHostingSettings(defer: true);
+            // Project-specific settings are written only by Save Project Profile.
             UpdateNavigationState();
         }, FlushDeferredSettingsSaves);
         view.PublishCurrent();
@@ -66,7 +66,7 @@ public sealed partial class WizardForm
                 if (backup.HasValue) _profile.CreateBackupBeforeDeployment = backup.Value;
                 if (keep.HasValue) _profile.KeepPreviousDeploymentForRollback = keep.Value;
                 if (count.HasValue) _profile.PreviousDeploymentRetentionCount = count.Value;
-                _appData.SaveProjectProfile(_profile);
+                UpdateNavigationState(); // Changing recovery policy makes the selected profile dirty.
             },
             selected =>
             {
@@ -85,6 +85,6 @@ public sealed partial class WizardForm
         _ => Color.RoyalBlue
     };
 
-    private string DescribeReview() => $"Application: {_profile.ApplicationName}\r\nBuild mode (selected on Project Source): {_profile.BuildMode}\r\nHosted website action: {(_profile.BuildMode == "Fast Local Test" ? "UNCHANGED — compile only" : "UPDATE after successful build")}\r\nDependency mode: {_profile.DependencyResolutionMode}\r\nOffline build: {_profile.OfflineBuild}\r\nTarget mode: {_profile.TargetMode}\r\nTarget: {_profile.TargetHost}\r\nDeployment Repository: {_profile.DeploymentRepositoryFolder}\r\nStable Build Workspace: {_profile.WorkspaceRoot}\r\nIncoming Source: {_profile.SourceFolder}\r\nReady publish folder: {_profile.ReadyPublishFolder}\r\nAPI project: {_profile.ApiProjectPath}\r\nTarget framework: .NET {_profile.TargetFrameworkMajor}\r\nNode required: {_profile.RequiresNode}\r\nSQL: {_profile.SqlInstance}\r\nDatabase: {_profile.DatabaseName}\r\nHosted site folder: {_profile.HostingRoot}\r\nDeployment layout: {_profile.DeploymentLayout}\r\nDefault IIS website: {_profile.UseDefaultIisWebsite}\r\nPersistent data root: {_profile.DeploymentRoot}\r\nIIS site: {_profile.SiteName}\r\nApp pool: {_profile.AppPoolName}\r\nPort: {_profile.HttpPort}\r\nHealth: {_profile.HealthPath}";
+    private string DescribeReview() => $"Application: {_profile.ApplicationName}\r\nBuild mode (selected on Project Source): {_profile.BuildMode}\r\nHosted website action: {(_profile.BuildMode == "Fast Local Test" ? "UNCHANGED — compile only" : "UPDATE after successful build")}\r\nDependency mode: {_profile.DependencyResolutionMode}\r\nOffline build: {_profile.OfflineBuild}\r\nTarget mode: {_profile.TargetMode}\r\nTarget: {_profile.TargetHost}\r\nDeployment Repository: {_profile.DeploymentRepositoryFolder}\r\nStable Build Workspace: {_profile.WorkspaceRoot}\r\nIncoming Source: {_profile.SourceFolder}\r\nReady publish folder: {_profile.ReadyPublishFolder}\r\nAPI project: {_profile.ApiProjectPath}\r\nTarget framework: .NET {_profile.TargetFrameworkMajor}\r\nNode required: {_profile.RequiresNode}\r\nSQL: {_profile.SqlInstance}\r\nDatabase type: {_profile.DatabaseMode}\r\nDatabase: {_profile.DatabaseName}\r\nConnection key: {_profile.ConnectionStringName}\r\nDatabase file: {_profile.DatabaseFilePath}\r\nFirst SQL storage: {_profile.DatabaseCreationPolicy} {_profile.DatabaseCreationDirectory}\r\nHosted site folder: {_profile.HostingRoot}\r\nDeployment layout: {_profile.DeploymentLayout}\r\nDefault IIS website: {_profile.UseDefaultIisWebsite}\r\nPersistent data root: {_profile.DeploymentRoot}\r\nIIS site: {_profile.SiteName}\r\nApp pool: {_profile.AppPoolName}\r\nPort: {_profile.HttpPort}\r\nHealth: {_profile.HealthPath}";
 
 }

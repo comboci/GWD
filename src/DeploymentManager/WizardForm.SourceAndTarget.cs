@@ -237,6 +237,7 @@ public sealed partial class WizardForm
             if (acceptedStamp != Interlocked.Read(ref changeStamp)) InvalidateNavigationSourceReadiness();
         };
 
+        TechnologyPackagePlan? acceptedPackagePlan = null;
         void RunSourcePreflight(bool preserveIdentity = true, bool followWithEnvironment = true)
         {
             StopSourcePreflight();
@@ -249,6 +250,7 @@ public sealed partial class WizardForm
             if(prepared||!preserveIdentity)SetStartupChoices(null);
             var input = prepared ? selectedPrepared : selectedSource;
             ClearProjectContract(pending: input.Length > 0);
+            acceptedPackagePlan = null;
             view.PrepareVerifiedPackage.Enabled = false;
             var expected = (App: app.Text, Site: site.Text, Pool: pool.Text, Db: database.Text);
             preparedPublish.Enabled = browsePreparedPublish.Enabled = prepared;
@@ -369,6 +371,9 @@ public sealed partial class WizardForm
                     sourceTestResult.ForeColor = result.Failures == 0 ? Color.ForestGreen : Color.Firebrick;
                     acceptedStamp = scannedStamp;
                     RememberNavigationSourceReadiness(prepared, input, result.Ready);
+                    if(!prepared&&result.Discovery is { } discovery)
+                        acceptedPackagePlan=DeploymentService.GetTechnologyPackagePlan(discovery);
+                    view.PrepareVerifiedPackage.Enabled=acceptedPackagePlan?.CanPrepare==true;
                     UpdateNavigationState();
                     if (!prepared) AppendLog($"Source preflight completed: {Math.Max(0, result.Lines.Length - result.Failures)} passed, {result.Failures} failed.");
                     if (followWithEnvironment && result.Ready && Current())
@@ -505,14 +510,30 @@ public sealed partial class WizardForm
         // evidence enables it. A verified package is not a successful deployment.
         view.PrepareVerifiedPackage.Click += async (_, _) =>
         {
-            if (!CanNavigateInteractively() || !presenterFresh() ||
-                CurrentProjectContract is not { Blocked: false, ProjectFile: not null } contract ||
-                _profile.BuildMode == "Prepared IIS Publish") return;
+            if (!CanNavigateInteractively() || !presenterFresh() || _profile.BuildMode == "Prepared IIS Publish") return;
+            var contract=CurrentProjectContract;
+            if(contract is not null&&contract is not { Blocked:false, ProjectFile:not null })return;
+            if(contract is null&&acceptedPackagePlan?.CanPrepare!=true)return;
             if (MessageBox.Show(this,
-                "Build a verified package from the trusted selected source using the current dependency policy? No IIS or database deployment will be performed.",
+                "Build a verified package from the trusted selected source using the current dependency policy? Build scripts execute with your account permissions. No GWD IIS or database deployment will be performed.",
                 "Confirm source build", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             var key = NavigationSourceKey();
             var owner = _profile;
+            if(contract is null)
+            {
+                var snapshot=owner.SnapshotForHealth();
+                await BusyAsync(view.PrepareVerifiedPackage,async () =>
+                {
+                    var package=await Task.Run(()=>_deployment.PrepareTechnologyPackageAsync(snapshot));
+                    if(IsDisposed||Disposing)return;
+                    AppendLog("[SOURCE][PACKAGE] Verified technology package (not deployed): "+package);
+                    if(view.IsDisposed||view.Disposing||!ReferenceEquals(owner,_profile)||key!=NavigationSourceKey()||!presenterFresh())return;
+                    sourceTestResult.Text="Package prepared (NOT DEPLOYED): "+package+"\r\nIIS activation for this package-only path requires the next engine integration.";
+                    sourceTestResult.ForeColor=Color.ForestGreen;
+                });
+                if(!view.IsDisposed&&!view.Disposing)view.PrepareVerifiedPackage.Enabled=presenterFresh()&&acceptedPackagePlan?.CanPrepare==true;
+                return;
+            }
             var request = ProjectDeploymentRouter.CapturePackagePreparation(contract, owner);
             await BusyAsync(view.PrepareVerifiedPackage, async () =>
             {

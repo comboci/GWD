@@ -1,6 +1,6 @@
 {
-  "version": "324.0.0",
+  "version": "325.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V324 candidate — technology-aware source inventory and explicit build readiness boundary; NOT ACCEPTED"
+  "commitNote": "V325 candidate — common technology package preparation; IIS integration pending; NOT ACCEPTED"
 }

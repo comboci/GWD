@@ -219,6 +219,8 @@ public static partial class GenericSourceDiscovery
         return new(dir,tech.Distinct(Paths).ToArray(),managers.OrderBy(x=>x,Paths).ToArray(),build,start,server);
     }
 
+    internal static string? ReadFrontendOutputDeclaration(string root)=>ReadDeclaration(root,"frontend","output");
+
     private static bool IsHtml(string path)=>new[]{".html",".htm"}.Contains(Path.GetExtension(path),Paths);
 
     private static WebTechnologyEvidence DescribeStandalone(string root,Dictionary<string,List<string>> groups,

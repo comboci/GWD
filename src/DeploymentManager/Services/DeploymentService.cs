@@ -189,6 +189,8 @@ public sealed partial class DeploymentService
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return new(false, "Prepared Publish: INVALID — folder does not exist.");
         try
         {
+            if(File.Exists(Path.Combine(folder,TechnologyPackageOnlyMarker)))
+                return new(false,"Package-only output is not authorized for the current IIS activation engine.");
             var entry=PublishedWebApplication.Inspect(folder);
             var metadata=Path.Combine(folder,"BUILD-METADATA.json");
             if(File.Exists(metadata))

@@ -137,6 +137,41 @@ internal static class GenericSourceDiscoveryTests
         Check(GenericSourceDiscovery.Inspect(mixedPhp) is {Ready:false,Technology.Kind:WebTechnologyKind.PhpExcluded},"PHP-based and mixed PHP input excluded before selecting .NET startup");
         var purePhp=Path.Combine(root,"php-only");Write(purePhp,"composer.json","{}");
         Check(GenericSourceDiscovery.Inspect(purePhp).Technology.Kind==WebTechnologyKind.PhpExcluded,"Composer project excluded");
-        Console.WriteLine("Generic source discovery tests complete; no actual build, IIS, SQL or scripts executed.");
+        // V325: select package strategy independently of IIS readiness.
+        Check(DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(staticSite)) is
+            {CanPrepare:true,Strategy:TechnologyBuildStrategy.StaticCopy,RequiresNode:false},"Static browser source selects copy-only package strategy");
+        Check(DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(classic,Path.Combine(classic,"Legacy.vbproj"))) is
+            {CanPrepare:true,Strategy:TechnologyBuildStrategy.ClassicMsBuild},"Classic ASP.NET Framework selects Web Publishing Pipeline");
+        Check(DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(website)) is
+            {CanPrepare:true,Strategy:TechnologyBuildStrategy.ClassicWebSiteCompiler},"Project-less classic ASP.NET selects aspnet_compiler");
+        Check(DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(oldCore)).CanPrepare==false,"Unsupported old Core runtime cannot fall into classic or static publish");
+        Check(!DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(purePhp)).CanPrepare,"PHP has no package strategy");
+        Write(frontendOnly,"package.json","""{"scripts":{"build":"vite build"},"dependencies":{"react":"18.0.0"},"devDependencies":{"vite":"6.0.0"}}""");
+        Check(!DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(frontendOnly)).CanPrepare,"npm browser package requires lockfile");
+        Write(frontendOnly,"package-lock.json","{}");
+        Check(DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(frontendOnly)) is
+            {CanPrepare:true,Strategy:TechnologyBuildStrategy.NpmBrowserBuild,RequiresNode:true},"Locked npm browser source selects npm build");
+        Write(frontendOnly,"deployment.manifest.json","""{"schemaVersion":1,"frontend":{"root":".","output":"dist/browser"}}""");
+        Check(DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(frontendOnly)).FrontendOutput==Path.Combine("dist","browser"),"Explicit browser output selected inside frontend root");
+        Write(frontendOnly,"deployment.manifest.json","""{"schemaVersion":1,"frontend":{"root":".","output":"../escape"}}""");
+        Check(!DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(frontendOnly)).CanPrepare,"Browser output traversal rejected");
+        Write(frontendOnly,"deployment.manifest.json","""{"schemaVersion":1,"frontend":{"root":"."}}""");
+        Write(frontendOnly,"package.json","""{"scripts":{"build":"next build","start":"next start"},"dependencies":{"next":"15.0.0"}}""");
+        Check(!DeploymentService.GetTechnologyPackagePlan(GenericSourceDiscovery.Inspect(frontendOnly)).CanPrepare,"SSR cannot fall through to static packaging");
+        var staticPayload=Path.Combine(root,"static-payload-fixture");
+        Write(staticPayload,"home.htm","<html>ok</html>");Write(staticPayload,"site.css","body{}");
+        DeploymentService.ValidateTechnologyPayload(TechnologyBuildStrategy.StaticCopy,staticPayload);
+        Check(true,"Non-index static root payload accepted without DLL");
+        Write(staticPayload,"appsettings.json","{}");
+        bool secretRejected=false;try{DeploymentService.ValidateTechnologyPayload(TechnologyBuildStrategy.StaticCopy,staticPayload);}catch(IOException){secretRejected=true;}
+        Check(secretRejected,"Private application configuration rejected from static payload");
+        File.Delete(Path.Combine(staticPayload,"appsettings.json"));
+        Write(staticPayload,"test.php","<?php echo 1;");
+        bool phpRejected=false;try{DeploymentService.ValidateTechnologyPayload(TechnologyBuildStrategy.StaticCopy,staticPayload);}catch(IOException){phpRejected=true;}
+        Check(phpRejected,"Generated PHP payload rejected");
+        File.Delete(Path.Combine(staticPayload,"test.php"));
+        Write(staticPayload,DeploymentService.TechnologyPackageOnlyMarker,"package only");
+        Check(!DeploymentService.ValidatePreparedPublish(staticPayload).Ok,"Package-only artifact cannot enter old ANCM deployment engine");
+        Console.WriteLine("Generic source discovery and technology package plan tests complete; no actual build, IIS, SQL or scripts executed.");
     }
 }

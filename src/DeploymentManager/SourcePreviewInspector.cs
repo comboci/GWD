@@ -64,6 +64,8 @@ public sealed partial class WizardForm
             if(technology.Projects.Length>12)lines.Add("  Additional projects: "+(technology.Projects.Length-12));
         }
         lines.AddRange(technology.Findings);
+        var packagePlan=DeploymentService.GetTechnologyPackagePlan(discovery);
+        lines.Add((packagePlan.CanPrepare?"PACKAGE PLAN — ":"PACKAGE BLOCKED — ")+packagePlan.Detail);
         if(discovery.StartupProject is not { } api)
         {
             lines.Add("BLOCKED — "+discovery.Detail);

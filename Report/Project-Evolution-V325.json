@@ -1,0 +1,27 @@
+{
+  "version": "V325.0.0",
+  "parent": "94abbc1e13f50fc4a8867bb3cd81592e8fa32c3b",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Read-only strategy plan selects modern ASP.NET Core dotnet restore/publish, classic ASP.NET Framework MSBuild WPP, classic Web Site aspnet_compiler, static asset copying, or locked npm browser build.",
+    "Existing Project Source Prepare verified package action uses common DeploymentService package path for generic technology; existing specialized adapter and existing Core deploy/Fast Local Test unchanged.",
+    "Fresh uniquely owned verified workspace, source/path separation, locked dependency resolution and output validation; per-file SHA256 receipt, incomplete marker until completion, package-only marker prevents old IIS activation.",
+    "Supports standalone browser output from npm with unambiguous fresh output or literal frontend.output; no PHP/SSR fallback; static payload rejects server/private configuration and unrecognized files.",
+    "Regression fixtures authored in existing generic source discovery smoke suite."
+  ],
+  "limitations": [
+    "This step produces package-only artifacts. New technology Build strategies are not yet connected to Next/Auto Deploy/IIS activation, CLI publish, backup/rollback, or technology-specific prerequisite pages. Existing Core pipeline remains unchanged.",
+    "Only modern C# ASP.NET Core already considered ready, classic .NET Framework v4 project/WPP and project-less v4 website without preexisting bin dependencies, static browser assets, and locked npm browser builds qualify. SSR, old Core, Blazor WASM, non-npm, classic+frontend integration and Strict Git package-only route remain blocked.",
+    "Classic MSBuild requires installed Web Build Tools and matching .NET Framework targeting packs; actual tool execution and compatibility not tested.",
+    "Offline policy applies to dependency tools; trusted build scripts run with caller permissions and are not a network or filesystem sandbox. Attempt directories retained for evidence; retention integration pending.",
+    "No Windows build, smoke execution, source guard execution, GitHub Actions, SQL or IIS changes."
+  ],
+  "validation": {
+    "staticAnchors": "PASS",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

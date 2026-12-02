@@ -48,6 +48,32 @@ internal static class GenericSourceDiscoveryTests
         Write(rootWeb,"deployment.manifest.json","{\"schemaVersion\":1,\"backend\":{\"project\":\"../escape.csproj\"}}");
         bool blocked=false;try{GenericSourceDiscovery.Inspect(rootWeb);}catch(InvalidDataException){blocked=true;}
         Check(blocked,"Manifest traversal rejected");
+        var legacy=Path.Combine(root,"legacy-connection-metadata");
+        var config=Path.Combine(legacy,"web.config");
+        Write(legacy,"Legacy.csproj","<Project />");
+        void Legacy(string connections)=>Write(legacy,"web.config","<configuration>"+connections+"</configuration>");
+        DatabaseContract.Detection LegacyDetection()=>DatabaseContract.Detect(legacy,Path.Combine(legacy,"Legacy.csproj"));
+        Legacy("""<connectionStrings><clear/><add name="Primary" providerName="System.Data.SqlClient" connectionString="Server=localhost;Initial Catalog=Legacy;Integrated Security=True"/></connectionStrings>""");
+        var sql=LegacyDetection();
+        Check(sql.Provider=="SqlServer"&&sql.Name=="Legacy"&&sql.SqlInstance=="localhost"&&sql.Key=="Primary","Legacy web.config SQL provider detected from configuration without project dependency");
+        Legacy("""<connectionStrings><add name="Primary" providerName="System.Data.SQLite" connectionString="Data Source=local.sqlite;Version=3"/></connectionStrings>""");
+        var sqlite=LegacyDetection();
+        Check(sqlite.Provider=="SQLite"&&sqlite.SuggestedFile=="local.sqlite","Legacy web.config SQLite provider and file detected");
+        Legacy("""<connectionStrings><add name="Primary" providerName="System.Data.OleDb" connectionString="Provider=Microsoft.ACE.OLEDB.12.0;Data Source=local.accdb"/></connectionStrings>""");
+        Check(LegacyDetection().Provider=="Access","Legacy web.config Access/ACE file detected");
+        Legacy("""<connectionStrings><add name="Primary" providerName="Npgsql" connectionString="Server=localhost;Database=Other;User ID=postgres"/></connectionStrings>""");
+        Check(LegacyDetection().Mode==DatabaseContract.Unknown,"Unsupported explicit provider never guessed as SQL Server");
+        Legacy("""<connectionStrings><add name="Primary" providerName="System.Data.SqlClient" connectionString="Server=localhost;Database=One"/><add name="primary" providerName="System.Data.SqlClient" connectionString="Server=localhost;Database=Two"/></connectionStrings>""");
+        Check(LegacyDetection().Mode==DatabaseContract.Unknown,"Duplicate XML connection names fail closed");
+        Legacy("""<connectionStrings configSource="external.config"/>""");
+        Check(LegacyDetection().Mode==DatabaseContract.Unknown,"External configuration not executed or loaded");
+        Write(legacy,"web.config","<!DOCTYPE configuration [<!ENTITY test 'test'>]><configuration/>");
+        Check(LegacyDetection().Mode==DatabaseContract.Unknown,"DTD rejected");
+        Legacy("""<connectionStrings><add name="Primary" providerName="System.Data.SqlClient" connectionString="Server=localhost;Database=Legacy"/></connectionStrings>""");
+        Write(legacy,"appsettings.json","{\"ConnectionStrings\":{\"Primary\":\"Server=localhost;Database=Other;Integrated Security=True\"}}");
+        Check(LegacyDetection().Mode==DatabaseContract.Unknown,"Conflicting XML and JSON connection key fails closed");
+        File.Delete(config);
+        Check(LegacyDetection().Provider=="SqlServer","SQL-specific JSON connection evidence recognized without direct package reference");
         Console.WriteLine("Generic source discovery tests complete; no actual build, IIS, SQL or scripts executed.");
     }
 }

@@ -2,6 +2,8 @@ using System.Data.Common;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
 using GenericWeb.DeploymentManager.Models;
 using Microsoft.Data.SqlClient;
 
@@ -37,9 +39,9 @@ public static class DatabaseContract
     }
     private static string Provider(string value)=>value.Trim().ToLowerInvariant() switch
     {
-        "sqlserver" or "sql server" =>"SqlServer",
-        "sqlite" or "microsoft.data.sqlite" =>"SQLite",
-        "access" or "mdb" or "oledb" or "ace" or "jet" =>"Access",
+        "sqlserver" or "sql server" or "system.data.sqlclient" or "microsoft.data.sqlclient" =>"SqlServer",
+        "sqlite" or "microsoft.data.sqlite" or "system.data.sqlite" =>"SQLite",
+        "access" or "mdb" or "oledb" or "ace" or "jet" or "system.data.oledb" =>"Access",
         "none" or "no database" =>"None",
         _=>""
     };
@@ -51,6 +53,53 @@ public static class DatabaseContract
         foreach(var key in new[]{"Data Source","DataSource","Filename","File Name"})
             if(cs.TryGetValue(key,out var v))return Convert.ToString(v)??"";
         return "";
+    }
+
+    // Read only literal application-owned connection metadata. No external
+    // configuration files, protected sections, transforms, or application code
+    // are evaluated. Raw connection strings are never returned to the UI.
+    private static void ReadWebConnections(string path,Dictionary<string,string> settings,
+        Dictionary<string,string> providers)
+    {
+        DeploymentPathSafety.Normalize(path);
+        if(new FileInfo(path).Length>2*1024*1024)throw new IOException("Configuration too large to inspect.");
+        using var reader=XmlReader.Create(path,new XmlReaderSettings
+        {
+            DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=2*1024*1024
+        });
+        var root=XDocument.Load(reader).Root;
+        if(root?.Name!="configuration")throw new InvalidDataException("Invalid web configuration root.");
+        var sections=root.Elements("connectionStrings").ToArray();
+        if(sections.Length>1)throw new InvalidDataException("Duplicate connectionStrings sections.");
+        if(sections.Length==0)return;
+        var section=sections[0];
+        if(section.HasAttributes)throw new InvalidDataException("External or protected connectionStrings require manual review.");
+        var local=new Dictionary<string,(string Value,string Provider)>(StringComparer.OrdinalIgnoreCase);
+        foreach(var element in section.Elements())
+        {
+            if(element.Name=="clear"){local.Clear();continue;}
+            if(element.Name=="remove")
+            {
+                var name=(string?)element.Attribute("name");
+                if(string.IsNullOrWhiteSpace(name))throw new InvalidDataException("Invalid connectionStrings remove entry.");
+                local.Remove(name);continue;
+            }
+            if(element.Name!="add")throw new InvalidDataException("Unsupported connectionStrings configuration.");
+            var key=(string?)element.Attribute("name");
+            var value=(string?)element.Attribute("connectionString");
+            var provider=(string?)element.Attribute("providerName")??"";
+            if(string.IsNullOrWhiteSpace(key)||value is null||!local.TryAdd(key,(value,provider)))
+                throw new InvalidDataException("Invalid or duplicate web.config connection name.");
+        }
+        foreach(var entry in local)
+        {
+            // A JSON and XML declaration for the same key cannot be silently
+            // merged or allowed to override one another.
+            if(!settings.TryAdd(entry.Key,entry.Value.Value))
+                throw new InvalidDataException("Conflicting JSON and XML connection declarations.");
+            if(!string.IsNullOrWhiteSpace(entry.Value.Provider))
+                providers.Add(entry.Key,entry.Value.Provider);
+        }
     }
 
     public static Detection Detect(string root,string? project)
@@ -75,6 +124,7 @@ public static class DatabaseContract
             }
             var directory=string.IsNullOrWhiteSpace(project)?root:Path.GetDirectoryName(Path.GetFullPath(project))??root;
             var settings=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            var providers=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             // The selected startup application's configuration is authoritative.
             // A repository-root configuration is a fallback only when the startup
             // directory contains neither supported environment configuration file.
@@ -92,6 +142,10 @@ public static class DatabaseContract
                     foreach(var property in entries)
                         if(property.Value.ValueKind==JsonValueKind.String)settings[property.Name]=property.Value.GetString()??"";
                 }
+            var webConfig=Path.Combine(directory,"web.config");
+            if(!File.Exists(webConfig)&&string.Equals(configDirectory,root,StringComparison.OrdinalIgnoreCase))
+                webConfig=Path.Combine(root,"web.config");
+            if(File.Exists(webConfig))ReadWebConnections(webConfig,settings,providers);
             var projectText=File.Exists(project)&&new FileInfo(project!).Length<=1024*1024?File.ReadAllText(project!):"";
             var sqlDependency=projectText.Contains("SqlServer",StringComparison.OrdinalIgnoreCase)||projectText.Contains("SqlClient",StringComparison.OrdinalIgnoreCase);
             var sqliteDependency=projectText.Contains("Sqlite",StringComparison.OrdinalIgnoreCase);
@@ -103,6 +157,15 @@ public static class DatabaseContract
                 if(declaredKey.Length>0&&!entry.Key.Equals(declaredKey,StringComparison.OrdinalIgnoreCase))continue;
                 if(string.IsNullOrWhiteSpace(entry.Value))continue;
                 configuredCount++;
+                var explicitProvider="";
+                if(providers.TryGetValue(entry.Key,out var providerName))
+                {
+                    explicitProvider=Provider(providerName);
+                    if(explicitProvider is not ("SqlServer" or "SQLite" or "Access"))
+                        return unknown with{Detail="Unsupported explicit database provider; review the connection configuration."};
+                    if(declared.Length>0&&declared!=explicitProvider)
+                        return unknown with{Detail="Declared database provider conflicts with web.config providerName."};
+                }
                 var cs=new DbConnectionStringBuilder{ConnectionString=entry.Value};
                 var fileKeys=cs.Keys.Cast<string>().Count(k=>new[]{"Data Source","DataSource","Filename","File Name"}.Contains(k,StringComparer.OrdinalIgnoreCase));
                 if(fileKeys>1)return unknown with{Detail="Ambiguous data-source aliases in a configured connection string."};
@@ -113,19 +176,24 @@ public static class DatabaseContract
                     .Any(k=>cs.ContainsKey(k));
                 var isAccess=cs.TryGetValue("Provider",out var provider)&&Convert.ToString(provider) is string p&&
                     (p.Contains("ACE.OLEDB",StringComparison.OrdinalIgnoreCase)||p.Contains("Jet.OLEDB",StringComparison.OrdinalIgnoreCase));
+                var sqlSpecific=new[]{"Initial Catalog","Integrated Security","Trusted_Connection"}
+                    .Any(k=>cs.ContainsKey(k));
                 if(isAccess)
                 {
+                    if(explicitProvider is not ("" or "Access"))
+                        return unknown with{Detail="Explicit provider conflicts with the Access connection."};
                     if(FileExtensionMatches(data,"Access"))
                         found.Add(new(Local,"Access",entry.Key,"",data,"Access/Jet/ACE file connection detected."));
                 }
-                else if(!sqlMarkers&&FileExtensionMatches(data,"SQLite"))
+                else if((explicitProvider is "" or "SQLite") && !sqlMarkers&&FileExtensionMatches(data,"SQLite"))
                 {
-                    if(declared=="SQLite"||sqliteDependency)
+                    if(explicitProvider=="SQLite"||declared=="SQLite"||sqliteDependency)
                         found.Add(new(Local,"SQLite",entry.Key,"",data,"SQLite provider and file connection detected."));
                     // A file-shaped connection must not fall through to the SQL
                     // parser, which also accepts a Data Source parameter.
                 }
-                else if(declared=="SqlServer"||sqlDependency)
+                else if(explicitProvider=="SqlServer"||(explicitProvider.Length==0&&(declared=="SqlServer"||sqlDependency||
+                    (declared.Length==0&&!sqliteDependency&&!accessDependency&&sqlSpecific))))
                 {
                     try
                     {
@@ -159,7 +227,7 @@ public static class DatabaseContract
                 return new(Local,"Access",suggestedKey,"","","Access dependency detected; select an existing database file.");
             return unknown;
         }
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException or InvalidOperationException)
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or XmlException or ArgumentException or InvalidOperationException)
         {return unknown with{Detail="Database configuration could not be established: "+ex.GetType().Name};}
     }
 

@@ -1,0 +1,23 @@
+{
+  "version": "V321.0.0",
+  "parent": "3c5e5b2d470df853cc1d8dc80c2308578bfc2c98",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Read-only literal legacy ASP.NET web.config connectionStrings and providerName discovery, alongside existing appsettings JSON detection.",
+    "Unsupported explicit providers, duplicate XML keys, conflicting XML/JSON keys, external/protected sections and DTD fail closed.",
+    "SQL-specific connection evidence can establish SQL Server without a direct project package reference.",
+    "Source-selection background verification workers retained unchanged; no IIS or database mutation in discovery."
+  ],
+  "limitations": [
+    "Full page-two dynamic database UI, unified Portfolio lifecycle and broader non-PHP technology build/deploy support remain open.",
+    "No Windows build, smoke execution, runtime, IIS/SQL operations or GitHub Actions run."
+  ],
+  "validation": {
+    "sourceChecks": "Exact anchored replacements and authored regression fixtures; runtime tests not executed.",
+    "windowsBuild": "NOT_RUN",
+    "runtime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN"
+  }
+}

@@ -1,6 +1,6 @@
 {
-  "version": "320.0.0",
+  "version": "321.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V320 candidate — standard Project Source package preparation and UI-neutral contract discovery; NOT ACCEPTED"
+  "commitNote": "V321 candidate — read-only legacy web.config database discovery; NOT ACCEPTED"
 }

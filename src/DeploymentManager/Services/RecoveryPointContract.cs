@@ -60,6 +60,8 @@ public static class RecoveryPointContract
         using(var stream=new FileStream(temporary,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None))
         {
             JsonSerializer.Serialize(stream,value,new JsonSerializerOptions{WriteIndented=true});
+            if(stream.Length is <1 or >32*1024*1024)
+                throw new IOException("Recovery receipt exceeds the supported reader size; incomplete files retained.");
             stream.Flush(true);
             stream.Position=0;
             hash=Convert.ToHexString(SHA256.HashData(stream));

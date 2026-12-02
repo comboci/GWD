@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text.Json;
 
 namespace GenericWeb.DeploymentManager.Services;
 
@@ -38,7 +37,7 @@ public static class BackupIntegrity
 
     // New-tree copies for recovery only. Never merge with or overwrite a
     // partially created destination; keep failures for inspection.
-    public static void CopyNewTree(string source,string destination,CancellationToken ct=default)
+    public static void CopyNewTree(string source,string destination,CancellationToken ct=default,Action<string>? validateDestinationDirectory=null)
     {
         source=DeploymentPathSafety.Normalize(source);
         destination=DeploymentPathSafety.Normalize(destination);
@@ -53,6 +52,7 @@ public static class BackupIntegrity
             DeploymentPathSafety.Normalize(from);
             DeploymentPathSafety.Normalize(to);
             Directory.CreateDirectory(to);
+            validateDestinationDirectory?.Invoke(to);
             foreach(var file in Directory.EnumerateFiles(from))
             {
                 ct.ThrowIfCancellationRequested();
@@ -74,35 +74,47 @@ public static class BackupIntegrity
 
     public static void Complete(string backup, string project, string target, Dictionary<string, string> inventory)
     {
-        var marker = DeploymentPathSafety.Normalize(backup + ".complete.json");
-        var temporary = DeploymentPathSafety.Normalize(marker + "." + Guid.NewGuid().ToString("N") + ".tmp");
-        try
-        {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                JsonSerializer.Serialize(stream, new Manifest(Guid.NewGuid().ToString("N"), project, DeploymentPathSafety.RequireApplicationDirectory(target), inventory));
-                stream.Flush(flushToDisk: true);
-            }
-            // Publish the completion marker only after its content has been flushed.
-            File.Move(temporary, marker);
-        }
-        finally
-        {
-            if (File.Exists(temporary)) File.Delete(temporary);
-        }
+        DeploymentPathSafety.RequireSeparate(backup,target);
+        Verify(backup,inventory);
+        var manifest=new Manifest(Guid.NewGuid().ToString("N"),project,DeploymentPathSafety.RequireApplicationDirectory(target),inventory);
+        RequireIdentity(manifest,project,target);
+        RecoveryPointContract.WriteComplete(backup+".complete.json",manifest);
+    }
+
+    private static void RequireIdentity(Manifest manifest,string project,string target)
+    {
+        if (!Guid.TryParseExact(manifest.Id, "N", out _) || manifest.Inventory is null
+            || !manifest.Inventory.TryGetValue("D:.",out var rootHash)||rootHash!=""
+            || !string.Equals(manifest.Project, project, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(DeploymentPathSafety.RequireApplicationDirectory(manifest.Target), DeploymentPathSafety.RequireApplicationDirectory(target), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Backup ownership/completion metadata does not match the selected project and target.");
     }
 
     public static Manifest Require(string backup, string project, string target)
     {
         DeploymentPathSafety.RequireSeparate(backup, target);
-        DeploymentPathSafety.Normalize(backup + ".complete.json");
         using var receipt=RecoveryReceiptLease<Manifest>.Open(backup+".complete.json");
         var manifest=receipt.Value;
-        if (!Guid.TryParseExact(manifest.Id, "N", out _) || manifest.Inventory is null
-            || !string.Equals(manifest.Project, project, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(DeploymentPathSafety.RequireApplicationDirectory(manifest.Target), DeploymentPathSafety.RequireApplicationDirectory(target), StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Backup ownership/completion metadata does not match the selected project and target.");
+        RequireIdentity(manifest,project,target);
         Verify(backup, manifest.Inventory);
+        return manifest;
+    }
+
+    // Prepare from the same locked completion receipt and approved inventory.
+    // No new baseline is inferred after the target is stopped or moved.
+    public static Manifest PrepareVerifiedCopy(string backup,string prepared,string project,string target,CancellationToken ct=default)
+    {
+        DeploymentPathSafety.RequireSeparate(backup,target);
+        DeploymentPathSafety.RequireSeparate(prepared,target);
+        DeploymentPathSafety.RequireSeparate(prepared,backup);
+        using var receipt=RecoveryReceiptLease<Manifest>.Open(backup+".complete.json");
+        var manifest=receipt.Value;
+        RequireIdentity(manifest,project,target);
+        Verify(backup,manifest.Inventory);
+        CopyNewTree(backup,prepared,ct);
+        Verify(prepared,manifest.Inventory);
+        Verify(backup,manifest.Inventory);
+        ct.ThrowIfCancellationRequested();
         return manifest;
     }
 }

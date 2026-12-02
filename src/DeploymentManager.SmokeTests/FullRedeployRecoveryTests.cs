@@ -203,6 +203,53 @@ internal static class FullRedeployRecoveryTests
         File.AppendAllText(onlineFile,"tampered");
         Refuses(()=>payloadMethod.Invoke(null,[onlineProfile,onlineFolder,onlineManifest,CancellationToken.None]),"tampered database-only payload rejected");
         Check(WorkspaceSynchronizer.Hash(live)==databaseHash,"live fixture unchanged by database-only checks");
+        // V342: the real generic rollback preparation primitive (no IIS).
+        var rollbackLive=Path.Combine(sandbox,"rollback-live");
+        var rollbackBackup=Path.Combine(sandbox,"rollback-backup");
+        var rollbackPrepared=Path.Combine(sandbox,"rollback-prepared");
+        foreach(var dir in new[]{rollbackLive,rollbackBackup})
+        {
+            Directory.CreateDirectory(Path.Combine(dir,"Data"));
+            File.WriteAllText(Path.Combine(dir,"Data","record"),dir==rollbackLive?"current":"old");
+            File.WriteAllText(Path.Combine(dir,"appsettings.json"),dir==rollbackLive?"current settings":"old settings");
+            File.WriteAllText(Path.Combine(dir,"release.dll"),dir==rollbackLive?"current binary":"old binary");
+        }
+        File.WriteAllText(Path.Combine(rollbackLive,"Data","new"),"new data");
+        var rollbackInventory=BackupIntegrity.Capture(rollbackBackup);
+        BackupIntegrity.Complete(rollbackBackup,"Fixture",rollbackLive,rollbackInventory);
+        var pinned=BackupIntegrity.PrepareVerifiedCopy(rollbackBackup,rollbackPrepared,"Fixture",rollbackLive);
+        BackupIntegrity.Verify(rollbackPrepared,pinned.Inventory);
+        Check(true,"manual rollback verified copy prepared before IIS stop");
+        Refuses(()=>BackupIntegrity.PrepareVerifiedCopy(rollbackBackup,rollbackPrepared,"Fixture",rollbackLive),"existing prepared rollback refused");
+        var beforeRollback=BackupIntegrity.Capture(rollbackLive);
+        var preserveRollback=typeof(DeploymentService).GetMethod("PreserveRollbackPersistentData",BindingFlags.Instance|BindingFlags.NonPublic)!;
+        var rollbackProfile=new DeploymentProfile{PreserveProductionFiles=["appsettings.json"]};
+        preserveRollback.Invoke(engine,[rollbackProfile,rollbackLive,rollbackPrepared,CancellationToken.None]);
+        BackupIntegrity.Verify(Path.Combine(rollbackPrepared,"Data"),BackupIntegrity.Capture(Path.Combine(rollbackLive,"Data")));
+        Check(File.ReadAllText(Path.Combine(rollbackPrepared,"appsettings.json"))=="current settings","current configuration survives rollback");
+        Check(File.ReadAllText(Path.Combine(rollbackPrepared,"release.dll"))=="old binary","old release executable remains unchanged");
+        BackupIntegrity.Verify(rollbackLive,beforeRollback);BackupIntegrity.Verify(rollbackBackup,rollbackInventory);
+        Check(true,"live and historical backup unchanged during preparation");
+        var stale=Path.Combine(sandbox,"rollback-stale");
+        BackupIntegrity.CopyNewTree(rollbackBackup,stale);
+        File.WriteAllText(Path.Combine(stale,"Data","deleted"),"old deleted row");
+        var staleInventory=BackupIntegrity.Capture(stale);
+        Refuses(()=>preserveRollback.Invoke(engine,[rollbackProfile,rollbackLive,stale,CancellationToken.None]),"historical-only data rejected before rollback");
+        BackupIntegrity.Verify(stale,staleInventory);
+        Check(true,"rejected rollback did not modify prepared copy");
+        var staleSettings=Path.Combine(sandbox,"rollback-stale-settings");
+        BackupIntegrity.CopyNewTree(rollbackBackup,staleSettings);
+        File.Delete(Path.Combine(rollbackLive,"appsettings.json"));
+        Refuses(()=>preserveRollback.Invoke(engine,[rollbackProfile,rollbackLive,staleSettings,CancellationToken.None]),"deleted production configuration not resurrected");
+        var fakeIis=new IisSafety((_,_)=>Task.FromResult(new CommandResult(0,"42","")),_=>{});
+        Check(fakeIis.SiteIdAsync("Fixture",CancellationToken.None).GetAwaiter().GetResult()==42,"numeric site identity parsed");
+        var invalidIis=new IisSafety((_,_)=>Task.FromResult(new CommandResult(0,"42\n43","")),_=>{});
+        Refuses(()=>invalidIis.SiteIdAsync("Fixture",CancellationToken.None).GetAwaiter().GetResult(),"ambiguous site identity refused");
+        using(var noMutation=new IisDeploymentAttempt(locks,journals,["site:completion-only"],"completion-only",_=>{}))
+        {
+            var requireCompletion=typeof(IisDeploymentAttempt).GetMethod("RequireCompletionEvidence",BindingFlags.Instance|BindingFlags.NonPublic)!;
+            Refuses(()=>requireCompletion.Invoke(noMutation,[rollbackLive]),"unmutated attempt cannot publish deployment success");
+        }
         Console.WriteLine(count + " synthetic full-redeploy recovery checks. No real IIS, SQL or production data touched.");
     }
 }

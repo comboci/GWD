@@ -1,6 +1,6 @@
 {
-  "version": "341.0.0",
+  "version": "342.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V341 candidate — generic SQLite online database-only backup and isolated restore drill, independent recovery receipts and trusted runner protection; NOT ACCEPTED"
+  "commitNote": "V342 candidate — receipt-pinned CLI rollback, live-data preservation, IIS ownership and completion guards, recovery integrity; NOT ACCEPTED"
 }

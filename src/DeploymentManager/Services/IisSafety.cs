@@ -53,6 +53,15 @@ public sealed class IisSafety
         return state;
     }
 
+    public async Task<long> SiteIdAsync(string site,CancellationToken ct)
+    {
+        var result=await CheckedAsync($"list site /name:\"{Name(site)}\" /text:id",ct);
+        if(!long.TryParse(result.Output.Trim(),System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture,out var id)||id<=0)
+            throw new IOException("IIS site ID unavailable or ambiguous.");
+        return id;
+    }
+
     public async Task<(string Site, string Pool)> ValidateAsync(string site, string pool, CancellationToken ct)
     {
         // Both observations are independent; a running pool cannot validate a site.

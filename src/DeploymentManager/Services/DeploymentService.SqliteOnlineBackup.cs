@@ -21,8 +21,9 @@ public sealed partial class DeploymentService
             Guid.NewGuid().ToString("N"),_runner.Report,target,allowFullRedeployRecovery:false);
     }
 
-    private async Task<(string Path,string Site,string Pool)> ObserveSqliteBackupTargetAsync(DeploymentProfile profile,CancellationToken ct)
+    private async Task<(string Path,long Id,string Site,string Pool)> ObserveSqliteBackupTargetAsync(DeploymentProfile profile,CancellationToken ct)
     {
+        var id=await Iis().SiteIdAsync(profile.SiteName,ct);
         var state=await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct);
         await Iis().RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
         var actual=await GetSitePhysicalPathAsync(profile,ct);
@@ -31,7 +32,9 @@ public sealed partial class DeploymentService
         var hosting=DeploymentPathSafety.RequireExclusiveLocalTarget(profile.HostingRoot);
         if(!DeploymentPathSafety.Contains(hosting,path)||profile.DeploymentLayout=="Single Folder"&&!PathsEqual(hosting,path))
             throw new IOException("Selected IIS application path differs from its project profile.");
-        return (path,state.Site,state.Pool);
+        if(await Iis().SiteIdAsync(profile.SiteName,ct)!=id)
+            throw new IOException("IIS site identity changed during online backup observation.");
+        return (path,id,state.Site,state.Pool);
     }
 
     private static string NewPrivateOnlineFolder(string root)
@@ -92,7 +95,7 @@ public sealed partial class DeploymentService
         var verified=SqliteOnlineBackupContract.VerifySnapshot(snapshot,ct);
         lease.AssertOwnership();
         var after=await ObserveSqliteBackupTargetAsync(profile,ct);
-        if(!PathsEqual(before.Path,after.Path)||before.Site!=after.Site||before.Pool!=after.Pool)
+        if(!PathsEqual(before.Path,after.Path)||before.Id!=after.Id||before.Site!=after.Site||before.Pool!=after.Pool)
             throw new IOException("IIS target identity/state changed during snapshot. Partial files retained without completion receipt.");
         await RequireRecoveryRootOutsideIisAsync(root,ct);
         RequirePrivateRecoveryDirectory(folder);

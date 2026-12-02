@@ -33,6 +33,19 @@ public sealed partial class DeploymentService
         }
     }
 
+    // Legacy CLI backups must meet the same location and privacy rules.
+    public async Task PrepareLegacyFileBackupRootAsync(DeploymentProfile profile,string root,CancellationToken ct=default)
+    {
+        RequireOwnedIisTarget(profile,requireMutation:false);
+        root=DeploymentPathSafety.RequireExclusiveLocalTarget(root);
+        RecoveryPointContract.RequireSeparateFromProject(profile,root);
+        await RequireRecoveryRootOutsideIisAsync(root,ct);
+        Directory.CreateDirectory(root);
+        RequirePrivateRecoveryDirectory(root);
+    }
+
+    public static void RequirePrivateBackupDirectory(string path)=>RequirePrivateRecoveryDirectory(path);
+
     private async Task RequireRecoveryRootOutsideIisAsync(string root,CancellationToken ct)
     {
         var result=await Iis().CheckedAsync("list vdir /xml",ct);
@@ -44,10 +57,12 @@ public sealed partial class DeploymentService
 
     private async Task<string> RequireRecoveryPhysicalSourceAsync(DeploymentProfile profile,CancellationToken ct)
     {
-        if(_iisAttempt is not {IsDisposed:false,Resolved:false,MutationStarted:true})
-            throw new IOException("Recovery point requires current locked stopped IIS attempt.");
-        _iisAttempt.AssertOwnership();
+        RequireOwnedIisTarget(profile,requireMutation:true);
+        await RequireObservedSiteIdentityAsync(profile,ct);
         await WaitForAppPoolStoppedAsync(profile,ct);
+        var states=await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct);
+        if(states.Site!="Stopped"||states.Pool!="Stopped")
+            throw new IOException("Coordinated recovery requires both the site and pool stopped.");
         await Iis().RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
         var actual=await GetSitePhysicalPathAsync(profile,ct);
         if(string.IsNullOrWhiteSpace(actual))throw new IOException("Previous IIS physical path is unavailable.");
@@ -326,6 +341,20 @@ public sealed partial class DeploymentService
         else if(manifest.Database.State=="SqlServer")
             sqlDatabase=await RestoreSqlDrillAsync(profile,manifest.Database,payload,drill,RecoveryPointContract.DatabaseArtifactHash(manifest),ct);
         VerifyRecoveryPointPayload(profile,folder,manifest,ct);
+        VerifyRecoveryInventory(app,appInventory,ct);
+        await RequireRecoveryRootOutsideIisAsync(folder,ct);
+        await RequireRecoveryRootOutsideIisAsync(root,ct);
+        RequirePrivateRecoveryDirectory(drill);
+        // File-based restore has one final byte proof held across receipt
+        // publication, after asynchronous root/IIS rechecks are complete.
+        using var restoredFileLease=databaseFile.Length==0?null:
+            new FileStream(databaseFile,FileMode.Open,FileAccess.Read,FileShare.Read);
+        if(restoredFileLease is not null)
+        {
+            if(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(restoredFileLease))!=RecoveryPointContract.DatabaseArtifactHash(manifest))
+                throw new IOException("Restored file database changed before final receipt.");
+            RecoveryPointContract.RequireNoFileDatabaseSidecars(databaseFile,manifest.Database.Provider);
+        }
         VerifyRecoveryInventory(app,appInventory,ct);
         ct.ThrowIfCancellationRequested();
         var detail=manifest.Database.State switch

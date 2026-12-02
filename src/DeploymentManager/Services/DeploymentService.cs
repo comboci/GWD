@@ -29,6 +29,8 @@ public sealed partial class DeploymentService
     public string? CurrentVerifiedBackup => _activeRollbackFolder;
     private bool _filesChanged;
     private (string Site, string Pool)? _initialIisStates;
+    private long? _initialIisSiteId;
+    private string? _configuredPublishFolder;
     public IDisposable BeginIisAttempt(DeploymentProfile profile, string? attemptId = null, bool allowFullRedeployRecovery = false)
     {
         if (_iisAttempt is { IsDisposed: false }) throw new IOException("Another IIS deployment attempt is active in this engine.");
@@ -46,6 +48,8 @@ public sealed partial class DeploymentService
         _effectiveKeyringPath = null;
         _effectiveKeyringRequiresUserProfile = false;
         _initialIisStates = null;
+        _initialIisSiteId = null;
+        _configuredPublishFolder = null;
         _browserActivation = null;
         _browserLiveVerified = false;
         _classicActivation=null;_classicLiveVerified=false;
@@ -155,8 +159,8 @@ public sealed partial class DeploymentService
     public async Task ValidateIisPreflightAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
         ValidateDeploymentPaths(profile);
-        _activeRollbackFolder = null;
-        _activeRollbackManifestSha = null; // Never reuse a backup from a previous attempt.
+        // BeginIisAttempt resets backup ownership; a repeated preflight within
+        // this attempt must not discard an already verified rollback receipt.
         IisStage("PREFLIGHT", "RUNNING");
         var port=await new IisPortSafety(_runner).InspectAsync(profile,ct);
         if(port.BlocksDeployment)throw new IOException(port.Detail);
@@ -2576,7 +2580,7 @@ public sealed partial class DeploymentService
         if (profile.CreateBackupBeforeDeployment && string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) && Directory.Exists(target))
         {
             var inventory = CaptureRecoveryInventory(target, ct);
-            CopyDirectory(target, rollback, ct);
+            BackupIntegrity.CopyNewTree(target, rollback, ct);
             VerifyRecoveryInventory(rollback, inventory, ct);
             VerifyRecoveryInventory(target, inventory, ct);
             // The sidecar is outside the payload. Incomplete copies never become active
@@ -2794,7 +2798,7 @@ public sealed partial class DeploymentService
                 DeploymentPathSafety.RequireApplicationDirectory(fullTarget);
                 DeploymentPathSafety.RequirePlainTree(fullTarget);
                 DeploymentPathSafety.RequirePlainTree(prepared);
-                PreservePersistentDirectories(profile, fullTarget, prepared, CancellationToken.None);
+                PreserveRollbackPersistentData(profile, fullTarget, prepared, CancellationToken.None);
             }
             catch (Exception preSwapEx)
             {
@@ -2914,29 +2918,57 @@ public sealed partial class DeploymentService
         throw new IOException($"Hosted folder is still locked after {maxAttempts} attempts: {path}. Another process is holding files in the IIS content folder. IIS site/app pool remain recoverable and the validated rollback backup was preserved.", last);
     }
 
+    private void RequireOwnedIisTarget(DeploymentProfile profile,bool requireMutation)
+    {
+        if(_iisAttempt is not {IsDisposed:false,Resolved:false} attempt||requireMutation&&!attempt.MutationStarted)
+            throw new IOException("Current unresolved IIS target lease is required.");
+        attempt.AssertTarget(profile.SiteName,profile.AppPoolName,profile.HostingRoot);
+    }
+
+    private async Task RequireObservedSiteIdentityAsync(DeploymentProfile profile,CancellationToken ct)
+    {
+        if(_initialIisSiteId is not long id||await Iis().SiteIdAsync(profile.SiteName,ct)!=id)
+            throw new IOException("IIS site identity changed or was not observed by this deployment attempt.");
+    }
+
     public async Task StopSiteForDeploymentAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
-        if (_iisAttempt is null || _iisAttempt.IsDisposed) throw new IOException("IIS deployment target lock is required before STOP.");
+        RequireOwnedIisTarget(profile,requireMutation:false);
+        var attempt=_iisAttempt!;
         var iis = Iis();
         var states = await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
+        var id=await iis.SiteIdAsync(profile.SiteName,ct);
+        await iis.RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
+        if (attempt.RequiresFullRedeploy||profile.DeploymentLayout=="Single Folder")
+            await RequireExclusivePhysicalTargetAsync(profile, ct);
+        if(await iis.SiteIdAsync(profile.SiteName,ct)!=id||
+            _initialIisSiteId is long prior&&prior!=id||_initialProvisionSiteId is long provisioned&&provisioned!=id)
+            throw new IOException("IIS site identity changed before STOP.");
+        RequireOwnedIisTarget(profile,requireMutation:false);
+        _initialIisSiteId=id;
         if (_initialIisStates is null)
         {
-            // Capture both states before the first mutation; recovery STOP must not replace them.
+            // Only capture original states once ownership and isolation pass.
             _initialIisStates = states;
-            _iisAttempt.Observe($"ORIGINAL_IIS_STATE site={states.Site}; pool={states.Pool}");
+            attempt.Observe($"ORIGINAL_IIS_STATE siteId={id}; site={states.Site}; pool={states.Pool}");
         }
-        await iis.RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
-        if (_iisAttempt.RequiresFullRedeploy) await RequireExclusivePhysicalTargetAsync(profile, ct);
-        _iisAttempt.BeginMutation();
+        attempt.BeginMutation();
         await iis.TransitionAsync("site", profile.SiteName, "Stopped", ct);
         await iis.TransitionAsync("apppool", profile.AppPoolName, "Stopped", ct);
     }
 
     public async Task RestoreOriginalIisStatesAsync(DeploymentProfile profile)
     {
-        if (_iisAttempt is null || _iisAttempt.IsDisposed || _initialIisStates is not { } original)
-            throw new IOException("Original IIS states or target lock unavailable; automatic restart blocked.");
+        RequireOwnedIisTarget(profile,requireMutation:false);
+        // A pre-STOP refusal must not start/stop any IIS object in compensation.
+        var attempt=_iisAttempt!;
+        if(!attempt.MutationStarted)return;
+        if (_initialIisStates is not { } original)
+            throw new IOException("Original IIS states unavailable; automatic restart blocked.");
         var iis = Iis();
+        await RequireObservedSiteIdentityAsync(profile,CancellationToken.None);
+        await iis.RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,CancellationToken.None);
+        if(profile.DeploymentLayout=="Single Folder")await RequireExclusivePhysicalTargetAsync(profile,CancellationToken.None);
         var failures = new List<Exception>();
         // Stop a previously stopped site before changing its pool. Start a running site last.
         async Task Restore(string kind, string name, string state)
@@ -2950,7 +2982,8 @@ public sealed partial class DeploymentService
         if (failures.Count > 0) throw new AggregateException("Original IIS state recovery failed; unresolved markers retained.", failures);
         var verified = await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, CancellationToken.None);
         if (verified != original) throw new IOException("Original IIS states were not restored; unresolved markers retained.");
-        _iisAttempt.Observe($"ORIGINAL_IIS_STATE_RESTORED site={verified.Site}; pool={verified.Pool}");
+        await RequireObservedSiteIdentityAsync(profile,CancellationToken.None);
+        attempt.Observe($"ORIGINAL_IIS_STATE_RESTORED site={verified.Site}; pool={verified.Pool}");
     }
 
     public (bool Ok, string Detail) VerifyActivatedDeployment(DeploymentProfile profile, string publishFolder)
@@ -3384,8 +3417,13 @@ public sealed partial class DeploymentService
     {
         if(File.Exists(Path.Combine(publishFolder,TechnologyPackageOnlyMarker)))
             throw new IOException("Package-only output cannot be configured on IIS.");
-        if (_iisAttempt is null || _iisAttempt.IsDisposed) throw new IOException("IIS deployment target lock is required before CONFIGURE.");
+        RequireOwnedIisTarget(profile,requireMutation:true);
+        await RequireObservedSiteIdentityAsync(profile,ct);
+        var folder=DeploymentPathSafety.RequireExclusiveLocalTarget(publishFolder);
+        if(!DeploymentPathSafety.Contains(DeploymentPathSafety.Normalize(profile.HostingRoot),folder))
+            throw new IOException("CONFIGURE target is outside the owned hosting root.");
         var iis = Iis();
+        await iis.RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
         var states = await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
         if (states.Site != "Stopped" || states.Pool != "Stopped") throw new IOException("CONFIGURE blocked: site and pool must both be verified Stopped.");
         await GrantInitialTargetReadAccessAsync(profile,publishFolder,ct);
@@ -3396,6 +3434,7 @@ public sealed partial class DeploymentService
             var active=await GetSitePhysicalPathAsync(profile,ct);
             if(string.IsNullOrWhiteSpace(active)||!PathsEqual(active,publishFolder))
                 throw new IOException("Classic IIS path changed; no binding or pool reconfiguration permitted.");
+            _configuredPublishFolder=folder;
             _runner.Report("[IIS] Compatible CLR v4 x64 Integrated pool retained; no Core keyring or database ACL mutation.");
             return;
         }
@@ -3406,6 +3445,7 @@ public sealed partial class DeploymentService
             var active=await GetSitePhysicalPathAsync(profile,ct);
             if(string.IsNullOrWhiteSpace(active)||!PathsEqual(active,publishFolder))
                 throw new IOException("Browser IIS path changed; no pool or binding will be reconfigured.");
+            _configuredPublishFolder=folder;
             _runner.Report("[IIS] Browser release: compatible existing No Managed Code pool retained; no server data ACL or keyring mutation.");
             return;
         }
@@ -3418,6 +3458,11 @@ public sealed partial class DeploymentService
         // keyrings or other projects' data; use the existing inheritable root grant.
         await _runner.RunCheckedAsync("icacls.exe", $"\"{dataFolder}\" /grant \"IIS AppPool\\{profile.AppPoolName}:(OI)(CI)M\"", ct: ct);
         await ProvisionPersistentKeyringAsync(profile, publishFolder, ct);
+        await RequireObservedSiteIdentityAsync(profile,ct);
+        var configuredPath=await GetSitePhysicalPathAsync(profile,ct);
+        if(string.IsNullOrWhiteSpace(configuredPath)||!PathsEqual(configuredPath,folder))
+            throw new IOException("Configured IIS path differs from the verified release.");
+        _configuredPublishFolder=folder;
     }
 
 
@@ -3505,7 +3550,7 @@ public sealed partial class DeploymentService
                 DeploymentPathSafety.RequireApplicationDirectory(target);
                 DeploymentPathSafety.RequirePlainTree(target);
                 DeploymentPathSafety.RequirePlainTree(displaced);
-                PreservePersistentDirectories(profile, target, displaced, CancellationToken.None);
+                PreserveRollbackPersistentData(profile, target, displaced, CancellationToken.None);
             }
             catch (Exception stopEx)
             {
@@ -3637,7 +3682,7 @@ public sealed partial class DeploymentService
                     DeploymentPathSafety.RequireApplicationDirectory(target);
                     DeploymentPathSafety.RequirePlainTree(target);
                     DeploymentPathSafety.RequirePlainTree(prepared);
-                    PreservePersistentDirectories(profile, target, prepared, recoveryToken);
+                    PreserveRollbackPersistentData(profile, target, prepared, recoveryToken);
                 }
                 catch (Exception validationEx)
                 {
@@ -3878,6 +3923,11 @@ public sealed partial class DeploymentService
 
     public void MarkDeploymentSuccessful(string publishFolder)
     {
+        if(_iisAttempt is null)throw new IOException("No deployment attempt can publish a success marker.");
+        _iisAttempt.RequireCompletionEvidence(publishFolder);
+        if(_configuredPublishFolder is null||!PathsEqual(_configuredPublishFolder,publishFolder))
+            throw new IOException("Deployment success path differs from the configured release.");
+        DeploymentPathSafety.RequirePlainTree(publishFolder);
         if(File.Exists(Path.Combine(publishFolder,TechnologyPackageOnlyMarker)))
             throw new IOException("Package-only output cannot be marked as a successful deployment.");
         if(_classicActivation is not null||File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
@@ -3947,6 +3997,12 @@ public sealed partial class DeploymentService
     public async Task RestartAppAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
         var iis = Iis();
+        if(_iisAttempt is {IsDisposed:false})
+        {
+            RequireOwnedIisTarget(profile,requireMutation:true);
+            await RequireObservedSiteIdentityAsync(profile,ct);
+        }
+        await iis.RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
         await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
         await iis.TransitionAsync("apppool", profile.AppPoolName, "Started", ct);
         await iis.TransitionAsync("site", profile.SiteName, "Started", ct);

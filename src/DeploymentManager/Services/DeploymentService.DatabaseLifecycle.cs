@@ -9,8 +9,8 @@ public sealed partial class DeploymentService
     // IIS target before invoking any provider mutation.
     public async Task PrepareDatabaseForActivationAsync(DeploymentProfile profile,string publishFolder,CancellationToken ct=default)
     {
-        if(_iisAttempt is not {IsDisposed:false,MutationStarted:true,Resolved:false})
-            throw new IOException("Database preparation requires an active deployment attempt.");
+        RequireOwnedIisTarget(profile,requireMutation:true);
+        await RequireObservedSiteIdentityAsync(profile,ct);
         var states=await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct);
         if(states.Site!="Stopped"||states.Pool!="Stopped")
             throw new IOException("Database preparation requires the selected site and pool to be stopped.");
@@ -19,6 +19,10 @@ public sealed partial class DeploymentService
         if(string.IsNullOrWhiteSpace(actual)||!PathsEqual(actual,publishFolder))
             throw new IOException("Database preparation target path differs from configured IIS path.");
         await RequireDeploymentRecoveryPointAsync(profile,ct);
+        RequireOwnedIisTarget(profile,requireMutation:true);
+        await RequireObservedSiteIdentityAsync(profile,ct);
+        if(await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct)!=("Stopped","Stopped"))
+            throw new IOException("IIS state changed during recovery verification; database preparation blocked.");
         if(_classicActivation is not null||File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
         {
             RequireCurrentClassicRelease(profile,publishFolder,staging:false,ct);

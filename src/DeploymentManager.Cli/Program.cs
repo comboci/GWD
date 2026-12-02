@@ -180,7 +180,8 @@ internal static class CliApplication
             previousSitePath = await deployment.GetSitePhysicalPathAsync(profile);
             if (!deployment.IsFullRedeployRecovery)
             {
-                // Preserve the legacy CLI backup path for ordinary deployments.
+                // Validate legacy backup storage before stopping IIS.
+                await deployment.PrepareLegacyFileBackupRootAsync(profile,ProjectBackupRoot(profile));
                 deployment.IisStage("STOP", "RUNNING");
                 await deployment.StopSiteForDeploymentAsync(profile);
                 deployment.IisStage("STOP", "PASS");
@@ -188,8 +189,8 @@ internal static class CliApplication
                 preparationPhase = "backup";
                 deployment.IisStage("BACKUP", "RUNNING");
                 backup = CreateBackup(profile);
-                preparationPhase = "preserve production settings";
-                PreserveProductionSettings(profile, stage);
+                // Shared activation preserves literal production settings and
+                // validates release integrity; CLI must not apply wildcard overlays.
                 deployment.IisStage("BACKUP", "PASS");
             }
             // Recovery uses the shared engine's prevalidated staging and owned,
@@ -276,9 +277,12 @@ internal static class CliApplication
         var requested = args.Get("to") ?? "latest";
         var backup = requested.Equals("latest", StringComparison.OrdinalIgnoreCase) ? backups.FirstOrDefault() : backups.FirstOrDefault(x => Path.GetFileName(x).Equals(requested, StringComparison.OrdinalIgnoreCase));
         if (backup is null) throw new CliFailure(9, "Requested backup was not found.");
+        if(profile.DeploymentLayout!="Single Folder"||profile.UseDefaultIisWebsite)
+            throw new CliFailure(2,"Manual rollback requires a dedicated Single Folder site.");
         var (runner, deployment, _) = CreateEngine();
         using var iisAttempt = deployment.BeginIisAttempt(profile);
         await deployment.ValidateIisPreflightAsync(profile);
+        var prepared=DeploymentPathSafety.Normalize(profile.HostingRoot)+".__cli_prepared_"+Guid.NewGuid().ToString("N");
         var displacedOriginal = false;
         var replacementStarted = false;
         var failed = profile.HostingRoot.TrimEnd('\\') + ".__cli_failed_" + DateTime.Now.ToString("yyyyMMddHHmmss") + "_" + Guid.NewGuid().ToString("N");
@@ -287,25 +291,31 @@ internal static class CliApplication
             DeploymentPathSafety.RequireSeparate(backup, profile.HostingRoot);
             DeploymentPathSafety.RequirePlainTree(backup);
             DeploymentPathSafety.RequirePlainTree(profile.HostingRoot);
-            BackupIntegrity.Require(backup, profile.ApplicationName, profile.HostingRoot);
+            await deployment.ValidateManualRollbackLocationAsync(profile,backup,prepared);
+            DeploymentCapacityGuard.Check(Path.GetDirectoryName(prepared)!,DeploymentCapacityGuard.EstimateCopyBytes(backup,CancellationToken.None),null,0);
+            var approved=BackupIntegrity.PrepareVerifiedCopy(backup,prepared,profile.ApplicationName,profile.HostingRoot);
             await deployment.StopSiteForDeploymentAsync(profile);
-            BackupIntegrity.Require(backup, profile.ApplicationName, profile.HostingRoot);
+            BackupIntegrity.Verify(prepared,approved.Inventory);
+            await deployment.PrepareManualRollbackDataAsync(profile,prepared);
             // Write-ahead recovery evidence before the first folder move/copy.
             // If journal persistence fails, abort before changing hosted files;
             // the CLI's existing pre-swap catch path restores original IIS states.
             deployment.RecordExternallyManagedFileMutation();
             if (Directory.Exists(profile.HostingRoot)) { Directory.Move(profile.HostingRoot, failed); displacedOriginal = true; }
             replacementStarted = true;
-            var restoreManifest = BackupIntegrity.Require(backup, profile.ApplicationName, profile.HostingRoot);
-            CopyTree(backup, profile.HostingRoot);
-            BackupIntegrity.Verify(profile.HostingRoot, restoreManifest.Inventory);
-            await deployment.ConfigureIisAsync(profile, profile.HostingRoot);
+            // The approved copy and current persistent data are prepared before
+            // the first move. Retain the displaced live payload for recovery.
+            Directory.Move(prepared,profile.HostingRoot);
             await deployment.RestartAppAsync(profile);
             var engineHealth = await deployment.HealthCheckAsync(profile);
             deployment.RecordDeploymentHealth(engineHealth.Classification + "; " + engineHealth.Detail);
             if (!engineHealth.Ok) throw new CliFailure(5, engineHealth.Detail);
             var health = await HealthWithRetryAsync(profile, 4, TimeSpan.FromSeconds(3));
             if (!health.Passed) throw new IOException("Restored backup failed health check.");
+            await deployment.VerifyDatabaseAfterStartupAsync(profile);
+            var api=await deployment.VerifyRunningApiReleaseAsync(profile,profile.HostingRoot);
+            var frontend=await deployment.VerifyRunningFrontendReleaseAsync(profile,profile.HostingRoot);
+            if(!api.Ok||!frontend.Ok)throw new IOException("Restored release identity failed: "+api.Detail+"; "+frontend.Detail);
             // Keep the displaced original until the successful attempt is durably resolved.
             // If resolution fails, the catch path still needs these files for recovery.
             deployment.ResolveIisAttempt();
@@ -473,7 +483,7 @@ internal static class CliApplication
         var path = Path.Combine(root, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + SafeName(DetectVersion(profile.HostingRoot) ?? "unknown") + "-" + Guid.NewGuid().ToString("N"));
         var staging = Path.Combine(root, ".incomplete-" + Path.GetFileName(path));
         var inventory = BackupIntegrity.Capture(profile.HostingRoot);
-        CopyTree(profile.HostingRoot, staging);
+        BackupIntegrity.CopyNewTree(profile.HostingRoot, staging,validateDestinationDirectory:DeploymentService.RequirePrivateBackupDirectory);
         // Equal file counts and aggregate sizes cannot establish a recoverable backup.
         // Compare each relative path and its SHA256 before permitting deployment.
         var sourceFiles = Directory.EnumerateFiles(profile.HostingRoot, "*", SearchOption.AllDirectories)
@@ -492,16 +502,9 @@ internal static class CliApplication
         BackupIntegrity.Verify(staging, inventory);
         BackupIntegrity.Verify(profile.HostingRoot, inventory);
         Directory.Move(staging, path);
+        BackupIntegrity.Verify(path,inventory);
         BackupIntegrity.Complete(path, profile.ApplicationName, profile.HostingRoot, inventory);
         return path;
-    }
-
-    private static void PreserveProductionSettings(DeploymentProfile profile, string stage)
-    {
-        if (!Directory.Exists(profile.HostingRoot)) return;
-        foreach (var pattern in profile.PreserveProductionFiles ?? [])
-        foreach (var source in Directory.EnumerateFiles(profile.HostingRoot, pattern, SearchOption.TopDirectoryOnly))
-            File.Copy(source, Path.Combine(stage, Path.GetFileName(source)), true);
     }
 
     private static void ValidatePublishedOutput(DeploymentProfile profile, string stage)
@@ -547,23 +550,6 @@ internal static class CliApplication
     private static void EnsureAdministrator() { if (!IsAdministrator()) throw new CliFailure(8, "Administrator access is required."); }
     private static bool IsAdministrator() { try { using var id = WindowsIdentity.GetCurrent(); return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator); } catch { return false; } }
     private static long FreeBytes(string path) { try { var root = Path.GetPathRoot(Path.GetFullPath(path)); return root is null ? 0 : new DriveInfo(root).AvailableFreeSpace; } catch { return 0; } }
-    private static void CopyTree(string source, string target)
-    {
-        DeploymentPathSafety.RequireSeparate(source, target);
-        DeploymentPathSafety.RequirePlainTree(source);
-        DeploymentPathSafety.RequirePlainTree(target);
-        foreach (var dir in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
-            Directory.CreateDirectory(Path.Combine(target, Path.GetRelativePath(source, dir)));
-        Directory.CreateDirectory(target);
-        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-        {
-            var dest = Path.Combine(target, Path.GetRelativePath(source, file));
-            DeploymentPathSafety.Normalize(file);
-            DeploymentPathSafety.Normalize(dest);
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            File.Copy(file, dest, true);
-        }
-    }
     private static string SafeName(string value) { foreach (var c in Path.GetInvalidFileNameChars()) value = value.Replace(c, '-'); return value.Trim(); }
     private static string? DetectVersion(string folder) { try { var state = Path.Combine(folder, ".smart-deploy-state.json"); if (File.Exists(state)) { using var doc = JsonDocument.Parse(File.ReadAllText(state)); if (doc.RootElement.TryGetProperty("SourceVersion", out var v)) return v.GetString(); if (doc.RootElement.TryGetProperty("sourceVersion", out v)) return v.GetString(); } var dll = Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*.dll", SearchOption.TopDirectoryOnly).FirstOrDefault() : null; return dll is null ? null : FileVersionInfo.GetVersionInfo(dll).FileVersion; } catch { return null; } }
     private static string Redact(string text) => SecretRedactor.Redact(text);

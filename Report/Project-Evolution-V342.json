@@ -1,0 +1,33 @@
+{
+  "version": "V342.0.0",
+  "parent": "e8c95a81341446f16bd9ef2f045076b53d5cc7e5",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Manual CLI rollback now prepares a new sibling from the same locked completion receipt and approved inventory before STOP; verifies before first move; preserves current persistent data/settings, checks release integrity before/after overlay and verifies database and live release identity. Avoid raw live copy and unnecessary IIS reconfiguration; retain displaced original.",
+    "Automatic rollback now refuses old-only data/settings that could resurrect deleted records and verifies exact current persistent inventories. Immutable browser/classic contracts retain their dedicated inventory checks without mutable overlays. Legacy CLI wildcard settings overlay removed in favor of shared literal-path activation.",
+    "Bind generic STOP/configure/database/start and recovery compensation to current owned target; capture/recheck actual numeric site ID; success requires mutation, health/commit PASS and exact configured release path. Repeated preflight no longer discards approved backup evidence.",
+    "Coordinated recovery requires both site and pool stopped; verify restored file DB against approved artifact hash before publishing drill receipt. Online SQLite backup additionally compares observed numeric site ID; its database-only scope remains distinct.",
+    "Unify bounded recovery receipt publication, private legacy CLI backup storage preflight and no-overwrite recovery copy. Add Windows smoke regression cases, targeted source guards, and portable filesystem rollback oracle."
+  ],
+  "validation": {
+    "nativeV339": "PASS 8/8 rerun on Linux; Git blob e59e12e99779987468cd3a37744c51e06c517b94.",
+    "nativeV340": "PASS 8/8 rerun on Linux; Git blob c9b8c5321aba93c49cf5d95eb66d8e5653c0062d.",
+    "portableV341": "PASS 12/12 rerun; Git blob ba146585c552537cb0f3fc1eb4d533c473f8edbf. Portable model, not Windows integration.",
+    "portableV342": "PASS 12/12 filesystem policy oracle in Linux; verified executed/committed Git blob c046ae3c3844b01862568d12310828fe588b69c8. Does not execute Windows C# implementation.",
+    "candidateReadback": "PASS 29/29 targeted candidate Git-blob source assertions (including exact blob identity of four executed portable tests); 23 earlier source assertions passed. Full Node and compiled Windows suites NOT_RUN.",
+    "windowsBuild": "NOT_RUN",
+    "windowsSmoke": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sqlServer": "NOT_RUN",
+    "powershellRuntime": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "fullNodeSuite": "NOT_RUN",
+    "portableTotal": "PASS 40/40 across the four actual Linux executions; Python SQLite 3.46.1 plus filesystem policy oracle.",
+    "startedAtLocal": "2026-12-02T22:12:14+03:30"
+  },
+  "limitations": [
+    "Windows/.NET SDK/PowerShell/IIS/SQL Server not available in current container. Real GUI, Windows build, compiled smoke and actual IIS site-ID query not executed.",
+    "Conservative fail-closed change: historical-only protected paths, unsupported immutable manual rollback, missing qualified release manifests or broad legacy backup ACLs block rollback. Explicit isolated recovery/review required. No deletion of historical backups to reconcile data.",
+    "Generic rollback protects declared/conventional persistent directories and declared files, not unknown application-specific mutable paths; online SQLite database-only backup does not prove effective runtime connection or capture external assets. External administrator races and ACL/volume identity are not a distributed transaction. No production changes or automatic data restoration."
+  ]
+}

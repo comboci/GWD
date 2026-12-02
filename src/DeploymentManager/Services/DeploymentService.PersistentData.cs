@@ -76,6 +76,8 @@ public sealed partial class DeploymentService
     {
         var target = DeploymentPathSafety.RequireExclusiveLocalTarget(profile.HostingRoot);
         var inventory = await Iis().CheckedAsync("list vdir /xml", ct);
+        if(inventory.Output.Contains("[... earlier process output omitted",StringComparison.Ordinal))
+            throw new IOException("IIS inventory was truncated; physical target cannot be verified.");
         var vdirs = IisInventoryParser.ParseVirtualDirectories(inventory.Output);
         var rootName = profile.SiteName + "/";
         if (!vdirs.TryGetValue(rootName, out var physical) ||
@@ -161,6 +163,128 @@ public sealed partial class DeploymentService
             VerifyRecoveryInventory(previous, inventory, ct);
             _runner.Report("[DATA] Verified preserved directory: " + relative + "; entries=" + inventory.Count);
         }
+    }
+
+    // Rollback is a release operation, not a historical data restore. The
+    // old backup may contain records deleted since its capture. Never merge
+    // those old-only entries back into the live application.
+    private void PreserveRollbackPersistentData(DeploymentProfile profile,string live,string prepared,CancellationToken ct)
+    {
+        DeploymentPathSafety.RequireSeparate(live,prepared);
+        DeploymentPathSafety.RequirePlainTree(live);
+        DeploymentPathSafety.RequirePlainTree(prepared);
+        if(!Directory.Exists(live)||!Directory.Exists(prepared))
+            throw new IOException("Rollback requires both the current and prepared application trees.");
+        var browserLive=ExistsRegularFile(Path.Combine(live,BrowserReleaseManifest));
+        var browserPrior=ExistsRegularFile(Path.Combine(prepared,BrowserReleaseManifest));
+        var classicLive=ExistsRegularFile(Path.Combine(live,ClassicReleaseManifest));
+        var classicPrior=ExistsRegularFile(Path.Combine(prepared,ClassicReleaseManifest));
+        if(browserLive||browserPrior||classicLive||classicPrior)
+        {
+            if(browserLive!=browserPrior||classicLive!=classicPrior||browserPrior&&classicPrior)
+                throw new IOException("Rollback release technology differs; no mutable overlay is authorized.");
+            if(GetPersistentDirectories(profile,live).Length!=0||GetPersistentDirectories(profile,prepared).Length!=0)
+                throw new IOException("Immutable release contains mutable directories; isolated recovery required.");
+            if(browserPrior){RequireBrowserProfile(profile);_=ReadBrowserRelease(prepared,ct);}
+            else{RequireClassicProfile(profile);_=ReadClassicRelease(prepared,ct);}
+            // These contracts already bind their complete file inventory.
+            // Do not overlay Core configuration onto them.
+            return;
+        }
+        var directories=GetPersistentDirectories(profile,live).Concat(GetPersistentDirectories(profile,prepared))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var inventories=new Dictionary<string,Dictionary<string,string>>(StringComparer.OrdinalIgnoreCase);
+        foreach(var relative in directories)
+        {
+            ct.ThrowIfCancellationRequested();
+            var current=DeploymentPathSafety.RelativeFile(live,relative);
+            var prior=DeploymentPathSafety.RelativeFile(prepared,relative);
+            if(!Directory.Exists(current))
+                throw new IOException("Rollback would resurrect an absent persistent directory: "+relative);
+            var inventory=CaptureRecoveryInventory(current,ct);
+            if(Directory.Exists(prior)&&CaptureRecoveryInventory(prior,ct).Keys.Any(key=>!inventory.ContainsKey(key)))
+                throw new IOException("Rollback would resurrect historical-only persistent entries: "+relative+". Review an isolated data recovery instead.");
+            inventories.Add(relative,inventory);
+        }
+        var files=new List<(string Source,string Destination,string Hash)>();
+        foreach(var relative in (profile.PreserveProductionFiles??[]).Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var current=DeploymentPathSafety.RelativeFile(live,relative);
+            var prior=DeploymentPathSafety.RelativeFile(prepared,relative);
+            if(Directory.Exists(current)||Directory.Exists(prior))
+                throw new IOException("Preserved production file conflicts with a directory: "+relative);
+            if(!ExistsRegularFile(current))
+            {
+                if(ExistsRegularFile(prior))throw new IOException("Rollback would resurrect an absent production file: "+relative);
+                continue;
+            }
+            files.Add((current,prior,WorkspaceSynchronizer.Hash(current)));
+        }
+        // All compatibility checks precede any writes to the prepared copy.
+        PreservePersistentDirectories(profile,live,prepared,ct);
+        foreach(var file in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            using var input=new FileStream(file.Source,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input))!=file.Hash)
+                throw new IOException("Production settings changed during rollback preparation.");
+            input.Position=0;
+            Directory.CreateDirectory(Path.GetDirectoryName(file.Destination)!);
+            using(var output=new FileStream(file.Destination,FileMode.Create,FileAccess.Write,FileShare.None))
+            { input.CopyTo(output);output.Flush(true); }
+            if(WorkspaceSynchronizer.Hash(file.Destination)!=file.Hash)
+                throw new IOException("Preserved production file hash mismatch.");
+        }
+        foreach(var (relative,inventory) in inventories)
+        {
+            VerifyRecoveryInventory(DeploymentPathSafety.RelativeFile(live,relative),inventory,ct);
+            VerifyRecoveryInventory(DeploymentPathSafety.RelativeFile(prepared,relative),inventory,ct);
+        }
+        foreach(var file in files)
+            if(WorkspaceSynchronizer.Hash(file.Source)!=file.Hash||WorkspaceSynchronizer.Hash(file.Destination)!=file.Hash)
+                throw new IOException("Production settings changed before rollback swap.");
+    }
+
+    public async Task ValidateManualRollbackLocationAsync(DeploymentProfile profile,string backup,string prepared,CancellationToken ct=default)
+    {
+        RequireOwnedIisTarget(profile,requireMutation:false);
+        await RequireExclusivePhysicalTargetAsync(profile,ct);
+        backup=DeploymentPathSafety.RequireExclusiveLocalTarget(backup);
+        prepared=DeploymentPathSafety.RequireExclusiveLocalTarget(prepared);
+        RecoveryPointContract.RequireSeparateFromProject(profile,backup);
+        DeploymentPathSafety.RequireSeparate(backup,prepared);
+        await RequireRecoveryRootOutsideIisAsync(backup,ct);
+        await RequireRecoveryRootOutsideIisAsync(prepared,ct);
+        RequirePrivateRecoveryDirectory(backup);
+    }
+
+    // CLI uses the same data-preserving preparation as automatic rollback.
+    public async Task PrepareManualRollbackDataAsync(DeploymentProfile profile,string prepared,CancellationToken ct=default)
+    {
+        if(profile.DeploymentLayout!="Single Folder"||profile.UseDefaultIisWebsite)
+            throw new IOException("Manual file rollback requires a dedicated Single Folder target.");
+        RequireOwnedIisTarget(profile,requireMutation:true);
+        await RequireObservedSiteIdentityAsync(profile,ct);
+        var states=await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct);
+        if(states.Site!="Stopped"||states.Pool!="Stopped")throw new IOException("Manual rollback preparation requires both IIS objects stopped.");
+        await Iis().RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
+        await RequireExclusivePhysicalTargetAsync(profile,ct);
+        if(!PathsEqual(Path.GetDirectoryName(DeploymentPathSafety.Normalize(prepared))!,Path.GetDirectoryName(DeploymentPathSafety.Normalize(profile.HostingRoot))!))
+            throw new IOException("Manual rollback prepared copy must be a sibling of the live target.");
+        // Do not overlay mutable files into immutable browser/classic contracts.
+        if(File.Exists(Path.Combine(prepared,BrowserReleaseManifest))||File.Exists(Path.Combine(prepared,ClassicReleaseManifest))||
+            File.Exists(Path.Combine(profile.HostingRoot,BrowserReleaseManifest))||File.Exists(Path.Combine(profile.HostingRoot,ClassicReleaseManifest)))
+            throw new IOException("Manual file rollback for browser/classic contracts requires their explicit release workflow.");
+        await RequireRecoveryRootOutsideIisAsync(prepared,ct);
+        if(HasIncompletePayload(prepared))throw new IOException("Incomplete backup release cannot be activated.");
+        ValidatePreparedRecoveryIntegrity(prepared);
+        PreserveRollbackPersistentData(profile,profile.HostingRoot,prepared,ct);
+        ValidatePreparedRecoveryIntegrity(prepared);
+        await RequireObservedSiteIdentityAsync(profile,ct);
+        await RequireExclusivePhysicalTargetAsync(profile,ct);
+        states=await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct);
+        if(states.Site!="Stopped"||states.Pool!="Stopped")throw new IOException("IIS state changed during manual rollback preparation.");
+        RequireOwnedIisTarget(profile,requireMutation:true);
     }
 
     private sealed record KeyringSettings(string? Path, bool RequiresUserProfile);

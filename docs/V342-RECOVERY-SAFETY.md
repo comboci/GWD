@@ -1,0 +1,7 @@
+# V342 recovery safety candidate
+
+Manual CLI rollback now prepares a sibling copy using the completed backup's locked receipt and original inventory before STOP. After STOP it verifies that copy, preserves current declared and conventional persistent directories and protected settings, checks the release integrity again, and moves the prepared copy rather than copying a backup into the live location. A legacy backup without a qualified release manifest, an immutable browser/classic manual rollback, or a stale-only mutable entry is refused. Automatic rollback uses the same conservative mutable-data policy; immutable release contracts retain their own inventories. No deleted data is automatically resurrected.
+
+Generic deployment requires the current owned site/pool/path lease, an observed numeric IIS site ID, and matching configured release for success. Coordinated recovery requires the site and pool stopped; database-only SQLite backup still does not stop IIS and rechecks the site ID. Restore drills remain isolated and never activate or overwrite the production database. Legacy CLI backup location must be private and outside IIS and other protected project trees.
+
+Windows acceptance is not established by portable tests. Run the existing Windows smoke and real isolated IIS/SQL/GUI acceptance using an explicitly authorized test environment. The portable filesystem oracle exercises the intended V342 rollback policy, not the C# engine.

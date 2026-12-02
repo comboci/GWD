@@ -464,6 +464,28 @@ public sealed class IisDeploymentAttempt : IDisposable
         try { InternalDiagnostics.Record(error, "Remove resolved IIS recovery marker"); }
         catch { }
     }
+    internal void AssertTarget(string site,string pool,string hostingRoot)
+    {
+        AssertOwnership();
+        if(Resolved)throw new IOException("Resolved IIS attempt cannot authorize a target operation.");
+        var normalized=DeploymentPathSafety.Normalize(hostingRoot);
+        var keys=new[]{"site:"+site,"pool:"+pool,"path:"+normalized}
+            .Select(x=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(x.ToUpperInvariant()))));
+        if(!string.Equals(_contentRoot,normalized,StringComparison.OrdinalIgnoreCase)||
+            !_targetKeys.ToHashSet(StringComparer.Ordinal).SetEquals(keys))
+            throw new IOException("IIS target/profile differs from the active deployment lease.");
+    }
+
+    internal void RequireCompletionEvidence(string publishFolder)
+    {
+        AssertOwnership();
+        if(Resolved||!MutationStarted||_contentRoot is null||
+            !DeploymentPathSafety.Contains(_contentRoot,DeploymentPathSafety.Normalize(publishFolder))||
+            !_states.TryGetValue("HEALTH",out var health)||health!="PASS"||
+            !_states.TryGetValue("COMMIT",out var commit)||commit!="PASS")
+            throw new IOException("Deployment success requires current target ownership, mutation and verified health/commit stages.");
+    }
+
     public void AssertOwnership()
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);

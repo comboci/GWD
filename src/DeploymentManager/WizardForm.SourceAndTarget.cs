@@ -397,6 +397,7 @@ public sealed partial class WizardForm
         {
             var selected = targetMode.SelectedItem?.ToString() ?? "Local Server";
             if (_profile.TargetMode == selected) return;
+            _deployment.CancelSourceInventoryPrefetch();
             _profile.TargetMode = selected;
             _profile.TargetHost = selected == "Local Server" ? Environment.MachineName : string.Empty;
             _profile.RemoteUserName = "";

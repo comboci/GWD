@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "V303-R",
+  "release": "V305-R",
   "baseline": {
     "release": "V289-R",
     "commit": "55dfad1ef8e3cdabd31be71d6903bcbad20b64d7"
@@ -110,9 +110,9 @@
       "file": "src/DeploymentManager/Services/DeploymentService.cs",
       "historicalBlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
       "v289BlobSha": "afc7931585eef8b5f49ae7625315f6ad86e01d02",
-      "currentBlobSha": "e98c7cc0f8b2e7d1e1c7fac2fc1896df09aba290",
+      "currentBlobSha": "2ffc1652bdd3478416f4d6db0674c9254788d502",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V303 resolves explicit deployment manifest source identity, corroborates literal build properties, retains deterministic legacy metadata, and shares the source release across staging markers; V302 fingerprint, strict live identity and recovery gates remain."
+      "reason": "V304 dedicated HTTP-only Portfolio deployment changes retained; V305 adds read-only source SHA256 prefetch lifecycle and consumes only completed advisory inventory after workspace lease; V303 release identity, V302 fingerprints, and existing IIS/SQL/recovery gates remain."
     },
     {
       "file": "src/DeploymentManager/Services/EmailNotificationService.cs",
@@ -214,9 +214,9 @@
       "file": "src/DeploymentManager/Services/WorkspaceSynchronizer.cs",
       "historicalBlobSha": "fc9d5f7a0d3b67fbde84271244aabb8a04c5e2bc",
       "v289BlobSha": "fc9d5f7a0d3b67fbde84271244aabb8a04c5e2bc",
-      "currentBlobSha": "46112c22ebe72c2d9ebbde2cf5d73048e7ecf420",
+      "currentBlobSha": "a4dfc939b074ed42bc69d0b5c5135507e49c084b",
       "status": "INTENTIONAL_CHANGE",
-      "reason": "V301 retains V300 exclusions and all four SHA256 inventory passes while reusing hash scratch state, bounding ordinary success logs and reporting exact bytes/time and terminal progress."
+      "reason": "V305 adopts a completed same-root recent source byte snapshot only after metadata rejection filtering, with ordinary full incoming hash fallback and mandatory final full independent source/workspace SHA256 verification and manifest gate; V300 exclusions and V301 progress/diagnostics retained."
     }
   ],
   "currentVerifiers": [
@@ -240,7 +240,8 @@
     "tests/verify-v300-source-exclusions.cjs",
     "tests/verify-v301-workspace-performance.cjs",
     "tests/verify-v302-fingerprint.cjs",
-    "tests/verify-v303-release-metadata.cjs"
+    "tests/verify-v303-release-metadata.cjs",
+    "tests/verify-v305-source-prefetch.cjs"
   ],
   "anchors": [
     {

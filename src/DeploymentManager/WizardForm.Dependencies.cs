@@ -12,6 +12,7 @@ public sealed partial class WizardForm
     private void SelectBuildMode(string selected)
     {
         if (string.Equals(_profile.BuildMode, selected, StringComparison.Ordinal)) return;
+        _deployment.CancelSourceInventoryPrefetch();
         _profile.BuildMode = selected;
         ApplyCurrentDependencyMode(_dependencyModes.ForBuild(selected));
     }

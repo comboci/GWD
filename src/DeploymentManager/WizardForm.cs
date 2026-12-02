@@ -774,6 +774,7 @@ public sealed partial class WizardForm : Form
         _autoDeployCts?.Dispose();
         _autoDeployCts = null;
         _deployment.ResetPerformanceSnapshot();
+        _deployment.CancelSourceInventoryPrefetch();
         InvalidateNavigationSourceReadiness();
         CancelBackgroundVerification();
         CancelEnvironmentScan();
@@ -910,6 +911,7 @@ public sealed partial class WizardForm : Form
         _navigationSourceKey = key;
         _navigationSourceReady = ready;
         _navigationSourceCheckedAt = Environment.TickCount64;
+        if (!ready) _deployment.CancelSourceInventoryPrefetch();
     }
 
     private bool EnsureNavigationSourceReadiness()
@@ -973,6 +975,7 @@ public sealed partial class WizardForm : Form
             {
                 _navigationSourceReady = ready;
                 _navigationSourceCheckedAt = Environment.TickCount64;
+                if (!ready) _deployment.CancelSourceInventoryPrefetch();
                 UpdateNavigationState();
             }
         }
@@ -1492,6 +1495,11 @@ public sealed partial class WizardForm : Form
             !_navigationSourceReady || _navigationSourceKey != NavigationSourceKey() ||
             (_pageIndex == 0 && _sourcePresenterFresh?.Invoke() != true) ||
             _profile.TargetMode == "Remote IIS Server") return;
+        // Start after accepted source preview, before the independent environment
+        // prefetch de-duplication. No source/target writes or build commands.
+        if (_profile.BuildMode is "Fast IIS Update" or "Fast Local Test")
+            _deployment.StartSourceInventoryPrefetch(_profile.SourceFolder, _profile.ApiProjectPath);
+        else _deployment.CancelSourceInventoryPrefetch();
         var key = CurrentLaterKey();
         if (_backgroundVerifyCts is not null)
         {
@@ -2804,6 +2812,7 @@ public sealed partial class WizardForm : Form
         if (_ownedResourcesReleased) return;
         _ownedResourcesReleased = true;
         _acceptUiLogLines = false;
+        _deployment.CancelSourceInventoryPrefetch();
         CancelNavigationSourceProbe();
         CancelBackgroundVerification();
         CancelEnvironmentScan();

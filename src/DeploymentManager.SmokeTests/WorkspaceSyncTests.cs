@@ -257,6 +257,57 @@ internal static class WorkspaceSyncTests
         Check(ReadVersion() == "", "Ambiguous legacy version fails closed");
         Write(metadataRoot, "version.json", "{\"Version\":\"old-legacy\"}");
         Check(ReadVersion() == "old-legacy", "Consistent legacy version declarations accepted");
+        // V304: speculative capture is read-only and the initial scan may be
+        // adopted only after a same-root name/metadata recheck; final content
+        // scans are still independent and authoritative.
+        var warmSource = Path.Combine(root, "warm-source");
+        var warmWorkspace = Path.Combine(root, "warm-workspace");
+        Write(warmSource, "src/input.txt", "a");
+        var captureSource = typeof(WorkspaceSynchronizer).GetMethod("CaptureSourceInventory", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var syncWithInventory = typeof(WorkspaceSynchronizer).GetMethod("SyncWithSourceInventory", BindingFlags.Static | BindingFlags.NonPublic)!;
+        object CaptureWarm() => captureSource.Invoke(null, new object[] { warmSource, CancellationToken.None })!;
+        var warmLogs = new List<string>();
+        WorkspaceSynchronizer.Result UseWarm(object inventory, string? source = null) =>
+            (WorkspaceSynchronizer.Result)syncWithInventory.Invoke(null, new object?[] { source ?? warmSource, warmWorkspace,
+                (Action<string>)warmLogs.Add, CancellationToken.None, null, inventory })!;
+        var warm = CaptureWarm();
+        Check(!Directory.Exists(warmWorkspace) && !File.Exists(Path.Combine(warmSource, ".gwd-workspace-manifest.json")),
+            "Read-only prefetch never creates or modifies workspace or source manifest");
+        Check(UseWarm(warm).Verified == 1 && warmLogs.Any(l => l.Contains("Prefetch adopted:")) &&
+            warmLogs.Any(l => l.Contains("Validate prefetched source metadata completed:") && l.Contains("hashBytes=0;")) &&
+            warmLogs.Any(l => l.Contains("Verify incoming source completed:") && l.Contains("hashBytes=1;")) &&
+            warmLogs.Any(l => l.Contains("Verify synchronized workspace completed:") && l.Contains("hashBytes=1;")),
+            "Completed prefetch avoids one timed byte scan but retains both final full SHA256 passes");
+        warm = CaptureWarm();
+        Write(warmSource, "src/added.txt", "b");
+        warmLogs.Clear();
+        Check(UseWarm(warm).Added == 1 && warmLogs.Any(l => l.Contains("Prefetch rejected:")) &&
+            warmLogs.Any(l => l.Contains("Incoming source scan completed:") && l.Contains("hashBytes=2;")),
+            "Changed file inventory rejects prefetch before workspace mutation and uses full initial scan");
+        warm = CaptureWarm();
+        var warmFile = Path.Combine(warmSource, "src", "input.txt");
+        var warmStamp = File.GetLastWriteTimeUtc(warmFile);
+        var warmCreated = File.GetCreationTimeUtc(warmFile);
+        var warmManifest = File.ReadAllText(Path.Combine(warmWorkspace, ".gwd-workspace-manifest.json"));
+        File.WriteAllText(warmFile, "z");
+        File.SetLastWriteTimeUtc(warmFile, warmStamp);
+        File.SetCreationTimeUtc(warmFile, warmCreated);
+        warmLogs.Clear();
+        bool staleBytesBlocked = false;
+        try { UseWarm(warm); }
+        catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException inner &&
+            inner.Message.Contains("Build/Publish blocked")) { staleBytesBlocked = true; }
+        Check(staleBytesBlocked && warmLogs.Any(l => l.Contains("Prefetch adopted:")) &&
+            File.ReadAllText(Path.Combine(warmWorkspace, ".gwd-workspace-manifest.json")) == warmManifest,
+            "Same-size same-timestamp mutation after capture fails final byte verification without manifest promotion");
+        Check(WorkspaceSynchronizer.Sync(warmSource, warmWorkspace, _ => { }).Updated == 1,
+            "Ordinary next attempt repairs stale workspace after rejected byte verification");
+        var differentSource = Path.Combine(root, "other-warm-source");
+        Write(differentSource, "src/input.txt", "q");
+        warmLogs.Clear();
+        Check(UseWarm(CaptureWarm(), differentSource).Verified == 1 &&
+            warmLogs.Any(l => l.Contains("Prefetch not adopted: source root changed")),
+            "Different source root cannot consume speculative evidence");
         Console.WriteLine("WORKSPACE REGRESSION TESTS COMPLETE");
     }
 }

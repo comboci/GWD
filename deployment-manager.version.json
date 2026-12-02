@@ -1,6 +1,6 @@
 {
-  "version": "304.0.0",
+  "version": "305.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V304 — dedicated HTTP-only NSP Portfolio workflow on V303; embedded deployment scripts and release identity gate; existing profiles unchanged"
+  "commitNote": "V305 — read-only source SHA256 prefetch; preserves V304 dedicated HTTP-only Portfolio workflow; Windows acceptance pending"
 }

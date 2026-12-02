@@ -11,6 +11,13 @@ public static class WorkspaceSynchronizer
         internal IReadOnlyDictionary<string, string> VerifiedSourceFiles { get; init; } =
             new Dictionary<string, string>();
     }
+    // Advisory snapshot only. Never persisted, and consumed at most once.
+    internal sealed record FileStamp(long Length, long LastWriteTicks, long CreationTicks);
+    internal sealed record SourceInventory(string Root, long CompletedAt, long CaptureMs,
+        IReadOnlyDictionary<string, string> Hashes, IReadOnlyDictionary<string, FileStamp> Stamps);
+    private sealed class StaleInventoryException(string message) : IOException(message) { }
+    private const long MaxPrefetchAgeMs = 5 * 60 * 1000;
+
     private const string Manifest = ".gwd-workspace-manifest.json";
     private static readonly HashSet<string> ExcludedDirectories = new(StringComparer.OrdinalIgnoreCase)
         { ".git", ".worktrees", "IIS-Publish", "bin", "obj", "node_modules", ".vs", "dist", "out",
@@ -75,8 +82,21 @@ public static class WorkspaceSynchronizer
         return Convert.ToHexString(hash.GetHashAndReset());
     }
 
-    private static Dictionary<string, string> Scan(string root, CancellationToken ct, Action<string> log, string phase, Action<string, int, int?>? reportProgress)
+    private static FileStamp ReadStamp(string file)
     {
+        var info = new FileInfo(file);
+        if (!info.Exists || (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new StaleInventoryException("Prefetch input disappeared or became unsafe: " + file);
+        return new(info.Length, info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks);
+    }
+
+    private static Dictionary<string, string> Scan(string root, CancellationToken ct, Action<string> log, string phase, Action<string, int, int?>? reportProgress,
+        Dictionary<string, FileStamp>? capture = null, SourceInventory? prefetched = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        if ((capture is not null || prefetched is not null) &&
+            (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
+            throw new StaleInventoryException("Prefetch cannot use a linked source root.");
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         var progress = System.Diagnostics.Stopwatch.StartNew();
@@ -98,11 +118,28 @@ public static class WorkspaceSynchronizer
                 if (attributes.HasFlag(FileAttributes.Directory)) Visit(entry);
                 else
                 {
-                    files.Add(relative, Hash(entry, ct, buffer, hash, out var bytesRead));
-                    hashedBytes += bytesRead;
+                    if (prefetched is not null)
+                    {
+                        if (!prefetched.Stamps.TryGetValue(relative, out var stamp) || stamp != ReadStamp(entry) ||
+                            !prefetched.Hashes.TryGetValue(relative, out var digest))
+                            throw new StaleInventoryException("Prefetched source names or metadata changed: " + relative);
+                        files.Add(relative, digest);
+                    }
+                    else
+                    {
+                        var before = capture is null ? null : ReadStamp(entry);
+                        files.Add(relative, Hash(entry, ct, buffer, hash, out var bytesRead));
+                        hashedBytes += bytesRead;
+                        if (before is not null)
+                        {
+                            if (before != ReadStamp(entry) || before.Length != bytesRead)
+                                throw new StaleInventoryException("Source changed during prefetch: " + relative);
+                            capture!.Add(relative, before);
+                        }
+                    }
                     if (progress.Elapsed >= TimeSpan.FromSeconds(2))
                     {
-                        log($"[WORKSPACE] {phase}: {files.Count:N0} files hashed; still running.");
+                        log($"[WORKSPACE] {phase}: {files.Count:N0} files {(prefetched is null ? "hashed" : "metadata checked")}; still running.");
                         reportProgress?.Invoke(phase, files.Count, null);
                         progress.Restart();
                     }
@@ -111,9 +148,51 @@ public static class WorkspaceSynchronizer
         }
         try { Visit(root); }
         finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
+        ct.ThrowIfCancellationRequested();
+        if (prefetched is not null && files.Count != prefetched.Hashes.Count)
+            throw new StaleInventoryException("Prefetched source inventory count changed.");
         log($"[WORKSPACE] {phase} completed: {files.Count:N0} files. hashBytes={hashedBytes}; elapsedMs={elapsed.ElapsedMilliseconds}");
         reportProgress?.Invoke(phase, files.Count, files.Count);
         return files;
+    }
+
+    // Read-only, advisory work: no workspace lease, manifest write or compiler.
+    internal static SourceInventory CaptureSourceInventory(string source, CancellationToken ct)
+    {
+        source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var stamps = new Dictionary<string, FileStamp>(StringComparer.Ordinal);
+        var hashes = Scan(source, ct, _ => { }, "Read-only source prefetch", null, capture: stamps);
+        return new(source, Environment.TickCount64, elapsed.ElapsedMilliseconds,
+            new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(hashes),
+            new System.Collections.ObjectModel.ReadOnlyDictionary<string, FileStamp>(stamps));
+    }
+
+    private static Dictionary<string, string>? TryUseSourceInventory(string source, SourceInventory? inventory,
+        Action<string> log, CancellationToken ct, Action<string, int, int?>? reportProgress)
+    {
+        if (inventory is null) return null;
+        ct.ThrowIfCancellationRequested();
+        var age = Environment.TickCount64 - inventory.CompletedAt;
+        if (!string.Equals(source, inventory.Root, StringComparison.OrdinalIgnoreCase) ||
+            age < 0 || age > MaxPrefetchAgeMs)
+        {
+            log("[WORKSPACE] Prefetch not adopted: source root changed or snapshot expired.");
+            return null;
+        }
+        try
+        {
+            // Metadata is only an inexpensive rejection filter, NEVER proof of bytes.
+            // Verify still independently hashes current incoming and destination files.
+            var expected = Scan(source, ct, log, "Validate prefetched source metadata", reportProgress, prefetched: inventory);
+            log($"[WORKSPACE] Prefetch adopted: {expected.Count:N0} files; captureMs={inventory.CaptureMs}; ageMs={age}; final incoming/workspace SHA256 remains mandatory.");
+            return expected;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log("[WORKSPACE] Prefetch rejected: " + ex.Message + "; performing full incoming SHA256 scan.");
+            return null;
+        }
     }
 
     // مقایسهٔ والد/فرزند باید برای ریشهٔ درایو نیز درست باشد؛ به ریشه جداکنندهٔ اضافی نچسبانید.
@@ -123,14 +202,19 @@ public static class WorkspaceSynchronizer
             ? parent : parent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     public static Result Sync(string source, string workspace, Action<string> log, CancellationToken ct = default,
-        Action<string, int, int?>? reportProgress = null)
+        Action<string, int, int?>? reportProgress = null) =>
+        SyncWithSourceInventory(source, workspace, log, ct, reportProgress, null);
+
+    internal static Result SyncWithSourceInventory(string source, string workspace, Action<string> log, CancellationToken ct,
+        Action<string, int, int?>? reportProgress, SourceInventory? inventory)
     {
         // مسیر ریشهٔ درایو باید جداکنندهٔ پایانی خود را حفظ کند؛ C:\\ با C: یکسان نیست.
         source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
         workspace = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
         if (IsSameOrNested(source, workspace) || IsSameOrNested(workspace, source))
             throw new InvalidOperationException("Incoming source and workspace must be separate, non-nested directories.");
-        var expected = Scan(source, ct, log, "Incoming source scan", reportProgress);
+        var expected = TryUseSourceInventory(source, inventory, log, ct, reportProgress)
+            ?? Scan(source, ct, log, "Incoming source scan", reportProgress);
         Directory.CreateDirectory(workspace);
         var actual = Scan(workspace, ct, log, "Existing workspace scan", reportProgress);
         int added = 0, updated = 0, removed = 0, unchanged = 0;

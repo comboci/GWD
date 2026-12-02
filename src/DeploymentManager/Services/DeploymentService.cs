@@ -13,6 +13,10 @@ public sealed partial class DeploymentService
     private readonly CommandRunner _runner;
     private readonly SqlServerService _sql;
     private readonly AppDataService _appData;
+    private readonly SourceInventoryPrefetch _sourceInventoryPrefetch = new();
+
+    internal void StartSourceInventoryPrefetch(string source, string api) => _sourceInventoryPrefetch.Start(source, api);
+    internal void CancelSourceInventoryPrefetch() => _sourceInventoryPrefetch.Cancel();
     private SmartDeployState? _lastPreparedState;
     private string? _activeRollbackFolder;
     private string? _activeDisplacedFolder;
@@ -1038,7 +1042,7 @@ public sealed partial class DeploymentService
         if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase))
         {
             var incoming = profile.SourceFolder;
-            _runner.Report("[WORKSPACE] Starting required source/workspace verification. No separate diagnostic source scan.");
+            _runner.Report("[WORKSPACE] Starting required source/workspace verification. Completed advisory prefetch may supply the initial snapshot only.");
             var sync = trace.Measure("Stable workspace sync", () => PrepareStableWorkspace(profile, ct), "Synchronizes changed source files for every source-based mode while preserving node_modules/bin/obj build caches.");
             profile = sync.Profile;
             verifiedFastInputs = sync.VerifiedSourceFiles;
@@ -1620,8 +1624,12 @@ public sealed partial class DeploymentService
         var workspaceApi = Path.Combine(workspaceFull, apiRelative);
         if (!File.Exists(sourceProfile.ApiProjectPath) || WorkspaceSynchronizer.IsExcluded(apiRelative)) throw new FileNotFoundException("API project must exist in non-excluded incoming source.", sourceProfile.ApiProjectPath);
 
-        var sync = WorkspaceSynchronizer.Sync(sourceRoot, workspaceFull, _runner.Report, ct,
-            (phase, done, total) => LastPerformanceSnapshot?.UpdateWork(phase, done, total));
+        // PublishAsync owns the workspace lease before reaching this point.
+        // Consume a completed, same-source prefetch once; a direct engine call
+        // or missing/stale/unfinished prefetch uses the ordinary full scan.
+        var prefetched = _sourceInventoryPrefetch.Take(sourceProfile.SourceFolder, sourceProfile.ApiProjectPath);
+        var sync = WorkspaceSynchronizer.SyncWithSourceInventory(sourceRoot, workspaceFull, _runner.Report, ct,
+            (phase, done, total) => LastPerformanceSnapshot?.UpdateWork(phase, done, total), prefetched);
 
         var cloned = JsonSerializer.Deserialize<DeploymentProfile>(JsonSerializer.Serialize(sourceProfile))
             ?? throw new InvalidOperationException("Could not create the stable workspace build profile.");

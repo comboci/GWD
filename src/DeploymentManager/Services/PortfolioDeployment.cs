@@ -1,8 +1,3 @@
-using System.Diagnostics;
-using System.Reflection;
-using System.Security.Principal;
-using System.Text;
-using System.Text.Json;
 using GenericWeb.DeploymentManager.Models;
 
 namespace GenericWeb.DeploymentManager.Services;
@@ -31,7 +26,7 @@ public sealed record PortfolioDeploymentRequest
     public string BackupFolder { get; init; } = "";
     public string RestoreRoot { get; init; } = "";
     // Optional for direct script/test callers; the common UI requires it for
-    // activation operations and validates it under the adapter mutex.
+    // activation and backup operations and validates it under the adapter mutex.
     public string ExpectedActiveProof { get; init; } = "";
     // Bind the approved RestoreDrill to the exact manifest at execution.
     public string ExpectedBackupManifestHash { get; init; } = "";
@@ -50,7 +45,7 @@ public static class PortfolioDeployment
         "Invoke-PortfolioOperation.ps1","NSPPortfolio.Common.ps1","NSPPortfolio.Sql.ps1",
         "Install-NSPPortfolioIis.ps1","Initialize-NSPPortfolioSql.ps1","Activate-NSPPortfolioRelease.ps1",
         "Backup-NSPPortfolio.ps1","Test-NSPPortfolioRestore.ps1",
-        "NSPPortfolio.SQLite.ps1","Invoke-NSPPortfolioSqliteRecovery.ps1",
+        "NSPPortfolio.SQLite.ps1","Gwd.SQLiteBackup.ps1","Invoke-NSPPortfolioSqliteRecovery.ps1",
         "Sql/001_baseline.sql","Sql/002_workspace_receipts.sql","Sql/003_page_assets.sql"];
     public static bool IsReservedTarget(DeploymentProfile profile) =>
         string.Equals(profile.ApplicationName,Site,StringComparison.OrdinalIgnoreCase) ||
@@ -82,7 +77,7 @@ public static class PortfolioDeployment
             throw new ArgumentException("Invalid expected release manifest hash.");
         if(request.Operation is ("Validate" or "Health") && request.Apply)throw new ArgumentException("Validate and Health are read-only.");
         if(!string.IsNullOrEmpty(request.ExpectedActiveProof)&&(!request.Apply||
-            request.Operation is not ("Activate" or "Update" or "FastUpdate" or "Rollback")||
+            request.Operation is not ("Activate" or "Update" or "FastUpdate" or "Rollback" or "Backup")||
             !ValidActiveProof(request.ExpectedActiveProof)))
             throw new ArgumentException("Invalid expected active release proof.");
         if(request.Operation is "Validate" or "Install" or "Update" or "FastUpdate")
@@ -124,68 +119,13 @@ public static class PortfolioDeployment
         // paths, manifests, principals, SQL and backup/restore invariants.
     }
 
-    public static string WriteEmbeddedScripts(string directory)
-    {
-        Directory.CreateDirectory(directory);
-        var assembly=typeof(PortfolioDeployment).Assembly;
-        foreach(var file in ScriptFiles)
-        {
-            var target=Path.Combine(directory,file.Replace('/',Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            using var input=assembly.GetManifestResourceStream(ResourcePrefix+file)
-                ??throw new IOException("Missing embedded Portfolio deployment component: "+file);
-            using var output=new FileStream(target,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-            input.CopyTo(output);
-        }
-        return Path.Combine(directory,ScriptFiles[0]);
-    }
+    public static string WriteEmbeddedScripts(string directory) =>
+        TrustedContractScriptRunner.WriteResources(directory,typeof(PortfolioDeployment).Assembly,ResourcePrefix,ScriptFiles,ScriptFiles[0]);
 
-    public static async Task RunAsync(PortfolioDeploymentRequest request,IProgress<string> progress)
+    public static Task RunAsync(PortfolioDeploymentRequest request,IProgress<string> progress)
     {
         ValidateRequest(request);
-        if(request.Apply)
-        {
-            using var identity=WindowsIdentity.GetCurrent();
-            if(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
-                throw new UnauthorizedAccessException("Run GWD as administrator for Apply.");
-        }
-        // Only scripts embedded in this GWD assembly are executed. The selected
-        // package supplies verified publish files, never executable PS scripts.
-        var directory=Path.Combine(Path.GetTempPath(),"GwdPortfolio-"+Guid.NewGuid().ToString("N"));
-        try
-        {
-            var script=WriteEmbeddedScripts(directory);
-            var input=Path.Combine(directory,"request.json");
-            await File.WriteAllTextAsync(input,JsonSerializer.Serialize(request),new UTF8Encoding(true));
-            var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-                @"System32\WindowsPowerShell\v1.0\powershell.exe");
-            if(!File.Exists(exe))throw new FileNotFoundException("Windows PowerShell is required.",exe);
-            var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,
-                RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=directory};
-            // A GWD process launched by pwsh 7 inherits its module search path.
-            // Windows PowerShell 5.1 must resolve its own trusted system modules.
-            var systemModules=Path.Combine(Path.GetDirectoryName(exe)!,"Modules");
-            var installedModules=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WindowsPowerShell","Modules");
-            info.Environment["PSModulePath"]=systemModules+";"+installedModules;
-            // No shell interpolation of input; process-scoped policy for the
-            // application's own embedded local scripts, not arbitrary package code.
-            foreach(var arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script,"-RequestPath",input})
-                info.ArgumentList.Add(arg);
-            using var process=new Process{StartInfo=info};
-            if(!process.Start())throw new IOException("Could not start Portfolio deployment operation.");
-            async Task ReadAsync(StreamReader reader)
-            {
-                while(await reader.ReadLineAsync() is { } line)
-                    progress.Report(SecretRedactor.Redact(line));
-            }
-            await Task.WhenAll(ReadAsync(process.StandardOutput),ReadAsync(process.StandardError),process.WaitForExitAsync());
-            if(process.ExitCode!=0)
-                throw new IOException("Portfolio "+request.Operation+" failed (exit "+process.ExitCode+"). Inspect the output; do not retry an incomplete installation blindly.");
-        }
-        finally
-        {
-            try{if(Directory.Exists(directory))Directory.Delete(directory,true);}
-            catch(Exception e){progress.Report("Temporary script cleanup warning: "+e.Message);}
-        }
+        return TrustedContractScriptRunner.RunAsync(request,request.Apply,progress,typeof(PortfolioDeployment).Assembly,
+            ResourcePrefix,ScriptFiles,ScriptFiles[0],"PORTFOLIO_OPERATION_OK "+request.Operation+" apply="+request.Apply);
     }
 }

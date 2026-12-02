@@ -4,6 +4,7 @@ param(
     [string]$HostingRoot='D:\NSPPortfolio',
     [string]$DataRoot='D:\NSPPortfolioData',
     [string]$BackupRoot='D:\NSPPortfolioBackups',
+    [string]$ExpectedActiveProof='',
     [switch]$Apply
 )
 . "$PSScriptRoot\NSPPortfolio.Common.ps1"
@@ -13,12 +14,17 @@ $HostingRoot=Get-SafeLocalPath $HostingRoot;$DataRoot=Get-SafeLocalPath $DataRoo
 Assert-SeparatePaths @($HostingRoot,$DataRoot,$BackupRoot)
 if(-not(Test-Path -LiteralPath (Join-Path $DataRoot 'assets') -PathType Container) -or -not(Test-Path -LiteralPath $BackupRoot -PathType Container)){throw 'Configured data and backup roots must exist.'}
 if($Apply){Assert-Administrator}
+if($ExpectedActiveProof -and -not $Apply){throw 'Unexpected active backup proof.'}
 $lock=[Threading.Mutex]::new($false,'Global\NSPPortfolioDeploymentV1');$locked=$false
 try{
     $locked=$lock.WaitOne(0);if(-not $locked){throw 'Another Portfolio deployment is active.'}
-    $sm=Open-NspIis
-    try {
-        [void](Assert-NspSite $sm $HostingRoot)
+    function Get-NspSqlBackupProof($sm) {
+        $active=Assert-NspSite $sm $HostingRoot
+        Assert-NspNoInterruptedActivation $HostingRoot
+        $release=Read-NspRelease $active
+        $site=$sm.Sites[$script:NspSite];$pool=$sm.ApplicationPools[$script:NspPool]
+        $siteState=[string]$site.State;$poolState=[string]$pool.State
+        if($siteState -cnotin @('Started','Stopped') -or $siteState -cne $poolState){throw 'Backup requires a stable matching site/pool state.'}
         Assert-NspDatabaseProvider $sm.ApplicationPools[$script:NspPool] 'SqlServer'
         Assert-OtherSitePaths $sm @($DataRoot,$BackupRoot)
         $vars=$sm.ApplicationPools[$script:NspPool].GetCollection('environmentVariables')
@@ -28,7 +34,12 @@ try{
         if($sqlEntry.Count -ne 1){throw 'Missing configured SQL connection.'}
         $conn=[System.Data.SqlClient.SqlConnectionStringBuilder]::new([string]$sqlEntry[0].GetAttributeValue('value'))
         if($conn['Initial Catalog'] -ne 'NSPPortfolio' -or $conn['Data Source'] -ine $SqlInstance){throw 'SQL instance differs from the configured Portfolio instance.'}
-    }finally{$sm.Dispose()}
+        return ([string]$site.Id+'|'+[string]$release.releaseId+'|'+$siteState+'|'+$poolState)
+    }
+    $sm=Open-NspIis
+    try{$targetProof=Get-NspSqlBackupProof $sm}finally{$sm.Dispose()}
+    if($ExpectedActiveProof -and $ExpectedActiveProof -cne $targetProof){throw 'Backup target changed since Check / Plan.'}
+    Write-Output ('GWD_ACTIVE_PROOF='+$targetProof)
     $db=Open-NspSql $SqlInstance 'NSPPortfolio'
     try{Assert-NspSchema $db}finally{$db.Dispose()}
     if(-not $Apply){Write-Output 'PLAN: COPY_ONLY SQL backup + verified immutable asset copy; unique output directory. SQL service requires write access to dedicated BackupRoot. No data changes.';return}
@@ -49,6 +60,8 @@ try{
     # the copy. External filesystem writers/GC must be disabled.
     $source=Join-Path $DataRoot 'assets';$target=Join-Path $dest 'assets'
     Copy-NspVerifiedAssets $source $target
+    $sm=Open-NspIis
+    try{if((Get-NspSqlBackupProof $sm) -cne $targetProof){throw 'Backup target changed during snapshot; no completed manifest.'}}finally{$sm.Dispose()}
     $manifest=[ordered]@{contract=1;provider='SqlServer';database='NSPPortfolio';schema=3;id=$id;createdUtc=[DateTime]::UtcNow.ToString('O');files=@(Get-NspInventory $dest 'backup-manifest.json')}
     Assert-NspInventory $dest $manifest.files 'backup-manifest.json'
     $pending=$dest+'.manifest.tmp'

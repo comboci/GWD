@@ -239,6 +239,27 @@ function Assert-OtherSitePaths($Manager,[string[]]$Paths) {
         }
     }
 }
+function Assert-NspTargetProfile($Manager,[string]$HostingRoot,[string]$Provider,[string]$ExpectedDataRoot,[string]$ExpectedBackupRoot,[string]$ExpectedSqlInstance) {
+    $pool=$Manager.ApplicationPools[$script:NspPool]
+    Assert-NspDatabaseProvider $pool $Provider
+    $vars=$pool.GetCollection('environmentVariables')
+    $entry=@($vars|Where-Object {$_.GetAttributeValue('name') -eq 'Portfolio__DataRoot'})
+    if($entry.Count -ne 1){throw 'Ambiguous installed persistent data root.'}
+    $liveData=Get-SafeLocalPath ([string]$entry[0].GetAttributeValue('value'))
+    if($ExpectedDataRoot -and (Get-SafeLocalPath $ExpectedDataRoot) -ine $liveData){throw 'Selected persistent data root differs from installed site.'}
+    if($ExpectedBackupRoot){
+        $backup=Get-SafeLocalPath $ExpectedBackupRoot
+        Assert-SeparatePaths @($HostingRoot,$liveData,$backup)
+        Assert-OtherSitePaths $Manager @($backup)
+    }
+    if($Provider -ceq 'SqlServer' -and $ExpectedSqlInstance){
+        $sqlEntry=@($vars|Where-Object {$_.GetAttributeValue('name') -eq 'ConnectionStrings__Portfolio'})
+        if($sqlEntry.Count -ne 1){throw 'Ambiguous installed SQL connection.'}
+        $conn=[System.Data.SqlClient.SqlConnectionStringBuilder]::new([string]$sqlEntry[0].GetAttributeValue('value'))
+        if($conn['Data Source'] -ine $ExpectedSqlInstance){throw 'Selected SQL instance differs from installed site.'}
+    }
+    return $liveData
+}
 function Assert-NspSite($Manager,[string]$HostingRoot) {
     $site=$Manager.Sites[$script:NspSite];$pool=$Manager.ApplicationPools[$script:NspPool]
     if ($null -eq $site -or $null -eq $pool) { throw 'Dedicated Portfolio site and pool must exist.' }
@@ -254,7 +275,11 @@ function Assert-NspSite($Manager,[string]$HostingRoot) {
     }
     $vars=$pool.GetCollection('environmentVariables')
     $map=@{}
-    foreach($entry in $vars){$map[[string]$entry.GetAttributeValue('name')]=[string]$entry.GetAttributeValue('value')}
+    foreach($entry in $vars){
+        $key=[string]$entry.GetAttributeValue('name')
+        if($map.ContainsKey($key)){throw 'Duplicate installed environment variable.'}
+        $map[$key]=[string]$entry.GetAttributeValue('value')
+    }
     if($map['ASPNETCORE_ENVIRONMENT'] -cne 'Production' -or $map['DOTNET_ENVIRONMENT'] -cne 'Production' -or
        $map['Portfolio__AllowAnonymousLoopback'] -ne 'false'){
         throw 'Production HTTP/access policy drift detected.'

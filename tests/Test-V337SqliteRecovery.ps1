@@ -3,7 +3,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\..\src\DeploymentManager\PortfolioDeployment\NSPPortfolio.SQLite.ps1"
-$root=Join-Path ([IO.Path]::GetTempPath()) ('GwdV338Sqlite-'+[guid]::NewGuid().ToString('N'))
+$root=Join-Path ([IO.Path]::GetTempPath()) ('GwdV339Sqlite-'+[guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $root)
 $script:passed=0
 function Check([bool]$ok,[string]$name){if(-not $ok){throw $name};$script:passed++;Write-Output "PASS $name"}
@@ -56,5 +56,75 @@ try {
     Reject {Read-NspSqliteBackup $backup $manifestHash} 'tampered asset rejected'
     Reject {Assert-NspSqliteIntegrity $snapshot (Join-Path $backup 'assets')} 'referenced asset hash mismatch rejected'
     Check ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ceq $sourceHash) 'original database unchanged'
+    # Execute the actual Windows native backup helper while a synthetic WAL
+    # writer remains connected. Never run this fixture against production.
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Text;
+using System.Runtime.InteropServices;
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+public sealed class GwdV339TestWriter : IDisposable {
+    const string Dll="winsqlite3.dll";
+    IntPtr db;
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
+    static extern int sqlite3_open_v2(byte[] path,out IntPtr db,int flags,IntPtr vfs);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
+    static extern int sqlite3_close(IntPtr db);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
+    static extern int sqlite3_exec(IntPtr db,byte[] sql,IntPtr callback,IntPtr arg,IntPtr error);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
+    static extern int sqlite3_prepare_v2(IntPtr db,byte[] sql,int count,out IntPtr stmt,IntPtr tail);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
+    static extern int sqlite3_step(IntPtr stmt);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
+    static extern int sqlite3_column_int(IntPtr stmt,int column);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
+    static extern int sqlite3_finalize(IntPtr stmt);
+    static byte[] Utf8(string s){return Encoding.UTF8.GetBytes(s+"\0");}
+    public GwdV339TestWriter(string path,bool writable){
+        int rc=sqlite3_open_v2(Utf8(path),out db,writable?2:1,IntPtr.Zero);
+        if(rc!=0){Dispose();throw new IOException("Fixture open failed: "+rc);}
+    }
+    public void Exec(string sql){
+        int rc=sqlite3_exec(db,Utf8(sql),IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);
+        if(rc!=0)throw new IOException("Fixture write failed: "+rc);
+    }
+    public int Scalar(string sql){
+        IntPtr stmt=IntPtr.Zero;
+        try{
+            if(sqlite3_prepare_v2(db,Utf8(sql),-1,out stmt,IntPtr.Zero)!=0||sqlite3_step(stmt)!=100)
+                throw new IOException("Fixture read failed.");
+            int result=sqlite3_column_int(stmt,0);
+            if(sqlite3_step(stmt)!=101)throw new IOException("Unexpected fixture row count.");
+            return result;
+        }finally{if(stmt!=IntPtr.Zero)sqlite3_finalize(stmt);}
+    }
+    public void Dispose(){if(db!=IntPtr.Zero){sqlite3_close(db);db=IntPtr.Zero;}}
+}
+'@ -ErrorAction Stop
+    $onlineRoot=Join-Path $root 'online'
+    [void](New-Item -ItemType Directory -Path $onlineRoot)
+    $online=Join-Path $onlineRoot 'Portfolio.db'
+    $writer=[GwdV339TestWriter]::new($source,$true)
+    try{
+        $writer.Exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE GwdV339Fixture(Id INTEGER PRIMARY KEY);")
+        $writer.Exec("INSERT INTO GwdV339Fixture VALUES(1);")
+        Check ((Get-Item -LiteralPath ($source+'-wal')).Length -gt 0) 'committed WAL present'
+        $mainHash=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+        $walHash=(Get-FileHash -LiteralPath ($source+'-wal') -Algorithm SHA256).Hash
+        $writer.Exec("BEGIN IMMEDIATE; INSERT INTO GwdV339Fixture VALUES(2);")
+        Copy-NspSqliteOnlineFile $source $online
+        Assert-NspSqliteIntegrity $online $assets
+        $reader=[GwdV339TestWriter]::new($online,$false)
+        try{
+            Check ($reader.Scalar("SELECT COUNT(*) FROM GwdV339Fixture WHERE Id=1") -eq 1) 'committed WAL row backed up'
+            Check ($reader.Scalar("SELECT COUNT(*) FROM GwdV339Fixture WHERE Id=2") -eq 0) 'uncommitted WAL row excluded'
+        }finally{$reader.Dispose()}
+        Check ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ceq $mainHash) 'online backup main database unchanged'
+        Check ((Get-FileHash -LiteralPath ($source+'-wal') -Algorithm SHA256).Hash -ceq $walHash) 'online backup WAL unchanged'
+        Reject {Copy-NspSqliteOnlineFile $source $online} 'online destination already exists'
+        $writer.Exec("ROLLBACK;")
+    }finally{$writer.Dispose()}
     Write-Output "$script:passed isolated SQLite helper checks passed. Real IIS/Portfolio acceptance remains separate."
 }finally{Remove-Item -LiteralPath $root -Recurse -Force}

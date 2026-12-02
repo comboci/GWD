@@ -1,0 +1,28 @@
+{
+  "version": "V339.0.0",
+  "parent": "ba28ddd8c0ea561c2334efee9bbd9ebfaf955299",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Extract product-independent TrustedContractScriptRunner for internal code-owned embedded scripts, validated relative paths, CreateNew, admin gating and unique exact stdout completion receipt; Portfolio remains an adapter, not arbitrary package script execution.",
+    "Online SQLite backup via Windows system winsqlite3.dll native sqlite3_backup_init/step/finish, read-only WAL-aware source, no raw source DB/WAL copy, no explicit source checkpoint, bounded retry for BUSY/LOCKED and new destination normalized to DELETE journaling. Retain cold verified restore to isolated destination.",
+    "Bind both SQLite and SQL Server Backup Check/Plan and Apply to active site/release and stable state proof. Recheck target before publishing manifest. Preserve no IIS stop/start during backup.",
+    "Verify selected provider, actual persistent data root and SQL instance for activation/update/fast-update/rollback and Health. Retain existing package/restore proof and recovery guards; reject duplicate IIS environment variables.",
+    "Extend Windows synthetic WAL helper fixture and add reproducible Linux native SQLite algorithm test."
+  ],
+  "validation": {
+    "nativeLinux": "PASS 8/8, actual ctypes libsqlite3 backup API; tests/test_v339_sqlite_backup.py. Not execution of Windows helper. Git blob matches executed local file e59e12e99779987468cd3a37744c51e06c517b94.",
+    "sourceGuard": "PASS 16/16 targeted source/readback checks on candidate Git blobs; full Node suite NOT_RUN.",
+    "v338Fixture": "PASS decompressed database 14336 bytes, integrity ok, correct application_id and matching 27-byte asset digest.",
+    "windowsBuild": "NOT_RUN",
+    "powershellRuntime": "NOT_RUN",
+    "windowsSQLiteFixture": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sqlServer": "NOT_RUN",
+    "githubActions": "NOT_RUN"
+  },
+  "limitations": [
+    "Generic runner independent of Portfolio; contract-specific release IDs, schema and IIS configuration remain in registered Portfolio adapter. No new arbitrary project adapter claimed qualified.",
+    "Windows system SQLite must expose backup APIs and be 3.22+; actual Windows native helper not executed. Source SQLite may manage its normal WAL/shared-memory locks and sidecars; GWD does not manually alter or delete them. No automatic production data restore.",
+    "Concurrent external IIS changes or asset deletion/GC are not serialized by GWD; immutable assets must not be deleted during backup. Snapshot can fail with busy timeout; failed directories retained without completed manifest. No distributed transaction or hard I/O timeout claimed."
+  ]
+}

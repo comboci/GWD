@@ -9,6 +9,7 @@ param(
     [string]$ExpectedReleaseManifestHash='',
     [string]$ExpectedDataRoot='',
     [string]$ExpectedBackupRoot='',
+    [string]$ExpectedSqlInstance='',
     [switch]$Apply,
     [switch]$Fast
 )
@@ -21,17 +22,8 @@ try {
     $sm=Open-NspIis
     try {
         $previous=Assert-NspSite $sm $HostingRoot
-        $pool=$sm.ApplicationPools[$script:NspPool]
-        Assert-NspDatabaseProvider $pool $DatabaseProvider
-        $dataEntry=@($pool.GetCollection('environmentVariables')|Where-Object {$_.GetAttributeValue('name') -eq 'Portfolio__DataRoot'})
-        if($dataEntry.Count -ne 1){throw 'Ambiguous installed persistent data root.'}
-        $liveData=Get-SafeLocalPath ([string]$dataEntry[0].GetAttributeValue('value'))
-        if($ExpectedDataRoot -and (Get-SafeLocalPath $ExpectedDataRoot) -ine $liveData){throw 'Selected persistent data root differs from installed site.'}
-        if($ExpectedBackupRoot){
-            $ExpectedBackupRoot=Get-SafeLocalPath $ExpectedBackupRoot
-            Assert-SeparatePaths @($HostingRoot,$liveData,$ExpectedBackupRoot)
-            Assert-OtherSitePaths $sm @($ExpectedBackupRoot)
-        }
+        $liveData=Assert-NspTargetProfile $sm $HostingRoot $DatabaseProvider $ExpectedDataRoot $ExpectedBackupRoot $ExpectedSqlInstance
+        if($ExpectedBackupRoot){$ExpectedBackupRoot=Get-SafeLocalPath $ExpectedBackupRoot}
         Assert-NspNoInterruptedActivation $HostingRoot
         $binding=$sm.Sites[$script:NspSite].Bindings[0].BindingInformation
         $ip=$binding.Substring(0,$binding.IndexOf(':'));Assert-NspHttpHost $HttpHost $ip

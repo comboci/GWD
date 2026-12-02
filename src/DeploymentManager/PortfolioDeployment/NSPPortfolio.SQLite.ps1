@@ -1,6 +1,25 @@
-# V337 cold SQLite snapshot helpers. The native integrity check runs only
+# V339 SQLite recovery helpers. The native integrity check runs only
 # on a copied database or backup, never the active production database.
 . "$PSScriptRoot\NSPPortfolio.Common.ps1"
+. "$PSScriptRoot\Gwd.SQLiteBackup.ps1"
+function Assert-NspSqliteLiveFile([string]$Path) {
+    $parent=Get-SafeLocalPath (Split-Path -Parent $Path)
+    if([IO.DriveInfo]::new([IO.Path]::GetPathRoot($parent)).DriveType -ne [IO.DriveType]::Fixed){throw 'SQLite requires a fixed local drive.'}
+    $item=Get-Item -LiteralPath $Path -Force
+    if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 100){throw 'SQLite database missing or unsafe.'}
+    foreach($suffix in @('-wal','-shm','-journal')){
+        $side=Get-Item -LiteralPath ($Path+$suffix) -Force -ErrorAction SilentlyContinue
+        if($null -ne $side -and ($side.PSIsContainer -or ($side.Attributes -band [IO.FileAttributes]::ReparsePoint))){throw 'Unsafe SQLite sidecar path.'}
+    }
+}
+function Copy-NspSqliteOnlineFile([string]$Source,[string]$Destination) {
+    Assert-NspSqliteLiveFile $Source
+    [void](Get-SafeLocalPath (Split-Path -Parent $Destination))
+    Assert-SeparatePaths @((Split-Path -Parent $Source),(Split-Path -Parent $Destination))
+    Initialize-GwdSqliteBackup
+    [GwdSQLiteOnlineBackupV339]::Snapshot($Source,$Destination,120000)
+    Assert-NspSqliteColdFile $Destination
+}
 function Assert-NspSqliteColdFile([string]$Path) {
     $parent=Get-SafeLocalPath (Split-Path -Parent $Path)
     if([IO.DriveInfo]::new([IO.Path]::GetPathRoot($parent)).DriveType -ne [IO.DriveType]::Fixed){throw 'SQLite requires a fixed local drive.'}

@@ -46,7 +46,10 @@ internal static class PortfolioDeploymentTests
         const string proof="123|0.4.3-0123456789ab|Started|Stopped";
         Check(PortfolioDeployment.ValidActiveProof(proof)&&!PortfolioDeployment.ValidActiveProof("123|0.4.3-0123456789ab|Starting|Stopped"),
             "Active plan proof binds exact stable site/pool states and release identity");
-        Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Backup",Apply=true,ExpectedActiveProof=proof}),"active proof cannot authorize unrelated operation");
+        Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="RestoreDrill",Apply=true,ExpectedActiveProof=proof}),"active proof cannot authorize unrelated operation");
+        PortfolioDeployment.ValidateRequest(new(){Operation="Backup",Apply=true,ExpectedActiveProof=proof});
+        Check(true,"backup target proof accepted for Apply");
+        Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Backup",ExpectedActiveProof=proof}),"backup proof cannot authorize plan");
         Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Activate",Apply=false,ExpectedActiveProof=proof,HttpHost="localhost"}),"active proof is not accepted on read-only plan");
         Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Activate",Apply=true,ExpectedActiveProof="invalid",HttpHost="localhost"}),"invalid active proof rejected");
         Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Validate",Apply=true}),"validation cannot mutate");
@@ -54,7 +57,7 @@ internal static class PortfolioDeploymentTests
         Reject(()=>PortfolioDeployment.ValidateRequest(new(){Operation="Rollback",HttpHost="localhost",ReleaseId="..\\other"}),"rollback traversal rejected");
         var embedded=Path.Combine(root,"embedded");
         var runner=PortfolioDeployment.WriteEmbeddedScripts(embedded);
-        Check(File.Exists(Path.Combine(embedded,"NSPPortfolio.SQLite.ps1"))&&File.Exists(Path.Combine(embedded,"Invoke-NSPPortfolioSqliteRecovery.ps1")),"embedded SQLite recovery components extracted");
+        Check(File.Exists(Path.Combine(embedded,"NSPPortfolio.SQLite.ps1"))&&File.Exists(Path.Combine(embedded,"Gwd.SQLiteBackup.ps1"))&&File.Exists(Path.Combine(embedded,"Invoke-NSPPortfolioSqliteRecovery.ps1")),"embedded SQLite recovery components extracted");
         Check(File.Exists(runner)&&File.Exists(Path.Combine(embedded,"Sql","003_page_assets.sql")),"embedded scripts and migrations extracted");
         Check(!File.ReadAllText(Path.Combine(embedded,"Install-NSPPortfolioIis.ps1")).Contains("'https',"),"HTTP-only embedded binding");
         var package=Environment.GetEnvironmentVariable("GWD_PORTFOLIO_FIXTURE_A")??throw new InvalidOperationException("Fixture A missing.");

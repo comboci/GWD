@@ -1,6 +1,6 @@
 {
-  "version": "338.0.0",
+  "version": "339.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V338 candidate — shared execution evidence, locked release manifest proof, full isolated SQL assets and SQLite Schema 3 verification; NOT ACCEPTED"
+  "commitNote": "V339 candidate — shared trusted contract runner, online SQLite WAL backup, target proof for both providers; NOT ACCEPTED"
 }

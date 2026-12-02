@@ -7,7 +7,7 @@ try {
     $apply=[bool]$request.Apply
     $op=[string]$request.Operation
     $expectedActiveProof=if($null -eq $request.PSObject.Properties['ExpectedActiveProof']){''}else{[string]$request.ExpectedActiveProof}
-    if($expectedActiveProof -and (-not $apply -or $op -notin @('Activate','Update','FastUpdate','Rollback'))){throw 'Unexpected active release proof.'}
+    if($expectedActiveProof -and (-not $apply -or $op -notin @('Activate','Update','FastUpdate','Rollback','Backup'))){throw 'Unexpected active release proof.'}
     $provider=if($null -eq $request.PSObject.Properties['DatabaseProvider']){'SqlServer'}else{[string]$request.DatabaseProvider}
     if($provider -cnotin @('SQLite','SqlServer')){throw 'Unsupported database provider.'}
     if($provider -ceq 'SQLite' -and $op -eq 'InitializeSql'){throw 'SQL initialization is disabled for SQLite.'}
@@ -40,9 +40,9 @@ try {
     }elseif($op -eq 'InitializeSql'){
         & "$PSScriptRoot\Initialize-NSPPortfolioSql.ps1" -SqlInstance $sql -MigrationFolder "$PSScriptRoot\Sql" -DatabaseCreationPolicy ([string]$request.DatabaseCreationPolicy) -DatabaseCreationDirectory ([string]$request.DatabaseCreationDirectory) -HostingRoot $hosting -DataRoot $data -BackupRoot $backup -Apply:$apply
     }elseif($op -eq 'Activate'){
-        & "$PSScriptRoot\Activate-NSPPortfolioRelease.ps1" -HostingRoot $hosting -HttpHost $hostName -DatabaseProvider $provider -ExpectedActiveProof $expectedActiveProof -ExpectedDataRoot $data -ExpectedBackupRoot $backup -Apply:$apply
+        & "$PSScriptRoot\Activate-NSPPortfolioRelease.ps1" -HostingRoot $hosting -HttpHost $hostName -DatabaseProvider $provider -ExpectedActiveProof $expectedActiveProof -ExpectedDataRoot $data -ExpectedBackupRoot $backup -ExpectedSqlInstance $sql -Apply:$apply
     }elseif($op -in @('Update','FastUpdate')){
-        & "$PSScriptRoot\Activate-NSPPortfolioRelease.ps1" -HostingRoot $hosting -HttpHost $hostName -DatabaseProvider $provider -PackageFolder $package -Fast:($op -eq 'FastUpdate') -ExpectedActiveProof $expectedActiveProof -ExpectedReleaseManifestHash $expectedReleaseHash -ExpectedDataRoot $data -ExpectedBackupRoot $backup -Apply:$apply
+        & "$PSScriptRoot\Activate-NSPPortfolioRelease.ps1" -HostingRoot $hosting -HttpHost $hostName -DatabaseProvider $provider -PackageFolder $package -Fast:($op -eq 'FastUpdate') -ExpectedActiveProof $expectedActiveProof -ExpectedReleaseManifestHash $expectedReleaseHash -ExpectedDataRoot $data -ExpectedBackupRoot $backup -ExpectedSqlInstance $sql -Apply:$apply
     }elseif($op -eq 'Health'){
         $lock=[Threading.Mutex]::new($false,'Global\NSPPortfolioDeploymentV1');$locked=$false
         try {
@@ -50,7 +50,7 @@ try {
             $sm=Open-NspIis
             try {
                 $active=Assert-NspSite $sm $hosting
-                Assert-NspDatabaseProvider $sm.ApplicationPools[$script:NspPool] $provider
+                [void](Assert-NspTargetProfile $sm $hosting $provider $data $backup $sql)
                 Assert-NspNoInterruptedActivation $hosting
                 $binding=$sm.Sites[$script:NspSite].Bindings[0].BindingInformation
                 Assert-NspHttpHost $hostName ($binding.Substring(0,$binding.IndexOf(':')))
@@ -61,12 +61,12 @@ try {
             Write-Output ('Verified active HTTP release '+$m.releaseId)
         }finally{if($locked){$lock.ReleaseMutex()};$lock.Dispose()}
     }elseif($op -eq 'Rollback'){
-        & "$PSScriptRoot\Activate-NSPPortfolioRelease.ps1" -HostingRoot $hosting -HttpHost $hostName -DatabaseProvider $provider -ReleaseId ([string]$request.ReleaseId) -ExpectedActiveProof $expectedActiveProof -ExpectedReleaseManifestHash $expectedReleaseHash -ExpectedDataRoot $data -ExpectedBackupRoot $backup -Apply:$apply
+        & "$PSScriptRoot\Activate-NSPPortfolioRelease.ps1" -HostingRoot $hosting -HttpHost $hostName -DatabaseProvider $provider -ReleaseId ([string]$request.ReleaseId) -ExpectedActiveProof $expectedActiveProof -ExpectedReleaseManifestHash $expectedReleaseHash -ExpectedDataRoot $data -ExpectedBackupRoot $backup -ExpectedSqlInstance $sql -Apply:$apply
     }elseif($op -eq 'Backup'){
         if($provider -ceq 'SQLite'){
-            & "$PSScriptRoot\Invoke-NSPPortfolioSqliteRecovery.ps1" @common -Operation Backup -Apply:$apply
+            & "$PSScriptRoot\Invoke-NSPPortfolioSqliteRecovery.ps1" @common -Operation Backup -ExpectedActiveProof $expectedActiveProof -Apply:$apply
         }else{
-            & "$PSScriptRoot\Backup-NSPPortfolio.ps1" @common -SqlInstance $sql -Apply:$apply
+            & "$PSScriptRoot\Backup-NSPPortfolio.ps1" @common -SqlInstance $sql -ExpectedActiveProof $expectedActiveProof -Apply:$apply
         }
     }elseif($op -eq 'RestoreDrill'){
         $restoreRoot=[string]$request.RestoreRoot

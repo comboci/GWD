@@ -7,6 +7,7 @@ param(
     [string]$BackupFolder='',
     [string]$RestoreRoot='',
     [string]$ExpectedBackupManifestHash='',
+    [string]$ExpectedActiveProof='',
     [switch]$Apply
 )
 . "$PSScriptRoot\NSPPortfolio.SQLite.ps1"
@@ -15,6 +16,7 @@ $DataRoot=Get-SafeLocalPath $DataRoot
 $BackupRoot=Get-SafeLocalPath $BackupRoot
 Assert-SeparatePaths @($HostingRoot,$DataRoot,$BackupRoot)
 if($Apply){Assert-Administrator}
+if($ExpectedActiveProof -and (-not $Apply -or $Operation -ne 'Backup')){throw 'Unexpected active backup proof.'}
 if($ExpectedBackupManifestHash -and (-not $Apply -or $Operation -ne 'RestoreDrill' -or $ExpectedBackupManifestHash -notmatch '^[a-fA-F0-9]{64}$')){throw 'Unexpected SQLite recovery proof.'}
 if($Operation -eq 'RestoreDrill'){
     $BackupFolder=Get-SafeLocalPath $BackupFolder
@@ -23,16 +25,18 @@ if($Operation -eq 'RestoreDrill'){
     Assert-SeparatePaths @($HostingRoot,$DataRoot,$BackupFolder,$RestoreRoot)
     if(Test-Path -LiteralPath $RestoreRoot){throw 'Restore requires a new isolated data root.'}
 }
-function Assert-NspColdTarget($sm) {
+function Get-NspBackupTargetProof($sm) {
     $active=Assert-NspSite $sm $HostingRoot
     $site=$sm.Sites[$script:NspSite];$pool=$sm.ApplicationPools[$script:NspPool]
     Assert-NspDatabaseProvider $pool 'SQLite'
     Assert-NspNoInterruptedActivation $HostingRoot
-    [void](Read-NspRelease $active)
+    $release=Read-NspRelease $active
     Assert-OtherSitePaths $sm @($DataRoot,$BackupRoot)
-    if([string]$site.State -cne 'Stopped' -or [string]$pool.State -cne 'Stopped'){throw 'Cold SQLite backup requires the dedicated IIS site and pool already stopped. GWD will not stop or start them.'}
+    $siteState=[string]$site.State;$poolState=[string]$pool.State
+    if($siteState -cnotin @('Started','Stopped') -or $siteState -cne $poolState){throw 'Backup requires a stable matching site/pool state; GWD will not stop or start them.'}
     $entry=@($pool.GetCollection('environmentVariables')|Where-Object {$_.GetAttributeValue('name') -eq 'Portfolio__DataRoot'})
     if($entry.Count -ne 1 -or (Get-SafeLocalPath ([string]$entry[0].GetAttributeValue('value'))) -ine $DataRoot){throw 'Selected DataRoot differs from installed SQLite target.'}
+    return ([string]$site.Id+'|'+[string]$release.releaseId+'|'+$siteState+'|'+$poolState)
 }
 $lock=[Threading.Mutex]::new($false,'Global\NSPPortfolioDeploymentV1');$locked=$false
 try {
@@ -41,7 +45,9 @@ try {
     try {
         $site=$sm.Sites[$script:NspSite];$pool=$sm.ApplicationPools[$script:NspPool]
         if($Operation -eq 'Backup'){
-            Assert-NspColdTarget $sm
+            $targetProof=Get-NspBackupTargetProof $sm
+            if($ExpectedActiveProof -and $ExpectedActiveProof -cne $targetProof){throw 'Backup target changed since Check / Plan.'}
+            Write-Output ('GWD_ACTIVE_PROOF='+$targetProof)
         }else{
             Assert-NspIsolatedRecoveryPaths $sm $RestoreRoot $BackupFolder
         }
@@ -51,20 +57,21 @@ try {
         $source=Join-Path $DataRoot 'database/Portfolio.db'
         $assets=Get-SafeLocalPath (Join-Path $DataRoot 'assets')
         if(-not(Test-Path -LiteralPath $assets -PathType Container) -or -not(Test-Path -LiteralPath $BackupRoot -PathType Container)){throw 'Configured data/assets and backup directories must exist.'}
-        Test-NspSqliteColdAccess $source
-        if(-not $Apply){Write-Output 'PLAN: cold SQLite copy and verified immutable assets into a unique backup; no IIS state changes.';return}
+        Assert-NspSqliteLiveFile $source
+        Initialize-GwdSqliteBackup
+        if(-not $Apply){Write-Output 'PLAN: SQLite online backup API (also supports stopped site); verified immutable assets; no IIS state changes. Snapshot and native locking verified on Apply.';return}
         $id=[DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfff')+'-'+[guid]::NewGuid().ToString('N').Substring(0,12)
         $dest=Join-Path $BackupRoot $id
         if(Test-Path -LiteralPath $dest){throw 'Backup destination already exists.'}
         [void](New-Item -ItemType Directory -Path $dest)
         [void](New-Item -ItemType Directory -Path (Join-Path $dest 'database'))
-        Copy-NspSqliteColdFile $source (Join-Path $dest 'database/Portfolio.db')
+        Copy-NspSqliteOnlineFile $source (Join-Path $dest 'database/Portfolio.db')
         Assert-NspSqliteIntegrity (Join-Path $dest 'database/Portfolio.db')
         Copy-NspSqliteAssets $assets (Join-Path $dest 'assets')
         Assert-NspSqliteIntegrity (Join-Path $dest 'database/Portfolio.db') (Join-Path $dest 'assets')
         $sm=Open-NspIis
-        try{Assert-NspColdTarget $sm}finally{$sm.Dispose()}
-        $manifest=[ordered]@{contract=1;provider='SQLite';database='NSPPortfolio';schema=3;id=$id;createdUtc=[DateTime]::UtcNow.ToString('O');files=@(Get-NspInventory $dest 'backup-manifest.json')}
+        try{if((Get-NspBackupTargetProof $sm) -cne $targetProof){throw 'Backup target changed during snapshot; no completed manifest.'}}finally{$sm.Dispose()}
+        $manifest=[ordered]@{contract=1;provider='SQLite';database='NSPPortfolio';schema=3;snapshotMode='OnlineBackupApi';id=$id;createdUtc=[DateTime]::UtcNow.ToString('O');files=@(Get-NspInventory $dest 'backup-manifest.json')}
         Assert-NspInventory $dest $manifest.files 'backup-manifest.json'
         $pending=$dest+'.manifest.tmp'
         $manifest|ConvertTo-Json -Depth 6|Set-Content -LiteralPath $pending -Encoding UTF8

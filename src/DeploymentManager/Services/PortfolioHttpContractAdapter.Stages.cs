@@ -140,7 +140,7 @@ internal sealed partial class PortfolioHttpContractAdapter
                     "FastUpdate"=>"Verified identical-release no-op or guarded release switch.",
                     "Health"=>"Read-only active release and HTTP identity verification.",
                     "Rollback"=>"Select a retained release ID; data is not rolled back.",
-                    "Backup"=>p.DatabaseProvider=="SQLite"?"Cold SQLite snapshot and verified assets. Dedicated site and pool must already be stopped; no automatic stop/start.":"Native SQL backup and verified persistent assets.",
+                    "Backup"=>p.DatabaseProvider=="SQLite"?"SQLite online snapshot via native Backup API, including committed WAL data, and verified assets. Stable site/pool; no automatic stop/start.":"Native SQL backup and verified persistent assets.",
                     _=>p.DatabaseProvider=="SQLite"?"Verify and copy SQLite database and assets to a NEW isolated data root. No production cutover.":"Restore SQL to a new isolated test destination and verify referenced assets."
                 })).ToArray();
 
@@ -201,7 +201,7 @@ internal sealed partial class PortfolioHttpContractAdapter
         var detail=choice.Detail+(packageProof.Length==0?"":" Package: "+packageProof.Split('|')[0])+
             (request.Operation=="Install"&&sqlite?" New database: "+p.DatabaseFilePath:"")+
             (request.Operation=="InitializeSql"?" Storage: "+request.DatabaseCreationPolicy+" "+request.DatabaseCreationDirectory:"");
-        var requiresActive=request.Operation is "Activate" or "Update" or "FastUpdate" or "Rollback";
+        var requiresActive=request.Operation is "Activate" or "Update" or "FastUpdate" or "Rollback" or "Backup";
         return new(fingerprint,request.Operation,choice.CanApply,detail,
             (apply,proof,progress)=>ContractOperationExecution.RunAsync(choice.CanApply,apply,proof,"GWD_ACTIVE_PROOF=",
                 requiresActive?PortfolioDeployment.ValidActiveProof:null,progress,collector=>

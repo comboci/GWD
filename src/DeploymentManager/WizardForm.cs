@@ -1894,15 +1894,8 @@ public sealed partial class WizardForm : Form
         if (string.IsNullOrWhiteSpace(hostingRoot))
             return Path.Combine(@"C:\inetpub\wwwroot", SafeApplicationFolderName(applicationName));
 
-        var trimmed = hostingRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var leaf = Path.GetFileName(trimmed);
-        if (string.Equals(leaf, "WebApplication", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(leaf, "NSPOfficeAutomation", StringComparison.OrdinalIgnoreCase))
-        {
-            var parent = Path.GetDirectoryName(trimmed);
-            if (!string.IsNullOrWhiteSpace(parent))
-                return Path.Combine(parent, SafeApplicationFolderName(applicationName));
-        }
+        // A nonempty root may be an explicitly selected or existing IIS path.
+        // Never reinterpret a folder name as permission to change that path.
         return hostingRoot;
     }
 
@@ -1911,17 +1904,8 @@ public sealed partial class WizardForm : Form
         if (string.IsNullOrWhiteSpace(hostingRoot))
             return Path.Combine(@"C:\inetpub\wwwroot", SafeApplicationFolderName(newApplicationName));
 
-        var trimmed = hostingRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var leaf = Path.GetFileName(trimmed);
-        var previousLeaf = SafeApplicationFolderName(previousApplicationName);
-        if (string.Equals(leaf, previousLeaf, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(leaf, "WebApplication", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(leaf, "NSPOfficeAutomation", StringComparison.OrdinalIgnoreCase))
-        {
-            var parent = Path.GetDirectoryName(trimmed);
-            if (!string.IsNullOrWhiteSpace(parent))
-                return Path.Combine(parent, SafeApplicationFolderName(newApplicationName));
-        }
+        // Source detection and name edits share this event path. Preserve any
+        // assigned hosting root; a physical path change must be explicit.
         return hostingRoot;
     }
 

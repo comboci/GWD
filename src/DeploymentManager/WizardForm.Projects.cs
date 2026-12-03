@@ -153,7 +153,8 @@ public sealed partial class WizardForm
             DeploymentRepositoryFolder = repository, WorkspaceRoot = workspace,
             InstallerCacheFolder = Path.Combine(repository, "Installers"),
             DependencyResolutionMode = mode, OfflineBuild = mode == "Offline Only", BuildMode = "Fast Local Test",
-            DatabaseMode = "Unknown"
+            DatabaseMode = "Unknown",
+            BackupRoot = @"C:\WebDeploymentBackups"
         };
     }
 

@@ -23,6 +23,17 @@ internal static class V311ProfileCatalogTests
         int passed=0;
         void Check(bool condition,string detail){if(!condition)throw new InvalidOperationException(detail);passed++;Console.WriteLine("PASS: "+detail);}
         void Reject(Action work,string detail){bool blocked=false;try{work();}catch(TargetInvocationException ex)when(ex.InnerException is IOException or ArgumentException or InvalidDataException){blocked=true;}Check(blocked,detail);}
+        var normalizeRoot=typeof(WizardForm).GetMethod("NormalizeAutoHostingRoot",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var updateRoot=typeof(WizardForm).GetMethod("UpdateAutoHostingRootForApplicationName",BindingFlags.Static|BindingFlags.NonPublic)!;
+        string Normalize(string hosting,string app)=>(string)normalizeRoot.Invoke(null,[hosting,app])!;
+        string Update(string hosting,string previous,string next)=>(string)updateRoot.Invoke(null,[hosting,previous,next])!;
+        Check(Normalize("","Fixture")==@"C:\inetpub\wwwroot\Fixture","New hosting root derives from selected application");
+        Check(Update("","","Fixture")==@"C:\inetpub\wwwroot\Fixture","Blank project receives application-specific default root");
+        foreach(var chosen in new[]{@"D:\Hosted\Fixture",@"D:\Hosted\WebApplication",@"C:\inetpub\wwwroot\NSPOfficeAutomation"})
+        {
+            Check(Normalize(chosen,"Other")==chosen,"Stored hosting path is not normalized into another target: "+chosen);
+            Check(Update(chosen,"Fixture","Other")==chosen,"Source identity change preserves assigned hosting path: "+chosen);
+        }
         DeploymentProfile Profile(string host,string site="FixtureSite")=>new(){ApplicationName="Fixture App",SiteName=site,AppPoolName="FixturePool",TargetHost=host,TargetMode="Local Server",
             SourceFolder=Path.Combine(root,"src"),HostingRoot=Path.Combine(root,"hosted"),DatabaseName="FixtureDb",DependencyResolutionMode="Hybrid"};
         void Write(string path,DeploymentProfile profile,bool locked=false)=>write.Invoke(null,[path,profile,locked]);

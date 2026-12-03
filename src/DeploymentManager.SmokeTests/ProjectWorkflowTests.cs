@@ -45,6 +45,8 @@ internal static class ProjectWorkflowTests
             blank.HostingRoot == "" && blank.SourceFolder == "" && blank.SqlInstance == "" &&
             blank.TargetMode == "Local Server" && blank.SqlPassword == "" && blank.RemotePassword == "" &&
             blank.DependencyResolutionMode == "Hybrid", "new project has blank identity and fresh configuration");
+        Check(blank.BackupRoot == @"C:\WebDeploymentBackups" && !blank.CreateBackupBeforeDeployment,
+            "new project has a generic backup destination and optional backup remains disabled");
 
         var profile = new DeploymentProfile
         {

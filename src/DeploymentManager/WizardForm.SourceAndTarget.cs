@@ -385,8 +385,10 @@ public sealed partial class WizardForm
                     if (result.SuggestedIdentity is { Length: > 0 } inferred)
                     {
                         var simple = new string(inferred.Where(char.IsLetterOrDigit).ToArray());
-                        if (app.Text == expected.App && (string.IsNullOrWhiteSpace(app.Text) || (!preserveIdentity && !prepared))) app.Text = inferred;
-                        if (site.Text == expected.Site && (string.IsNullOrWhiteSpace(site.Text) || (!preserveIdentity && !prepared))) site.Text = simple;
+                        // A new source/version is not permission to change a saved
+                        // application or IIS identity. Suggest names only for blank fields.
+                        if (app.Text == expected.App && string.IsNullOrWhiteSpace(app.Text)) app.Text = inferred;
+                        if (site.Text == expected.Site && string.IsNullOrWhiteSpace(site.Text)) site.Text = simple;
                         // Pool has its own identity and never tracks subsequent Site edits.
                         if (pool.Text == expected.Pool && string.IsNullOrWhiteSpace(pool.Text)) pool.Text = simple + "Pool";
                         // A database name must come from an actual connection/manifest or user selection, not the app name.

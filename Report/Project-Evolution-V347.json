@@ -1,0 +1,138 @@
+{
+  "mission": "GWD-V347-GENERIC-DEPLOYMENT-01",
+  "target": "V347.0.0",
+  "currentReleaseVersion": "V346.0.0",
+  "baseline": "006333db1f63ad6a46e82d7f408d468a48f431aa",
+  "status": "IMPLEMENTATION_PARTIAL_NOT_ACCEPTED",
+  "stage": "01 — generic profile identity and hosting path preservation",
+  "implemented": [
+    "Remove product-name-based rewriting from NormalizeAutoHostingRoot and UpdateAutoHostingRootForApplicationName; blank path derives from application name.",
+    "Generic source discovery fills blank application/site/pool identity only; changing source/version cannot overwrite an existing identity.",
+    "New blank project backup destination C:\\WebDeploymentBackups; existing serialized profiles and legacy readers unchanged; backup remains OFF by default.",
+    "Add eight Windows profile path regression assertions and one new blank-profile backup assertion."
+  ],
+  "decisions": [
+    "Preserve all nonempty hosting paths, including automatically suggested ones; further rename/path changes require explicit Location-stage edit.",
+    "New generic backup path on C: is editable and not created by this change.",
+    "Version metadata remains V346 until the full V347 implementation is ready; this is not a V347 release."
+  ],
+  "validation": {
+    "staticPatchChecks": {
+      "status": "PASS_STATIC_ONLY",
+      "passed": 6,
+      "total": 6,
+      "checks": [
+        "blank root defaults under inetpub",
+        "assigned root preserved by both methods",
+        "source suggestions only fill blank identities",
+        "new blank project uses generic backup root",
+        "test cases added",
+        "legacy profile reader/writer unchanged"
+      ],
+      "method": "Exact baseline connector blobs transformed using unique matching source ranges; JS assertions over prospective contents. No compilation."
+    },
+    "windowsRelease": "BLOCKED",
+    "regressions": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN",
+    "performance": "NOT_RUN",
+    "githubActions": "NOT_RUN — owner workflow is manual only"
+  },
+  "scope": [
+    {
+      "section": 1,
+      "requirement": "General-purpose architecture and V346 carryover",
+      "state": "OPEN"
+    },
+    {
+      "section": 2,
+      "requirement": "Remove product engines and hardcoded contracts",
+      "state": "PARTIAL: one product-name hosting default removed; router, adapters, runtime ABI and other defaults remain"
+    },
+    {
+      "section": 3,
+      "requirement": "IIS settings, arbitrary bindings and explicit changes",
+      "state": "PARTIAL: generic detected names preserved; IP/authentication and existing site mutation pending"
+    },
+    {
+      "section": 4,
+      "requirement": "Deployment location",
+      "state": "PARTIAL: default and preservation fixed in generic helper; explicit existing IIS physical path change pending"
+    },
+    {
+      "section": 5,
+      "requirement": "Independent storage roots, ACLs and path safety",
+      "state": "OPEN"
+    },
+    {
+      "section": 6,
+      "requirement": "Database settings / provider verification / connection key",
+      "state": "OPEN"
+    },
+    {
+      "section": 7,
+      "requirement": "Build and Publish carryover",
+      "state": "OPEN; V346 direct path exists but extended scans and offline frontend ownership remain"
+    },
+    {
+      "section": 8,
+      "requirement": "Git independence",
+      "state": "OPEN; generic local V346 path exists, Portfolio/runtime contract and other pathways remain"
+    },
+    {
+      "section": 9,
+      "requirement": "Software protection settings",
+      "state": "OPEN"
+    },
+    {
+      "section": 10,
+      "requirement": "Project settings",
+      "state": "PARTIAL: neutral backup destination for new blank profile, retention and remaining paths pending"
+    },
+    {
+      "section": 11,
+      "requirement": "Single optional backup and retention",
+      "state": "OPEN"
+    },
+    {
+      "section": 12,
+      "requirement": "Minimal Deploy",
+      "state": "OPEN; recovery and activation invariants require coordinated work"
+    },
+    {
+      "section": 13,
+      "requirement": "Post-success background cleanup",
+      "state": "OPEN; existing V345/V346 mechanisms retained, expiry and cleanup coverage incomplete"
+    },
+    {
+      "section": 14,
+      "requirement": "Product compatibility",
+      "state": "OPEN; no changes to product repositories"
+    },
+    {
+      "section": 15,
+      "requirement": "Windows acceptance / fixtures",
+      "state": "OPEN; Windows unavailable"
+    },
+    {
+      "section": 16,
+      "requirement": "Performance benchmark",
+      "state": "OPEN; no measurements"
+    },
+    {
+      "section": 17,
+      "requirement": "Release / regression / final Dot handoff",
+      "state": "OPEN; no version bump or acceptance claim"
+    }
+  ],
+  "remainingV346": [
+    "Complete minimal Publish/Deploy, software settings for remaining protections, Portfolio no-Git without synthetic commit, HTML static direct path, single frontend owner during publish, standard dependency/cache policy.",
+    "Implement single optional backup, ownership and expiry, background removal of expired application backups, no mandatory rollback/recovery for replaceable payloads while protecting unique data.",
+    "Execute Windows Release, all regression suites, three target applications, no-Git/ZIP/dirty/offline/cold/warm tests, OFF/ON command logs, isolated IIS/SQL failure/retention tests and performance comparison."
+  ],
+  "limitations": [
+    "No local checkout or dotnet SDK; no actual compiled or runtime results. Do not remove legacy guards until replacement is safe.",
+    "Product-specific adapter paths still can override profile fields; this commit does not claim complete generic routing.",
+    "No destructive file, IIS, SQL, database, or product-repository operations performed."
+  ]
+}

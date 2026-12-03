@@ -212,6 +212,7 @@ internal static class CliApplication
                 ["configuration"] = result.Configuration, ["dependencyMode"] = result.DependencyMode,
                 ["sourcePath"] = result.SourceRoot, ["projectPath"] = result.ProjectPath,
                 ["publishPath"] = result.PublishPath, ["compilerExitCode"] = result.ExitCode,
+                ["artifact"] = result.Artifact,
                 ["requestedFramework"] = result.RequestedFramework, ["requestedRuntime"] = result.RequestedRuntime,
                 ["requestedSelfContained"] = result.RequestedSelfContained,
                 ["deploymentPerformed"] = false
@@ -662,7 +663,7 @@ DeploymentManager.exe publish-folder --project "My Web App" --output json
   Standard compile/publish-folder: use --project or both --source ABS_ROOT --startup-project ABS_CSPROJ.
   Options: --dependency-mode Neutral|Hybrid|Online|"Offline Only" (default Neutral),
   --configuration Debug|Release, --framework TFM, --runtime RID, --self-contained true|false.
-  publish-folder produces a separate fresh GWD artifact; does not transfer files or activate IIS.
+  publish-folder produces a separate fresh GWD artifact with a generation receipt; does not transfer files or activate IIS.
   publish --artifact-only is equivalent to publish-folder; ordinary publish is unchanged.
 DeploymentManager.exe deploy --project "My Web App" --mode full|fast --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] [--confirm-overlay-target EXACT_HOSTING_FOLDER] --output json
   The overlay option explicitly allows replacement of conflicting publish paths in the matching dedicated application; protected and unmatched files remain untouched.

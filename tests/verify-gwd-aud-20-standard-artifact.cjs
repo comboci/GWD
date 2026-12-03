@@ -11,9 +11,12 @@ assert(engine.includes('BuildRestoreProperties(profile)') && restore.includes('i
 assert(engine.includes('AcquireDirectCheckoutLease(profile)') && engine.includes('IsExplicitAspNetCoreProject(project)'));
 for(const prohibited of ['PublishCoreAsync(', 'ActivateStagingAsync(', 'ValidateIisPreflightAsync(', 'PrepareDatabaseForActivationAsync(', 'ProjectStorage.Validate(', 'RemoveStaleStaticWebAssetMetadata(', 'SkipClientBuild=true', '--no-incremental', 'npm run build', 'Directory.Delete('])
     assert(!engine.includes(prohibited), prohibited);
-assert(engine.includes('StandardPublishOutputs') && engine.includes('DeploymentPathSafety.RequireSeparate(root, container)') &&
-    engine.includes('Standard publish output overlaps the configured hosting folder'));
-assert(engine.includes('File.Move(incomplete!') && engine.includes('Publish returned success but produced no root files'));
+const store=read('Services/StandardPublishStore.cs');
+assert(engine.includes('StandardPublishStore.Begin(_appData.Root, profile, scope, ct)') &&
+    store.includes('StandardPublishOutputs') && store.includes('DeploymentPathSafety.RequireSeparate(source, store)') &&
+    store.includes('RejectConfiguredOverlap'));
+assert(engine.includes('generation!.Complete(settings.FullSha256Verification, ct)') &&
+    store.includes('Publish returned success but produced no root files'));
 assert(gui.includes('_pageIndex == 0 && DirectDotNetCompile') && gui.includes('PublishStandardDotNetAsync'));
 assert(cli.indexOf('return await RunStandardArtifactCommandAsync(appData, args)') < cli.indexOf('var projectName = RequireProject(args);'));
 const independent=cli.slice(cli.indexOf('private static async Task<CliResult> RunStandardArtifactCommandAsync'), cli.indexOf('private static async Task<CliResult> ValidateResultAsync'));

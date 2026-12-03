@@ -62,9 +62,13 @@ public sealed partial class WizardForm
             _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = 100;
             AppendLog("[PUBLISH] Folder ready: " + result.PublishPath);
+            if (result.Artifact is { } artifact)
+                AppendLog($"[PUBLISH] Retained generation {artifact.GenerationId}; {artifact.FileCount} files; proof={artifact.ProofKind}.");
             if (!IsDisposed && !Disposing)
                 MessageBox.Show(this, "Publish succeeded. No IIS or SQL operation was performed.\r\n\r\n" +
-                    result.PublishPath, "Publish Folder", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    result.PublishPath + (result.Artifact is { } completed
+                        ? $"\r\n\r\nGeneration: {completed.GenerationId}\r\nFiles: {completed.FileCount}\r\nProof: {completed.ProofKind}"
+                        : ""), "Publish Folder", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {

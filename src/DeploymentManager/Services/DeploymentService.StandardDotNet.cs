@@ -10,7 +10,10 @@ public sealed record StandardDotNetOptions(string DependencyMode = "Neutral", st
 
 public sealed record StandardDotNetResult(string Configuration, string DependencyMode, string SourceRoot,
     string ProjectPath, string? PublishPath, int ExitCode, string? RequestedFramework,
-    string? RequestedRuntime, bool? RequestedSelfContained);
+    string? RequestedRuntime, bool? RequestedSelfContained)
+{
+    public StandardPublishArtifactReference? Artifact { get; init; }
+}
 
 public sealed class StandardDotNetCommandException(string operation, int exitCode)
     : IOException($"{operation} exited with code {exitCode}. See the build log.")
@@ -57,6 +60,7 @@ public sealed partial class DeploymentService
         LastPerformanceSnapshot = trace;
         using var commandTrace = _runner.BeginPerformanceTrace(trace);
         string? attemptRoot = null;
+        StandardPublishGeneration? generation = null;
         try
         {
             var settings = _appData.GetSettings();
@@ -90,36 +94,20 @@ public sealed partial class DeploymentService
             var dotnet = EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
 
             string? output = null;
-            string? incomplete = null;
+            StandardPublishArtifactReference? artifact = null;
             if (publish)
             {
-                // Initial contract: fresh private output per invocation, never
-                // the source or a caller-provided hosting destination. AUD-30
-                // introduces proven incremental output ownership/reuse.
-                var container = DeploymentPathSafety.RequireApplicationDirectory(Path.Combine(_appData.Root, "StandardPublishOutputs"));
-                DeploymentPathSafety.RequireSeparate(root, container);
-                // No IIS query, target existence check or hosting configuration
-                // is required. Reject an explicitly configured overlapping path
-                // lexically; an unset/invalid non-target does not gate publishing.
-                if (Path.IsPathFullyQualified(profile.HostingRoot ?? ""))
-                {
-                    var host = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profile.HostingRoot));
-                    if (DeploymentPathSafety.Contains(host, container) || DeploymentPathSafety.Contains(container, host))
-                        throw new IOException("Standard publish output overlaps the configured hosting folder. Choose separate GWD application storage.");
-                }
-                Directory.CreateDirectory(container);
-                attemptRoot = DeploymentPathSafety.RelativeFile(container, Guid.NewGuid().ToString("N"));
-                if (Directory.Exists(attemptRoot) || File.Exists(attemptRoot))
-                    throw new IOException("Unique publish attempt already exists.");
-                Directory.CreateDirectory(attemptRoot);
-                incomplete = DeploymentPathSafety.RelativeFile(attemptRoot, ".gwd-standard-publish-incomplete");
-                using (var marker = new FileStream(incomplete, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    marker.Write(System.Text.Encoding.UTF8.GetBytes(DateTimeOffset.UtcNow.ToString("O")));
-                    marker.Flush(flushToDisk: true);
-                }
-                output = DeploymentPathSafety.RelativeFile(attemptRoot, "payload");
-                Directory.CreateDirectory(output);
+                // A stable scope is an organizational identity, not a proof of
+                // unchanged inputs. Until the evaluated SDK output set can be
+                // established, publish to a fresh owned generation every time.
+                // Keep the project's normal bin/obj, NuGet and build server caches.
+                var restoreRoot = mode == "Neutral" ? null : GetOfflinePaths(profile).Root;
+                var scope = new StandardPublishScope(root, project, configuration, framework, runtime,
+                    options.SelfContained, mode, restoreRoot, dotnet);
+                generation = trace.Measure("Publish generation allocation",
+                    () => StandardPublishStore.Begin(_appData.Root, profile, scope, ct));
+                attemptRoot = generation.Folder;
+                output = generation.Payload;
             }
 
             var arguments = $"{(publish ? "publish" : "build")} \"{project}\" -c {configuration}" +
@@ -139,28 +127,28 @@ public sealed partial class DeploymentService
 
             if (output is not null)
             {
-                // An exit code is not an output inventory. Only this fresh
-                // non-empty output is returned; no claim of runtime acceptance.
+                // The exact observed file set comes from this fresh generation,
+                // never a warm directory or the prior successful payload.
                 OperationPerformanceBaseline.Current?.MarkPhase("Publish output qualification");
-                DeploymentPathSafety.Normalize(output);
-                if (!Directory.EnumerateFiles(output, "*", SearchOption.TopDirectoryOnly).Any())
-                    throw new IOException("Publish returned success but produced no root files.");
-                ct.ThrowIfCancellationRequested();
-                File.Move(incomplete!, DeploymentPathSafety.RelativeFile(attemptRoot!, ".gwd-standard-publish-completed"), overwrite: false);
-                _runner.Report("[PUBLISH] Standard folder output completed: " + output);
+                artifact = trace.Measure("Publish generation inventory / commit",
+                    () => generation!.Complete(settings.FullSha256Verification, ct));
+                _runner.Report($"[PUBLISH] Standard folder output completed: {output}; generation={artifact.GenerationId}; files={artifact.FileCount}; bytes={artifact.TotalBytes}; proof={artifact.ProofKind}.");
+                _runner.Report("[PUBLISH] Prior generations retained. Native compiler caches were not cleared.");
             }
             else _runner.Report("[COMPILE] PASS — dotnet returned exit code 0.");
 
-            return new(configuration, mode, root, project, output, result.ExitCode, framework, runtime, options.SelfContained);
+            return new StandardDotNetResult(configuration, mode, root, project, output, result.ExitCode, framework, runtime, options.SelfContained)
+                { Artifact = artifact };
         }
         catch
         {
             if (attemptRoot is not null)
-                _runner.Report("[PUBLISH] Failed or incomplete attempt retained for diagnosis: " + attemptRoot);
+                _runner.Report("[PUBLISH] Attempt not returned as successful; retained for diagnosis: " + attemptRoot);
             throw;
         }
         finally
         {
+            generation?.Dispose();
             trace.Complete();
             _runner.Report($"[PERF] Standard artifact pipeline total: {trace.TotalElapsed:hh\\:mm\\:ss\\.fff}.");
         }

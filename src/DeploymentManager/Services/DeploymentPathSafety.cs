@@ -23,6 +23,39 @@ public static class DeploymentPathSafety
         return full;
     }
 
+    // Compare the actual DOS-device volume identity as well as the path.
+    // Two drive letters assigned to the same fixed volume are not independent.
+    // This is a local filesystem identity check, not an IIS/SQL probe.
+    internal static void RequireSeparateLocalVolumePaths(string first, string second)
+    {
+        static (string Device, string Relative) Identity(string path)
+        {
+            var full = Normalize(path);
+            // Normalize removes the final separator; recover the drive-root
+            // spelling before asking the platform for the local volume identity.
+            var root = Path.GetPathRoot(Path.GetFullPath(path))!;
+            if (!OperatingSystem.IsWindows() || root.Length != 3 || root[1] != ':' ||
+                new DriveInfo(root).DriveType != DriveType.Fixed)
+                throw new IOException("A configured local publish path must be on a fixed volume.");
+            var device = new System.Text.StringBuilder(4096);
+            if (QueryDosDevice(root[..2], device, device.Capacity) == 0)
+                throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+            var value = device.ToString().Split('\0', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+            if (!value.StartsWith(@"\Device\HarddiskVolume", StringComparison.OrdinalIgnoreCase) || value.Contains('\0'))
+                throw new IOException("A local drive alias cannot establish a stable publish path.");
+            var relative = full.Length <= 2 ? "" : full[2..].Trim('\\', '/');
+            return (value, relative);
+        }
+        var a = Identity(first);
+        var b = Identity(second);
+        static bool Within(string parent, string child) => parent.Length == 0 ||
+            parent.Equals(child, StringComparison.OrdinalIgnoreCase) ||
+            child.StartsWith(parent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        if (a.Device.Equals(b.Device, StringComparison.OrdinalIgnoreCase) &&
+            (Within(a.Relative, b.Relative) || Within(b.Relative, a.Relative)))
+            throw new IOException("Publish paths overlap on the same physical volume.");
+    }
+
     public static string Normalize(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || path.StartsWith(@"\\?\") || path.StartsWith(@"\\.\"))

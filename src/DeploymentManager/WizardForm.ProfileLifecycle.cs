@@ -98,7 +98,7 @@ public sealed partial class WizardForm
     }
     private async Task OfferReviewSaveAsync()
     {
-        if(IsDisposed||Disposing||_pageIndex!=_steps.Length-1||!CanNavigateInteractively()||ProjectProfileSaved||BlocksGenericWorkflow)return;
+        if(IsDisposed||Disposing||_pageIndex!=_steps.Length-1||!CanNavigateInteractively()||ProjectProfileSaved)return;
         // Only explicit arrival at Review offers save. It does not deploy.
         _pageActionRunning=true;
         try
@@ -186,11 +186,6 @@ public sealed partial class WizardForm
     private void OpenProjectSettings()
     {
         if(!CanNavigateInteractively())return;
-        if(CurrentProjectContract is {Blocked:false})
-        {
-            MessageBox.Show(this,"Edit detected contract settings in the standard Database, IIS and Deployment Location stages.","Project Settings",MessageBoxButtons.OK,MessageBoxIcon.Information);
-            return;
-        }
         using var form=new Form{Text="Project Settings",StartPosition=FormStartPosition.CenterParent,Width=760,Height=640};
         var scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true};
         var grid=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=2,Padding=new Padding(12)};

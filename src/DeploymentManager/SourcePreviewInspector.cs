@@ -5,7 +5,7 @@ namespace GenericWeb.DeploymentManager;
 public sealed partial class WizardForm
 {
     private sealed record SourcePreview(bool Ready, string Detail, string[] Lines, int Failures, string? ProjectFile = null,
-        string? SourceRoot = null, string? SuggestedIdentity = null, int FrameworkMajor = 0, bool RequiresNode = false, bool CanWatch = false, ProjectDeploymentRoute? Contract = null, DatabaseContract.Detection? Database = null, SourceDiscoveryResult? Discovery = null, TechnologyPackagePlan? PackagePlan = null);
+        string? SourceRoot = null, string? SuggestedIdentity = null, int FrameworkMajor = 0, bool RequiresNode = false, bool CanWatch = false, DatabaseContract.Detection? Database = null, SourceDiscoveryResult? Discovery = null, TechnologyPackagePlan? PackagePlan = null);
 
     // Preview never substitutes for the deployment engine's full validation.
     private static readonly HashSet<string> PreviewIgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
@@ -23,12 +23,6 @@ public sealed partial class WizardForm
     private static SourcePreview InspectSourcePreview(EnvironmentService environment, bool prepared, string folder, CancellationToken ct, string? preferredProject = null, string buildMode = "Fast Local Test")
     {
         ct.ThrowIfCancellationRequested();
-        if (ProjectDeploymentRouter.Detect(folder, ct) is { } contract)
-        {
-            // Specialized readiness is NOT generic wizard readiness.
-            return new(false, contract.Detail, [contract.Blocked ? "BLOCKED — " + contract.Detail : "PASS — " + contract.Detail + "; continue through the standard Database, IIS, Location and Review stages."],
-                contract.Blocked ? 1 : 0, SourceRoot: contract.Root, CanWatch: Directory.Exists(folder), Contract: contract);
-        }
         if (prepared)
         {
             var validation = DeploymentService.ValidatePreparedPublish(folder);

@@ -802,7 +802,6 @@ public sealed partial class WizardForm : Form
         _autoDeployCts = null;
         _deployment.ResetPerformanceSnapshot();
         _deployment.CancelSourceInventoryPrefetch();
-        ClearProjectContract();
         InvalidateNavigationSourceReadiness();
         CancelBackgroundVerification();
         CancelEnvironmentScan();
@@ -945,7 +944,6 @@ public sealed partial class WizardForm : Form
 
     private bool EnsureNavigationSourceReadiness()
     {
-        if(CurrentProjectContract is not null)return ContractSourceReady;
         var key = NavigationSourceKey();
         if (_pageIndex == 0 && _sourcePresenterFresh?.Invoke() != true) return false;
         if (_navigationSourceKey == key &&
@@ -983,7 +981,7 @@ public sealed partial class WizardForm : Form
             if(mode!=_profile.BuildMode||preferred!=_profile.ApiProjectPath)return;
             // A newly recognized contract outside Source is never a generic
             // readiness result. The operator must revisit the source presenter.
-            ready = result.Ready && result.Contract is null;
+            ready = result.Ready;
             if (ready && !request.IsCancellationRequested && ReferenceEquals(_navigationProbeCts, request) &&
                 !IsDisposed && !Disposing && NavigationSourceKey() == key && !_operationRunning && !_autoDeployRunning)
             {
@@ -1041,11 +1039,8 @@ public sealed partial class WizardForm : Form
         }
         else
         {
-            _next.Enabled = HasStandardContract
-                ? CanNavigateInteractively()&&ContractSourceReady
-                : !BlocksGenericWorkflow && canNext && CanNavigateInteractively();
-            if(HasStandardContract)_next.Text=_pageIndex==7?"Check / Plan":"Next >";
-            else if (_pageIndex == 0) _next.Text = "Next >";
+            _next.Enabled = canNext && CanNavigateInteractively();
+            if (_pageIndex == 0) _next.Text = "Next >";
         }
         _back.Enabled = _pageIndex > 0 && CanNavigateInteractively();
         if (_autoDeployRunning)
@@ -1053,12 +1048,10 @@ public sealed partial class WizardForm : Form
                 _deploymentCts?.IsCancellationRequested != true && !_deploymentCancelConfirmationOpen;
         else
         {
-            _autoDeploy.Enabled = HasStandardContract
-                ?ContractSourceReady&&CanNavigateInteractively()&&_autoDeployAllowed
-                :!BlocksGenericWorkflow && CanNavigateInteractively() && CanAutoDeployStart() && _autoDeployAllowed;
-            _autoDeploy.Text = HasStandardContract?(_autoDeployAllowed?"Auto Plan":"Auto Plan: OFF"):(_autoDeployAllowed ? "Auto Deploy" : "Auto Deploy: OFF");
+            _autoDeploy.Enabled = CanNavigateInteractively() && CanAutoDeployStart() && _autoDeployAllowed;
+            _autoDeploy.Text = _autoDeployAllowed ? "Auto Deploy" : "Auto Deploy: OFF";
         }
-        if (_pageIndex == _steps.Length - 1 && !_operationRunning && !_autoDeployRunning && !BlocksGenericWorkflow)
+        if (_pageIndex == _steps.Length - 1 && !_operationRunning && !_autoDeployRunning)
         {
             _next.Enabled = CanNavigateInteractively();
             _next.Text = ProjectProfileSaved ? "Deploy" : "Save Project Profile";
@@ -1067,9 +1060,8 @@ public sealed partial class WizardForm : Form
         // The active operation owns the mutable profile. Freeze page inputs,
         // while keeping the shell's cancellation and log commands available.
         _content.Enabled = canNavigate;
-        if(HasStandardContract)_refreshContractActions?.Invoke();
         for (var index = 0; index < _stepLabels.Count; index++)
-            _stepLabels[index].Enabled = canNavigate && StageApplicable(index) && (!BlocksStageNavigation || index == 0)&&(!HasStandardContract||index==0||ContractSourceReady);
+            _stepLabels[index].Enabled = canNavigate && StageApplicable(index);
         UpdateStepIndicator();
         _stepIndicator.Text = $"Step {VisibleStageNumber(_pageIndex)} of {VisibleStageCount}";
         if (_lockSourceAction is { IsDisposed: false } sourceLock) sourceLock.Enabled = canNavigate;
@@ -1152,8 +1144,6 @@ public sealed partial class WizardForm : Form
     private async Task AutoDeployAsync()
     {
         if (!CanNavigateInteractively() || !_autoDeployAllowed) return;
-        if(HasStandardContract){await AutoPlanContractAsync();return;}
-        if(BlocksGenericWorkflow)return;
         // Auto Deploy joins the existing read-only worker instead of cancelling it.
         _autoDeployCts?.Dispose();
         _autoDeployCts = new CancellationTokenSource();
@@ -1356,8 +1346,6 @@ public sealed partial class WizardForm : Form
             return;
         }
         if (!CanNavigateInteractively()) return;
-        if(HasStandardContract){await NextContractStageAsync();return;}
-        if (BlocksGenericWorkflow) return;
         _navigationInProgress = true;
         UpdateNavigationState();
         try
@@ -1473,7 +1461,6 @@ public sealed partial class WizardForm : Form
     private async Task ValidateSourceForNavigationAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        await Task.Run(() => ProjectDeploymentRouter.RequireGenericSource(_profile), ct);
         // Reuse accepted preview for navigation only; final Review/Deploy
         // still invokes authoritative source and target validation.
         if (_navigationSourceReady && _navigationSourceKey == NavigationSourceKey() &&
@@ -1508,7 +1495,6 @@ public sealed partial class WizardForm : Form
 
     private async Task ValidateTargetPageCore(CancellationToken ct, bool validateTarget, bool requireDatabase)
     {
-        await Task.Run(() => ProjectDeploymentRouter.RequireGenericSource(_profile), ct);
         if (requireDatabase) ValidateProjectIdentity(); else ValidateSourceIdentity();
         if (validateTarget) ValidateTargetIdentity();
         var mode = _profile.BuildMode;
@@ -1594,8 +1580,7 @@ public sealed partial class WizardForm : Form
 
     private void StartBackgroundVerificationIfReady(bool allowNavigation = false)
     {
-        if(HasStandardContract){StartContractEnvironmentVerification();return;}
-        if (BlocksGenericWorkflow || !IsHandleCreated || IsDisposed || Disposing || _operationRunning || _dependencySyncRunning || _pageActionRunning ||
+        if (!IsHandleCreated || IsDisposed || Disposing || _operationRunning || _dependencySyncRunning || _pageActionRunning ||
             (!allowNavigation && !CanNavigateInteractively()) ||
             !_navigationSourceReady || _navigationSourceKey != NavigationSourceKey() ||
             (_pageIndex == 0 && _sourcePresenterFresh?.Invoke() != true) ||
@@ -1792,8 +1777,7 @@ public sealed partial class WizardForm : Form
         if (_environmentScanTask is not { IsCompleted: false } || _environmentScanKey != CurrentEnvironmentKey())
         {
             InvalidateEnvironmentEvidence();
-            if(HasStandardContract)await ValidateContractStageAsync(2);
-            else await ValidateTargetPage();
+            await ValidateTargetPage();
         }
         await ScanEnvironmentAsync();
     }
@@ -2123,9 +2107,7 @@ public sealed partial class WizardForm : Form
 
     private async Task DeployAsync()
     {
-        if (BlocksGenericWorkflow) throw new InvalidOperationException("Use the detected contract's standard Review operation instead of generic Deploy.");
         RequireSavedProjectProfile();
-        await Task.Run(() => ProjectDeploymentRouter.RequireGenericSource(_profile));
         if(!StandardModeAllowed||!TechnologyDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible. Classic SQL requires existing local Windows Authentication.");
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);

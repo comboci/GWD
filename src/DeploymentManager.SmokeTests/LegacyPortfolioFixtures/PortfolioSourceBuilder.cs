@@ -197,7 +197,7 @@ internal static class PortfolioSourceBuilder
         progress.Report("[CONTRACT][LOCAL] Git Verification OFF: selected source, no Git commands, source archive, workspace sync or full source inventory.");
         if (dependencyMode != "Neutral")
         {
-            var restore = DeploymentService.PortfolioRestoreArguments(profile) + BuildProperties;
+            var restore = DeploymentService.BuildProjectRestoreArguments(profile) + BuildProperties;
             await runner.RunCheckedAsync(dotnet, restore, source, ct, TimeSpan.FromMinutes(10));
             progress.Report($"[CONTRACT][LOCAL][RESTORE] elapsedMs={timer.ElapsedMilliseconds}");
             restoreArgument = " --no-restore";
@@ -308,7 +308,7 @@ internal static class PortfolioSourceBuilder
         phase.Restart();
         var sdk = await runner.RunCheckedAsync(dotnet, "--version", work, ct, TimeSpan.FromSeconds(30));
         progress.Report("[CONTRACT][SDK] " + sdk.Output.Trim());
-        var restore = DeploymentService.PortfolioRestoreArguments(profile) + BuildProperties;
+        var restore = DeploymentService.BuildProjectRestoreArguments(profile) + BuildProperties;
         await runner.RunCheckedAsync(dotnet, restore, work, ct, TimeSpan.FromMinutes(10));
         progress.Report($"[CONTRACT][RESTORE] elapsedMs={phase.ElapsedMilliseconds}");
         phase.Restart();
@@ -356,16 +356,3 @@ internal static class PortfolioSourceBuilder
     }
 }
 
-public sealed partial class DeploymentService
-{
-    // Reuse V307's real policy and configuration-aligned restore arguments.
-    internal static string PortfolioRestoreArguments(DeploymentProfile profile)
-    {
-        var paths = GetOfflinePaths(profile);
-        Directory.CreateDirectory(paths.NugetPackages);
-        var offline = IsOfflineOnly(profile);
-        var config = offline ? WriteNugetConfig(profile, offlineOnly: true)
-            : NormalizeDependencyMode(profile.DependencyResolutionMode) == "Hybrid" ? WriteNugetConfig(profile, offlineOnly: false) : null;
-        return BuildSourceRestoreArguments(profile, paths.NugetPackages, config, offline);
-    }
-}

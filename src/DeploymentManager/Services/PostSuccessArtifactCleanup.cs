@@ -120,7 +120,7 @@ public static class PostSuccessArtifactCleanup
         string[]? recoveryMarkers = null)
     {
         if (kind == "LocalTest" && retentionDays is not (2 or 3 or 7)) throw new IOException("Invalid retention policy.");
-        if (kind is ("ConsumedStaging" or "PortfolioTemporary") && retentionDays != 0) throw new IOException("Invalid temporary artifact policy.");
+        if (kind == "ConsumedStaging" && retentionDays != 0) throw new IOException("Invalid temporary artifact policy.");
         var now = DateTime.UtcNow;
         var job = new Job { Id = Guid.NewGuid().ToString("N"), Kind = kind, Root = approvedRoot,
             Folder = folder, Entries = entries.ToArray(), ProtectedPaths = protectedPaths,
@@ -161,17 +161,6 @@ public static class PostSuccessArtifactCleanup
                 job.RecoveryMarkers.Length == 0)
                 throw new CleanupRefusedException("Unqualified consumed staging.");
             DeploymentPathSafety.RequireSeparate(folder, job.ActiveTarget);
-        }
-        else if (job.Kind == "PortfolioTemporary")
-        {
-            if (Path.GetFileName(folder) != "source-inputs" ||
-                !Guid.TryParseExact(Path.GetFileName(root), "N", out _) ||
-                Path.GetFileName(Path.GetDirectoryName(root)) != "attempts" ||
-                !job.Entries.Any(x => !x.Directory && x.RelativePath == "source.zip") ||
-                !job.Entries.Any(x => x.Directory && x.RelativePath == "source") ||
-                job.Entries.Any(x => x.RelativePath != "source.zip" && x.RelativePath != "source" &&
-                    !x.RelativePath.StartsWith("source" + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
-                throw new CleanupRefusedException("Unqualified Portfolio temporary inputs.");
         }
         else throw new CleanupRefusedException("Cleanup category is not authorized.");
         foreach (var path in job.ProtectedPaths) DeploymentPathSafety.RequireSeparate(folder, path);

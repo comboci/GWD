@@ -63,7 +63,6 @@ public sealed partial class DeploymentService
     // empty-target action remains available to pre-provision an identity.
     internal async Task<InitialIisTargetPlan> PlanInitialIisTargetAsync(DeploymentProfile profile,CancellationToken ct=default,bool prepareClassicOnly=false)
     {
-        ProjectDeploymentRouter.RequireGenericSource(profile);
         if(profile.BuildMode!="Full IIS Deploy"||profile.TargetMode!="Local Server"||
             !new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost)||profile.UseDefaultIisWebsite||
             profile.DeploymentLayout!="Single Folder")

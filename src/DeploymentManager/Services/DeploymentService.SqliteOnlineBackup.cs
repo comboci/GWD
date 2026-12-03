@@ -9,7 +9,6 @@ public sealed partial class DeploymentService
     private IisDeploymentAttempt BeginSqliteDatabaseOnlyLease(DeploymentProfile profile)
     {
         if(_iisAttempt is {IsDisposed:false})throw new IOException("Another deployment attempt is active.");
-        ProjectDeploymentRouter.RequireGenericSource(profile);
         if(profile.TargetMode!="Local Server"||!new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost)||profile.UseDefaultIisWebsite)
             throw new IOException("SQLite online backup requires a dedicated local IIS project.");
         ValidateDeploymentPaths(profile);
@@ -117,7 +116,6 @@ public sealed partial class DeploymentService
     public SqliteOnlineBackupInspection InspectSqliteOnlineBackup(DeploymentProfile selection,string folder,CancellationToken ct=default)
     {
         var profile=selection.SnapshotForHealth();
-        ProjectDeploymentRouter.RequireGenericSource(profile);
         folder=SqliteOnlineBackupContract.RequireFolder(profile,folder);
         RequirePrivateRecoveryDirectory(folder);
         using var receipt=RecoveryReceiptLease<SqliteOnlineBackupManifest>.Open(

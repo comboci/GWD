@@ -82,13 +82,13 @@ public sealed partial class WizardForm
                 if (cleanExpired.HasValue) _profile.AutomaticallyCleanExpiredApplicationBackups = cleanExpired.Value;
                 UpdateNavigationState(); // The complete profile fingerprint includes retention settings.
             }));
-        var onlineAllowed=!BlocksGenericWorkflow&&!IsRemoteTarget&&!_profile.UseDefaultIisWebsite&&
+        var onlineAllowed=!IsRemoteTarget&&!_profile.UseDefaultIisWebsite&&
             _profile.DatabaseMode==DatabaseContract.Local&&_profile.DatabaseProvider=="SQLite";
         view.SqliteOnlineBackup.Visible=onlineAllowed;
         view.SqliteOnlineRestore.Visible=onlineAllowed;
         view.SqliteOnlineBackup.Click+=async(_,_)=>await BusyAsync(view.SqliteOnlineBackup,async()=>
         {
-            if(BlocksGenericWorkflow||IsRemoteTarget)throw new IOException("SQLite online backup requires the standard local workflow.");
+            if(IsRemoteTarget)throw new IOException("SQLite online backup requires the standard local workflow.");
             var snapshot=_profile.SnapshotForHealth();
             var source=await Task.Run(()=>SqliteOnlineBackupContract.RequireSelection(snapshot));
             var root=await Task.Run(()=>SqliteOnlineBackupContract.Root(snapshot));
@@ -103,7 +103,7 @@ public sealed partial class WizardForm
         });
         view.SqliteOnlineRestore.Click+=async(_,_)=>await BusyAsync(view.SqliteOnlineRestore,async()=>
         {
-            if(BlocksGenericWorkflow||IsRemoteTarget)throw new IOException("SQLite online restore drill requires the standard local workflow.");
+            if(IsRemoteTarget)throw new IOException("SQLite online restore drill requires the standard local workflow.");
             var snapshot=_profile.SnapshotForHealth();
             var root=await Task.Run(()=>SqliteOnlineBackupContract.Root(snapshot));
             if(!Directory.Exists(root))throw new IOException("No SQLite database-only backup folder exists for this project.");
@@ -122,7 +122,7 @@ public sealed partial class WizardForm
         });
         view.BackupNow.Click+=async(_,_)=>await BusyAsync(view.BackupNow,async()=>
         {
-            if(BlocksGenericWorkflow||IsRemoteTarget)throw new IOException("Recovery points require the standard local deployment workflow.");
+            if(IsRemoteTarget)throw new IOException("Recovery points require the standard local deployment workflow.");
             var snapshot=_profile.SnapshotForHealth();
             if(MessageBox.Show(this,
                 $"Create a complete recovery point for '{snapshot.ApplicationName}'?\r\nThe selected IIS site and app pool will be stopped during backup, then their original states restored. The source and live database will not be overwritten. Backup folder: {snapshot.BackupRoot}\r\nContinue?",
@@ -142,7 +142,7 @@ public sealed partial class WizardForm
         });
         view.RestoreDrill.Click+=async(_,_)=>await BusyAsync(view.RestoreDrill,async()=>
         {
-            if(BlocksGenericWorkflow||IsRemoteTarget)throw new IOException("Restore drill requires the standard local workflow.");
+            if(IsRemoteTarget)throw new IOException("Restore drill requires the standard local workflow.");
             var snapshot=_profile.SnapshotForHealth();
             var root=await Task.Run(()=>RecoveryPointContract.Root(snapshot));
             if(!Directory.Exists(root))throw new IOException("No recovery point folder exists for this project.");

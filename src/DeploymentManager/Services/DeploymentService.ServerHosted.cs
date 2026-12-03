@@ -26,16 +26,17 @@ public sealed partial class DeploymentService
         manifest.TryGetProperty("frontendMode",out var mode)&&mode.ValueKind==JsonValueKind.String&&
         mode.GetString()==ServerHostedFrontendMode;
 
-    private static void WriteServerHostedReleaseManifest(DeploymentProfile profile,string output)
+    private void WriteServerHostedReleaseManifest(DeploymentProfile profile,string output)
     {
         if(profile.RequiresNode)throw new InvalidOperationException("Independent frontend cannot use the server-hosted integrity contract.");
         if(IsStrictUiVersionMode(profile))
             throw new InvalidOperationException("Strict independent UI identity requires an app-owned independent frontend contract.");
         var published=PublishedWebApplication.Inspect(output);
         var version=TryReadSourceVersion(profile);
+        var operationId=RequirePublishOperationId();
         var manifest=new
         {
-            schemaVersion=1,releaseId=Guid.NewGuid().ToString("N"),frontendMode=ServerHostedFrontendMode,
+            schemaVersion=1,releaseId=operationId,operationId,identityKind="GwdOperation",frontendMode=ServerHostedFrontendMode,
             sourceRoot=Path.GetFullPath(profile.SourceFolder),apiProject=Path.GetRelativePath(profile.SourceFolder,profile.ApiProjectPath),
             sourceVersion=version,applicationBinary=published.ApplicationBinary,
             frontendSha256=HashDirectory(Path.Combine(output,"wwwroot")),apiPayloadSha256=HashPublishedApiPayload(output),

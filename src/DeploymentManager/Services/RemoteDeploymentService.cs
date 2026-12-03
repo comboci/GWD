@@ -78,7 +78,6 @@ try {
 
     public async Task BootstrapAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
-        ProjectDeploymentRouter.RequireGenericSource(profile);
         var readiness = await CheckReadinessAsync(profile, ct);
         if (!readiness.Connected)
             throw new InvalidOperationException("Remote connection failed. " + readiness.Detail);

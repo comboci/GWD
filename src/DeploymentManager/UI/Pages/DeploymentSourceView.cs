@@ -97,7 +97,7 @@ internal sealed class DeploymentSourceView : UserControl
         SourceTestResult = new Label { AutoSize = true, MaximumSize = new Size(800, 0), ForeColor = Color.DimGray, Text = "Automatic source preflight starts as soon as a valid source folder is selected." };
         RecheckSource = new Button { Text = "Re-check source / publish", AutoSize = true };
         var preflightPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        PrepareVerifiedPackage = new Button { Text = "Prepare verified package", AutoSize = true, Enabled = false };
+        PrepareVerifiedPackage = new Button { Text = "Prepare technology package", AutoSize = true, Enabled = false };
         preflightPanel.Controls.Add(RecheckSource);
         preflightPanel.Controls.Add(PrepareVerifiedPackage);
         preflightPanel.Controls.Add(SourceTestResult);

@@ -12,7 +12,7 @@ namespace GenericWeb.DeploymentManager.Services;
 public sealed partial class DeploymentService
 {
     public const string BrowserReleaseManifest="gwd-browser-release.json";
-    private sealed record BrowserRelease(int SchemaVersion,string ReleaseId,string Strategy,string Entry,Dictionary<string,string> Files);
+    private sealed record BrowserRelease(int SchemaVersion,string ReleaseId,string Strategy,string Entry,Dictionary<string,string> Files,string? IdentityKind=null);
     private sealed record BrowserActivation(string Attempt,string Stage,string Target,string Site,string Pool,int Port,string Host,string ReleaseId,string ManifestSha);
     private BrowserActivation? _browserActivation;
     private bool _browserLiveVerified;
@@ -97,7 +97,7 @@ public sealed partial class DeploymentService
         var config=Path.Combine(stage,"web.config");
         File.WriteAllText(config,BrowserWebConfig(entry),new UTF8Encoding(false));
         inventory.Add("web.config",WorkspaceSynchronizer.Hash(config));
-        var release=new BrowserRelease(1,Guid.NewGuid().ToString("N"),plan.Strategy.ToString(),entry,inventory);
+        var release=new BrowserRelease(1,RequirePublishOperationId(),plan.Strategy.ToString(),entry,inventory,"GwdOperation");
         var manifest=Path.Combine(stage,BrowserReleaseManifest);
         File.WriteAllText(manifest,JsonSerializer.Serialize(release,new JsonSerializerOptions{WriteIndented=true}),new UTF8Encoding(false));
         _=ReadBrowserRelease(stage,ct);
@@ -131,7 +131,7 @@ public sealed partial class DeploymentService
         var config=Path.Combine(stage,"web.config");
         File.WriteAllText(config,BrowserWebConfig(entry),new UTF8Encoding(false));
         inventory.Add("web.config",WorkspaceSynchronizer.Hash(config));
-        var release=new BrowserRelease(1,Guid.NewGuid().ToString("N"),plan.Strategy.ToString(),entry,inventory);
+        var release=new BrowserRelease(1,RequirePublishOperationId(),plan.Strategy.ToString(),entry,inventory,"GwdOperation");
         var manifest=Path.Combine(stage,BrowserReleaseManifest);
         File.WriteAllText(manifest,JsonSerializer.Serialize(release,new JsonSerializerOptions{WriteIndented=true}),new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(stage,PackageIncompleteMarker),DateTimeOffset.UtcNow.ToString("O"));

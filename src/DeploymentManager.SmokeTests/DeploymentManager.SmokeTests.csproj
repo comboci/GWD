@@ -9,5 +9,11 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\DeploymentManager\DeploymentManager.csproj" />
+    <EmbeddedResource Include="LegacyPortfolioFixtures/PortfolioDeployment/*.ps1">
+      <LogicalName>Gwd.Portfolio.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="LegacyPortfolioFixtures/PortfolioDeployment/Sql/*.sql">
+      <LogicalName>Gwd.Portfolio.Sql/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 </Project>

@@ -11,7 +11,7 @@ namespace GenericWeb.DeploymentManager.Services;
 public sealed partial class DeploymentService
 {
     public const string ClassicReleaseManifest="gwd-classic-release.json";
-    private sealed record ClassicRelease(int SchemaVersion,string ReleaseId,string Strategy,string HealthPath,string DatabaseBinding,Dictionary<string,string> Files);
+    private sealed record ClassicRelease(int SchemaVersion,string ReleaseId,string Strategy,string HealthPath,string DatabaseBinding,Dictionary<string,string> Files,string? IdentityKind=null);
     private sealed record ClassicActivation(string Attempt,string Stage,string Target,string Site,string Pool,int Port,string Host,string ReleaseId,string ManifestSha,string DatabaseBinding,string HealthPath);
     private ClassicActivation? _classicActivation;
     private bool _classicLiveVerified;
@@ -207,7 +207,7 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')),DB_N
         inventory["web.config"]=WorkspaceSynchronizer.Hash(config);
         var health=ValidateClassicHealthPath(profile.HealthPath);
         ValidateClassicHealthAsset(health,inventory.Keys);
-        var release=new ClassicRelease(1,Guid.NewGuid().ToString("N"),plan.Strategy.ToString(),health,ClassicDatabaseBinding(profile),inventory);
+        var release=new ClassicRelease(1,RequirePublishOperationId(),plan.Strategy.ToString(),health,ClassicDatabaseBinding(profile),inventory,"GwdOperation");
         var manifest=Path.Combine(stage,ClassicReleaseManifest);
         File.WriteAllText(manifest,JsonSerializer.Serialize(release,new JsonSerializerOptions{WriteIndented=true}),new UTF8Encoding(false));
         _=ReadClassicRelease(stage,ct);

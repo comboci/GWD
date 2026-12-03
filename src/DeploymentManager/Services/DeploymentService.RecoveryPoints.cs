@@ -255,7 +255,6 @@ public sealed partial class DeploymentService
         if(_iisAttempt is {IsDisposed:false})throw new IOException("Recovery point cannot run during another deployment.");
         var profile=selection.SnapshotForHealth();
         profile.BuildMode="Full IIS Deploy";
-        ProjectDeploymentRouter.RequireGenericSource(profile);
         DatabaseContract.RequireSelection(profile);
         if(profile.TargetMode!="Local Server"||!new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost)||profile.UseDefaultIisWebsite)
             throw new IOException("Standalone backup requires a dedicated local IIS target.");
@@ -298,7 +297,6 @@ public sealed partial class DeploymentService
     {
         if(_iisAttempt is {IsDisposed:false})throw new IOException("Restore drill cannot run during IIS deployment.");
         var profile=selection.SnapshotForHealth();
-        ProjectDeploymentRouter.RequireGenericSource(profile);
         if(profile.TargetMode!="Local Server"||!new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost))
             throw new IOException("Recovery drill requires a local project target.");
         folder=RecoveryPointContract.RequirePointFolder(profile,folder);

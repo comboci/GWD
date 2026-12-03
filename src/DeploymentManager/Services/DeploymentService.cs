@@ -870,10 +870,10 @@ public sealed partial class DeploymentService
         if (File.Exists(markerPath)) File.Delete(markerPath);
         ct.ThrowIfCancellationRequested();
         var frontendBuildHash = HashFrontendWithoutReleaseMarker(frontendRoot);
-        var releaseId = Guid.NewGuid().ToString("N");
+        var releaseId = RequirePublishOperationId(); // legacy field name: actual GWD operation id
         File.WriteAllText(markerPath, JsonSerializer.Serialize(new
         {
-            schemaVersion = 1, releaseId, sourceVersion,
+            schemaVersion = 1, releaseId, operationId = releaseId, identityKind = "GwdOperation", sourceVersion,
             frontendBuildSha256 = frontendBuildHash
         }));
         var finalFrontendHash = HashDirectory(frontendRoot);
@@ -881,7 +881,7 @@ public sealed partial class DeploymentService
         File.WriteAllText(Path.Combine(stagedPublish, "gwd-release-integrity.json"),
             JsonSerializer.Serialize(new
             {
-                releaseId, schemaVersion = 1,
+                releaseId, operationId = releaseId, identityKind = "GwdOperation", schemaVersion = 1,
                 sourceRoot = Path.GetFullPath(profile.SourceFolder),
                 apiProject = Path.GetRelativePath(profile.SourceFolder, profile.ApiProjectPath),
                 frontend = Path.GetRelativePath(profile.SourceFolder, client),
@@ -895,7 +895,7 @@ public sealed partial class DeploymentService
         if (!string.Equals(HashDirectory(frontendRoot), finalFrontendHash, StringComparison.Ordinal)
             || !string.Equals(HashPublishedApiPayload(stagedPublish), apiHash, StringComparison.Ordinal))
             throw new IOException("FAST_REUSE_BLOCKED: staged frontend/API payload changed during release sealing.");
-        _runner.Report("[FAST][RELEASE-EVIDENCE] New staging releaseId, frontend marker, manifest and API payload SHA256 issued.");
+        _runner.Report("[FAST][INTEGRITY] Current operation recorded with frontend marker and API payload SHA256; application release identity is unchanged.");
     }
 
     private void WriteSmartState(string output, SmartDeployState state)
@@ -1086,7 +1086,6 @@ public sealed partial class DeploymentService
 
     public async Task<string> PublishAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
-        ProjectDeploymentRouter.RequireGenericSource(profile);
         _v345CreatedStage = null;
         _v345DisposableStage = null;
         _v345StageEntries = null;
@@ -1138,22 +1137,18 @@ public sealed partial class DeploymentService
         // Keep the workspace exclusively owned through verification and publish.
         // V74: validate source provenance before copying anything to the stable workspace.
         // V346: generic local ASP.NET Core uses software-level opt-ins.
-        var protection = profile.TargetMode == "Local Server" && profile.BuildMode != "Prepared IIS Publish"
-            ? _appData.GetSettings() : null;
+        var protection = _appData.GetSettings();
         if (protection is { IsReadOnlyFallback: true })
             throw new IOException("Build protection settings are unreadable. Review or recover settings before building.");
-        var verifyGit = protection?.GitVerification ??
-            string.Equals(profile.GitSourceVerificationMode, "Strict", StringComparison.OrdinalIgnoreCase);
+        var verifyGit = protection.GitVerification;
         if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase) && verifyGit)
             trace.Measure("Git verification", () => VerifyIncomingGitProvenance(profile), "Strict incoming Git provenance verification.");
         else
         {
-            trace.AddSkipped("Git verification", "Strict Git verification is disabled by the saved profile.");
+            trace.AddSkipped("Git verification", "Software Git Verification is OFF; no Git commands are run.");
             _runner.Report("[SOURCE] Git verification OFF; required path safety remains active.");
         }
-        var directCheckout = protection is not null
-            ? !protection.StableWorkspaceSync
-            : profile.BuildMode == "Fast Local Test" && profile.DirectCheckoutBuild;
+        var directCheckout = profile.BuildMode != "Prepared IIS Publish" && !protection.StableWorkspaceSync;
         if (directCheckout) _sourceInventoryPrefetch.Cancel();
         _runner.Report(directCheckout ? "[SOURCE] Direct build/publish uses the selected source and its generated caches." : "[PREPARE] Acquiring stable workspace lease...");
         using var workspaceLease = directCheckout ? AcquireDirectCheckoutLease(profile) : AcquireWorkspaceLease(profile);
@@ -1628,11 +1623,13 @@ public sealed partial class DeploymentService
             }
             // Public build identity marker: served by IIS from the same wwwroot as the UI.
             // This proves which frontend assets are active, independently of API health.
-            var releaseId = Guid.NewGuid().ToString("N");
+            var releaseId = RequirePublishOperationId(); // compatibility alias for this real operation
             var frontendMarker = new
             {
                 schemaVersion = 1,
                 releaseId,
+                operationId = releaseId,
+                identityKind = "GwdOperation",
                 sourceVersion = sourceRelease,
                 frontendBuildSha256 = builtHash
             };
@@ -1642,6 +1639,8 @@ public sealed partial class DeploymentService
             var manifest = new
             {
                 releaseId,
+                operationId = releaseId,
+                identityKind = "GwdOperation",
                 schemaVersion = 1,
                 sourceRoot = Path.GetFullPath(profile.SourceFolder),
                 apiProject = Path.GetRelativePath(profile.SourceFolder, profile.ApiProjectPath),
@@ -2418,7 +2417,6 @@ public sealed partial class DeploymentService
 
     public async Task<OfflinePackageValidation> PrepareOfflinePackageAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
-        ProjectDeploymentRouter.RequireGenericSource(profile);
         if (NormalizeDependencyMode(profile.DependencyResolutionMode) == "Online")
             return new(true, "Online mode: offline repository preparation skipped.");
         if (NormalizeDependencyMode(profile.DependencyResolutionMode) == "Neutral")
@@ -2466,7 +2464,6 @@ public sealed partial class DeploymentService
 
     public async Task<OfflinePackageValidation> ValidateOfflinePackageAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
-        ProjectDeploymentRouter.RequireGenericSource(profile);
         if (!IsOfflineOnly(profile))
             return new(false, $"Offline readiness validation was skipped because Dependency Mode is {NormalizeDependencyMode(profile.DependencyResolutionMode)}.");
         return await ValidateOfflinePackageCoreAsync(profile, ct);
@@ -4429,9 +4426,11 @@ public sealed partial class DeploymentService
     // WorkspaceSynchronizer's content hash verification remains authoritative.
     private void VerifyIncomingGitProvenance(DeploymentProfile profile)
     {
-        var root = ResolveCanonicalSourceRoot(profile.SourceFolder, profile.ApiProjectPath);
-        var api = Path.GetDirectoryName(Path.GetFullPath(profile.ApiProjectPath))
-            ?? throw new InvalidOperationException("SOURCE_INTEGRITY: API directory missing.");
+        var hasProject = !string.IsNullOrWhiteSpace(profile.ApiProjectPath);
+        var root = hasProject ? ResolveCanonicalSourceRoot(profile.SourceFolder, profile.ApiProjectPath)
+            : DeploymentPathSafety.Normalize(Path.GetFullPath(profile.SourceFolder));
+        var api = hasProject ? Path.GetDirectoryName(Path.GetFullPath(profile.ApiProjectPath))
+            ?? throw new InvalidOperationException("SOURCE_INTEGRITY: API directory missing.") : root;
         if (!DeploymentPathSafety.Contains(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar),Path.GetFullPath(api)))
             throw new InvalidOperationException("SOURCE_INTEGRITY: Backend outside incoming root.");
         if (IsGeneratedPath(Path.GetRelativePath(root, api)))
@@ -4469,7 +4468,7 @@ public sealed partial class DeploymentService
         var rootGit = Git(root, "rev-parse --show-toplevel");
         if (rootGit is null)
         {
-            _runner.Report("[SOURCE] Git provenance unavailable; enforcing canonical paths and workspace SHA256 verification.");
+            _runner.Report("[SOURCE] Git provenance NOT_VERIFIED; canonical source path safety remains active. No commit identity was invented.");
             return;
         }
         var expected = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
@@ -4619,7 +4618,6 @@ public sealed partial class DeploymentService
 
     private static void ValidateDeploymentPaths(DeploymentProfile profile)
     {
-        ProjectDeploymentRouter.RequireGenericSource(profile);
         DeploymentPathSafety.RequireApplicationDirectory(profile.HostingRoot);
         var staging = Path.Combine(DeploymentPathSafety.RequireApplicationDirectory(profile.DeploymentRoot), "Staging");
         DeploymentPathSafety.RequireSeparate(profile.HostingRoot, staging);
@@ -4750,7 +4748,6 @@ public sealed partial class DeploymentService
     {
         // Reserved contract release/data recovery must use its validated
         // operation adapter; never adopt its files into generic cleanup.
-        ProjectDeploymentRouter.RequireGenericSource(profile);
         if (_iisAttempt is { IsDisposed: false }) throw new IOException("Cleanup blocked during an active deployment attempt.");
         var activeIisPath = await GetSitePhysicalPathAsync(profile, ct);
         if (string.IsNullOrWhiteSpace(activeIisPath))

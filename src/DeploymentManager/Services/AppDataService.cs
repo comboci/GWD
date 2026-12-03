@@ -384,7 +384,7 @@ public sealed class AppDataService
 
     private static (string HostingRoot, string DeploymentLayout, bool CleanupPreviousDeployments, bool UseDefaultIisWebsite) ReadHostingSettings(bool strict)
     {
-        var defaultRoot = @"C:\inetpub\wwwroot\NSPOfficeAutomation";
+        var defaultRoot = @"C:\inetpub\wwwroot\WebApplication";
         var defaultLayout = "Single Folder";
         var cleanup = true;
         var useDefaultIisWebsite = false;
@@ -431,9 +431,9 @@ public sealed class AppDataService
 
     private static (string ApplicationName, string SiteName, string DatabaseName) ReadDeploymentIdentitySettings(bool strict)
     {
-        var app = "NSP Office Automation";
-        var site = "NSPOfficeAutomation";
-        var db = "NSPOfficeAutomation";
+        var app = "Web Application";
+        var site = "WebApplication";
+        var db = string.Empty;
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RegistryPath, writable: false);

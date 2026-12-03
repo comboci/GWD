@@ -30,7 +30,7 @@ public sealed partial class WizardForm
             var pools=IisInventoryParser.ParsePools(poolsXml);
             var dirs=IisInventoryParser.ParseVirtualDirectories(vdirsXml);
             using var form=new Form{Text="Clean IIS Websites — inventory only",StartPosition=FormStartPosition.CenterParent,Width=1050,Height=750};
-            var banner=new Label{Dock=DockStyle.Top,Height=80,ForeColor=Color.Firebrick,Text="DANGER — all-site cleanup could delete Default Web Site and NSPOffice on "+Environment.MachineName+".\r\nBLOCKED: a complete recoverable configuration/content backup and exclusive ownership of all paths have not been proven. No deletion is authorized."};
+            var banner=new Label{Dock=DockStyle.Top,Height=80,ForeColor=Color.Firebrick,Text="DANGER — all-site cleanup could delete unrelated IIS sites on "+Environment.MachineName+".\r\nBLOCKED: a complete recoverable configuration/content backup and exclusive ownership of all paths have not been proven. No deletion is authorized."};
             var info=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false};
             info.Text=string.Join(Environment.NewLine,sites.Select(s=>$"{s.Name} | {s.State} | {s.Bindings} | {s.AppPool} | {s.PhysicalPath}"))+
                 "\r\n\r\nAPPLICATION POOLS\r\n"+string.Join("\r\n",pools.Select(p=>$"{p.Name} | {p.State}"))+

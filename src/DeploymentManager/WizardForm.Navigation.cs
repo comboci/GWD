@@ -42,7 +42,7 @@ public sealed partial class WizardForm
 
     private void OpenDatabaseStage()
     {
-        if (!CanNavigateInteractively() || BlocksGenericWorkflow || !EnsureNavigationSourceReadiness()) return;
+        if (!CanNavigateInteractively() || !EnsureNavigationSourceReadiness()) return;
         _databaseStageRequested = true;
         ShowPage(5);
     }
@@ -56,8 +56,6 @@ public sealed partial class WizardForm
     {
         if (IsDisposed || Disposing) return;
         var requested = Math.Clamp(index, 0, _steps.Length - 1);
-        if (BlocksStageNavigation && requested != 0) return;
-        if (HasStandardContract&&requested!=0&&!ContractSourceReady)return;
         if (!StageApplicable(requested)) requested = AdjacentStage(requested, 1);
         if (!forceRebuild && _renderedPageIndex == requested && _pageIndex == requested &&
             _content.Controls.Count > 0)
@@ -91,9 +89,7 @@ public sealed partial class WizardForm
             _next.Text = _pageIndex == _steps.Length - 1 ? ((CurrentProjectResult == "Failed" || CurrentProjectResult == "RecoveryFailed") ? "Retry Deploy" : (CurrentProjectResult == "Successful" ? "Deploy Again" : "Deploy")) : "Next >";
             _progress.Value = (int)Math.Round(((VisibleStageNumber(_pageIndex) - 1) / (double)(VisibleStageCount - 1)) * 100);
 
-            if(HasStandardContract&&_pageIndex is (5 or 3 or 6 or 7))
-                BuildContractStage(_pageIndex);
-            else Stages[_pageIndex].Render(this);
+            Stages[_pageIndex].Render(this);
             _renderedPageIndex = _pageIndex;
             GwdUi.StyleTree(_content);
             ApplyInteractiveCursors(_content);

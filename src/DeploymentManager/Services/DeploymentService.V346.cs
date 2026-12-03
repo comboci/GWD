@@ -64,11 +64,7 @@ public sealed partial class DeploymentService
         var restoreArgument = "";
         if (profile.DependencyResolutionMode != "Neutral")
         {
-            var paths = GetOfflinePaths(profile);
-            Directory.CreateDirectory(paths.NugetPackages);
-            var config = profile.OfflineBuild ? WriteNugetConfig(profile, offlineOnly: true)
-                : profile.DependencyResolutionMode == "Hybrid" ? WriteNugetConfig(profile, offlineOnly: false) : null;
-            var restore = BuildSourceRestoreArguments(profile, paths.NugetPackages, config, profile.OfflineBuild);
+            var restore = BuildProjectRestoreArguments(profile);
             if (projectOwnsFrontend)
                 restore = restore.Replace(" -p:SkipClientBuild=true", "", StringComparison.Ordinal);
             await trace.MeasureAsync("dotnet local restore",

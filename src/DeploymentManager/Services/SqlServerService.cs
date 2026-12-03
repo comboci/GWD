@@ -460,7 +460,6 @@ END;";
 
     public async Task CreateDatabaseAndAppPoolLoginAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
-        ProjectDeploymentRouter.RequireGenericSource(profile);
         DatabaseContract.RequireSelection(profile);
         if(!DatabaseContract.NeedsSql(profile))return;
         var fingerprint = Connections.Fingerprint(profile);

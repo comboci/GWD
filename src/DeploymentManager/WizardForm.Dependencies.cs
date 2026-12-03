@@ -135,11 +135,6 @@ public sealed partial class WizardForm
     private void OpenDependencyCenter(int requestedAction = 0)
     {
         if (!CanNavigateInteractively()) return;
-        if (BlocksGenericWorkflow)
-        {
-            MessageBox.Show(this, "Use Project Source or Review > Prepare verified package with the selected dependency policy.", "Deployment contract", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
         using var window = new Form
         {
             Text = "Dependencies — " + ProductInfo.DisplayVersion, Width = 900, Height = 530,

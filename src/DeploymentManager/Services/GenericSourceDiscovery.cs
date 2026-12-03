@@ -59,9 +59,11 @@ public static partial class GenericSourceDiscovery
         var path=Path.Combine(root,"deployment.manifest.json");
         if(!SourceMetadata.OptionalFile(path))return null;
         using var doc=ReadJson(path);
+        // An application's own manifest does not select a GWD engine. Only
+        // an explicitly declared generic backend/frontend section is consumed.
+        if(!Member(doc.RootElement,group,out var section))return null;
         if(!Member(doc.RootElement,"schemaVersion",out var schema)||!schema.TryGetInt32(out int n)||n!=1)
             throw new InvalidDataException("Unsupported deployment manifest schema.");
-        if(!Member(doc.RootElement,group,out var section))return null;
         if(!Member(section,key,out var item))return null;
         if(item.ValueKind!=JsonValueKind.String||string.IsNullOrWhiteSpace(item.GetString()))
             throw new InvalidDataException("Missing literal deployment manifest field: "+group+"."+key);
@@ -221,7 +223,7 @@ public static partial class GenericSourceDiscovery
                 if(Paths.Equals(ext,".pubxml"))groups["Publish profiles"].Add(entry);
                 if(Paths.Equals(ext,".sql")||Path.GetRelativePath(root,entry).Split(Path.DirectorySeparatorChar).Any(x=>Paths.Equals(x,"Migrations")))
                     groups["Migrations"].Add(entry);
-                if(new[]{"deployment.manifest.json","gwd-deployment.json","nsp-portfolio-release.json","BUILD-METADATA.json"}.Contains(name,Paths))
+                if(new[]{"deployment.manifest.json","gwd-deployment.json","BUILD-METADATA.json"}.Contains(name,Paths))
                     groups["Deployment manifests"].Add(entry);
                 if(Paths.Equals(name,"global.json")||name.EndsWith(".runtimeconfig.json",StringComparison.OrdinalIgnoreCase)||name.EndsWith(".deps.json",StringComparison.OrdinalIgnoreCase))
                     groups["Runtime metadata"].Add(entry);

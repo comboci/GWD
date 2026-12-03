@@ -4,7 +4,7 @@ namespace GenericWeb.DeploymentManager.Models;
 
 public sealed class DeploymentProfile
 {
-    public string ApplicationName { get; set; } = "NSP Office Automation";
+    public string ApplicationName { get; set; } = "Web Application";
     public string TargetHost { get; set; } = Environment.MachineName;
     public string TargetMode { get; set; } = "Local Server";
     public int RemoteWinRmPort { get; set; } = 5985;
@@ -46,14 +46,14 @@ public sealed class DeploymentProfile
     public string SqlInstallerPath { get; set; } = string.Empty;
 
     public string DeploymentRoot { get; set; } = @"C:\WebDeployments"; // persistent Data/Logs/backup root
-    public string BackupRoot { get; set; } = @"D:\NSPBackups";
+    public string BackupRoot { get; set; } = @"C:\WebDeploymentBackups";
     public string[] PreserveProductionFiles { get; set; } = ["appsettings.json", "appsettings.Production.json"];
     // Literal relative data directories; conventional top-level data folders
     // are also detected. Prefer storage outside the replaceable payload.
     public string[] PreserveProductionDirectories { get; set; } = [];
     public string DataProtectionKeyRingPath { get; set; } = string.Empty;
     public bool DataProtectionRequiresUserProfile { get; set; }
-    public string HostingRoot { get; set; } = @"C:\inetpub\wwwroot\NSPOfficeAutomation";
+    public string HostingRoot { get; set; } = @"C:\inetpub\wwwroot\WebApplication";
     public string DeploymentLayout { get; set; } = "Single Folder";
     public bool CleanupPreviousDeployments { get; set; } = true;
     public bool CreateBackupBeforeDeployment { get; set; } = false;
@@ -63,14 +63,14 @@ public sealed class DeploymentProfile
     public bool KeepPreviousDeploymentForRollback { get; set; } = false;
     public int PreviousDeploymentRetentionCount { get; set; } = 1;
     public bool UseDefaultIisWebsite { get; set; } = false;
-    public string SiteName { get; set; } = "NSPOfficeAutomation";
-    public string AppPoolName { get; set; } = "NSPOfficeAutomation";
+    public string SiteName { get; set; } = "WebApplication";
+    public string AppPoolName { get; set; } = "WebApplication";
     public int HttpPort { get; set; } = 8080;
     public string HostHeader { get; set; } = string.Empty;
-    public string HealthPath { get; set; } = "/api/v1/health";
+    public string HealthPath { get; set; } = "/";
 
     public string SqlInstance { get; set; } = string.Empty;
-    public string DatabaseName { get; set; } = "NSPOfficeAutomation";
+    public string DatabaseName { get; set; } = string.Empty;
     // Existing profiles without a mode preserve the legacy SQL Server behavior.
     // New projects start Unknown and require source evidence or an explicit choice.
     public string DatabaseMode { get; set; } = "SQL Server";
@@ -82,6 +82,8 @@ public sealed class DeploymentProfile
     public string DatabaseCreationInstance { get; set; } = "";
     public string DatabaseCreationName { get; set; } = "";
     public string DatabaseSelectionSource { get; set; } = "";
+    // Historical serialized fields are retained only to round-trip old profiles.
+    // No runtime adapter, default, permission or deployment action consumes them.
     public string PortfolioAssetRoot { get; set; } = "";
     public string PortfolioIPAddress { get; set; } = "";
     public string PortfolioHttpHost { get; set; } = "";

@@ -67,7 +67,7 @@ public sealed partial class WizardForm
             view.DatabaseStatus.Text = DatabaseTypeChoice() + (detail.Length == 0 ? "" : " — " + detail);
             database.ReadOnly = true;
             // No-database projects skip the page normally; explicit review can reopen it.
-            view.DatabaseSettings.Visible = CurrentProjectContract is null && _profile.DatabaseMode == DatabaseContract.None;
+            view.DatabaseSettings.Visible = _profile.DatabaseMode == DatabaseContract.None;
             view.DatabaseSettings.Enabled = view.DatabaseSettings.Visible;
         }
         view.DatabaseSettings.Click += (_, _) => OpenDatabaseStage();
@@ -268,7 +268,6 @@ public sealed partial class WizardForm
             var preferredProject=prepared||!preserveIdentity?null:_profile.ApiProjectPath;
             if(prepared||!preserveIdentity)SetStartupChoices(null);
             var input = prepared ? selectedPrepared : selectedSource;
-            ClearProjectContract(pending: input.Length > 0);
             targetMode.Enabled=true;
             acceptedPackagePlan = null;
             _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
@@ -327,36 +326,8 @@ public sealed partial class WizardForm
                     }
                     var result = await InspectSourcePreviewAsync(prepared, input, request.Token, preferredProject,mode);
                     if (!Current()) return;
-                    AcceptProjectContract(result.Contract, prepared, input);
                     SetStartupChoices(result.Discovery);
                     ApplyWorkflowTechnology(result);
-                    if (result.Contract is { } contract)
-                    {
-                        if (!contract.Blocked)
-                        {
-                            var status = ProjectDeploymentRouter.ApplySourceDefaults(contract, _profile, input);
-                            app.Text = _profile.ApplicationName;
-                            site.Text = _profile.SiteName;
-                            pool.Text = _profile.AppPoolName;
-                            database.Text = _profile.DatabaseName;
-                            targetMode.SelectedItem = _profile.TargetMode;
-                            targetMode.Enabled=false;
-                            app.ReadOnly = site.ReadOnly = pool.ReadOnly = true;
-                            ShowDatabaseStatus(status);
-                        }
-                        view.PrepareVerifiedPackage.Enabled = !contract.Blocked && !prepared && contract.ProjectFile is not null;
-                        detectedRoot.Text = contract.Root;
-                        detectedRoot.ForeColor = contract.Blocked ? Color.Firebrick : Color.ForestGreen;
-                        sourceTestResult.Text = string.Join(Environment.NewLine, result.Lines);
-                        sourceTestResult.ForeColor = contract.Blocked ? Color.Firebrick : Color.ForestGreen;
-                        preparedValidation.Text = contract.Detail;
-                        acceptedStamp = scannedStamp;
-                        RememberNavigationSourceReadiness(prepared, input, !contract.Blocked);
-                        UpdateNavigationState();
-                        if(!contract.Blocked&&followWithEnvironment&&Current())StartContractEnvironmentVerification();
-                        AppendLog("[SOURCE][CONTRACT] " + contract.Detail);
-                        return;
-                    }
                     if (prepared)
                     {
                         preparedValidation.Text = result.Detail;
@@ -410,7 +381,6 @@ public sealed partial class WizardForm
                     InternalDiagnostics.Record(ex, "Source preflight background task");
                     if (!Current()) return;
                     // A failed inspection cannot permit generic deployment.
-                    AcceptProjectContract(new("unknown", input, null, null, null, "Source contract inspection failed; re-check the selected folder.", true), prepared, input);
                     sourceTestResult.Text = "FAIL — " + SecretRedactor.Redact(ex.Message);
                     sourceTestResult.ForeColor = Color.Firebrick;
                     RememberNavigationSourceReadiness(prepared, input, false);
@@ -535,55 +505,27 @@ public sealed partial class WizardForm
         // evidence enables it. A verified package is not a successful deployment.
         view.PrepareVerifiedPackage.Click += async (_, _) =>
         {
-            if (!CanNavigateInteractively() || !presenterFresh() || _profile.BuildMode == "Prepared IIS Publish") return;
-            var contract=CurrentProjectContract;
-            if(contract is not null&&contract is not { Blocked:false, ProjectFile:not null })return;
-            if(contract is null&&acceptedPackagePlan?.CanPrepare!=true)return;
+            if (!CanNavigateInteractively() || !presenterFresh() || _profile.BuildMode == "Prepared IIS Publish" ||
+                acceptedPackagePlan?.CanPrepare != true) return;
             if (MessageBox.Show(this,
-                "Build a verified package from the trusted selected source using the current dependency policy? Build scripts execute with your account permissions. No GWD IIS or database deployment will be performed.",
+                "Prepare a technology package from the selected source using the current dependency policy? Project build scripts run with your account permissions. IIS and databases are not deployed.",
                 "Confirm source build", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             var key = NavigationSourceKey();
             var owner = _profile;
-            if(contract is null)
-            {
-                var snapshot=owner.SnapshotForHealth();
-                await BusyAsync(view.PrepareVerifiedPackage,async () =>
-                {
-                    var package=await Task.Run(()=>_deployment.PrepareTechnologyPackageAsync(snapshot));
-                    if(IsDisposed||Disposing)return;
-                    AppendLog("[SOURCE][PACKAGE] Verified technology package (not deployed): "+package);
-                    if(view.IsDisposed||view.Disposing||!ReferenceEquals(owner,_profile)||key!=NavigationSourceKey()||!presenterFresh())return;
-                    sourceTestResult.Text="Package prepared (NOT DEPLOYED): "+package+"\r\nIIS activation for this package-only path requires the next engine integration.";
-                    sourceTestResult.ForeColor=Color.ForestGreen;
-                });
-                if(!view.IsDisposed&&!view.Disposing)view.PrepareVerifiedPackage.Enabled=presenterFresh()&&acceptedPackagePlan?.CanPrepare==true;
-                return;
-            }
-            var request = ProjectDeploymentRouter.CapturePackagePreparation(contract, owner);
-            var packageSucceeded = false;
+            var snapshot = owner.SnapshotForHealth();
             _v345CleanupCancellation?.Cancel();
             await BusyAsync(view.PrepareVerifiedPackage, async () =>
             {
-                var progress = new Progress<string>(line => { if (!IsDisposed && !Disposing) AppendLog(line); });
-                var package = await Task.Run(() => ProjectDeploymentRouter.PreparePackageAsync(contract, request, progress));
+                using var operation = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, CancellationToken.None);
+                var package = await Task.Run(() => _deployment.PrepareTechnologyPackageAsync(snapshot));
                 if (IsDisposed || Disposing) return;
-                AppendLog("[SOURCE][PACKAGE] Verified package (not deployed): " + package);
-                if (view.IsDisposed || view.Disposing || !ReferenceEquals(owner, _profile) ||
-                    key != NavigationSourceKey() || CurrentProjectContract != contract || !presenterFresh())
-                {
-                    AppendLog("[SOURCE][PACKAGE] Source selection changed; package was not adopted into the profile.");
-                    return;
-                }
-                preparedPublish.Text = package;
-                sourceTestResult.Text = "SUCCESS — Verified package ready (not deployed): " + package;
+                AppendLog("[SOURCE][PACKAGE] Technology package prepared (not deployed): " + package);
+                if (view.IsDisposed || view.Disposing || !ReferenceEquals(owner, _profile) || key != NavigationSourceKey() || !presenterFresh()) return;
+                sourceTestResult.Text = "Package prepared (NOT DEPLOYED): " + package;
                 sourceTestResult.ForeColor = Color.ForestGreen;
-                packageSucceeded = true;
             });
-            if (packageSucceeded) StartV345Cleanup();
             if (!view.IsDisposed && !view.Disposing)
-                view.PrepareVerifiedPackage.Enabled = presenterFresh() &&
-                    CurrentProjectContract is { Blocked: false, ProjectFile: not null } &&
-                    _profile.BuildMode != "Prepared IIS Publish";
+                view.PrepareVerifiedPackage.Enabled = presenterFresh() && acceptedPackagePlan?.CanPrepare == true;
         };
         recheckSource.Click += (_, _) =>
         {

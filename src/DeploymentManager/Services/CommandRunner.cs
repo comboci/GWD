@@ -7,6 +7,26 @@ public sealed class CommandRunner
 {
     public CodeQualitySession? CodeQuality { get; set; }
     private readonly AsyncLocal<BuildPerformanceTrace?> _performance = new();
+    private readonly AsyncLocal<IReadOnlyDictionary<string, string>?> _offlineNpmEnvironment = new();
+
+    // Only the current build flow and its child processes inherit these settings.
+    // No machine/user npm configuration is modified.
+    internal static IReadOnlyDictionary<string, string> CreateOfflineNpmEnvironment(string cache) =>
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["npm_config_offline"] = "true",
+            ["npm_config_cache"] = Path.GetFullPath(cache),
+            ["npm_config_audit"] = "false",
+            ["npm_config_fund"] = "false",
+            ["npm_config_update_notifier"] = "false"
+        };
+
+    internal IDisposable BeginOfflineNpmEnvironment(string cache)
+    {
+        var previous = _offlineNpmEnvironment.Value;
+        _offlineNpmEnvironment.Value = CreateOfflineNpmEnvironment(cache);
+        return new PerformanceScope(() => _offlineNpmEnvironment.Value = previous);
+    }
     internal IDisposable BeginPerformanceTrace(BuildPerformanceTrace trace)
     {
         var previous = _performance.Value;
@@ -54,6 +74,12 @@ public sealed class CommandRunner
                 else psi.Environment[pair.Key] = pair.Value;
             }
         }
+        // Apply after the command's ordinary environment so an Offline Only
+        // build also passes the policy to npm invoked by dotnet/MSBuild targets.
+        if (_offlineNpmEnvironment.Value is { } offlineNpm)
+            foreach (var pair in offlineNpm)
+                psi.Environment[pair.Key] = pair.Value;
+
         if (Path.GetFileName(fileName).StartsWith("npm", StringComparison.OrdinalIgnoreCase)
             || Path.GetFileName(fileName).StartsWith("node", StringComparison.OrdinalIgnoreCase))
         {

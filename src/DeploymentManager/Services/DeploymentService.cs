@@ -1091,6 +1091,8 @@ public sealed partial class DeploymentService
         var trace = new BuildPerformanceTrace(profile.BuildMode, profile.DependencyResolutionMode);
         LastPerformanceSnapshot = trace;
         using var commandTrace = _runner.BeginPerformanceTrace(trace);
+        using var offlineNpm = profile.OfflineBuild && profile.BuildMode != "Prepared IIS Publish"
+            ? _runner.BeginOfflineNpmEnvironment(GetOfflinePaths(profile).NpmCache) : null;
         try
         {
         if(profile.BuildMode!="Prepared IIS Publish")
@@ -1394,6 +1396,12 @@ public sealed partial class DeploymentService
             return output;
         }
 
+        if (!File.Exists(profile.ApiProjectPath))
+            throw new FileNotFoundException("ASP.NET Core project was not found.", profile.ApiProjectPath);
+
+        // Choose the sole owner before offline readiness; never preinstall
+        // project-owned npm dependencies in GWD and then invoke the target.
+        var projectOwnsFrontend = profile.RequiresNode && HasProjectOwnedLocalFrontend(profile);
         var frontendInstalledForPublish = false;
         if (profile.OfflineBuild && fastDependenciesValidated)
         {
@@ -1402,7 +1410,7 @@ public sealed partial class DeploymentService
         }
         else if (profile.OfflineBuild)
         {
-            var validation = await trace.MeasureAsync("Offline dependency validation", () => ValidateOfflinePackageForBuildAsync(profile, ct), "Validates NuGet/npm readiness; combines a required clean locked npm install with validation when the stable workspace has no node_modules.");
+            var validation = await trace.MeasureAsync("Offline dependency validation", () => ValidateOfflinePackageForBuildAsync(profile, ct, projectOwnsFrontend), "Restore NuGet locally; GWD validates or installs npm dependencies only when it owns the frontend.");
             _runner.Report($"[OFFLINE] Offline Package Validation: {(validation.Ok ? "PASSED" : "FAILED")}");
             if (!validation.Ok)
             {
@@ -1415,11 +1423,6 @@ public sealed partial class DeploymentService
             fastDependenciesValidated = true;
         }
 
-        if (!File.Exists(profile.ApiProjectPath))
-            throw new FileNotFoundException("ASP.NET Core project was not found.", profile.ApiProjectPath);
-
-        // A literal project-owned Build target is the sole frontend owner on direct publish.
-        var projectOwnsFrontend = profile.RequiresNode && HasProjectOwnedLocalFrontend(profile);
         if (projectOwnsFrontend) trace.AddSkipped("GWD frontend build", "MSBuild owns the explicitly declared frontend target.");
         // Otherwise preserve the existing explicit GWD frontend-owner contract.
         if (profile.RequiresNode && !projectOwnsFrontend)
@@ -2466,11 +2469,11 @@ public sealed partial class DeploymentService
 
     // Only the source-build pipeline calls this after verified stable workspace
     // preparation. Public Prepare/Validate keeps its isolated cache test.
-    private Task<OfflinePackageValidation> ValidateOfflinePackageForBuildAsync(DeploymentProfile profile, CancellationToken ct)
+    private Task<OfflinePackageValidation> ValidateOfflinePackageForBuildAsync(DeploymentProfile profile, CancellationToken ct, bool projectOwnsFrontend = false)
     {
         if (!IsOfflineOnly(profile))
             return Task.FromResult(new OfflinePackageValidation(false, "Offline dependency validation requires Offline Only mode."));
-        return ValidateOfflinePackageCoreAsync(profile, ct, installForBuild: true);
+        return ValidateOfflinePackageCoreAsync(profile, ct, installForBuild: true, projectOwnsFrontend: projectOwnsFrontend);
     }
 
     private static bool CanCombineOfflineFrontendInstall(string client)
@@ -2543,7 +2546,7 @@ public sealed partial class DeploymentService
     }
 
     private async Task<OfflinePackageValidation> ValidateOfflinePackageCoreAsync(DeploymentProfile profile, CancellationToken ct,
-        bool installForBuild = false)
+        bool installForBuild = false, bool projectOwnsFrontend = false)
     {
         if (profile.BuildMode == "Prepared IIS Publish") return new(true, "Prepared publish folder is available; source build is skipped.");
         if (!File.Exists(profile.ApiProjectPath)) return new(false, "ASP.NET Core project file is missing.");
@@ -2566,6 +2569,11 @@ public sealed partial class DeploymentService
             {
                 var client = FindClientFolder(profile);
                 if (client is null) return new(false, "Frontend was detected but package.json is missing.");
+                if (installForBuild && projectOwnsFrontend)
+                {
+                    _runner.Report("[OFFLINE][OWNER] NuGet restore complete. Project-owned npm runs with the selected offline cache; no GWD npm preinstall or validation.");
+                    return new(true, "Offline NuGet restore complete; frontend readiness is determined by the actual project-owned build.");
+                }
                 var npm = EnvironmentService.ResolveExecutable("npm.cmd", @"C:\Program Files\nodejs\npm.cmd");
                 if (!Directory.Exists(paths.NpmCache)) return new(false, "Frontend npm offline cache is missing: " + paths.NpmCache);
                 if (installForBuild && profile.BuildMode is ("Full IIS Deploy" or "Fast Local Test") &&

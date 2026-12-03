@@ -12,6 +12,13 @@ internal static class GenericPublishContractTests
         void Check(bool ok,string detail){if(!ok)throw new InvalidOperationException(detail);Console.WriteLine("PASS: "+detail);}
         void Write(string dir,string rel,string content){var path=Path.Combine(dir,rel);Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,content);}
         string WebConfig(string entry)=>"<configuration><system.webServer><aspNetCore processPath=\"dotnet\" arguments=\""+entry+"\" hostingModel=\"inprocess\" /></system.webServer></configuration>";
+        var offlineEnvironment=typeof(CommandRunner).GetMethod("CreateOfflineNpmEnvironment",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var cache=Path.Combine(root,"synthetic-npm-cache");
+        var npmPolicy=(IReadOnlyDictionary<string,string>)offlineEnvironment.Invoke(null,[cache])!;
+        Check(npmPolicy["npm_config_offline"]=="true"&&npmPolicy["npm_config_cache"]==Path.GetFullPath(cache)
+            &&npmPolicy["npm_config_audit"]=="false"&&npmPolicy["npm_config_fund"]=="false",
+            "Project-owned npm inherits the selected offline dependency policy");
+        Check(!Directory.Exists(cache),"Constructing offline process environment does not create cache directories");
         var published=Path.Combine(root,"server-rendered-different-name");
         Write(published,"web.config",WebConfig(".\\Actual.Web.dll"));
         Write(published,"AAA.Dependency.dll","synthetic dependency");

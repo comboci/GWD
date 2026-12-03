@@ -166,11 +166,12 @@
       "title": "Verify actual IIS target before skipping IIS stage",
       "request": "Fix repeated NSPOfficePool mismatch despite IIS step green; background, Next and Auto Deploy must verify actual target before deployment.",
       "acceptance": "Fresh target-specific evidence for site/pool/path/binding; no false green from installation alone; wait for initial inventory, fail before deployment when mismatch persists.",
-      "status": "OPEN",
-      "implementationCommit": null,
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "implementationCommit": "39b814a5bc346495ff53dbfc29dbac2f7bb889d1",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
-      "evidence": "Owner conversation and V349 screenshot 2026-12-03."
+      "evidence": "Owner conversation and V349 screenshot 2026-12-03.",
+      "implementationNotes": "Removed installation-only certification; existing IIS target proof is shared with the deployment preflight and cached against current target/location/health configuration. Background, Next, and Auto Deploy verify actual site, root pool, path, HTTP binding, authentication and applicable runtime checks; navigation joins initial IIS inventory. Direct review validation failure returns to IIS. Actual Windows UI and deployment test pending."
     },
     {
       "id": "V349-IIS-03",
@@ -188,11 +189,12 @@
       "title": "Explicit Clean IIS for local test server",
       "request": "Enable Clean IIS in IIS management page; enumerate all sites, bindings and pools, show two explicit warnings, progress, then clear IIS objects on user-confirmed local test server.",
       "acceptance": "Two default-No confirmations, read-only inventory before deletion, local target only, observable progress and verified residual inventory; no automatic operation. Physical content and databases outside IIS configuration cleanup unless separately requested.",
-      "status": "OPEN",
-      "implementationCommit": null,
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "implementationCommit": "e21613287d0ae86a2423190b97b3e9ce0a41db21",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
-      "evidence": "Owner conversation and V349 screenshot 2026-12-03."
+      "evidence": "Owner conversation and V349 screenshot 2026-12-03.",
+      "implementationNotes": "Added Clean IIS button on IIS management page and reused existing Actions menu. Explicit local test-server operation only; displays complete site/app/vdir/binding/pool inventory; two independent default-No confirmations; progress, shared GWD operation and site/pool locks; configuration hash and AppCmd backup verified before one Microsoft.Web.Administration configuration commit removing all sites and application pools (including default objects). Fresh inventory must confirm 0 sites and 0 pools. No website content/database/certificate or existing recovery evidence deleted; no IIS uninstall, auto restore or remote/shared configuration cleanup. Independent Windows IIS test pending."
     }
   ],
   "validation": {
@@ -203,12 +205,12 @@
     "release": "NOT_ACCEPTED",
     "staticReview": "Reviewed changed committed source and both version values. No compilation or Windows execution."
   },
-  "latestSourceCommit": "b9250c7be890479f4947bb09d4e5350d69ecf398",
+  "latestSourceCommit": "e21613287d0ae86a2423190b97b3e9ce0a41db21",
   "limitations": [
     "The historical 17-section handoff audit V348-AUDIT-01 remains OPEN.",
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
     "Exact name/scope of owner wording Document Cleanup Setting is not confirmed; Backup & Cleanup tab uses separate headings.",
-    "IIS root-pool mismatch diagnosis implemented but owner screenshot confirms unresolved saved profile / navigation verification issue; V349-IIS-02 through 04 remain open."
+    "IIS verification and Clean IIS source changes are committed; build and Windows acceptance are not run. V349-IIS-03 remains OPEN; earlier unresolved recovery evidence is preserved. A fresh empty IIS inventory does not establish that every TCP port is free."
   ]
 }

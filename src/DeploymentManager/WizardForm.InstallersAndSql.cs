@@ -321,7 +321,7 @@ public sealed partial class WizardForm
             _profile.DatabaseCreationPolicy=_profile.DatabaseCreationDirectory=_profile.DatabaseCreationName=_profile.DatabaseCreationInstance="";
             databaseName.Text=name;
         };
-        var invalidatePlacement=AddSqlPlacementControls(body);
+        var (invalidatePlacement, inspectPlacement) = AddSqlPlacementControls(body, view.DatabaseBox, databaseState);
         var key = new TextBox { Name = "DatabaseConnectionKey", Text = _profile.ConnectionStringName, Width = 350 };
         var server = new TextBox { Name = "DatabaseServer", Text = _profile.SqlInstance, Width = 500 };
         bool applyingServer = false;
@@ -364,8 +364,7 @@ public sealed partial class WizardForm
             _sqlResetAttempted = false;
             try { await VerifySqlWithTimedRecoveryAsync(allowReset: !ClassicWorkflow && !_autoSelectedSqlInstance); }
             finally { if (!password.IsDisposed) password.Text = _profile.SqlPassword; }
-            databaseState.Text = "✓ Administrative SQL verified; database prepared at deploy";
-            databaseState.ForeColor = Color.ForestGreen;
+            await inspectPlacement();
             UpdateStepIndicator(); UpdateNavigationState();
         });
         _content.Controls.Add(view);
@@ -582,6 +581,7 @@ public sealed partial class WizardForm
             _healthMonitor.ReportSqlSuccess(_sql.Connections.State(_profile).Detail, _profile);
             verified.Text = "Verified — sa login works";
             verified.ForeColor = Color.ForestGreen;
+            await inspectPlacement();
             await RefreshDiagnosticsAsync();
             UpdateNavigationState();
         });
@@ -617,6 +617,7 @@ public sealed partial class WizardForm
             _healthMonitor.ReportSqlSuccess("Emergency recovery completed; sa verified", _profile);
             verified.Text = "Verified — emergency recovery completed; sa works";
             verified.ForeColor = Color.ForestGreen;
+            await inspectPlacement();
             await RefreshDiagnosticsAsync();
             UpdateNavigationState();
         });
@@ -635,6 +636,7 @@ public sealed partial class WizardForm
             _healthMonitor.ReportSqlSuccess(_sql.Connections.State(_profile).Detail, _profile);
             verified.Text = _sql.Connections.State(_profile).Detail;
             verified.ForeColor = Color.ForestGreen;
+            await inspectPlacement();
             await RefreshDiagnosticsAsync();
             UpdateNavigationState();
         });
@@ -642,7 +644,14 @@ public sealed partial class WizardForm
         SyncSelection();
         SyncAuth();
 
-        if (!IsHandleCreated || IsRemoteTarget || _profile.BuildMode == "Fast Local Test") return;
+        if (!IsHandleCreated || _profile.BuildMode == "Fast Local Test") return;
+        if (IsRemoteTarget)
+        {
+            // Remote SQL uses the explicitly selected endpoint, never local discovery.
+            if (_sqlAdminConnectionVerified)
+                BeginInvoke(async () => { if (!body.IsDisposed && _pageIndex == 5 && CanNavigateInteractively()) await BusyAsync(test, inspectPlacement); });
+            return;
+        }
         BeginInvoke(async () =>
         {
             if (body.IsDisposed || _pageIndex != 5 || !CanNavigateInteractively()) return;
@@ -672,8 +681,7 @@ public sealed partial class WizardForm
             {
                 verified.Text = _sql.Connections.State(_profile).Detail;
                 verified.ForeColor = Color.ForestGreen;
-                databaseState.Text = "✓ Administrative SQL verified; database prepared at deploy";
-                databaseState.ForeColor = Color.ForestGreen;
+                await BusyAsync(test, inspectPlacement);
                 UpdateNavigationState();
                 return;
             }
@@ -688,8 +696,8 @@ public sealed partial class WizardForm
                 _profile.SqlPassword = password.Text;
                 await _sql.TestConnectionWithSafeFallbackAsync(_profile);
                 if (body.IsDisposed || _pageIndex != 5) return;
-                databaseState.Text = _databaseConnectionVerified ? "✓ Administrative SQL verified; database prepared at deploy" : "Database name required";
-                databaseState.ForeColor = _databaseConnectionVerified ? Color.ForestGreen : Color.Firebrick;
+                await inspectPlacement();
+                if (body.IsDisposed || _pageIndex != 5) return;
                 UpdateStepIndicator();
                 _healthMonitor.ReportSqlSuccess(_sql.Connections.State(_profile).Detail, _profile);
                 verified.Text = _sql.Connections.State(_profile).Detail;

@@ -523,7 +523,8 @@ CASE WHEN IS_SRVROLEMEMBER('sysadmin')=1 OR HAS_PERMS_BY_NAME(NULL,NULL,'ALTER A
         return new(exists,files.ToArray(),data,log);
     }
 
-    // Validate the same preconditions as execution without running SQL.
+    // Validate the effective placement without running SQL. With no applicable
+    // custom selection, SQL Server owns the default data/log locations.
     public static void RequireCreationSelection(DeploymentProfile profile)
     {
         DatabaseContract.RequireSelection(profile);
@@ -532,10 +533,12 @@ CASE WHEN IS_SRVROLEMEMBER('sysadmin')=1 OR HAS_PERMS_BY_NAME(NULL,NULL,'ALTER A
         _=BuildCreateDatabaseCommand(profile);
     }
 
-    // Only the explicit placement confirmation in the database stage may adopt
-    // this selection. Invalid input leaves the prior profile unchanged.
+    // An explicit custom selection remains bound to the exact instance and
+    // database. Invalid input leaves the prior profile unchanged.
     public static void ConfirmCreationSelection(DeploymentProfile profile,string policy,string directory)
     {
+        if (policy is not ("SQL Server default" or "Custom directory"))
+            throw new ArgumentException("Select SQL Server default or Custom directory.", nameof(policy));
         var staged=profile.SnapshotForHealth();
         staged.DatabaseCreationPolicy=policy;
         staged.DatabaseCreationDirectory=policy=="Custom directory"?directory.Trim():"";
@@ -551,9 +554,10 @@ CASE WHEN IS_SRVROLEMEMBER('sysadmin')=1 OR HAS_PERMS_BY_NAME(NULL,NULL,'ALTER A
     private static string BuildCreateDatabaseCommand(DeploymentProfile profile)
     {
         var name=profile.DatabaseName.Trim();
-        if(!HasCreationSelection(profile))throw new InvalidOperationException("FIRST_DATABASE_PLACEMENT_REQUIRED: choose and save SQL Server default or an explicit storage directory for this instance/database before deployment.");
         var create=$"IF DB_ID(N'{Lit(name)}') IS NULL CREATE DATABASE {Id(name)}";
-        if(profile.DatabaseCreationPolicy=="SQL Server default")return create+";";
+        // No extra confirmation is needed for the server's standard placement.
+        // A custom directory for another database/instance must never be reused.
+        if(!HasCreationSelection(profile)||profile.DatabaseCreationPolicy=="SQL Server default")return create+";";
         if(!IsLocalInstance(profile.SqlInstance))throw new IOException("Custom database storage is supported only for a verified local SQL instance.");
         if(!System.Text.RegularExpressions.Regex.IsMatch(name,@"\A[A-Za-z0-9_-]{1,120}\z"))throw new IOException("Custom storage requires a database name safe for Windows filenames.");
         var directory=DatabaseContract.ValidateExternalDatabaseDirectory(profile,profile.DatabaseCreationDirectory);

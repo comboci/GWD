@@ -30,7 +30,9 @@ public static class DatabaseLifecycle
         ct.ThrowIfCancellationRequested();
         if(placement.Exists)return new(true,"Existing SQL database; physical file locations retained.");
         SqlServerService.RequireCreationSelection(profile);
-        return new(false,"SQL database absent; explicit first-install placement confirmed.");
+        return new(false,SqlServerService.HasCreationSelection(profile) && profile.DatabaseCreationPolicy=="Custom directory"
+            ? "SQL database absent; selected custom directory validated. Database will be created at deploy."
+            : "SQL database absent; SQL Server default storage will be used at deploy.");
     }
 
     // The ordinary SQL provisioning service retains its existing SQL semantics.

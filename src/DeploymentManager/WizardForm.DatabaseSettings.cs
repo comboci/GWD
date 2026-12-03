@@ -262,113 +262,145 @@ public sealed partial class WizardForm
     }
 
     // First database installation is part of the ordinary Database stage.
-    // Read-only inventory proves absence before the operator can confirm a
-    // creation policy. The final review never opens another placement dialog.
-    private Action AddSqlPlacementControls(FlowLayoutPanel body)
+    // Inspect the exact database after authentication. Existing databases keep
+    // their files; a new database uses SQL Server defaults unless the operator
+    // explicitly selects a custom directory.
+    private (Action Invalidate, Func<Task> Inspect) AddSqlPlacementControls(FlowLayoutPanel body, GroupBox databaseBox, Label databaseState)
     {
-        var owner=_profile;
-        var panel=new FlowLayoutPanel{AutoSize=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Width=800};
-        var status=new Label{AutoSize=true,MaximumSize=new Size(740,0),Text="Check database storage to determine whether first installation is required."};
-        var check=new Button{Text="Check database storage",AutoSize=true};
-        var policy=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=300,Enabled=false};
-        policy.Items.AddRange(["Choose storage policy...","SQL Server default","Custom directory"]);
-        policy.SelectedIndex=0;
-        var folder=new TextBox{Width=620,Enabled=false};
-        var browse=new Button{Text="Browse directory...",AutoSize=true,Enabled=false};
-        var confirm=new Button{Text="Confirm first database storage",AutoSize=true,Enabled=false};
-        panel.Controls.Add(new Label{Text=ClassicWorkflow?"Existing classic database storage (read-only checks)":"First database installation",AutoSize=true});
-        panel.Controls.Add(status);panel.Controls.Add(check);panel.Controls.Add(policy);
-        panel.Controls.Add(folder);panel.Controls.Add(browse);panel.Controls.Add(confirm);
+        var owner = _profile;
+        var panel = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Width = 800 };
+        var status = new Label { AutoSize = true, MaximumSize = new Size(740, 0), Text = "Database storage is checked automatically after SQL authentication." };
+        var check = new Button { Text = "Recheck database storage", AutoSize = true };
+        var policy = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300, Enabled = false };
+        policy.Items.AddRange(["SQL Server default", "Custom directory"]);
+        policy.SelectedIndex = 0;
+        var folder = new TextBox { Width = 620, Enabled = false };
+        var browse = new Button { Text = "Browse directory...", AutoSize = true, Enabled = false };
+        panel.Controls.Add(new Label { Text = "Database storage", AutoSize = true, Font = GwdUi.Section });
+        panel.Controls.Add(status);
+        panel.Controls.Add(check);
+        panel.Controls.Add(policy);
+        panel.Controls.Add(Wrap(folder, browse));
         body.Controls.Add(panel);
-        string? inspectedFingerprint=null;
-        bool loading=false;
-        bool Current()=>ReferenceEquals(owner,_profile)&&!panel.IsDisposed&&inspectedFingerprint is not null&&
-            inspectedFingerprint==_sql.Connections.Fingerprint(owner);
+        body.Controls.SetChildIndex(panel, body.Controls.GetChildIndex(databaseBox) + 1);
+
+        string? inspectedFingerprint = null;
+        bool loading = false;
+        int generation = 0;
+        bool PageCurrent() => ReferenceEquals(owner, _profile) && !panel.IsDisposed && !panel.Disposing && _pageIndex == 5;
+        bool Current() => PageCurrent() && inspectedFingerprint is not null &&
+            inspectedFingerprint == _sql.Connections.Fingerprint(owner);
         void Refresh()
         {
-            policy.Enabled=Current();
-            folder.Enabled=browse.Enabled=policy.Enabled&&policy.Text=="Custom directory";
-            confirm.Enabled=policy.Enabled&&policy.SelectedIndex>0;
+            policy.Enabled = Current();
+            folder.Enabled = browse.Enabled = policy.Enabled && policy.Text == "Custom directory";
+        }
+        void SetResult(string summary, string detail, Color color)
+        {
+            if (!PageCurrent()) return;
+            databaseState.Text = summary;
+            databaseState.ForeColor = color;
+            status.Text = detail;
+            status.ForeColor = color;
         }
         void Invalidate()
         {
-            if(inspectedFingerprint is not null&&!Current())
-            {
-                inspectedFingerprint=null;
-                status.Text="SQL selection changed. Recheck database storage.";
-                Refresh();
-            }
+            generation++;
+            inspectedFingerprint = null;
+            if (!PageCurrent()) return;
+            Refresh();
+            SetResult("Database not checked", "SQL selection changed. Verify the current connection to check database storage.", Color.DimGray);
         }
         void Edit()
         {
-            if(!loading&&Current())
-            {
-                owner.DatabaseCreationPolicy=owner.DatabaseCreationDirectory=owner.DatabaseCreationName=owner.DatabaseCreationInstance="";
-                status.Text="Storage selection changed; confirm the policy before continuing.";
-                UpdateNavigationState();
-            }
+            if (loading || !Current()) return;
+            // Selecting Custom is the explicit opt-in. An unfinished custom
+            // path stays selected and is validated on Next/Deploy, not silently ignored.
+            owner.DatabaseCreationPolicy = policy.Text;
+            owner.DatabaseCreationDirectory = policy.Text == "Custom directory" ? folder.Text.Trim() : "";
+            owner.DatabaseCreationName = owner.DatabaseName;
+            owner.DatabaseCreationInstance = owner.SqlInstance;
             Refresh();
-        }
-        policy.SelectedIndexChanged+=(_,_)=>Edit();
-        folder.TextChanged+=(_,_)=>Edit();
-        browse.Click+=(_,_)=>{
-            using var picker=new FolderBrowserDialog{ShowNewFolderButton=false};
-            if(picker.ShowDialog(this)==DialogResult.OK)folder.Text=picker.SelectedPath;
-        };
-        check.Click+=async(_,_)=>await BusyAsync(check,async()=>{
-            inspectedFingerprint=null;Refresh();
-            status.Text="Reading database storage metadata...";
-            var snapshot=owner.SnapshotForHealth();
-            var fingerprint=_sql.Connections.Fingerprint(owner);
-            try
+            if (policy.Text == "Custom directory")
             {
-                var placement=await _sql.InspectDatabasePlacementAsync(snapshot);
-                if(panel.IsDisposed||!ReferenceEquals(owner,_profile))return;
-                if(fingerprint!=_sql.Connections.Fingerprint(owner))
-                {status.Text="SQL selection changed during inspection. Check again.";return;}
-                if(placement.Exists)
-                {
-                    owner.DatabaseCreationPolicy=owner.DatabaseCreationDirectory=owner.DatabaseCreationName=owner.DatabaseCreationInstance="";
-                    status.Text="Existing database — files retained: "+string.Join("; ",placement.Files);
-                    return;
-                }
-                if(ClassicWorkflow)
-                {
-                    status.Text="Classic deployment requires an existing database; automatic database creation is not qualified.";
-                    return;
-                }
-                inspectedFingerprint=fingerprint;
-                loading=true;
                 try
                 {
-                    var approved=SqlServerService.HasCreationSelection(owner);
-                    policy.SelectedItem=approved?owner.DatabaseCreationPolicy:"Choose storage policy...";
-                    folder.Text=approved?owner.DatabaseCreationDirectory:"";
+                    SqlServerService.RequireCreationSelection(owner);
+                    SetResult("New database — custom directory", "Custom directory selected. Database will be created at Deploy.", Color.ForestGreen);
                 }
-                finally{loading=false;}
-                status.Text="Database does not exist. Default data/log paths: "+placement.DefaultDataPath+" / "+placement.DefaultLogPath+
-                    (SqlServerService.HasCreationSelection(owner)?" — saved placement available.":" — choose and confirm storage.");
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
+                {
+                    SetResult("Choose a valid custom directory", SecretRedactor.Redact(ex.Message), Color.DarkOrange);
+                }
             }
-            catch(Exception ex)
+            else SetResult("New database — SQL Server default", "No manual storage confirmation needed. Database will be created at Deploy.", Color.ForestGreen);
+            UpdateNavigationState();
+        }
+        policy.SelectedIndexChanged += (_, _) => Edit();
+        folder.TextChanged += (_, _) => Edit();
+        browse.Click += (_, _) =>
+        {
+            using var picker = new FolderBrowserDialog { ShowNewFolderButton = false };
+            if (picker.ShowDialog(this) == DialogResult.OK) folder.Text = picker.SelectedPath;
+        };
+
+        async Task Inspect()
+        {
+            if (!PageCurrent()) return;
+            var request = ++generation;
+            inspectedFingerprint = null;
+            Refresh();
+            if (string.IsNullOrWhiteSpace(owner.SqlInstance) || string.IsNullOrWhiteSpace(owner.DatabaseName))
             {
-                if(!panel.IsDisposed)status.Text="Storage not verified: "+SecretRedactor.Redact(ex.Message);
-                throw;
+                SetResult("Database selection required", "Select the SQL instance and enter the application database name.", Color.DarkOrange);
+                return;
             }
-            finally{if(!panel.IsDisposed)Refresh();}
-        });
-        confirm.Click+=(_,_)=>{
-            if(!CanNavigateInteractively()||ClassicWorkflow)return;
-            if(!Current()){Invalidate();return;}
+            var snapshot = owner.SnapshotForHealth();
+            var fingerprint = _sql.Connections.Fingerprint(owner);
+            bool SameRequest() => PageCurrent() && request == generation && fingerprint == _sql.Connections.Fingerprint(owner);
+            SetResult("Checking database...", "Reading database existence and storage metadata...", Color.DimGray);
             try
             {
-                SqlServerService.ConfirmCreationSelection(owner,policy.Text,folder.Text);
-                status.Text="First installation location confirmed. Save the project profile before deployment.";
-                AppendLog("[DATABASE] First creation placement selected in the Database stage.");
-                UpdateNavigationState();
+                var placement = await _sql.InspectDatabasePlacementAsync(snapshot);
+                if (!SameRequest()) return;
+                if (placement.Exists)
+                {
+                    SetResult("Existing database — reuse", "Existing database files retained: " + string.Join("; ", placement.Files), Color.ForestGreen);
+                    return;
+                }
+                if (ClassicWorkflow)
+                {
+                    SetResult("Existing database required", "Classic deployment requires an existing database; automatic creation is not supported for this workflow.", Color.DarkOrange);
+                    return;
+                }
+                inspectedFingerprint = fingerprint;
+                loading = true;
+                try
+                {
+                    var custom = SqlServerService.HasCreationSelection(owner) && owner.DatabaseCreationPolicy == "Custom directory";
+                    policy.SelectedItem = custom ? "Custom directory" : "SQL Server default";
+                    folder.Text = custom ? owner.DatabaseCreationDirectory : "";
+                }
+                finally { loading = false; }
+                // The engine uses these defaults even if the UI is never opened.
+                SqlServerService.RequireCreationSelection(owner);
+                SetResult(policy.Text == "Custom directory" ? "New database — custom directory" : "New database — SQL Server default",
+                    policy.Text == "Custom directory"
+                        ? "Saved custom directory validated. Database will be created at Deploy."
+                        : "Database will be created at Deploy. SQL Server default data/log paths: " + placement.DefaultDataPath + " / " + placement.DefaultLogPath,
+                    Color.ForestGreen);
             }
-            catch(Exception ex){status.Text=SecretRedactor.Redact(ex.Message);}
-        };
-        return Invalidate;
+            catch (Exception ex)
+            {
+                if (SameRequest()) SetResult("Database storage not verified", SecretRedactor.Redact(ex.Message), Color.Firebrick);
+            }
+            finally
+            {
+                if (SameRequest()) { Refresh(); UpdateNavigationState(); }
+            }
+        }
+        check.Click += async (_, _) => await BusyAsync(check, Inspect);
+        return (Invalidate, Inspect);
     }
 
     private async Task<bool> EnsureDatabasePlacementAsync(CancellationToken ct=default)
@@ -396,7 +428,7 @@ public sealed partial class WizardForm
         }
         catch(Exception ex) when(ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
         {
-            throw new InvalidOperationException("Return to the Database stage and verify storage: "+SecretRedactor.Redact(ex.Message),ex);
+            throw new InvalidOperationException("Database placement check failed: "+SecretRedactor.Redact(ex.Message),ex);
         }
     }
 

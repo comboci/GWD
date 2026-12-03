@@ -121,7 +121,7 @@ internal sealed class SqlConfigurationView : UserControl
         var databasePanel = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
         DatabaseName = new TextBox { Text = targetDatabaseName, Width = 250 };
         VerifyDatabase = new Button { Text = "Verify database", AutoSize = true };
-        DatabaseState = new Label { Text = databaseVerified ? "✓ SQL preflight verified" : "Auto verification pending", AutoSize = true, ForeColor = databaseVerified ? Color.ForestGreen : Color.DimGray, Padding = new Padding(10,7,0,0) };
+        DatabaseState = new Label { Text = databaseVerified ? "SQL connected — checking database" : "Auto verification pending", AutoSize = true, ForeColor = Color.DimGray, Padding = new Padding(10,7,0,0) };
         databasePanel.Controls.Add(new Label { Text = "Database name", AutoSize = true, Padding = new Padding(0,7,8,0) });
         databasePanel.Controls.Add(DatabaseName); databasePanel.Controls.Add(VerifyDatabase); databasePanel.Controls.Add(DatabaseState);
         DatabaseBox.Controls.Add(databasePanel); Body.Controls.Add(DatabaseBox);

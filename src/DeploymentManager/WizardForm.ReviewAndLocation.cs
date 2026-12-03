@@ -24,11 +24,14 @@ public sealed partial class WizardForm
         _content.Controls.Add(view);
         view.Activate(choice =>
         {
+            var changed = _profile.UseDefaultIisWebsite != choice.UseDefault ||
+                _profile.HostingRoot != choice.Folder || _profile.DeploymentLayout != choice.Layout;
             _profile.UseDefaultIisWebsite = choice.UseDefault;
             _profile.HostingRoot = choice.Folder;
             _profile.DeploymentLayout = choice.Layout;
             if (_profile.UseDefaultIisWebsite) { _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
             // Project-specific settings are written only by Save Project Profile.
+            if (changed) InvalidateEnvironmentEvidence();
             UpdateNavigationState();
         }, FlushDeferredSettingsSaves);
         view.PublishCurrent();
@@ -41,42 +44,62 @@ public sealed partial class WizardForm
         if (!_operationRunning && !_autoDeployRunning) RefreshSoftwareOperationPolicy();
         _pageTitle.Text = "Review and deploy";
         _pageDescription.Text = "Review the plan. Depending on Build mode, Deploy either builds the source or uses prepared publish files, then prepares the database, configures IIS, and performs runtime verification when required by the selected protection policy.";
-        var deploymentReady = (CurrentProjectResult == "Successful" && !string.IsNullOrWhiteSpace(_lastSuccessfulPublishPath)) || Directory.Exists(_profile.HostingRoot);
-        var host = IisEndpoint.DisplayHost(_profile);
-        var siteUrl = _profile.HttpPort == 80 ? $"http://{host}" : $"http://{host}:{_profile.HttpPort}";
-        var folder = string.IsNullOrWhiteSpace(_lastSuccessfulPublishPath) ? _profile.HostingRoot : _lastSuccessfulPublishPath;
         var state = new ReviewStageState(_profile.BuildMode, DescribeReview(), _deploymentStatus,
             _profile.CreateBackupBeforeDeployment, _profile.KeepPreviousDeploymentForRollback,
-            _profile.PreviousDeploymentRetentionCount, _operationRunning, deploymentReady,
-            _activity.Text, _deploymentElapsedText, ReviewElapsedColor(), _logViewMode.ToString(), _reviewSplitRatio,
+            _operationRunning,
+            _activity.Text, _deploymentElapsedText, ReviewElapsedColor(), _reviewSplitRatio,
             _profile.ApplicationBackupRetentionDays, _profile.AutomaticallyCleanExpiredApplicationBackups);
         var view = new ReviewStageView(state, _log);
         _reviewView = view;
         _content.Controls.Add(view);
-        view.Activate(new ReviewStageActions(
-            index =>
+        view.Activate(new ReviewStageActions(ratio => _reviewSplitRatio = ratio));
+    }
+
+    // Review is a read-only presenter. Operations are bound to the currently
+    // selected saved profile at invocation time, never to a disposed page.
+    private bool CanRunReviewBackupCommands() =>
+        CanNavigateInteractively() && !IsRemoteTarget && ProjectProfileSaved;
+
+    private bool CanRunReviewSqliteCommands() =>
+        !IsRemoteTarget && !_profile.UseDefaultIisWebsite &&
+        _profile.DatabaseMode == DatabaseContract.Local && _profile.DatabaseProvider == "SQLite";
+
+    private void AddReviewBackupMenu(MenuStrip menu)
+    {
+        var backupMenu = new ToolStripMenuItem("&Backup");
+        var commands = new List<(ToolStripMenuItem Item, bool SqliteOnly)>();
+        void Add(string title, Func<Task> run, bool sqliteOnly = false)
+        {
+            var item = new ToolStripMenuItem(title);
+            item.Click += async (_, _) =>
             {
-                SelectBuildMode(index switch { 1 => "Fast IIS Update", 2 => "Full IIS Deploy", _ => "Fast Local Test" });
-                InvalidateEnvironmentEvidence();
-                InvalidateDependencyReadiness("Build mode changed; dependency readiness must be rechecked if required.");
-                UpdateDashboard();
-                return DescribeReview();
-            },
-            (_, _, _) => { }, // Global policy is edited only in Software Settings.
-            selected =>
+                if (!CanRunReviewBackupCommands() || (sqliteOnly && !CanRunReviewSqliteCommands())) return;
+                await run();
+            };
+            backupMenu.DropDownItems.Add(item);
+            commands.Add((item, sqliteOnly));
+        }
+        Add("Back up application files", () => ManualApplicationBackupAsync(restore: false));
+        Add("Restore application files", () => ManualApplicationBackupAsync(restore: true));
+        Add("Create recovery point now", () => CreateRecoveryPointFromMenuAsync());
+        Add("Open recovery points", () => OpenRecoveryPointsFromMenuAsync());
+        Add("Restore to new test copy", () => RestoreRecoveryPointFromMenuAsync());
+        backupMenu.DropDownItems.Add(new ToolStripSeparator());
+        Add("SQLite online backup (DB only)", () => SqliteBackupFromMenuAsync(), sqliteOnly: true);
+        Add("SQLite DB-only restore drill", () => SqliteRestoreFromMenuAsync(), sqliteOnly: true);
+        backupMenu.DropDownOpening += (_, _) =>
+        {
+            var allowed = CanRunReviewBackupCommands();
+            foreach (var (item, sqliteOnly) in commands)
             {
-                if (Enum.TryParse<LogViewMode>(selected, out var mode)) { _logViewMode = mode; RenderVisibleLog(); }
-            },
-            ratio => _reviewSplitRatio = ratio,
-            () => OpenSiteWithBrowser(siteUrl, new BrowserChoice("System Default", null)),
-            () => OpenTarget(folder!)));
-        view.ApplicationBackup.Click += async (_, _) => await ManualApplicationBackupAsync(view.ApplicationBackup, restore: false);
-        view.ApplicationRestore.Click += async (_, _) => await ManualApplicationBackupAsync(view.ApplicationRestore, restore: true);
-        var onlineAllowed=!IsRemoteTarget&&!_profile.UseDefaultIisWebsite&&
-            _profile.DatabaseMode==DatabaseContract.Local&&_profile.DatabaseProvider=="SQLite";
-        view.SqliteOnlineBackup.Visible=onlineAllowed;
-        view.SqliteOnlineRestore.Visible=onlineAllowed;
-        view.SqliteOnlineBackup.Click+=async(_,_)=>await BusyAsync(view.SqliteOnlineBackup,async()=>
+                item.Visible = !sqliteOnly || CanRunReviewSqliteCommands();
+                item.Enabled = allowed && (!sqliteOnly || CanRunReviewSqliteCommands());
+            }
+        };
+        menu.Items.Add(backupMenu);
+    }
+
+    private Task SqliteBackupFromMenuAsync() => BusyAsync(_content, async () =>
         {
             if(IsRemoteTarget)throw new IOException("SQLite online backup requires the standard local workflow.");
             var snapshot=_profile.SnapshotForHealth();
@@ -88,10 +111,10 @@ public sealed partial class WizardForm
             CancelBackgroundVerification();
             var point=await Task.Run(()=>_deployment.CreateSqliteOnlineBackupAsync(snapshot));
             AppendLog("[SQLITE ONLINE] Database-only snapshot completed: "+point);
-            if(!view.IsDisposed)MessageBox.Show(this,"Database-only snapshot verified. No IIS state change or production restore was performed.\r\n"+point,
+            if(!IsDisposed&&!Disposing)MessageBox.Show(this,"Database-only snapshot verified. No IIS state change or production restore was performed.\r\n"+point,
                 "SQLite backup completed",MessageBoxButtons.OK,MessageBoxIcon.Information);
         });
-        view.SqliteOnlineRestore.Click+=async(_,_)=>await BusyAsync(view.SqliteOnlineRestore,async()=>
+    private Task SqliteRestoreFromMenuAsync() => BusyAsync(_content, async () =>
         {
             if(IsRemoteTarget)throw new IOException("SQLite online restore drill requires the standard local workflow.");
             var snapshot=_profile.SnapshotForHealth();
@@ -107,10 +130,10 @@ public sealed partial class WizardForm
             CancelBackgroundVerification();
             var restored=await Task.Run(()=>_deployment.RestoreSqliteOnlineBackupAsync(snapshot,point,evidence.ManifestSha256));
             AppendLog("[SQLITE ONLINE][DRILL] "+restored);
-            if(!view.IsDisposed)MessageBox.Show(this,"Database-only test copy verified; production data unchanged.\r\n"+restored,
+            if(!IsDisposed&&!Disposing)MessageBox.Show(this,"Database-only test copy verified; production data unchanged.\r\n"+restored,
                 "SQLite restore drill completed",MessageBoxButtons.OK,MessageBoxIcon.Information);
         });
-        view.BackupNow.Click+=async(_,_)=>await BusyAsync(view.BackupNow,async()=>
+    private Task CreateRecoveryPointFromMenuAsync() => BusyAsync(_content, async () =>
         {
             if(IsRemoteTarget)throw new IOException("Recovery points require the standard local deployment workflow.");
             var snapshot=_profile.SnapshotForHealth();
@@ -120,17 +143,17 @@ public sealed partial class WizardForm
             CancelBackgroundVerification();
             var point=await Task.Run(()=>_deployment.CreateRecoveryPointNowAsync(snapshot));
             AppendLog("[RECOVERY] Completed recovery point: "+point);
-            if(!view.IsDisposed)MessageBox.Show(this,"Recovery point completed; original IIS states restored. HTTP health was not checked.\r\n"+point,
+            if(!IsDisposed&&!Disposing)MessageBox.Show(this,"Recovery point completed; original IIS states restored. HTTP health was not checked.\r\n"+point,
                 "Backup completed",MessageBoxButtons.OK,MessageBoxIcon.Information);
         });
-        view.OpenRecoveryPoints.Click+=async(_,_)=>await BusyAsync(view.OpenRecoveryPoints,async()=>
+    private Task OpenRecoveryPointsFromMenuAsync() => BusyAsync(_content, async () =>
         {
             var snapshot=_profile.SnapshotForHealth();
             var root=await Task.Run(()=>RecoveryPointContract.Root(snapshot));
             if(!Directory.Exists(root))throw new IOException("No recovery point folder exists for the selected project yet.");
             OpenTarget(root);
         });
-        view.RestoreDrill.Click+=async(_,_)=>await BusyAsync(view.RestoreDrill,async()=>
+    private Task RestoreRecoveryPointFromMenuAsync() => BusyAsync(_content, async () =>
         {
             if(IsRemoteTarget)throw new IOException("Restore drill requires the standard local workflow.");
             var snapshot=_profile.SnapshotForHealth();
@@ -150,10 +173,27 @@ public sealed partial class WizardForm
             CancelBackgroundVerification();
             var restored=await Task.Run(()=>_deployment.RestoreRecoveryPointAsync(snapshot,point,expectedManifestSha:inspected.ManifestSha256));
             AppendLog("[RECOVERY] "+restored.Detail+" "+restored.Folder);
-            if(!view.IsDisposed)MessageBox.Show(this,restored.Detail+"\r\n"+restored.Folder+
+            if(!IsDisposed&&!Disposing)MessageBox.Show(this,restored.Detail+"\r\n"+restored.Folder+
                 (restored.RestoredSqlDatabase.Length>0?"\r\nNew SQL database: "+restored.RestoredSqlDatabase:""),
                 "Restore drill completed",MessageBoxButtons.OK,MessageBoxIcon.Information);
         });
+
+    private bool CanOpenReviewTarget() =>
+        (CurrentProjectResult == "Successful" && !string.IsNullOrWhiteSpace(_lastSuccessfulPublishPath)) ||
+        Directory.Exists(_profile.HostingRoot);
+
+    private void OpenCurrentDeployedSite()
+    {
+        if (!CanOpenReviewTarget()) return;
+        var host = IisEndpoint.DisplayHost(_profile);
+        var url = _profile.HttpPort == 80 ? $"http://{host}" : $"http://{host}:{_profile.HttpPort}";
+        OpenSiteWithBrowser(url, new BrowserChoice("System Default", null));
+    }
+
+    private void OpenCurrentHostedFolder()
+    {
+        if (!CanOpenReviewTarget()) return;
+        OpenTarget(string.IsNullOrWhiteSpace(_lastSuccessfulPublishPath) ? _profile.HostingRoot : _lastSuccessfulPublishPath);
     }
 
     private Color ReviewElapsedColor() => CurrentProjectResult switch
@@ -164,10 +204,10 @@ public sealed partial class WizardForm
         _ => Color.RoyalBlue
     };
 
-    private async Task ManualApplicationBackupAsync(Button button, bool restore)
+    private async Task ManualApplicationBackupAsync(bool restore)
     {
         string? success = null;
-        await BusyAsync(button, async () =>
+        await BusyAsync(_content, async () =>
         {
             var profile = _profile.SnapshotForHealth();
             var root = DeploymentService.GetApplicationBackupRoot(profile);

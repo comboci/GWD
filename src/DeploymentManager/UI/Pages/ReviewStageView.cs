@@ -1,14 +1,11 @@
 namespace GenericWeb.DeploymentManager.UI.Pages;
 
 internal sealed record ReviewStageState(string BuildMode, string Summary, string Status,
-    bool Backup, bool KeepPrevious, int KeepCount, bool OperationRunning,
-    bool CanOpenTarget, string Activity, string Elapsed, Color ElapsedColor, string LogMode, double SplitRatio,
+    bool Backup, bool KeepPrevious, bool OperationRunning,
+    string Activity, string Elapsed, Color ElapsedColor, double SplitRatio,
     int ApplicationBackupRetentionDays = 7, bool AutomaticallyCleanExpiredApplicationBackups = true);
 
-internal sealed record ReviewStageActions(Func<int, string> ChangeBuildMode,
-    Action<bool?, bool?, int?> ChangeProtection, Action<string> ChangeLogMode,
-    Action<double> TrackSplitRatio, Action OpenSite, Action OpenFolder,
-    Action<int?, bool?>? ChangeApplicationBackupRetention = null);
+internal sealed record ReviewStageActions(Action<double> TrackSplitRatio);
 
 internal sealed class ReviewStageView : UserControl
 {
@@ -19,13 +16,6 @@ internal sealed class ReviewStageView : UserControl
     private readonly Label _statusBanner;
     private ReviewStageActions? _actions;
     private readonly Color _defaultElapsedColor;
-    internal Button ApplicationBackup { get; }
-    internal Button ApplicationRestore { get; }
-    internal Button BackupNow { get; }
-    internal Button OpenRecoveryPoints { get; }
-    internal Button RestoreDrill { get; }
-    internal Button SqliteOnlineBackup { get; }
-    internal Button SqliteOnlineRestore { get; }
 
     internal ReviewStageView(ReviewStageState state, Control sharedLog)
     {
@@ -42,22 +32,16 @@ internal sealed class ReviewStageView : UserControl
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(0, 0, 0, 8) };
         top.Controls.Add(new Label { Text = "Deployment mode:", AutoSize = true, Padding = new Padding(0, 8, 8, 0), Font = GwdUi.Section });
-        var sourceMode = state.BuildMode is "Fast Local Test" or "Fast IIS Update" or "Full IIS Deploy";
-        var mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, Enabled = sourceMode && !state.OperationRunning };
-        if (sourceMode)
+        top.Controls.Add(new Label
         {
-            mode.Items.AddRange(new object[] { "Compile Only (Default)", "Fast IIS Update", "Full IIS Deploy" });
-            mode.SelectedIndex = state.BuildMode == "Full IIS Deploy" ? 2 : state.BuildMode == "Fast IIS Update" ? 1 : 0;
-        }
-        else
+            Text = GenericWeb.DeploymentManager.Models.BuildDependencyModes.DisplayMode(state.BuildMode),
+            AutoSize = true, Padding = new Padding(0, 8, 8, 0), Font = GwdUi.Section
+        });
+        top.Controls.Add(new Label
         {
-            mode.Items.Add(GenericWeb.DeploymentManager.Models.BuildDependencyModes.DisplayMode(state.BuildMode));
-            mode.SelectedIndex = 0;
-        }
-        var modeHelp = new Label { AutoSize = true, MaximumSize = new Size(720, 0), Padding = new Padding(12, 8, 0, 0),
-            Text = sourceMode ? BuildModeHelp(mode.SelectedIndex) : "Prepared mode selected on the Source page is preserved; Review does not rewrite it." };
-        top.Controls.Add(mode);
-        top.Controls.Add(modeHelp);
+            Text = BuildModeHelp(state.BuildMode), AutoSize = true, MaximumSize = new Size(720, 0),
+            Padding = new Padding(12, 8, 0, 0)
+        });
 
         top.Controls.Add(new Label
         {
@@ -66,16 +50,6 @@ internal sealed class ReviewStageView : UserControl
                 $"Backup retention: {state.ApplicationBackupRetentionDays} days; Expired backup cleanup: {(state.AutomaticallyCleanExpiredApplicationBackups ? "ON" : "OFF")}.",
             Padding = new Padding(8, 6, 4, 0)
         });
-        var recoveryActions=new FlowLayoutPanel {AutoSize=true,WrapContents=true,Padding=new Padding(8,0,8,2)};
-        ApplicationBackup = new Button { Text = "Back up application files", AutoSize = true, Enabled = !state.OperationRunning };
-        ApplicationRestore = new Button { Text = "Restore application files", AutoSize = true, Enabled = !state.OperationRunning };
-        BackupNow=new Button{Name="BackupNow",Text="Create recovery point now",AutoSize=true,Enabled=!state.OperationRunning};
-        OpenRecoveryPoints=new Button{Name="OpenRecoveryPoints",Text="Open recovery points",AutoSize=true,Enabled=!state.OperationRunning};
-        RestoreDrill=new Button{Name="RestoreDrill",Text="Restore to new test copy",AutoSize=true,Enabled=!state.OperationRunning};
-        SqliteOnlineBackup=new Button{Name="SqliteOnlineBackup",Text="SQLite online backup (DB only)",AutoSize=true,Enabled=!state.OperationRunning,Visible=false};
-        SqliteOnlineRestore=new Button{Name="SqliteOnlineRestore",Text="SQLite DB-only restore drill",AutoSize=true,Enabled=!state.OperationRunning,Visible=false};
-        recoveryActions.Controls.AddRange(new Control[]{ApplicationBackup, ApplicationRestore, BackupNow,OpenRecoveryPoints,RestoreDrill,SqliteOnlineBackup,SqliteOnlineRestore});
-        top.Controls.Add(recoveryActions);
         root.Controls.Add(top, 0, 0);
 
         var recoveryWarning = state.Status.Contains("UNSUCCESSFUL", StringComparison.OrdinalIgnoreCase)
@@ -112,22 +86,8 @@ internal sealed class ReviewStageView : UserControl
             Padding = new Padding(4, 6, 4, 0), Font = GwdUi.Small };
         root.Controls.Add(_activity, 0, 3);
 
-        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 8, 0, 0) };
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        var logActions = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
-        var commands = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, Margin = new Padding(12, 0, 0, 0) };
-        var logHeader = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        var modeFilter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110, Enabled = !state.OperationRunning };
-        modeFilter.Items.AddRange(new object[] { "Minimal", "Normal", "Verbose" });
-        modeFilter.SelectedItem = state.LogMode;
-        logHeader.Controls.Add(new Label { Text = "Log:", AutoSize = true, Padding = new Padding(0, 8, 6, 0) });
-        logHeader.Controls.Add(modeFilter);
-        logActions.Controls.Add(logHeader);
-        var site = new LinkLabel { Text = "Open deployed site", AutoSize = true, Padding = new Padding(16, 6, 24, 6), Enabled = state.CanOpenTarget };
-        var folder = new LinkLabel { Text = "Open hosted folder", AutoSize = true, Padding = new Padding(0, 6, 0, 6), Enabled = state.CanOpenTarget };
-        logActions.Controls.Add(site);
-        logActions.Controls.Add(folder);
+        var commands = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
+            FlowDirection = FlowDirection.LeftToRight, WrapContents = true, Padding = new Padding(0, 8, 0, 0) };
         _elapsed = new Label { Text = state.Elapsed, AutoSize = true, Padding = new Padding(16, 6, 22, 0),
             ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : state.ElapsedColor, Font = GwdUi.Section };
         commands.Controls.Add(_elapsed);
@@ -135,23 +95,8 @@ internal sealed class ReviewStageView : UserControl
             Padding = new Padding(12, 6, 8, 0), Text = state.OperationRunning ? "Preparing..." : "",
             ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : Color.DimGray };
         commands.Controls.Add(_workProgress);
-        footer.Controls.Add(logActions, 0, 0);
-        footer.Controls.Add(commands, 1, 0);
-        root.Controls.Add(footer, 0, 4);
+        root.Controls.Add(commands, 0, 4);
         Controls.Add(root);
-
-        mode.SelectedIndexChanged += (_, _) =>
-        {
-            if (!sourceMode || _actions is not { } actions) return;
-            summary.Text = actions.ChangeBuildMode(mode.SelectedIndex);
-            modeHelp.Text = BuildModeHelp(mode.SelectedIndex);
-        };
-        modeFilter.SelectedIndexChanged += (_, _) =>
-        {
-            if (modeFilter.SelectedItem is string selected) _actions?.ChangeLogMode(selected);
-        };
-        site.LinkClicked += (_, _) => _actions?.OpenSite();
-        folder.LinkClicked += (_, _) => _actions?.OpenFolder();
     }
 
     internal void Activate(ReviewStageActions actions)
@@ -197,10 +142,11 @@ internal sealed class ReviewStageView : UserControl
         base.Dispose(disposing);
     }
 
-    private static string BuildModeHelp(int index) => index switch
+    private static string BuildModeHelp(string mode) => mode switch
     {
-        1 => "Verified Fast IIS Update: reuse requires Offline Only, local Single Folder, backup and rollback retention, and a valid previous artifact. Otherwise a fresh Full IIS publish runs automatically. IIS and recovery checks always apply.",
-        2 => "Complete Release publish and IIS deployment. Optional health and rollback behavior follows the selected protection settings.",
-        _ => "Incremental local compile only. No dotnet publish, IIS activation, hosted-file changes, or rollback preparation."
+        "Fast IIS Update" => "Verified Fast IIS Update: reuse requires Offline Only, local Single Folder, backup and rollback retention, and a valid previous artifact. Otherwise a fresh Full IIS publish runs automatically. IIS and recovery checks always apply.",
+        "Full IIS Deploy" => "Complete Release publish and IIS deployment. Optional health and rollback behavior follows the selected protection settings.",
+        "Fast Local Test" => "Incremental local compile only. No dotnet publish, IIS activation, hosted-file changes, or rollback preparation.",
+        _ => "Build mode selected on the Project Source page is preserved."
     };
 }

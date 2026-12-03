@@ -495,9 +495,6 @@ public sealed partial class WizardForm : Form
         resetWizard.Click += (_, _) => { if (CanNavigateInteractively()) startOverMenu.Show(resetWizard, new Point(0, resetWizard.Height)); };
         footerButtons.Controls.Add(resetWizard);
         footerButtons.Controls.Add(_autoDeploy);
-        var liveLog = new Button { Text = "Live log", AutoSize = true, MinimumSize = new Size(90, 36) };
-        liveLog.Click += (_, _) => OpenLiveLog();
-        footerButtons.Controls.Add(liveLog);
         // Only the activity/resource/notification region is resizable. The
         // main commands occupy a separate auto-sized row and cannot be hidden
         // by dragging the splitter or by a small display.
@@ -650,9 +647,29 @@ public sealed partial class WizardForm : Form
         dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Sync Missing Online Once...", null, (_, _) => OpenDependencyCenter(1)));
         dependenciesMenu.DropDownItems.Add(new ToolStripMenuItem("Test Offline Build...", null, (_, _) => OpenDependencyCenter(2)));
         menu.Items.Add(dependenciesMenu);
+        AddReviewBackupMenu(menu);
+        var logMenu = new ToolStripMenuItem("&Log");
+        logMenu.DropDownItems.Add(new ToolStripMenuItem("Live Log", null, (_, _) => OpenLiveLog()) { ShortcutKeys = Keys.Control | Keys.L });
+        logMenu.DropDownItems.Add(new ToolStripSeparator());
+        var logModes = Enum.GetValues<LogViewMode>().Select(mode =>
+        {
+            var item = new ToolStripMenuItem(mode.ToString()) { CheckOnClick = false };
+            item.Click += (_, _) => { _logViewMode = mode; RenderVisibleLog(); };
+            return (Mode: mode, Item: item);
+        }).ToArray();
+        foreach (var (_, item) in logModes) logMenu.DropDownItems.Add(item);
+        logMenu.DropDownOpening += (_, _) =>
+        {
+            foreach (var (mode, item) in logModes) item.Checked = mode == _logViewMode;
+        };
+        menu.Items.Add(logMenu);
         var viewMenu = new ToolStripMenuItem("&View");
         viewMenu.DropDownItems.Add(new ToolStripMenuItem("Deployment Status & Evidence...", null, (_, _) => OpenDashboardEvidence()));
-        viewMenu.DropDownItems.Add(new ToolStripMenuItem("Live Log", null, (_, _) => OpenLiveLog()) { ShortcutKeys = Keys.Control | Keys.L });
+        var openSiteMenu = new ToolStripMenuItem("Open deployed site", null, (_, _) => OpenCurrentDeployedSite());
+        var openFolderMenu = new ToolStripMenuItem("Open hosted folder", null, (_, _) => OpenCurrentHostedFolder());
+        viewMenu.DropDownItems.Add(openSiteMenu);
+        viewMenu.DropDownItems.Add(openFolderMenu);
+        viewMenu.DropDownOpening += (_, _) => openSiteMenu.Enabled = openFolderMenu.Enabled = CanOpenReviewTarget();
         viewMenu.DropDownItems.Add(new ToolStripMenuItem("Diagnostics Center", null, (_, _) => OpenDiagnostics()) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.D });
         viewMenu.DropDownItems.Add(new ToolStripMenuItem("Deployment History", null, (_, _) => OpenHistory()) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.H });
         viewMenu.DropDownItems.Add(new ToolStripMenuItem("Notifications", null, (_, _) => OpenNotifications()) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.N });

@@ -93,7 +93,6 @@ public sealed partial class DeploymentService
         copy.SourceFolder = root;
         if (!string.IsNullOrWhiteSpace(selected.ApiProjectPath))
             copy.ApiProjectPath = DeploymentPathSafety.RelativeFile(root, Path.GetRelativePath(source, selected.ApiProjectPath));
-        copy.GitSourceVerificationMode = "Off"; // optional Git verification applies to selected source before copying
         copy.SqlPassword = selected.SqlPassword;
         copy.SqlCredentialConfigured = selected.SqlCredentialConfigured;
         copy.RemotePassword = selected.RemotePassword;

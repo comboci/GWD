@@ -150,7 +150,7 @@ public sealed class AppDataService
     }
 
     public void SaveManagerPaths(Guid expectedRevision, string? release, string? repository, string? workspace,
-        bool? gitVerification = null, bool? stableWorkspaceSync = null, bool? extendedSourceVerification = null,
+        bool? stableWorkspaceSync = null, bool? extendedSourceVerification = null,
         bool? automaticRecoveryBackup = null, bool? advancedHealthCheck = null,
         bool? remoteVersionCheck = null, bool? sourceSnapshot = null, bool? fullSha256Verification = null,
         bool? extendedReleaseVerification = null, bool? keepPreviousDeployment = null, bool? automaticRollback = null,
@@ -168,7 +168,6 @@ public sealed class AppDataService
                 current.InstallerCacheFolder = repository;
             }
             if (workspace is not null) current.WorkspaceRoot = workspace;
-            if (gitVerification is not null) current.GitVerification = gitVerification.Value;
             if (stableWorkspaceSync is not null) current.StableWorkspaceSync = stableWorkspaceSync.Value;
             if (extendedSourceVerification is not null) current.ExtendedSourceVerification = extendedSourceVerification.Value;
             if (automaticRecoveryBackup is not null) current.AutomaticRecoveryBackup = automaticRecoveryBackup.Value;
@@ -639,6 +638,10 @@ public sealed class AppDataService
                     typeof(DeploymentManagerSettings).GetProperty(property.Name)?.PropertyType == typeof(string)))
                     throw new SettingsContentException();
             var settings = json.RootElement.Deserialize<DeploymentManagerSettings>() ?? throw new SettingsContentException();
+            // Obsolete settings are inert and omitted on the next ordinary save;
+            // other extension fields must still round-trip unchanged.
+            if (settings.AdditionalFields is { } extra)
+                foreach (var key in extra.Keys.Where(k => k.Equals("GitVerification", StringComparison.OrdinalIgnoreCase)).ToArray()) extra.Remove(key);
             if (settings.BuildCleanup is null) throw new SettingsContentException();
             settings.BuildCleanup.Validate();
             return settings;
@@ -748,7 +751,6 @@ public sealed class DeploymentManagerSettings
     public string WorkspaceRoot { get; set; } = string.Empty;
     public string ManagerReleaseRoot { get; set; } = string.Empty;
     // V346: opt-ins for generic local ASP.NET Core. Missing legacy fields are OFF.
-    public bool GitVerification { get; set; } = false;
     public bool StableWorkspaceSync { get; set; } = false;
     public bool ExtendedSourceVerification { get; set; } = false;
     public bool AutomaticRecoveryBackup { get; set; } = false;

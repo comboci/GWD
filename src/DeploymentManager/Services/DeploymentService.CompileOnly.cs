@@ -5,7 +5,7 @@ namespace GenericWeb.DeploymentManager.Services;
 public sealed partial class DeploymentService
 {
     // GUI Compile Only for a selected modern .NET project. No deployment
-    // profile, staging, backup, database, IIS, Git or source-copy pipeline.
+    // profile, staging, backup, database, IIS or source-copy pipeline.
     internal async Task CompileSelectedDotNetOnlyAsync(DeploymentProfile selected, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -43,7 +43,7 @@ public sealed partial class DeploymentService
             var dotnet = EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
             var arguments = $"build \"{project}\" -c {profile.LocalBuildConfiguration}" +
                 BuildRestoreProperties(profile) + " --verbosity minimal";
-            _runner.Report("[COMPILE] Direct .NET build; MSBuild owns project targets. No separate GWD npm build, IIS, SQL, Git, publish or deployment.");
+            _runner.Report("[COMPILE] Direct .NET build; MSBuild owns project targets. No separate GWD npm build, IIS, SQL, publish or deployment.");
             var result = await trace.MeasureAsync("dotnet build",
                 () => _runner.RunAsync(dotnet, arguments, root, ct));
             ct.ThrowIfCancellationRequested();

@@ -10,7 +10,6 @@ public sealed class SettingsForm : Form
     private readonly TextBox _releaseRoot = new() { Dock = DockStyle.Fill };
     private readonly TextBox _repository = new() { Dock = DockStyle.Fill };
     private readonly TextBox _workspace = new() { Dock = DockStyle.Fill };
-    private readonly CheckBox _gitVerification = new() { Text = "Git Verification", AutoSize = true };
     private readonly CheckBox _stableWorkspaceSync = new() { Text = "Stable Workspace Sync (includes workspace SHA256 verification)", AutoSize = true };
     private readonly CheckBox _extendedSourceVerification = new() { Text = "Extended Source Verification", AutoSize = true };
     private readonly CheckBox _automaticRecoveryBackup = new() { Text = "Automatic Recovery Backup (application and database)", AutoSize = true };
@@ -49,7 +48,6 @@ public sealed class SettingsForm : Form
         _repository.Text = appData.GetDeploymentRepositoryFolder();
         _workspace.Text = appData.GetWorkspaceRoot();
         _initial = (_releaseRoot.Text, _repository.Text, _workspace.Text);
-        _gitVerification.Checked = _settings.GitVerification;
         _stableWorkspaceSync.Checked = _settings.StableWorkspaceSync;
         _extendedSourceVerification.Checked = _settings.ExtendedSourceVerification;
         _automaticRecoveryBackup.Checked = _settings.AutomaticRecoveryBackup;
@@ -109,7 +107,6 @@ public sealed class SettingsForm : Form
         AddPathRow(grid, "Shared dependency / deployment repository", _repository, BrowseContext.Repository);
         AddPathRow(grid, "Stable build workspace", _workspace, BrowseContext.Workspace);
         AddFullRow(grid, new Label { Text = "Advanced Build & Deploy Protection", AutoSize = true, Padding = new Padding(0, 8, 0, 4) });
-        AddFullRow(grid, _gitVerification);
         AddFullRow(grid, _remoteVersionCheck);
         AddFullRow(grid, _stableWorkspaceSync);
         AddFullRow(grid, _extendedSourceVerification);
@@ -251,7 +248,6 @@ public sealed class SettingsForm : Form
             var workspace = Changed(_workspace.Text, _initial.Workspace);
             if (repository is not null || workspace is not null)
                 DeploymentPathSafety.RequireSeparate(repository ?? _initial.Repository, workspace ?? _initial.Workspace);
-            bool? git = _gitVerification.Checked != _settings.GitVerification ? _gitVerification.Checked : null;
             bool? sync = _stableWorkspaceSync.Checked != _settings.StableWorkspaceSync ? _stableWorkspaceSync.Checked : null;
             bool? extended = _extendedSourceVerification.Checked != _settings.ExtendedSourceVerification ? _extendedSourceVerification.Checked : null;
             bool? recovery = _automaticRecoveryBackup.Checked != _settings.AutomaticRecoveryBackup ? _automaticRecoveryBackup.Checked : null;
@@ -267,8 +263,8 @@ public sealed class SettingsForm : Form
                 (int)_testRetention.SelectedItem!, _backgroundCleanup.Checked, _applicationBackup.Checked,
                 (int)_backupRetention.Value, _cleanApplicationBackups.Checked, (int)_keepCount.Value, _cleanPrevious.Checked);
             policy.Validate();
-            if (release is not null || repository is not null || workspace is not null || git is not null || sync is not null || extended is not null || recovery is not null || health is not null || remote is not null || snapshot is not null || sha is not null || releaseVerification is not null || keep is not null || rollback is not null || policy != _settings.BuildCleanup)
-                _appData.SaveManagerPaths(_settings.Revision, release, repository, workspace, git, sync, extended, recovery, health,
+            if (release is not null || repository is not null || workspace is not null || sync is not null || extended is not null || recovery is not null || health is not null || remote is not null || snapshot is not null || sha is not null || releaseVerification is not null || keep is not null || rollback is not null || policy != _settings.BuildCleanup)
+                _appData.SaveManagerPaths(_settings.Revision, release, repository, workspace, sync, extended, recovery, health,
                     remote, snapshot, sha, releaseVerification, keep, rollback, policy);
             DialogResult = DialogResult.OK;
             Close();

@@ -573,7 +573,7 @@ public sealed partial class DeploymentService
             profile.UseWindowsAuthentication, profile.SqlUserName,
             profile.DependencyResolutionMode, profile.OfflineBuild,
             profile.UiVersionContractMode, profile.ApiVersionContractMode,
-            profile.GitSourceVerificationMode, profile.PreserveProductionFiles,
+            profile.PreserveProductionFiles,
             profile.DeploymentRoot, profile.WorkspaceRoot, profile.DeploymentRepositoryFolder
         });
         return Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity)));
@@ -1197,21 +1197,11 @@ public sealed partial class DeploymentService
         _fastFullFallback = false;
         IReadOnlyDictionary<string, string>? verifiedFastInputs = null;
         var incomingProfile = profile;
-        // Future Git updates must finish in Incoming before entering this pipeline.
-        // Keep the workspace exclusively owned through verification and publish.
-        // V74: validate source provenance before copying anything to the stable workspace.
-        // V346: generic local ASP.NET Core uses software-level opt-ins.
+        // Work from the selected local source. Preserve workspace ownership and
+        // optional content verification independently of source distribution.
         var protection = Protection;
         if (protection is { IsReadOnlyFallback: true })
             throw new IOException("Build protection settings are unreadable. Review or recover settings before building.");
-        var verifyGit = protection.GitVerification;
-        if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase) && verifyGit)
-            await trace.MeasureAsync("Git verification", () => VerifyIncomingGitProvenanceAsync(profile, ct), "Inspect local checkout evidence when present.");
-        else
-        {
-            trace.AddSkipped("Git verification", "Software Git Verification is OFF; no Git commands are run.");
-            _runner.Report("[SOURCE] Git verification OFF; required path safety remains active.");
-        }
         var snapshot = protection.SourceSnapshot && profile.BuildMode != "Prepared IIS Publish";
         using var snapshotInputLease = snapshot ? AcquireDirectCheckoutLease(profile) : null;
         if (snapshot) profile = trace.Measure("Source snapshot", () => CreateSourceSnapshot(profile, ct));
@@ -1226,7 +1216,6 @@ public sealed partial class DeploymentService
             clone.SourceFolder = ResolveCanonicalSourceRoot(profile.SourceFolder, profile.ApiProjectPath);
             DeploymentPathSafety.Normalize(clone.SourceFolder);
             clone.DirectCheckoutBuild = true;
-            clone.GitSourceVerificationMode = verifyGit ? "Strict" : "Off";
             clone.SqlPassword = profile.SqlPassword;
             clone.SqlCredentialConfigured = profile.SqlCredentialConfigured;
             clone.RemotePassword = profile.RemotePassword;
@@ -1242,7 +1231,6 @@ public sealed partial class DeploymentService
             var sync = trace.Measure("Stable workspace sync", () => PrepareStableWorkspaceCore(profile, ct, lockedWorkspace), "Synchronizes changed source files under the exact owned lease while preserving node_modules/bin/obj build caches.");
             profile = sync.Profile;
             profile.DirectCheckoutBuild = false;
-            profile.GitSourceVerificationMode = verifyGit ? "Strict" : "Off";
             verifiedFastInputs = sync.VerifiedSourceFiles;
             _runner.CodeQuality?.BindVerifiedSourceFingerprint(sync.VerifiedSourceFiles);
             _runner.Report($"[WORKSPACE] Incoming source (read-only): {incoming}");
@@ -1665,10 +1653,6 @@ public sealed partial class DeploymentService
             await BuildMinimalLocalTestAsync(profile, output, trace, ct);
             return;
         }
-        var verifyLocalGit = profile.DirectCheckoutBuild && string.Equals(profile.GitSourceVerificationMode, "Strict", StringComparison.OrdinalIgnoreCase);
-        var directGit = verifyLocalGit
-            ? await trace.MeasureAsync("Direct checkout Git verification", () => ReadLocalGitEvidenceAsync(profile.SourceFolder, ct), "HEAD and relevant tracked/untracked inputs; never git clean.")
-            : null;
         var directInputs = profile.DirectCheckoutBuild
             ? trace.Measure("Direct checkout SHA256 inventory", () => CaptureLocalInputs(profile.SourceFolder, ct), "Actual source bytes plus compiler timestamp evidence.")
             : null;
@@ -1795,13 +1779,9 @@ public sealed partial class DeploymentService
         LocalCompilerInput[]? finalDirectInputs = null;
         if (directInputs is not null)
         {
-            var finalGit = verifyLocalGit
-                ? await trace.MeasureAsync("Direct checkout final Git verification", () => ReadLocalGitEvidenceAsync(profile.SourceFolder, ct))
-                : null;
             finalDirectInputs = trace.Measure("Direct checkout final SHA256", () => CaptureLocalInputs(profile.SourceFolder, ct),
-                "Rejects source mutations during compilation except independently identified ignored frontend outputs.");
-            var generated = clientFolder is null ? null : ResolveFrontendOutputFolder(clientFolder, profile);
-            RequireUnchangedLocalInputs(profile.SourceFolder, directInputs, finalDirectInputs, directGit, finalGit, generated, clientFolder);
+                "Rejects mutations of inventoried source inputs during compilation.");
+            RequireUnchangedLocalInputs(profile.SourceFolder, directInputs, finalDirectInputs);
             var finalInventory = finalDirectInputs.ToDictionary(x => x.Path, x => x.Sha256, StringComparer.OrdinalIgnoreCase);
             current = ComputeSmartStateFromInventory(profile, verifiedSourceFiles: finalInventory) with { ConfigurationHash = current.ConfigurationHash };
         }
@@ -4014,7 +3994,7 @@ public sealed partial class DeploymentService
         _runner.Report("[MANUAL RECOVERY] Inspect read-only appcmd site/pool states, binding, physical path and WAS/W3SVC events. Retain backup and attempt journal. Repair IIS management with an administrator before explicitly starting only the intended site/pool. Verify HTTP health and deployed release. Clear unresolved markers only after verification. GWD does not reset IIS or restart Windows services.");
     }
 
-    // Source integrity gate: never discover a frontend from a nested Git worktree.
+    // Source integrity gate: never discover a frontend from excluded build or workspace directories.
     // A valid frontend belongs to the same API project tree as the selected backend.
     private static string? FindClientFolder(DeploymentProfile profile)
     {
@@ -4022,41 +4002,6 @@ public sealed partial class DeploymentService
         var evidence=GenericSourceDiscovery.FindFrontend(profile.SourceFolder,profile.ApiProjectPath);
         if(evidence.Required&&evidence.Root is null)throw new InvalidOperationException(evidence.Detail);
         return evidence.Root;
-    }
-
-    // V74: Detect a nested repository or stale worktree masquerading as the frontend.
-    // The source may be a clean exported ZIP (without .git); in that case
-    // WorkspaceSynchronizer's content hash verification remains authoritative.
-    private async Task VerifyIncomingGitProvenanceAsync(DeploymentProfile profile, CancellationToken ct)
-    {
-        var hasProject = !string.IsNullOrWhiteSpace(profile.ApiProjectPath);
-        var root = hasProject ? ResolveCanonicalSourceRoot(profile.SourceFolder, profile.ApiProjectPath)
-            : DeploymentPathSafety.Normalize(Path.GetFullPath(profile.SourceFolder));
-        var api = hasProject ? Path.GetDirectoryName(Path.GetFullPath(profile.ApiProjectPath))
-            ?? throw new InvalidOperationException("SOURCE_INTEGRITY: API directory missing.") : root;
-        if (!DeploymentPathSafety.Contains(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar),Path.GetFullPath(api)))
-            throw new InvalidOperationException("SOURCE_INTEGRITY: Backend outside incoming root.");
-        if (IsGeneratedPath(Path.GetRelativePath(root, api)))
-            throw new InvalidOperationException("SOURCE_INTEGRITY: Backend is inside an excluded worktree.");
-        var client = profile.RequiresNode?FindClientFolder(profile):null;
-        if (client is not null && Directory.Exists(client) && IsGeneratedPath(Path.GetRelativePath(root, client)))
-            throw new InvalidOperationException("SOURCE_INTEGRITY: Frontend is inside an excluded worktree.");
-
-        var evidence = await ReadLocalGitEvidenceAsync(root, ct);
-        if (evidence is null) return;
-        foreach (var component in new[] { api, client }.OfType<string>())
-        {
-            var directory = DeploymentPathSafety.Normalize(component);
-            if (!DeploymentPathSafety.Contains(root, directory))
-                throw new IOException("Source component is outside the selected root: " + component);
-            while (!PathsEqual(directory, root))
-            {
-                var metadata = Path.Combine(directory, ".git");
-                if (File.Exists(metadata) || Directory.Exists(metadata))
-                    throw new IOException("Source component belongs to a nested checkout: " + component);
-                directory = Path.GetDirectoryName(directory)!;
-            }
-        }
     }
 
     private static void VerifyBuildSourceIdentity(DeploymentProfile profile)

@@ -203,7 +203,7 @@ internal static class CliApplication
         {
             ["mode"] = mode,
             ["dryRun"] = dryRun,
-            ["protection"] = new { settings.GitVerification, settings.RemoteVersionCheck, settings.StableWorkspaceSync,
+            ["protection"] = new { settings.RemoteVersionCheck, settings.StableWorkspaceSync,
                 settings.SourceSnapshot, settings.ExtendedSourceVerification, settings.FullSha256Verification,
                 settings.ExtendedReleaseVerification, settings.AdvancedHealthCheck, settings.AutomaticRecoveryBackup,
                 keepPreviousDeployment = settings.KeepPreviousDeployment,

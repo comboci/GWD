@@ -48,7 +48,7 @@ public sealed partial class DeploymentService
         profile.DatabaseCreationDirectory, profile.DatabaseCreationPolicy,
         profile.PreserveProductionFiles, profile.PreserveProductionDirectories,
         profile.DataProtectionKeyRingPath, profile.DataProtectionRequiresUserProfile,
-        profile.ApiVersionContractMode, profile.UiVersionContractMode, profile.GitSourceVerificationMode
+        profile.ApiVersionContractMode, profile.UiVersionContractMode
     });
 
     private static bool CanUseFastArtifact(DeploymentProfile profile) =>

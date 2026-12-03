@@ -24,7 +24,10 @@ public sealed partial class DeploymentService
         _applicationPublishProof = null;
         _previousApplicationPublishProof = null;
         _applicationPublishStage = null;
-        if (!profile.CreateBackupBeforeDeployment || profile.DeploymentLayout != "Single Folder" || _iisAttempt is null) return;
+        // Publish ownership evidence must not depend on the optional backup.
+        // It can authorize future retirement only after the existing worker
+        // verifies the successful attempt and the actual staged payload.
+        if (!profile.BackgroundCleanupAfterSuccess || profile.DeploymentLayout != "Single Folder" || _iisAttempt is null) return;
         try
         {
             var path = ApplicationPublishProofPath(profile);

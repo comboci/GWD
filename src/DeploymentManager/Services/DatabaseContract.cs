@@ -338,7 +338,7 @@ public static class DatabaseContract
         if(p.DatabaseMode==Unknown)throw new InvalidOperationException("Database type is Unknown. Choose SQL Server, Local Database or No Database in Database / Connection Settings.");
         if(NeedsSql(p)&&string.IsNullOrWhiteSpace(p.DatabaseName))throw new InvalidOperationException("SQL Server database name is required.");
         if(NeedsSql(p)&&p.DatabaseSelectionSource.Length>0&&string.IsNullOrWhiteSpace(p.ConnectionStringName))
-            throw new InvalidOperationException("Select the exact SQL Server connection string name; legacy aliases are not inferred for a new project.");
+            throw new InvalidOperationException("Select the exact SQL Server connection string name; new projects must use a declared key.");
         if(p.DatabaseMode==Local&&string.IsNullOrWhiteSpace(p.ConnectionStringName))throw new InvalidOperationException("Select the exact connection string key for the local database.");
         if(p.DatabaseMode==None&&(!string.IsNullOrWhiteSpace(p.DatabaseName)||!string.IsNullOrWhiteSpace(p.SqlInstance)||!string.IsNullOrWhiteSpace(p.DatabaseFilePath)))
             throw new InvalidOperationException("No Database is selected but database settings remain; clear them explicitly.");

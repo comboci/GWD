@@ -111,6 +111,46 @@ internal static class V310WorkflowTests
         profile.DatabaseMode=DatabaseContract.Unknown;
         Reject(()=>DatabaseContract.RequireSelection(profile),"unknown database mode blocks deployment");
 
+        // V347: existing declared connection keys, never product aliases.
+        // These tests only rewrite synthetic publish JSON; no SQL connection.
+        var runner = new CommandRunner();
+        var engine = new DeploymentService(runner,new SqlServerService(runner,new PrerequisiteService(runner)),new AppDataService());
+        var publish=Path.Combine(root,"generic-published-connections");
+        var legacy=new DeploymentProfile{ApplicationName="NeutralFixture",DatabaseMode=DatabaseContract.SqlServer,
+            DatabaseName="FixtureDb",SqlInstance="localhost",UseWindowsAuthentication=true,
+            ConnectionStringName="",DatabaseSelectionSource=""};
+        string BaseSettings()=>File.ReadAllText(Path.Combine(publish,"appsettings.json"));
+        string ProductionSettings()=>File.ReadAllText(Path.Combine(publish,"appsettings.Production.json"));
+        Write(publish,"appsettings.json","{\"Keep\":\"original\",\"ConnectionStrings\":{\"CustomKey\":\"Server=old;Database=OldDb;Integrated Security=true\"}}");
+        Write(publish,"appsettings.Production.json","{\"ConnectionStrings\":{\"customkey\":\"Server=old;Database=OldDb;Integrated Security=true\"}}");
+        engine.WriteConnectionString(publish,legacy);
+        var baseJson=JsonNode.Parse(BaseSettings())!.AsObject();
+        var prodJson=JsonNode.Parse(ProductionSettings())!.AsObject();
+        Check(baseJson["ConnectionStrings"]!.AsObject().Count==1&&prodJson["ConnectionStrings"]!.AsObject().Count==1&&
+            baseJson["Keep"]!.GetValue<string>()=="original"&&
+            new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(baseJson["ConnectionStrings"]!["CustomKey"]!.GetValue<string>()).InitialCatalog=="FixtureDb"&&
+            new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(prodJson["ConnectionStrings"]!["customkey"]!.GetValue<string>()).InitialCatalog=="FixtureDb",
+            "legacy profile infers one declared key across case-insensitive environment overrides without fabricating aliases");
+        Write(publish,"appsettings.Production.json","{\"ConnectionStrings\":{\"OtherKey\":\"Server=other;Database=OtherDb\"}}");
+        var beforeBase=BaseSettings();var beforeProduction=ProductionSettings();
+        Reject(()=>engine.WriteConnectionString(publish,legacy),"ambiguous connection names require explicit selection");
+        Check(BaseSettings()==beforeBase&&ProductionSettings()==beforeProduction,"ambiguous published settings remain byte-for-byte unchanged");
+        legacy.ConnectionStringName="CustomKey";
+        engine.WriteConnectionString(publish,legacy);
+        Check(ProductionSettings()==beforeProduction&&JsonNode.Parse(BaseSettings())!["ConnectionStrings"]!.AsObject().Count==1,
+            "explicit connection selection leaves unrelated override untouched");
+        legacy.ConnectionStringName="";
+        Write(publish,"appsettings.json","{\"Keep\":true}");
+        Write(publish,"appsettings.Production.json","{}");
+        beforeBase=BaseSettings();beforeProduction=ProductionSettings();
+        Reject(()=>engine.WriteConnectionString(publish,legacy),"missing declared connection key never authorizes synthetic aliases");
+        Check(BaseSettings()==beforeBase&&ProductionSettings()==beforeProduction,"missing connection sections are not created");
+        legacy.ConnectionStringName="Missing";
+        Reject(()=>engine.WriteConnectionString(publish,legacy),"missing explicitly selected key blocks before writing");
+        legacy.DatabaseMode=DatabaseContract.None;legacy.DatabaseName="";legacy.SqlInstance="";legacy.ConnectionStringName="";
+        engine.WriteConnectionString(publish,legacy);
+        Check(BaseSettings()==beforeBase&&ProductionSettings()==beforeProduction,"No Database does not rewrite published configuration");
+
         var own=new IisPortSafety.Binding("FixtureSite","Started","http","*",5088,"");
         Check(!IisPortSafety.Evaluate(5088,"FixtureSite","",[own],true,false).BlocksDeployment,"same-site HTTP update not treated as conflict");
         Check(IisPortSafety.Evaluate(5088,"Other","",[own],true,false) is {BlocksDeployment:true,Conflict:true},"overlapping HTTP binding blocks deployment");

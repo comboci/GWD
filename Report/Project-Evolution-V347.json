@@ -4,17 +4,20 @@
   "currentReleaseVersion": "V346.0.0",
   "baseline": "006333db1f63ad6a46e82d7f408d468a48f431aa",
   "status": "IMPLEMENTATION_PARTIAL_NOT_ACCEPTED",
-  "stage": "01 — generic profile identity and hosting path preservation",
+  "stage": "02 — generic declared database connection keys",
   "implemented": [
     "Remove product-name-based rewriting from NormalizeAutoHostingRoot and UpdateAutoHostingRootForApplicationName; blank path derives from application name.",
     "Generic source discovery fills blank application/site/pool identity only; changing source/version cannot overwrite an existing identity.",
     "New blank project backup destination C:\\WebDeploymentBackups; existing serialized profiles and legacy readers unchanged; backup remains OFF by default.",
-    "Add eight Windows profile path regression assertions and one new blank-profile backup assertion."
+    "Add eight Windows profile path regression assertions and one new blank-profile backup assertion.",
+    "Eliminate DefaultConnection/NSPOffice injection from generic publish configuration; use only declared key(s). Explicitly selected key is matched case-insensitively; unnamed legacy SQL profile requires one unique declared key across base/Production. No new sections or aliases. Ambiguity or missing key aborts before any write.",
+    "Add eight synthetic JSON configuration assertions (no SQL or IIS)."
   ],
   "decisions": [
     "Preserve all nonempty hosting paths, including automatically suggested ones; further rename/path changes require explicit Location-stage edit.",
     "New generic backup path on C: is editable and not created by this change.",
-    "Version metadata remains V346 until the full V347 implementation is ready; this is not a V347 release."
+    "Version metadata remains V346 until the full V347 implementation is ready; this is not a V347 release.",
+    "Unnamed legacy SQL profiles with multiple distinct keys must explicitly select the key before deployment; saved profile and both config files are unchanged on rejection. No provider conversion or database mutation is introduced."
   ],
   "validation": {
     "staticPatchChecks": {
@@ -36,7 +39,23 @@
     "iis": "NOT_RUN",
     "sql": "NOT_RUN",
     "performance": "NOT_RUN",
-    "githubActions": "NOT_RUN — owner workflow is manual only"
+    "githubActions": "NOT_RUN — owner workflow is manual only",
+    "stage02StaticPatchChecks": {
+      "status": "PASS_STATIC_ONLY",
+      "passed": 8,
+      "total": 8,
+      "checks": [
+        "no product/legacy alias injection",
+        "missing sections skipped",
+        "key candidates taken only from declared keys",
+        "ambiguous case-insensitive names rejected before writing",
+        "missing selected key rejected",
+        "provider checks unchanged",
+        "No Database avoids settings rewrite",
+        "new smoke fixtures present"
+      ],
+      "method": "Unique source context transformations against exact committed blobs, JS assertions; no compiled smoke tests."
+    }
   },
   "scope": [
     {
@@ -47,7 +66,7 @@
     {
       "section": 2,
       "requirement": "Remove product engines and hardcoded contracts",
-      "state": "PARTIAL: one product-name hosting default removed; router, adapters, runtime ABI and other defaults remain"
+      "state": "PARTIAL: product-name hosting rewrite and product-specific generic connection aliases removed; router, adapter, ABI and other defaults remain"
     },
     {
       "section": 3,
@@ -67,7 +86,7 @@
     {
       "section": 6,
       "requirement": "Database settings / provider verification / connection key",
-      "state": "OPEN"
+      "state": "PARTIAL: declared generic connection keys only; missing/ambiguous key fails without writing; provider/placement/profile/Windows acceptance remain"
     },
     {
       "section": 7,
@@ -134,5 +153,6 @@
     "No local checkout or dotnet SDK; no actual compiled or runtime results. Do not remove legacy guards until replacement is safe.",
     "Product-specific adapter paths still can override profile fields; this commit does not claim complete generic routing.",
     "No destructive file, IIS, SQL, database, or product-repository operations performed."
-  ]
+  ],
+  "previousStageCommit": "98ca945bef365891d6f696bbdbc944399a3f5ff6"
 }

@@ -4545,21 +4545,23 @@ public sealed partial class DeploymentService
                 throw new IOException("Application settings must contain a JSON object.");
             var sections=doc.RootElement.EnumerateObject().Where(x=>x.Name.Equals("ConnectionStrings",StringComparison.OrdinalIgnoreCase)).ToArray();
             if(sections.Length>1)throw new IOException("Ambiguous published ConnectionStrings section.");
-            if(sections.Length==0&&named)continue;
+            // Never fabricate a ConnectionStrings section for a legacy profile.
+            if(sections.Length==0)continue;
             if(sections.Length==1&&sections[0].Value.ValueKind!=JsonValueKind.Object)
                 throw new IOException("Published ConnectionStrings override must be an object.");
             if(sections.Length==1&&sections[0].Value.EnumerateObject().GroupBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Any(g=>g.Count()!=1))
                 throw new IOException("Ambiguous connection key in published settings.");
             var node=JsonNode.Parse(original,documentOptions:new JsonDocumentOptions{AllowTrailingCommas=true,CommentHandling=JsonCommentHandling.Skip,MaxDepth=32}) as JsonObject
                 ??throw new IOException("Invalid published application settings.");
-            var strings=sections.Length==1?(JsonObject)node[sections[0].Name]!:new JsonObject();
-            if(sections.Length==0)node["ConnectionStrings"]=strings;
+            var strings=(JsonObject)node[sections[0].Name]!;
+            // An unnamed legacy SQL profile may use only one unambiguous,
+            // actually declared key across base and Production settings.
+            // New profiles already require explicit selection.
             var keys=named?strings.Select(x=>x.Key).Where(x=>x.Equals(profile.ConnectionStringName,StringComparison.OrdinalIgnoreCase)).ToArray():
-                new[]{"DefaultConnection","NSPOffice"}.Select(k=>strings.Select(x=>x.Key).SingleOrDefault(x=>x.Equals(k,StringComparison.OrdinalIgnoreCase))??k).ToArray();
+                strings.Select(x=>x.Key).ToArray();
             if(keys.Length==0)continue;
             foreach(var key in keys)
             {
-                if(!strings.ContainsKey(key))continue; // existing legacy aliases only may be added
                 if(strings[key] is not JsonValue val||!val.TryGetValue<string>(out var value)||value is null)
                     throw new IOException("Selected published connection must be a string.");
                 if(profile.DatabaseMode==DatabaseContract.Local)
@@ -4568,8 +4570,10 @@ public sealed partial class DeploymentService
             }
             plans.Add(new(path,node,strings,keys,original));
         }
-        if(named&&plans.Count==0)
+        if(plans.Count==0)
             throw new IOException("Selected connection string key was not present in the published settings; no key was fabricated.");
+        if(!named&&plans.SelectMany(p=>p.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=1)
+            throw new IOException("Multiple connection string keys were found. Select the exact connection string name in Database / Connection Settings; no settings were changed.");
         return plans;
     }
 

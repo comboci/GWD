@@ -312,12 +312,13 @@
       "id": "V349-GIT-01",
       "title": "Remove GWD runtime Git integration",
       "request": "Remove executable Git checks, provenance requirements, remote version/PR polling and associated runtime settings/branches from GWD. Accept ordinary extracted ZIP/local source without .git. Do not delete the repository's development history, workflows or ignore/exclusion rules required to avoid copying .git metadata; no changes to application build targets in other repositories.",
-      "status": "OPEN",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
       "acceptance": "Remove executable Git checks, provenance requirements, remote version/PR polling and associated runtime settings/branches from GWD. Accept ordinary extracted ZIP/local source without .git. Do not delete the repository's development history, workflows or ignore/exclusion rules required to avoid copying .git metadata; no changes to application build targets in other repositories.",
       "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
-      "implementationCommit": null,
+      "implementationCommit": "d3f2699fb3bdce5e64fbfab507a1d4d545bbf7df",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "implementationNotes": "Stage 6: removed executable git.exe invocation, incoming checkout provenance validation, local compiler HEAD/tracked/untracked/status evidence, GitSourceVerificationMode from deployment profiles, GitVerification settings UI/model/save parameter and CLI protection output. Removed Git policy from build/artifact fingerprints; old cached hashes naturally differ. Obsolete GitVerification extension field is ignored on settings read and omitted on next ordinary save. Existing direct compiler/MSBuild restore, canonical source identity, path safety, optional file inventory integrity, and workspace/archive .git exclusions remain. Optional extended direct inventory retains the existing no-source-control fail-closed behavior: changed inventoried files are rejected rather than relying on tracked/ignored distinctions. Remote Version Check is retained because it queries the selected deployed application's HTTP endpoint, not Git or GitHub. Repository history, development CI and source exclusion rules untouched. Reviewed targeted runtime paths, settings and CLI integration; added repository-wide regression source guard and updated affected historical guards, not executed. No build, test execution, IIS, SQL, actual cleanup or deployment performed."
     },
     {
       "id": "V349-PROTECT-01",
@@ -349,7 +350,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "Inspected the prerequisite utility navigation, saved-target skip predicate, explicit refresh/install invalidation, SDK and Node/npm cache identity, direct compile restore and retained authoritative deployment preflight. Source guards added/updated but not executed; no Windows build, tool installation, SQL or IIS operations performed.",
+    "staticReview": "Inspected the changed runtime source, Git verification removal, optional file integrity preservation, settings/CLI integration and archive/workspace exclusions. Added full runtime-source regression guard but did not execute it. Windows build, tests and runtime acceptance pending.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -361,7 +362,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "a21149dfea94e2fb8a76e9daeba94bfc5ed48833",
+  "latestSourceCommit": "d3f2699fb3bdce5e64fbfab507a1d4d545bbf7df",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -486,7 +487,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "FIFTH_STAGE_PENDING_VALIDATION",
+    "status": "SIXTH_STAGE_PENDING_VALIDATION",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -501,6 +502,6 @@
       "V349-PERF-01",
       "V349-DEP-01"
     ],
-    "currentSourceCommit": "a21149dfea94e2fb8a76e9daeba94bfc5ed48833"
+    "currentSourceCommit": "d3f2699fb3bdce5e64fbfab507a1d4d545bbf7df"
   }
 }

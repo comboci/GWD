@@ -377,9 +377,12 @@
       "title": "Native incremental cache and owned publish output",
       "request": "Preserve bin/obj, NuGet and build server cache; isolate output by effective project/profile configuration and TFM/RID, track exact complete artifact generation.",
       "acceptance": "No stale files, partial publication or concurrent output mixing; preserve last successful artifact for retry; no output under source or hosting; fallback to owned fresh stage when inventory cannot be proven.",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "sourceStatus": "IMPLEMENTED_PENDING_VALIDATION",
+      "implementationCommit": "09963a483838fb6a3e1e01589ca8562c925a5917",
+      "implementationNotes": "Standard artifact engine retains one standard dotnet build/publish and native bin/obj, NuGet and build server cache; no forced cache reset, extra SDK properties or automatic retry. Publish storage now uses StandardPublishOutputs/Scoped/v1/<scope>/generations/<generation>/payload. Stable scope digest binds selected absolute source/project, configuration, requested TFM/RID/self-contained, dependency policy/repository and executable; it excludes IIS/SQL/backup configuration and is not proof of effective SDK properties or unchanged inputs. A fresh empty generation is always allocated because arbitrary SDK/custom-target evaluated output membership is unproven; warm publish folder reuse and automatic skipping are deliberately not implemented. Existing AUD-20 outputs are retained, not adopted. Checkout and exclusive scope file leases coordinate GWD. Local source/store fixed-volume, reparse and DOS-device identity checks reject overlapping aliases, configured hosting/data/working/storage/backup paths are checked lexically, and configured local drive-qualified hosting path must pass local volume comparison; no IIS inventory or SQL query. Actual IIS ownership/shared/external path resolution remains AUD-40. After dotnet exit 0, bounded inventory captures the observed regular file and directory set, rejects links and ambiguous case-insensitive paths, checks size/creation/last-write stamps and requires root files. Default METADATA_ONLY evidence does not hash payload bytes; existing opt-in Full SHA256 verification enables content digests. Private bounded receipt and completion marker are siblings of payload. Durable receipt, completion marker, then same-directory latest pointer replacement preserve previous successful generations; pointer publication failure is not reported as success. CLI returns artifact reference (scope, generation, receipt digest, path, count, bytes, proof); GUI logs generation. Exact/latest artifact lease readers validate reference, receipt digest, completion and observed inventory and reject metadata-only evidence when byte proof is required. No deletion/automatic cleanup, no transfer or actual reuse/skip; external writers are not controlled by GWD lease, metadata equality is not byte identity and transfer must revalidate. Fresh output alone cannot establish correctness of stale native intermediates for same-timestamp ZIP replacement; effective output graph and runtime/benchmark evidence pending. AUD-20 guard/docs updated; new AUD-30 source guard added, not executed. No NSPOffice source edits, build, restore, publish, tests, SQL, IIS, deployment, actual cleanup or benchmark."
     },
     {
       "id": "GWD-AUD-40",
@@ -433,7 +436,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "GWD-AUD-20: source-only review of standard artifact engine, selected-project validation, Native restore behavior, single command, output generation and GUI/CLI routing. Old Full/Fast/Prepared paths preserved. AUD-10 and AUD-20 runtime/benchmark evidence pending; historical unresolved tasks retained. No build, test, restore, publish, actual SQL/IIS, deployment or benchmark executed. Candidate NOT_ACCEPTED.",
+    "staticReview": "GWD-AUD-30: static source review of scoped fresh generation allocation, native cache preservation, local path and volume identity, bounded output inventory, opt-in content proof, durable receipt/latest sequencing, generation lease and CLI/GUI artifact result. No build, test, restore, publish, actual SQL/IIS, transfer, deployment, deletion or benchmark executed. All prior unresolved tasks retained. Candidate NOT_ACCEPTED.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -445,7 +448,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "de621a5b2fe0fd393fa760b99f600b7e1e01993d",
+  "latestSourceCommit": "09963a483838fb6a3e1e01589ca8562c925a5917",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -460,7 +463,8 @@
     "Final audit: source-only corrections do not certify runtime. Existing historical guards with retired method/call text need reconciliation before interpreting a manual CI failure as an application defect. The new V349 guards have not been executed; the current workflow dispatch list includes older guards and does not automatically cover all newer guards.",
     "V349-DEP-01 early check only covers the known generated root release receipt in normal Core full publishing; optional verification OFF still requires actual post-publish collision approval, and other file collisions cannot be established from the old receipt alone. Unrelated or unowned recovery markers are not auto-cleared.",
     "GWD-AUD-10 instruments observed top-level runner calls only. No raw Binlog or process-tree sampling is run automatically; effective MSBuild properties, actual nested npm/tsc/Vite durations, in-process SQL/HTTP and independent background command counts still require separately authorized observation. The baseline uses the existing V349 workflow, not the future Direct/Fast design; no measured speedup.",
-    "GWD-AUD-20: first adapter supports literal Microsoft.NET.Sdk.Web C# projects only. New independent Folder Publish is not yet Direct IIS Publish; no transfer, fixed output reuse, exact inventory, or actual IDE/.pubxml parity. Existing GUI Compile Only respects its current dependency policy; new CLI standard commands default Neutral. Existing ordinary CLI publish and Full/Fast remain legacy until later stages. Authored project targets can themselves run npm or other code; GWD does not sandbox MSBuild. Full background/utility parity remains AUD-50. No acceptance or measured speedup."
+    "GWD-AUD-20: first adapter supports literal Microsoft.NET.Sdk.Web C# projects only. New independent Folder Publish is not yet Direct IIS Publish; no transfer, fixed output reuse, exact inventory, or actual IDE/.pubxml parity. Existing GUI Compile Only respects its current dependency policy; new CLI standard commands default Neutral. Existing ordinary CLI publish and Full/Fast remain legacy until later stages. Authored project targets can themselves run npm or other code; GWD does not sandbox MSBuild. Full background/utility parity remains AUD-50. No acceptance or measured speedup.",
+    "GWD-AUD-30: stable scoped namespace, not warm output-file reuse. Always fresh generation because evaluated publish output list/custom targets and stale intermediates remain unproven. Ordinary receipt is metadata-only and cannot establish equal-metadata byte changes. Strong byte proof remains explicit Full SHA256 opt-in; GWD locks do not prevent arbitrary external writers. Publish first adapter requires local fixed-volume source/store; local drive-qualified configured hosting must be safely separable (mapped/SUBST/reparse paths may block). All generations are retained, so disk growth must be managed later. No runtime or speed claim."
   ],
   "historicalScopeAudit": {
     "baselineScope": "Report/Project-Evolution-V347.json scope and remainingV346; Report/Project-Evolution-V346.json remaining; current exact source blobs",
@@ -577,7 +581,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "APPROVED_AUDIT_ROADMAP_STAGE_2_SOURCE_PENDING_VALIDATION",
+    "status": "APPROVED_AUDIT_ROADMAP_STAGE_3_SOURCE_PENDING_VALIDATION",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -592,7 +596,7 @@
       "V349-PERF-01",
       "V349-DEP-01"
     ],
-    "currentSourceCommit": "de621a5b2fe0fd393fa760b99f600b7e1e01993d"
+    "currentSourceCommit": "09963a483838fb6a3e1e01589ca8562c925a5917"
   },
   "finalIntegrationAudit": {
     "date": "2026-12-03",
@@ -737,7 +741,7 @@
     "approvalDate": "2026-12-03",
     "baselineHead": "f5761e267ca483198af0f1bb0bfda6e81f339896",
     "approvedBy": "Owner",
-    "status": "AUD_20_SOURCE_IMPLEMENTED_VALIDATION_PENDING",
+    "status": "AUD_30_SOURCE_IMPLEMENTED_VALIDATION_PENDING",
     "version": "V349.0.0",
     "implementationScope": "Modern .NET / local dedicated IIS first; preserve established other technology routes until supported adapters are accepted. Five user choices composed of shared Build/Publish, file transfer and Full coordinator, not five duplicate engines.",
     "modes": [
@@ -765,9 +769,9 @@
     ],
     "separateProductTask": "NSP-BUILD-01",
     "auditEvidence": "Owner-supplied Work Report.html; approved architecture, section 9 roadmap and section 10 benchmark plan. No runtime evidence.",
-    "currentTask": "GWD-AUD-20",
-    "nextSourceTask": "GWD-AUD-30",
+    "currentTask": "GWD-AUD-30",
+    "nextSourceTask": "GWD-AUD-40",
     "planCommit": "51021af596b9f0251c398715d55dff6b08b9a40e",
-    "latestSourceCommit": "de621a5b2fe0fd393fa760b99f600b7e1e01993d"
+    "latestSourceCommit": "09963a483838fb6a3e1e01589ca8562c925a5917"
   }
 }

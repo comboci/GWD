@@ -305,6 +305,16 @@ public sealed partial class WizardForm : Form
             {
                 // A scheduled health callback can arrive after the form closes.
                 if (IsDisposed || Disposing || _visualResourcesStopped || !_healthMonitor.IsCurrent(snapshot)) return;
+                if (_profile.BuildMode == "Fast Local Test")
+                {
+                    _iisHealth.Text = "IIS: not required"; _sqlHealth.Text = "SQL: not required"; _httpHealth.Text = "HTTP: not required";
+                    _iisHealth.ForeColor = _sqlHealth.ForeColor = _httpHealth.ForeColor = Color.DimGray;
+                    _healthChecked.Text = "Compile Only — no deployment health checks";
+                    foreach (var label in new[] { _iisHealth, _sqlHealth, _httpHealth, _healthChecked })
+                        _healthTip.SetToolTip(label, "Not a prerequisite for Compile Only.");
+                    UpdateStepIndicator();
+                    return;
+                }
                 _iisHealth.Text = snapshot.IisInstalled ? "✓ IIS installed" : "○ IIS unverified";
                 _iisHealth.ForeColor = snapshot.IisInstalled ? Color.ForestGreen : Color.DarkOrange;
                 var iisDetail = snapshot.IisInstalled
@@ -353,7 +363,7 @@ public sealed partial class WizardForm : Form
         _healthTip.SetToolTip(_deploymentIndicator, needsReview
             ? "Do not infer successful recovery from IIS status or HTTP response. Review the attempt Journal, recovery markers, backups and actual site/API/frontend state before retrying."
             : "Recorded process outcome only; check actual IIS target, HTTP endpoint and running release identity independently.");
-        _reviewView?.ShowStatus(_deploymentStatus, _deploymentIndicator.ForeColor);
+        if (!DirectDotNetCompile) _reviewView?.ShowStatus(_deploymentStatus, _deploymentIndicator.ForeColor);
         ObserveRecordedStatus(needsReview);
         UpdateDashboard();
     }
@@ -927,11 +937,12 @@ public sealed partial class WizardForm : Form
             var notRequired = localOnly && (i is 3 or 6);
             var checking = _backgroundVerifyCts is not null && (i is >= 2 and <= 6) && !checkedState && !notRequired;
             var state = checkedState ? "Checked" : notRequired ? "Not required" : checking ? "Checking" : current ? "Current" : StagePosition(i) < StagePosition(_pageIndex) ? "Earlier" : "Pending";
-            var caption = $"{(checkedState ? "✓ " : current ? "▶ " : notRequired ? "– " : checking ? "… " : "")}{VisibleStageNumber(i):00}  {_steps[i]}";
+            var stageCaption = DirectDotNetCompile && i == 7 ? "Compile Result" : _steps[i];
+            var caption = $"{(checkedState ? "✓ " : current ? "▶ " : notRequired ? "– " : checking ? "… " : "")}{VisibleStageNumber(i):00}  {stageCaption}";
             // Never label an earlier step as passed solely because of position.
             if (button.Text != caption) button.Text = caption;
             button.AccessibleDescription = state + "; checks are not deployment authorization.";
-            _healthTip.SetToolTip(button, _steps[i] + " — " + state);
+            _healthTip.SetToolTip(button, stageCaption + " — " + state);
             if (!GwdUi.HighContrast)
             {
                 button.FlatAppearance.BorderColor = current ? GwdUi.Accent : GwdUi.Border;
@@ -1051,7 +1062,9 @@ public sealed partial class WizardForm : Form
         _healthMonitor.SubmitProfile(_profile);
         if (IsDisposed || Disposing || _visualResourcesStopped) return;
         _back.Enabled = _pageIndex > 0;
-        var navigationSourceReady = EnsureNavigationSourceReadiness();
+        // Review of a direct compile never starts a second source inventory.
+        var navigationSourceReady = DirectDotNetCompile && _pageIndex == 7
+            ? !string.IsNullOrWhiteSpace(_profile.ApiProjectPath) : EnsureNavigationSourceReadiness();
         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         bool canNext = _pageIndex switch
         {
@@ -1074,7 +1087,7 @@ public sealed partial class WizardForm : Form
         else
         {
             _next.Enabled = canNext && CanNavigateInteractively();
-            if (_pageIndex == 0) _next.Text = "Next >";
+            if (_pageIndex == 0) _next.Text = DirectDotNetCompile ? "Compile" : "Next >";
         }
         _back.Enabled = _pageIndex > 0 && CanNavigateInteractively();
         if (_autoDeployRunning)
@@ -1082,13 +1095,14 @@ public sealed partial class WizardForm : Form
                 _deploymentCts?.IsCancellationRequested != true && !_deploymentCancelConfirmationOpen;
         else
         {
-            _autoDeploy.Enabled = CanNavigateInteractively() && CanAutoDeployStart() && _autoDeployAllowed;
+            _autoDeploy.Enabled = !DirectDotNetCompile && CanNavigateInteractively() && CanAutoDeployStart() && _autoDeployAllowed;
             _autoDeploy.Text = _autoDeployAllowed ? "Auto Deploy" : "Auto Deploy: OFF";
         }
+        _autoDeploy.Visible = !DirectDotNetCompile;
         if (_pageIndex == _steps.Length - 1 && !_operationRunning && !_autoDeployRunning)
         {
             _next.Enabled = CanNavigateInteractively();
-            _next.Text = ProjectProfileSaved ? (localOnly ? "Compile" : "Deploy") : "Save Project Profile";
+            _next.Text = DirectDotNetCompile ? "Compile" : ProjectProfileSaved ? (localOnly ? "Compile" : "Deploy") : "Save Project Profile";
         }
         var canNavigate = CanNavigateInteractively();
         // The active operation owns the mutable profile. Freeze page inputs,
@@ -1178,6 +1192,7 @@ public sealed partial class WizardForm : Form
     private async Task AutoDeployAsync()
     {
         if (!CanNavigateInteractively() || !_autoDeployAllowed) return;
+        if (DirectDotNetCompile) { await RunDirectDotNetCompileAsync(); return; }
         // Auto Deploy joins the existing read-only worker instead of cancelling it.
         _autoDeployCts?.Dispose();
         _autoDeployCts = new CancellationTokenSource();
@@ -1381,6 +1396,11 @@ public sealed partial class WizardForm : Form
             return;
         }
         if (!CanNavigateInteractively()) return;
+        if (DirectDotNetCompile && _pageIndex is (0 or 7))
+        {
+            await RunDirectDotNetCompileAsync();
+            return;
+        }
         _navigationInProgress = true;
         UpdateNavigationState();
         try
@@ -1618,6 +1638,7 @@ public sealed partial class WizardForm : Form
 
     private void StartBackgroundVerificationIfReady(bool allowNavigation = false)
     {
+        if (DirectDotNetCompile) return;
         if (!IsHandleCreated || IsDisposed || Disposing || _operationRunning || _dependencySyncRunning || _pageActionRunning ||
             (!allowNavigation && !CanNavigateInteractively()) ||
             !_navigationSourceReady || _navigationSourceKey != NavigationSourceKey() ||
@@ -2145,14 +2166,15 @@ public sealed partial class WizardForm : Form
         try
         {
             var answer = MessageBox.Show(this,
+                DirectDotNetCompile ? "Cancel the current compilation? The compiler process will be stopped. No deployment or recovery will run." :
                 "Cancel the current deployment? Running build processes will be stopped and Deployment Manager will clean staging/failed files and restore the previous hosted site where possible.",
-                "Cancel deployment", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                DirectDotNetCompile ? "Cancel compile" : "Cancel deployment", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             // WinForms modal loops pump async continuations. The original
             // deployment may already have finished while the prompt was open.
             if (answer != DialogResult.Yes || !_operationRunning || !ReferenceEquals(request, _deploymentCts)) return;
             if (request.IsCancellationRequested || IsDisposed || Disposing) return;
             request.Cancel();
-            AppendLog("[CANCEL] Operator requested deployment cancellation. Stopping active process tree and preparing cleanup...");
+            AppendLog(DirectDotNetCompile ? "[CANCEL] Operator requested compile cancellation." : "[CANCEL] Operator requested deployment cancellation. Stopping active process tree and preparing cleanup...");
         }
         finally
         {

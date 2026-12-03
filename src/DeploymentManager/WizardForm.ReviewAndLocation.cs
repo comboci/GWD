@@ -42,9 +42,11 @@ public sealed partial class WizardForm
     private void BuildReviewPage()
     {
         if (!_operationRunning && !_autoDeployRunning) RefreshSoftwareOperationPolicy();
-        _pageTitle.Text = "Review and deploy";
-        _pageDescription.Text = "Review the plan. Depending on Build mode, Deploy either builds the source or uses prepared publish files, then prepares the database, configures IIS, and performs runtime verification when required by the selected protection policy.";
-        var state = new ReviewStageState(_profile.BuildMode, DescribeReview(), _deploymentStatus,
+        _pageTitle.Text = DirectDotNetCompile ? "Compile Only" : "Review and deploy";
+        _pageDescription.Text = DirectDotNetCompile ? "Build the selected .NET project directly. No IIS, SQL or deployment operation is required." :
+            "Review the plan. Depending on Build mode, Deploy either builds the source or uses prepared publish files, then prepares the database, configures IIS, and performs runtime verification when required by the selected protection policy.";
+        var summary = DirectDotNetCompile ? $"Source: {_profile.SourceFolder}\r\nProject: {_profile.ApiProjectPath}\r\nConfiguration: {_profile.LocalBuildConfiguration}\r\nOperation: dotnet build (project-owned targets remain active)" : DescribeReview();
+        var state = new ReviewStageState(_profile.BuildMode, summary, DirectDotNetCompile ? DirectCompileStatus : _deploymentStatus,
             _profile.CreateBackupBeforeDeployment, _profile.KeepPreviousDeploymentForRollback,
             _operationRunning,
             _activity.Text, _deploymentElapsedText, ReviewElapsedColor(), _reviewSplitRatio,
@@ -53,6 +55,8 @@ public sealed partial class WizardForm
         _reviewView = view;
         _content.Controls.Add(view);
         view.Activate(new ReviewStageActions(ratio => _reviewSplitRatio = ratio));
+        if (DirectDotNetCompile && _directCompileResultKey == DirectCompileKey)
+            view.ShowStatus(DirectCompileStatus, _directCompileResultColor);
     }
 
     // Review is a read-only presenter. Operations are bound to the currently

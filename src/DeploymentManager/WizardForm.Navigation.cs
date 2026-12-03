@@ -30,6 +30,7 @@ public sealed partial class WizardForm
 
     private bool IsRemoteTarget => string.Equals(_profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase);
     private bool StageApplicable(int index) =>
+        (!DirectDotNetCompile || index is (0 or 7)) &&
         (_profile.BuildMode != "Fast Local Test" || index is not (1 or 3 or 5 or 6)) &&
         (index != 1 || IsRemoteTarget) &&
         (index != 5 || _databaseStageRequested || _pageIndex == 5 || _profile.DatabaseMode != Services.DatabaseContract.None);
@@ -98,7 +99,7 @@ public sealed partial class WizardForm
         }
         finally { _content.ResumeLayout(true); }
         UpdateNavigationState();
-        if (_pageIndex == _steps.Length - 1 && !_autoDeployRunning && !ProjectProfileSaved && IsHandleCreated)
+        if (_pageIndex == _steps.Length - 1 && !_autoDeployRunning && !DirectDotNetCompile && !ProjectProfileSaved && IsHandleCreated)
             BeginInvoke(new Action(async () => await OfferReviewSaveAsync()));
     }
 

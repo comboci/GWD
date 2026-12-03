@@ -43,7 +43,7 @@ internal sealed class ReviewStageView : UserControl
             Padding = new Padding(12, 8, 0, 0)
         });
 
-        top.Controls.Add(new Label
+        if (state.BuildMode != "Fast Local Test") top.Controls.Add(new Label
         {
             AutoSize = true, MaximumSize = new Size(900, 0), ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : Color.DimGray,
             Text = $"Software Settings — Application backup: {(state.Backup ? "ON" : "OFF")}; Keep Previous: {(state.KeepPrevious ? "ON" : "OFF")}; " +

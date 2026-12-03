@@ -70,6 +70,7 @@ public sealed class BackgroundHealthMonitor : IDisposable
     }
 
     private static bool SameInput(DeploymentProfile current, DeploymentProfile submitted) =>
+        current.BuildMode == submitted.BuildMode &&
         current.TargetMode == submitted.TargetMode && current.TargetHost == submitted.TargetHost &&
         current.SiteName == submitted.SiteName && current.HttpPort == submitted.HttpPort &&
         current.HostHeader == submitted.HostHeader && current.IisBindingIp == submitted.IisBindingIp &&
@@ -218,6 +219,11 @@ public sealed class BackgroundHealthMonitor : IDisposable
 
     private async Task<HealthSnapshot> CheckAsync(DeploymentProfile source, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+        // Compile does not require the deployment host or database. A future
+        // explicit database utility probe is separate from this monitor.
+        if (source.BuildMode == "Fast Local Test")
+            return new HealthSnapshot(default, false, 0, 0, null, "Not required for Compile Only", null, "Not required for Compile Only");
         var local = !string.Equals(source.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase);
         bool iis = false;
         int sites = 0, pools = 0;

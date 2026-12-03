@@ -1,0 +1,116 @@
+{
+  "mission": "GWD-V348-OWNER-FEEDBACK",
+  "target": "V348.0.0",
+  "baseline": "de3970b024d27f12f7008979b230d32771ab2797",
+  "branch": "main",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "date": "2026-12-03",
+  "trackingPolicy": {
+    "rule": "Record every owner request here with a stable task ID and OPEN status before changing source. After implementation record the actual source commit and mark IMPLEMENTED_PENDING_VALIDATION. Close only after confirmed acceptance; never erase open tasks or mark unchecked carryover complete.",
+    "source": "Owner instruction 2026-12-03",
+    "buildOwner": "USER",
+    "runtimeOwner": "USER"
+  },
+  "priorEvolution": {
+    "path": "Report/Project-Evolution-V347.json",
+    "rule": "All unfinished V346/V347 requirements and original 17 mission sections carry forward; historical states require re-audit against current main, not automatic closure.",
+    "audit": "OPEN"
+  },
+  "implemented": [
+    {
+      "id": "V348-BASE-01",
+      "title": "Project Source identity and database summary",
+      "commits": [
+        "503c14fb968e28b69cecaed1a55b3029f171e780",
+        "97fe5c0e674ca5775fc9c2338412924d100b62f8"
+      ],
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "notes": "Detected Source Root/IIS site/pool removed; startup project below source; local technology mark; name/type/status combined. Build and runtime not verified."
+    },
+    {
+      "id": "V348-BASE-02",
+      "title": "SQL database placement",
+      "commits": [
+        "a1dd043c37fb8ddb891465052e2add6ef78087a2",
+        "de3970b024d27f12f7008979b230d32771ab2797"
+      ],
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "notes": "Existing database retained; server defaults for new database unless custom placement selected; automatic inspection after SQL authentication and SA reset. Build/runtime not independently verified."
+    }
+  ],
+  "tasks": [
+    {
+      "id": "V348-UX-01",
+      "title": "Remove Automatic Source Preflight section from Project Source",
+      "request": "Remove lower Automatic Source Preflight section and its Re-check and Prepare Technology Package controls from ordinary source page.",
+      "status": "OPEN",
+      "acceptance": "No visible preflight section or action buttons on page 1; retain automatic source/technology discovery and useful concise failure feedback without redundant full diagnostics.",
+      "evidence": "DeploymentSourceView.cs AddRow Automatic source preflight; WizardForm.SourceAndTarget.cs background inspection.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "V348-UX-02",
+      "title": "Remove Visual Studio prepared mode",
+      "request": "Remove Visual Studio prepared from selectable Build / deployment mode.",
+      "status": "OPEN",
+      "acceptance": "No Visual Studio prepared in ordinary mode selection or review; avoid silently interpreting an old unsupported mode as a different deployment intent; retain Prepared IIS Publish unless separately requested.",
+      "evidence": "DeploymentSourceView.cs BuildMode.Items",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "V348-UX-03",
+      "title": "Rename Fast Local Test to Compile Only",
+      "request": "User-facing name Compile Only, not Publish Only.",
+      "status": "OPEN",
+      "acceptance": "All normal GUI surfaces use Compile Only; behavior is compile/build only without publish, IIS update or database mutation. Internal contract compatibility may remain where necessary.",
+      "evidence": "DeploymentSourceView.cs BuildMode.Items; WizardForm.SourceAndTarget.cs mode description.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "V348-DEP-01",
+      "title": "Do not prompt for deliberately disabled protections",
+      "request": "Application Backup Disabled / Automatic Recovery Backup Disabled / Keep Previous Deployment OFF / Automatic Rollback OFF are explicit selections, not warnings requiring confirmation.",
+      "status": "OPEN",
+      "acceptance": "Ordinary Deploy proceeds without Confirm deployment solely because an optional protection is OFF. Preserve actual first-time IIS/binding/ownership conflict prompts; display chosen settings as ordinary status if useful.",
+      "evidence": "WizardForm.cs DeployAsync Confirm deployment; owner screenshot of disabled-protection warning.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "V348-DEP-02",
+      "title": "Fix storage-overlap preflight in Compile/Deploy",
+      "request": "Investigate and correct Storage folders overlap: G:\\Developer-Packages\\Project and G:\\Developer-Packages. Do not make inactive storage options block an ordinary build/deploy.",
+      "status": "OPEN",
+      "acceptance": "Identify role of both paths and active operations; allow safe nested paths for inactive or explicitly scoped storage where no operation can overwrite/delete another root; retain rejection of real destructive overlap. Report role-specific error before deployment mutation and no misleading recovery warning for validation-only failure.",
+      "evidence": "Owner V348 runtime screenshot; Services/ProjectStorage.cs Validate uses unconditional root reservation.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "V348-AUDIT-01",
+      "title": "Audit remaining historical handoff requirements",
+      "request": "Compare all 17 original mission sections, V346 carryover and earlier owner GUI feedback against current code, not commit titles.",
+      "status": "OPEN",
+      "acceptance": "Record open/partial/implemented with evidence, no assumed completion. Runtime acceptance stays with owner.",
+      "evidence": "Report/Project-Evolution-V346.json; Report/Project-Evolution-V347.json; original handoff.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    }
+  ],
+  "validation": {
+    "build": "NOT_RUN",
+    "tests": "NOT_RUN",
+    "runtime": "PENDING_USER",
+    "performance": "NOT_RUN",
+    "release": "NOT_ACCEPTED"
+  }
+}

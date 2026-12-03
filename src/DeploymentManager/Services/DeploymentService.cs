@@ -31,7 +31,9 @@ public sealed partial class DeploymentService
     public bool IsFullRedeployRecovery => _iisAttempt is { IsDisposed: false, RequiresFullRedeploy: true };
     public string? CurrentVerifiedBackup => _activeRollbackFolder;
 
-    internal bool TryFinalizeRejectedIisPreflight()
+    // Safe after a preflight, build or activation-plan rejection: the journal,
+    // not the caller's current phase, proves whether the hosted target changed.
+    public bool TryFinalizeRejectedIisPreflight()
     {
         try
         {
@@ -2483,8 +2485,10 @@ public sealed partial class DeploymentService
             }
             throw;
         }
-        IisStage("BACKUP", "RUNNING");
-        // Backup preparation happens after IIS is stopped. A failure here must
+        var optionalBackupRequested = applicationBackupRequested || _automaticRecoveryBackupForAttempt ||
+            (minimalPlan is not null && (KeepPreviousDeploymentEnabled || AutomaticRollbackEnabled));
+        if (optionalBackupRequested) IisStage("BACKUP", "RUNNING");
+        // Optional backup preparation happens after IIS is stopped. A failure here must
         // restore the original IIS states rather than leaving the site offline.
         try
         {
@@ -2492,12 +2496,22 @@ public sealed partial class DeploymentService
         if(classic)await RequireClassicTargetAsync(profile,ct);
         if (!singleFolder) await RequireExclusivePhysicalTargetAsync(previousSite, ct);
         Directory.CreateDirectory(Path.GetDirectoryName(target) ?? profile.HostingRoot);
-        await CaptureDeploymentRecoveryPointAsync(profile,ct);
-        if (rollback is not null && Directory.Exists(previousPayload) && Directory.EnumerateFileSystemEntries(previousPayload).Any())
-            await CaptureApplicationBackupAsync(profile, previousPayload, rollback, ct);
-        else _runner.Report(applicationBackupRequested ? "[BACKUP] No previous application to capture." : "[BACKUP] Application backup disabled.");
-        if (minimalPlan is not null) await PrepareMinimalUndoAsync(profile, minimalPlan, ct);
-        IisStage("BACKUP", _activeRollbackFolder is not null || CurrentRecoveryPoint is not null ? "PASS" : "SKIPPED");
+        if (optionalBackupRequested)
+        {
+            if (_automaticRecoveryBackupForAttempt) await CaptureDeploymentRecoveryPointAsync(profile,ct);
+            if (rollback is not null && Directory.Exists(previousPayload) && Directory.EnumerateFileSystemEntries(previousPayload).Any())
+                await CaptureApplicationBackupAsync(profile, previousPayload, rollback, ct);
+            else if (applicationBackupRequested) _runner.Report("[BACKUP] No previous application to capture.");
+            if (minimalPlan is not null && (KeepPreviousDeploymentEnabled || AutomaticRollbackEnabled))
+                await PrepareMinimalUndoAsync(profile, minimalPlan, ct);
+            IisStage("BACKUP", _activeRollbackFolder is not null || CurrentRecoveryPoint is not null ||
+                _previousPayload is not null || _canUndoMinimal ? "PASS" : "SKIPPED");
+        }
+        else
+        {
+            IisStage("BACKUP", "SKIPPED");
+            _runner.Report("[BACKUP] OFF — no application backup, recovery point, previous-release copy or rollback material requested.");
+        }
         }
         catch (Exception backupEx)
         {
@@ -3071,7 +3085,8 @@ public sealed partial class DeploymentService
     {
         try { CommitMinimalTransfer(profile); }
         catch (Exception ex) { _runner.Report("[DEPLOY] Ownership bookkeeping deferred; durable pending transfer retained: " + SecretRedactor.Redact(ex.Message)); }
-        RegisterSuccessfulApplicationBackupRetention(profile, currentPublishFolder);
+        if (profile.BackgroundCleanupAfterSuccess)
+            RegisterSuccessfulApplicationBackupRetention(profile, currentPublishFolder);
         try
         {
             var statePath = Path.Combine(currentPublishFolder, ".smart-deploy-state.json");
@@ -3087,14 +3102,15 @@ public sealed partial class DeploymentService
         // Never remove the only previous payload before the deployment is committed.
         // Retain recovery ownership until the attempt journal and markers resolve.
         // A later COMMIT/Resolve failure must still be able to restore this backup.
-        CleanupPreviousDeployments(profile, currentPublishFolder);
-        RegisterSuccessfulStagingCleanup(profile, currentPublishFolder);
-        RegisterDeploymentBuildArtifacts(profile, currentPublishFolder);
         if (profile.BackgroundCleanupAfterSuccess)
         {
+            CleanupPreviousDeployments(profile, currentPublishFolder);
+            RegisterSuccessfulStagingCleanup(profile, currentPublishFolder);
+            RegisterDeploymentBuildArtifacts(profile, currentPublishFolder);
             try { RegisterMinimalUndoCleanup(profile, currentPublishFolder); }
             catch (Exception ex) { _runner.Report("[CLEANUP] Temporary rollback material retained: " + SecretRedactor.Redact(ex.Message)); }
         }
+        else _deploymentArtifacts = null; // No optional background cleanup registration.
     }
 
     public void CleanupCommittedAttempt(DeploymentProfile profile)
@@ -3288,6 +3304,12 @@ public sealed partial class DeploymentService
 
     public async Task CleanupFailedDeploymentAsync(DeploymentProfile profile, string? failedPublishFolder, string? previousSitePath, CancellationToken ct = default)
     {
+        // Even direct callers must avoid recovery work for a proven read-only rejection.
+        if (TryFinalizeRejectedIisPreflight())
+        {
+            _runner.Report("[ROLLBACK] SKIPPED: hosted files were not changed.");
+            return;
+        }
         _recoveryReleaseVerified = false;
         _iisAttempt?.RevokeVerifiedRedeploy();
         ReportDataRecoveryBoundary();
@@ -3303,7 +3325,7 @@ public sealed partial class DeploymentService
                 return;
             }
             _iisAttempt!.RecordRecovery("OWNED_DIRECT_TRANSFER_INCOMPLETE / FRESH_PUBLISH_RETRY_REQUIRED / PERSISTENT_DATA_RETAINED");
-            _runner.Report("[RECOVERY] IIS remains stopped. Retry deployment from a fresh publish; application backup is not required for the recorded replaceable files.");
+            _runner.Report("[RECOVERY] IIS remains stopped. No previous application or database was restored. Retry deployment from a fresh publish; application backup is not required for the recorded replaceable files.");
             return;
         }
         // A null publish path is not evidence that no hosted files were changed.

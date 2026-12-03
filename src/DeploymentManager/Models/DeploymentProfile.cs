@@ -24,9 +24,9 @@ public sealed class DeploymentProfile
     public string BuildMode { get; set; } = "Fast Local Test";
     public bool DirectCheckoutBuild { get; set; } = false;
     public string LocalBuildConfiguration { get; set; } = "Release";
-    public bool AutomaticallyCleanOldTestArtifacts { get; set; } = true;
+    public bool AutomaticallyCleanOldTestArtifacts { get; set; } = false;
     public int TestArtifactRetentionDays { get; set; } = 7;
-    public bool BackgroundCleanupAfterSuccess { get; set; } = true;
+    public bool BackgroundCleanupAfterSuccess { get; set; } = false;
     public bool OfflineBuild { get; set; } = false;
     public string DependencyResolutionMode { get; set; } = "Hybrid";
     public string ReadyPublishFolder { get; set; } = string.Empty;
@@ -58,11 +58,11 @@ public sealed class DeploymentProfile
     public bool DataProtectionRequiresUserProfile { get; set; }
     public string HostingRoot { get; set; } = @"C:\inetpub\wwwroot\WebApplication";
     public string DeploymentLayout { get; set; } = "Single Folder";
-    public bool CleanupPreviousDeployments { get; set; } = true;
+    public bool CleanupPreviousDeployments { get; set; } = false;
     public bool CreateBackupBeforeDeployment { get; set; } = false;
     // Missing fields in older profiles retain the application-backup defaults.
     public int ApplicationBackupRetentionDays { get; set; } = 7;
-    public bool AutomaticallyCleanExpiredApplicationBackups { get; set; } = true;
+    public bool AutomaticallyCleanExpiredApplicationBackups { get; set; } = false;
     public bool KeepPreviousDeploymentForRollback { get; set; } = false;
     public int PreviousDeploymentRetentionCount { get; set; } = 1;
     public bool UseDefaultIisWebsite { get; set; } = false;

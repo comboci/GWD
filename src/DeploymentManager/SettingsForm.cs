@@ -57,7 +57,7 @@ public sealed class SettingsForm : Form
         _fullSha256Verification.Checked = _settings.FullSha256Verification;
         _extendedReleaseVerification.Checked = _settings.ExtendedReleaseVerification;
         _keepPreviousDeployment.Checked = _settings.KeepPreviousDeployment;
-        _automaticRollback.Checked = _settings.AutomaticRollback;
+        _automaticRollback.Checked = _settings.EffectiveAutomaticRollback;
         var policy = _settings.BuildCleanup;
         _compileConfiguration.Items.AddRange(new object[] { "Release", "Debug" });
         _compileConfiguration.SelectedItem = policy.LocalBuildConfiguration;
@@ -73,6 +73,8 @@ public sealed class SettingsForm : Form
         void RefreshPolicyControls()
         {
             _keepCount.Enabled = _keepPreviousDeployment.Checked;
+            _automaticRollback.Enabled = _keepPreviousDeployment.Checked;
+            if (!_keepPreviousDeployment.Checked) _automaticRollback.Checked = false;
             _cleanLocalArtifacts.Enabled = _cleanApplicationBackups.Enabled = _cleanPrevious.Enabled = _backgroundCleanup.Checked;
             _testRetention.Enabled = _backgroundCleanup.Checked && _cleanLocalArtifacts.Checked;
             _backupRetention.Enabled = _backgroundCleanup.Checked && _cleanApplicationBackups.Checked;
@@ -82,8 +84,6 @@ public sealed class SettingsForm : Form
         _cleanApplicationBackups.CheckedChanged += (_, _) => RefreshPolicyControls();
         _keepPreviousDeployment.CheckedChanged += (_, _) => RefreshPolicyControls();
         RefreshPolicyControls();
-        _automaticRollback.CheckedChanged += (_, _) => { if (_automaticRollback.Checked) _keepPreviousDeployment.Checked = true; };
-        _keepPreviousDeployment.CheckedChanged += (_, _) => { if (!_keepPreviousDeployment.Checked) _automaticRollback.Checked = false; };
         _sourceSnapshot.CheckedChanged += (_, _) => { if (_sourceSnapshot.Checked) _stableWorkspaceSync.Checked = false; };
         _stableWorkspaceSync.CheckedChanged += (_, _) => { if (_stableWorkspaceSync.Checked) _sourceSnapshot.Checked = false; };
 
@@ -147,6 +147,20 @@ public sealed class SettingsForm : Form
         AddTab("Build", build);
         var backup = NewPolicyGrid();
         Heading(backup, "Backup");
+        var minimal = new Button { Text = "Turn off all optional protection and cleanup", AutoSize = true };
+        minimal.Click += (_, _) =>
+        {
+            // Apply only to the dialog until Save. Never delete backups, reset
+            // recovery evidence or rewrite any project profile here.
+            foreach (var option in new[] { _remoteVersionCheck, _stableWorkspaceSync, _extendedSourceVerification,
+                _sourceSnapshot, _fullSha256Verification, _extendedReleaseVerification, _advancedHealthCheck,
+                _applicationBackup, _automaticRecoveryBackup, _automaticRollback, _keepPreviousDeployment,
+                _backgroundCleanup, _cleanLocalArtifacts, _cleanApplicationBackups, _cleanPrevious })
+                option.Checked = false;
+            RefreshPolicyControls();
+        };
+        AddFullRow(backup, minimal);
+        AddFullRow(backup, new Label { Text = "Optional protections and automatic cleanup are OFF by default for new settings. Save applies these choices; manual backup and recovery tools remain available. Existing unresolved attempts and persistent data stay protected.", AutoSize = true, MaximumSize = new Size(720, 0), ForeColor = Color.DimGray });
         AddFullRow(backup, _applicationBackup);
         AddFullRow(backup, _automaticRecoveryBackup);
         AddFullRow(backup, _keepPreviousDeployment);

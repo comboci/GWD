@@ -761,6 +761,9 @@ public sealed class DeploymentManagerSettings
     public bool ExtendedReleaseVerification { get; set; } = false;
     public bool KeepPreviousDeployment { get; set; } = false;
     public bool AutomaticRollback { get; set; } = false;
+    // Rollback never implicitly authorizes retention of a previous deployment.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool EffectiveAutomaticRollback => AutomaticRollback && KeepPreviousDeployment;
     public BuildCleanupPolicy BuildCleanup { get; set; } = new();
 
     public void ApplyOperationPolicy(DeploymentProfile profile)

@@ -2377,7 +2377,6 @@ public sealed partial class WizardForm : Form
         string? previousSitePath = null;
         IDisposable? iisAttempt = null;
         var engineEntered = false;
-        var readOnlyIisPreflight = false;
         var priorRecoveryReview = _persistentState.RequiresRecoveryReview;
         string? v345SuccessMessage = null;
         string? v345SuccessTitle = null;
@@ -2443,14 +2442,13 @@ public sealed partial class WizardForm : Form
                 AppendLog("[PREFLIGHT] Acquiring exclusive IIS target lease...");
                 ct.ThrowIfCancellationRequested();
                 iisAttempt = await Task.Run(() => _deployment.BeginIisAttempt(_profile, historyAttempt?.AttemptId, allowFullRedeployRecovery: true));
-                readOnlyIisPreflight = true;
                 if(initialTarget is not null)
                     await Task.Run(()=>_deployment.AuthorizeInitialIisProvisionAsync(_profile,initialTarget,ct));
                 await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct, requireExistingTarget: requireExistingIisTarget));
                 if (_deployment.IsFullRedeployRecovery)
                 {
                     UpdateDashboard();
-                    AppendLog("[RECOVERY] Effective mode: " + _profile.BuildMode + "; backup and rollback retention enabled.");
+                    AppendLog("[RECOVERY] Explicit retry mode: " + _profile.BuildMode + "; selected protection settings remain unchanged.");
                 }
             }
             if (!isRemote && !isFastLocalTest)
@@ -2458,8 +2456,6 @@ public sealed partial class WizardForm : Form
                 previousSitePath = await Task.Run(() => _deployment.GetSitePhysicalPathAsync(_profile, ct));
                 await Task.Run(() => _deployment.ValidatePreviousPayloadBackupPolicy(_profile, previousSitePath), ct);
             }
-            // SQL recovery and build commands are beyond the read-only preflight boundary.
-            readOnlyIisPreflight = false;
             AppendLog($"Starting deployment. Target mode: {_profile.TargetMode}; Build mode: {BuildDependencyModes.DisplayMode(_profile.BuildMode)}; Dependency mode: {_profile.DependencyResolutionMode}; Offline build: {_profile.OfflineBuild}");
             if (!IndependentSqlWorkflow && !isFastLocalTest && !isRemote && DatabaseContract.NeedsSql(_profile))
             {
@@ -2489,11 +2485,9 @@ public sealed partial class WizardForm : Form
                 // before changing hosted files; creation belongs to the utility.
                 if (IndependentSqlWorkflow)
                 {
-                    readOnlyIisPreflight = true;
                     SetDeploymentWork("Existing database activation check");
                     var placement = await Task.Run(() => _sql.InspectDatabasePlacementAsync(_profile, ct), ct);
                     if (!placement.Exists) throw new IOException("Selected SQL database is missing. Create it explicitly in SQL Database Utility; build output was produced, no hosted files were changed.");
-                    readOnlyIisPreflight = false;
                 }
                 SetDeploymentWork("Activation / staging validation");
                 AppendLog("Activating selected hosted site folder...");
@@ -2568,7 +2562,7 @@ public sealed partial class WizardForm : Form
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            var rejected = readOnlyIisPreflight && iisAttempt is not null &&
+            var rejected = iisAttempt is not null &&
                 await Task.Run(() => _deployment.TryFinalizeRejectedIisPreflight());
             _persistentState.LastAttemptRejectedBeforeMutation = rejected;
             _persistentState.PriorRecoveryReviewRequired = priorRecoveryReview;
@@ -2588,8 +2582,9 @@ public sealed partial class WizardForm : Form
                     "Deployment cancelled", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            SetDeploymentWork("Cancellation / rollback");
-            AppendLog("[CANCEL] Deployment cancellation acknowledged. Running cleanup/rollback...");
+            var rollbackRequested = _deployment.AutomaticRollbackForCurrentAttempt;
+            SetDeploymentWork(rollbackRequested ? "Cancellation / rollback" : "Cancellation / target safety");
+            AppendLog(rollbackRequested ? "[CANCEL] Cancellation acknowledged; selected rollback policy applies." : "[CANCEL] Automatic Rollback is OFF; only necessary target-safety handling will run.");
             var cleanupOk = true;
             try
             {
@@ -2598,7 +2593,7 @@ public sealed partial class WizardForm : Form
                     await Task.Run(() => _deployment.CleanupFailedDeploymentAsync(_profile, publish, previousSitePath, CancellationToken.None));
                 }
 
-                AppendLog("[CANCEL] Recovery handler completed. The attempt journal records the file and IIS state.");
+                AppendLog("[CANCEL] Failure handling completed. The attempt journal records the file and IIS state.");
             }
             catch (Exception cleanupEx)
             {
@@ -2613,19 +2608,20 @@ public sealed partial class WizardForm : Form
             elapsedTimer.Stop();
             await NotifyDeploymentOutcomeAsync(isFastLocalTest, historyAttempt?.ApplicationVersion, historyAttempt?.AttemptId, deploymentStopwatch.Elapsed, null);
             MessageBox.Show(this,
-                cleanupOk ? "Deployment cancelled. Recovery handler completed; inspect the log for separate cleanup warnings. Restoration was not independently verified." : "Deployment cancelled and cleanup/recovery FAILED. Previous deployment state is uncertain. Review the log before retrying.",
+                cleanupOk ? (rollbackRequested ? "Deployment cancelled. Failure handling completed; inspect the log for the actual restoration result." : "Deployment cancelled. Automatic rollback was OFF; inspect the log for IIS state and any retained incomplete-transfer evidence. No previous application payload was restored automatically.") : "Deployment cancelled and cleanup/recovery FAILED. Previous deployment state is uncertain. Review the log before retrying.",
                 "Deployment cancelled", MessageBoxButtons.OK, cleanupOk ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
         catch (Exception ex)
         {
-            var rejected = readOnlyIisPreflight && iisAttempt is not null &&
+            var rejected = iisAttempt is not null &&
                 await Task.Run(() => _deployment.TryFinalizeRejectedIisPreflight());
             _persistentState.LastAttemptRejectedBeforeMutation = rejected;
             _persistentState.PriorRecoveryReviewRequired = priorRecoveryReview;
             _deploymentStatus = rejected ? "DEPLOYMENT REJECTED — NO IIS OR HOSTED FILE MUTATION" : "DEPLOYMENT UNSUCCESSFUL";
             _persistentState.LastResult = "Failed";
             UpdateDeploymentIndicator();
-            SetDeploymentWork(rejected ? "Preflight rejection diagnostics" : "Failure diagnostics / recovery");
+            var rollbackRequested = _deployment.AutomaticRollbackForCurrentAttempt;
+            SetDeploymentWork(rejected ? "No hosted mutation — build or target rejection" : rollbackRequested ? "Failure diagnostics / rollback" : "Failure diagnostics / target safety");
             AppendLog("DEPLOYMENT UNSUCCESSFUL: " + ex);
             if (!engineEntered)
             {
@@ -2633,7 +2629,8 @@ public sealed partial class WizardForm : Form
                     SecretRedactor.Redact(ex.Message), "Deployment preparation failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
-            try { if (iisAttempt is not null) await Task.Run(() => _deployment.CollectIisFailureDiagnosticsAsync(_profile)); }
+            // A proven read-only rejection cannot require live IIS event-log diagnostics.
+            try { if (!rejected && iisAttempt is not null) await Task.Run(() => _deployment.CollectIisFailureDiagnosticsAsync(_profile)); }
             catch (Exception diagnosticEx) { AppendLog("[DIAGNOSTICS] Collection failed; primary deployment error preserved: " + diagnosticEx); }
             var recoveryFailed = false;
             try
@@ -2676,10 +2673,11 @@ public sealed partial class WizardForm : Form
             await NotifyDeploymentOutcomeAsync(isFastLocalTest, historyAttempt?.ApplicationVersion, historyAttempt?.AttemptId, deploymentStopwatch.Elapsed, null);
             MessageBox.Show(
                 this,
-                (rejected ? "IIS preflight rejected this deployment before changing IIS or hosted files. No rollback is required for this attempt.\r\n" +
+                (rejected ? "Deployment failed before changing IIS or hosted files. No rollback is required for this attempt.\r\n" +
                     (priorRecoveryReview ? "A prior recovery warning is retained.\r\n" : "") + "\r\n" :
                     recoveryFailed ? "Deployment failed AND recovery failed. Previous deployment state is uncertain.\r\n\r\n" :
-                    "Deployment unsuccessful. Recovery handler completed; inspect separate cleanup warnings. Restoration was not independently verified.\r\n\r\n") +
+                    rollbackRequested ? "Deployment unsuccessful. Inspect the log for the actual rollback result.\r\n\r\n" :
+                    "Deployment unsuccessful. Automatic rollback was OFF; no previous application payload was restored automatically. Inspect the retained target-safety evidence.\r\n\r\n") +
                 GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message) + "\r\n\r\n" +
                 diagnosticLocation,
                 "Deployment unsuccessful",

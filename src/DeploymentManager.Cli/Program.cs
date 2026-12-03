@@ -207,7 +207,7 @@ internal static class CliApplication
                 settings.SourceSnapshot, settings.ExtendedSourceVerification, settings.FullSha256Verification,
                 settings.ExtendedReleaseVerification, settings.AdvancedHealthCheck, settings.AutomaticRecoveryBackup,
                 keepPreviousDeployment = settings.KeepPreviousDeployment,
-                automaticRollback = settings.AutomaticRollback && !args.Has("no-auto-rollback") },
+                automaticRollback = settings.EffectiveAutomaticRollback && !args.Has("no-auto-rollback") },
             ["administrator"] = IsAdministrator(),
             ["readyForActualDeploy"] = validation.Success && IsAdministrator(),
             ["plannedActions"] = new[] { "validate", "build/publish to staging", "validate artifacts", "stop IIS site and application pool", profile.CreateBackupBeforeDeployment ? "backup" : "no backup (disabled)", "preserve production settings", "activate files", "start IIS", "apply advanced runtime verification policy", "automatic rollback only under selected recovery policy" },
@@ -227,12 +227,20 @@ internal static class CliApplication
         {throw new CliFailure(2,"Database placement is incomplete: "+Redact(ex.Message));}
         using var iisAttempt = deployment.BeginIisAttempt(profile, allowFullRedeployRecovery: true,
             disableAutomaticRollback: args.Has("no-auto-rollback"));
-        await deployment.ValidateIisPreflightAsync(profile);
+        try { await deployment.ValidateIisPreflightAsync(profile); }
+        catch { deployment.TryFinalizeRejectedIisPreflight(); throw; }
         deployment.IisStage("BUILD", "RUNNING");
         string stage;
-        try { stage = await PublishWithQualityAsync(runner, deployment, profile); }
-        catch (Exception ex) { throw new CliFailure(3, "Build/publish failed: " + ex.Message); }
-        deployment.ValidateStagedApplication(profile, stage);
+        try
+        {
+            stage = await PublishWithQualityAsync(runner, deployment, profile);
+            deployment.ValidateStagedApplication(profile, stage);
+        }
+        catch (Exception ex)
+        {
+            deployment.TryFinalizeRejectedIisPreflight();
+            throw new CliFailure(3, "Build/publish failed: " + ex.Message);
+        }
         deployment.IisStage("BUILD", "PASS");
 
         string backup = string.Empty;
@@ -304,6 +312,8 @@ internal static class CliApplication
         }
         catch (Exception ex)
         {
+            if (deployment.TryFinalizeRejectedIisPreflight())
+                throw new CliFailure(5, "Deploy failed before IIS or hosted-file mutation; no rollback required: " + ex.Message);
             try { await deployment.CollectIisFailureDiagnosticsAsync(profile); }
             catch (Exception diagnosticEx) { runner.Report("[DIAGNOSTICS] Collection failed; primary deployment error preserved: " + diagnosticEx.Message); }
             try { await deployment.CleanupFailedDeploymentAsync(profile, target, previousSitePath); }

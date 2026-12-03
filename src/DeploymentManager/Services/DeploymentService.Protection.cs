@@ -10,7 +10,8 @@ public sealed partial class DeploymentService
     private DeploymentManagerSettings Protection => _iisAttempt is { IsDisposed: false } && _attemptProtection is not null
         ? _attemptProtection : _buildProtection ?? ReadProtection();
     public bool KeepPreviousDeploymentEnabled => Protection.KeepPreviousDeployment;
-    private bool AutomaticRollbackEnabled => Protection.AutomaticRollback;
+    private bool AutomaticRollbackEnabled => Protection.EffectiveAutomaticRollback;
+    public bool AutomaticRollbackForCurrentAttempt => _iisAttempt is { IsDisposed: false } && AutomaticRollbackEnabled;
     private bool FullSha256Enabled => Protection.FullSha256Verification;
     private bool ExtendedReleaseEnabled => Protection.ExtendedReleaseVerification;
 
@@ -46,6 +47,8 @@ public sealed partial class DeploymentService
             throw new IOException("Choose either Source Snapshot or Stable Workspace Sync in Software Settings.");
         // This deserialized instance belongs to the current operation.
         saved.BuildCleanup.Validate();
+        if (saved.AutomaticRollback && !saved.KeepPreviousDeployment)
+            _runner.Report("[POLICY] Automatic Rollback is inactive because Keep Previous Deployment is OFF. No settings were changed.");
         return saved;
     }
 

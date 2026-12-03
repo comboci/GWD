@@ -6,14 +6,14 @@ namespace GenericWeb.DeploymentManager.Services;
 // engine, not independently persisted or editable project preferences.
 public sealed record BuildCleanupPolicy(
     string LocalBuildConfiguration = "Release",
-    bool AutomaticallyCleanOldTestArtifacts = true,
+    bool AutomaticallyCleanOldTestArtifacts = false,
     int TestArtifactRetentionDays = 7,
-    bool BackgroundCleanupAfterSuccess = true,
+    bool BackgroundCleanupAfterSuccess = false,
     bool CreateBackupBeforeDeployment = false,
     int ApplicationBackupRetentionDays = 7,
-    bool AutomaticallyCleanExpiredApplicationBackups = true,
+    bool AutomaticallyCleanExpiredApplicationBackups = false,
     int PreviousDeploymentRetentionCount = 1,
-    bool CleanupPreviousDeployments = true)
+    bool CleanupPreviousDeployments = false)
 {
     internal static readonly HashSet<string> ProfileFields = new(StringComparer.Ordinal)
     {

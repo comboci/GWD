@@ -16,6 +16,7 @@ internal sealed class IisManagementView : UserControl
     internal Button StartSites { get; }
     internal Button StopSites { get; }
     internal Button RemoveSites { get; }
+    internal Button CleanIis { get; }
     internal Label LastIisCheck { get; }
     internal DataGridView Grid { get; }
     internal Button StartPool { get; }
@@ -54,6 +55,8 @@ internal sealed class IisManagementView : UserControl
         buttons.Controls.Add(Install); buttons.Controls.Add(RefreshButton); buttons.Controls.Add(Advanced);
         RecoveryReview = new Button { Text = "Review & Resolve Previous Deployment", AutoSize = true };
         buttons.Controls.Add(RecoveryReview);
+        CleanIis = new Button { Text = "Clean IIS...", AutoSize = true, Enabled = installed, ForeColor = Color.Firebrick };
+        buttons.Controls.Add(CleanIis);
         EnableClassicFeatures=new Button { Text="Enable ASP.NET v4 IIS features",AutoSize=true,Visible=false };
         PrepareClassicTarget=new Button { Text="Prepare empty CLR v4 target",AutoSize=true,Visible=false };
         buttons.Controls.Add(EnableClassicFeatures);buttons.Controls.Add(PrepareClassicTarget);

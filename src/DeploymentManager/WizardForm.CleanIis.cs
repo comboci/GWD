@@ -4,45 +4,116 @@ namespace GenericWeb.DeploymentManager;
 
 public sealed partial class WizardForm
 {
-    // V310 intentionally exposes inventory and a blocking safety boundary.
-    // The global destructive operation is not enabled until its independent
-    // all-sites backup/ownership and verified recovery transaction is tested.
     private async Task ShowCleanIisInventoryAsync()
     {
-        if(!CanNavigateInteractively())return;
-        if(_profile.TargetMode!="Local Server")
-        {MessageBox.Show(this,"Remote cleanup is blocked until equivalent target-side ownership and backup evidence are available.","Clean IIS Websites",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
-        _pageActionRunning=true;
+        if (!CanNavigateInteractively()) return;
+        if (_profile.TargetMode != "Local Server" || !_environment.IsLocalTarget(_profile.TargetHost))
+        {
+            MessageBox.Show(this, "Clean IIS is available only on the local test server.", "Clean IIS", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        _pageActionRunning = true;
+        var cleanupStarted = false;
         try
         {
             UpdateNavigationState();
-            var appcmd=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","inetsrv","appcmd.exe");
-            if(!File.Exists(appcmd))throw new IOException("IIS management unavailable.");
-            async Task<string> Read(string args)
+            var cleanup = new IisGlobalCleanup(_runner, _appData.Root);
+            var inventory = await Task.Run(() => cleanup.InspectAsync());
+            if (inventory.Sites.Length == 0 && inventory.Pools.Length == 0)
             {
-                var result=await _runner.RunAsync(appcmd,args,timeout:TimeSpan.FromSeconds(30));
-                if(result.ExitCode!=0||!string.IsNullOrWhiteSpace(result.Error)||result.Output.Contains("[... earlier process output omitted",StringComparison.Ordinal))
-                    throw new IOException("IIS inventory failed: "+args);
-                return result.Output;
+                MessageBox.Show(this, "Verified: IIS contains 0 websites and 0 application pools.", "Clean IIS", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
             }
-            var sitesXml=await Read("list site /xml");var appsXml=await Read("list app /xml");var vdirsXml=await Read("list vdir /xml");var poolsXml=await Read("list apppool /xml");
-            var sites=IisInventoryParser.ParseSites(sitesXml,appsXml,vdirsXml);
-            var pools=IisInventoryParser.ParsePools(poolsXml);
-            var dirs=IisInventoryParser.ParseVirtualDirectories(vdirsXml);
-            using var form=new Form{Text="Clean IIS Websites — inventory only",StartPosition=FormStartPosition.CenterParent,Width=1050,Height=750};
-            var banner=new Label{Dock=DockStyle.Top,Height=80,ForeColor=Color.Firebrick,Text="DANGER — all-site cleanup could delete unrelated IIS sites on "+Environment.MachineName+".\r\nBLOCKED: a complete recoverable configuration/content backup and exclusive ownership of all paths have not been proven. No deletion is authorized."};
-            var info=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false};
-            info.Text=string.Join(Environment.NewLine,sites.Select(s=>$"{s.Name} | {s.State} | {s.Bindings} | {s.AppPool} | {s.PhysicalPath}"))+
-                "\r\n\r\nAPPLICATION POOLS\r\n"+string.Join("\r\n",pools.Select(p=>$"{p.Name} | {p.State}"))+
-                "\r\n\r\nVIRTUAL DIRECTORIES\r\n"+string.Join("\r\n",dirs.Select(x=>x.Key+" | "+x.Value))+
-                "\r\n\r\nAPPLICATION DEPENDENCIES (raw inventory)\r\n"+appsXml;
-            var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=46,FlowDirection=FlowDirection.RightToLeft};
-            var cancel=new Button{Text="Cancel / Close",AutoSize=true,DialogResult=DialogResult.Cancel};
-            var apply=new Button{Text="Delete all IIS websites — BLOCKED",AutoSize=true,Enabled=false,ForeColor=Color.Firebrick};
-            buttons.Controls.AddRange([cancel,apply]);form.Controls.Add(info);form.Controls.Add(banner);form.Controls.Add(buttons);form.CancelButton=cancel;form.AcceptButton=cancel;
-            form.ShowDialog(this);
+
+            // First independent confirmation: show exactly what will be removed.
+            using (var preview = new Form { Text = "Clean IIS — confirmation 1 of 2", StartPosition = FormStartPosition.CenterParent, Width = 1000, Height = 700 })
+            {
+                var banner = new Label
+                {
+                    Dock = DockStyle.Top, Height = 90, ForeColor = Color.Firebrick,
+                    Text = $"TEST SERVER ONLY: {Environment.MachineName}\r\nDelete ALL {inventory.Sites.Length} IIS websites (including Default Web Site, if present), their applications, virtual directories and bindings, and ALL {inventory.Pools.Length} application pools?\r\nAll hosted websites will stop serving. Physical files, databases and certificates are retained."
+                };
+                var info = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false };
+                info.Text = string.Join("\r\n\r\n", inventory.Sites.Select(site =>
+                    $"{site.Name} (ID {site.Id})\r\n  Bindings: {string.Join(", ", site.Bindings)}\r\n  " + string.Join("\r\n  ", site.Applications))) +
+                    "\r\n\r\nAPPLICATION POOLS\r\n" + string.Join("\r\n", inventory.Pools);
+                var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft };
+                var no = new Button { Text = "No — Cancel", AutoSize = true, DialogResult = DialogResult.No };
+                var yes = new Button { Text = "Yes — Continue", AutoSize = true, DialogResult = DialogResult.Yes, ForeColor = Color.Firebrick };
+                buttons.Controls.AddRange([no, yes]);
+                preview.Controls.Add(info);
+                preview.Controls.Add(buttons);
+                preview.Controls.Add(banner);
+                preview.CancelButton = no;
+                preview.AcceptButton = no;
+                preview.Shown += (_, _) => no.Focus();
+                if (preview.ShowDialog(this) != DialogResult.Yes) return;
+            }
+
+            // Second independent confirmation: default No, never auto-approved.
+            if (MessageBox.Show(this,
+                $"FINAL CONFIRMATION — {Environment.MachineName}\r\n\r\nRemove every listed website, binding and application pool from local IIS? All sites will become unavailable. A configuration backup will be created first. Website files and databases will not be deleted.\r\n\r\nProceed with Clean IIS now?",
+                "Clean IIS — confirmation 2 of 2", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+
+            cleanupStarted = true;
+            CancelBackgroundVerification();
+            _v345CleanupCancellation?.Cancel();
+            using var progressDialog = new Form
+            {
+                Text = "Clean IIS — working", StartPosition = FormStartPosition.CenterParent,
+                Width = 620, Height = 170, FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false, MinimizeBox = false, ControlBox = false
+            };
+            var detail = new Label { Dock = DockStyle.Fill, Padding = new Padding(12), Text = "Preparing verified cleanup..." };
+            var bar = new ProgressBar { Dock = DockStyle.Bottom, Height = 24, Minimum = 0, Maximum = 100, Style = ProgressBarStyle.Continuous };
+            progressDialog.Controls.Add(detail);
+            progressDialog.Controls.Add(bar);
+            var running = true;
+            progressDialog.FormClosing += (_, e) => { if (running) e.Cancel = true; };
+            Exception? failure = null;
+            string? backup = null;
+            var progress = new Progress<(int Percent, string Detail)>(value =>
+            {
+                if (progressDialog.IsDisposed) return;
+                bar.Value = Math.Clamp(value.Percent, 0, 100);
+                detail.Text = value.Detail;
+                AppendLog("[CLEAN IIS] " + value.Detail);
+            });
+            progressDialog.Shown += async (_, _) =>
+            {
+                try { backup = await Task.Run(() => cleanup.ExecuteAsync(inventory, progress)); }
+                catch (Exception ex) { failure = ex; }
+                finally { running = false; progressDialog.Close(); }
+            };
+            progressDialog.ShowDialog(this);
+            if (failure is not null)
+                throw new IOException("Clean IIS did not reach a verified empty inventory. Refresh and inspect IIS and the configuration backup before retrying. " + failure.Message, failure);
+
+            AppendLog("[CLEAN IIS] VERIFIED: 0 websites, 0 application pools. Configuration backup: " + (backup ?? "not needed"));
+            MessageBox.Show(this,
+                "Clean IIS completed. Verified: 0 websites and 0 application pools.\r\nAll website bindings were removed. Other processes or HTTP.sys reservations may still use ports.\r\nConfiguration backup: " + (backup ?? "not needed") + "\r\nPhysical files, databases and certificates were retained.",
+                "Clean IIS completed", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        catch(Exception ex){MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Cleanup inventory blocked",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
-        finally{_pageActionRunning=false;if(!IsDisposed&&!Disposing)UpdateNavigationState();}
+        catch (Exception ex)
+        {
+            AppendLog("[CLEAN IIS] " + SecretRedactor.Redact(ex.Message));
+            MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Clean IIS not completed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _pageActionRunning = false;
+            if (!IsDisposed && !Disposing)
+            {
+                if (cleanupStarted)
+                {
+                    // Never clear saved project profiles or existing recovery evidence.
+                    InvalidateEnvironmentEvidence();
+                    if (_pageIndex == 3) RebuildCurrentPage();
+                }
+                UpdateNavigationState();
+            }
+        }
     }
 }

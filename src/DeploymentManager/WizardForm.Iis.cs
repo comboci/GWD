@@ -36,6 +36,8 @@ public sealed partial class WizardForm
         var refresh = view.RefreshButton;
         var advanced = view.Advanced;
         var recoveryReview = view.RecoveryReview;
+        view.CleanIis.Enabled = !IsRemoteTarget && _iisState.Installed;
+        view.CleanIis.Click += async (_, _) => await ShowCleanIisInventoryAsync();
         var management = view.Management;
         var refreshSites = view.RefreshSites;
         var startSites = view.StartSites;
@@ -257,6 +259,7 @@ public sealed partial class WizardForm
             UpdateStatusCard(status, "IIS status", _iisState.Detail, _iisState.Installed);
             if(_iisState.Installed)await CheckPortAsync();
             install.Enabled = !_iisState.Installed; advanced.Enabled = _iisState.Installed;
+            view.CleanIis.Enabled = !IsRemoteTarget && _iisState.Installed;
             if (!_iisState.Installed) { advanced.Checked = false; management.Visible = false; }
             UpdateNavigationState();
         }

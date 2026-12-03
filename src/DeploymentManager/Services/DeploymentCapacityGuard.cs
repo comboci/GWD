@@ -37,6 +37,15 @@ public static class DeploymentCapacityGuard
         return total;
     }
 
+    internal static long EstimateFileCopyBytes(string path)
+    {
+        path = DeploymentPathSafety.Normalize(path);
+        var attributes = File.GetAttributes(path);
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new IOException("Expected a regular file for capacity check: " + path);
+        return checked(EntryOverheadBytes + new FileInfo(path).Length);
+    }
+
     public static void RequireAvailable(long copyBytes, ulong available, string label)
     {
         if (copyBytes < 0) throw new ArgumentOutOfRangeException(nameof(copyBytes));

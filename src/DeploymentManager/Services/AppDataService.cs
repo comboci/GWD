@@ -722,6 +722,12 @@ public sealed class DeploymentState
     public string LastStage { get; set; } = "Welcome";
     public int FooterPanelHeight { get; set; } = 104; // logical 96-DPI pixels
     public string LastResult { get; set; } = "NotStarted";
+    // Legacy failed/cancelled outcomes remain conservative until explicit evidence exists.
+    public bool LastAttemptRejectedBeforeMutation { get; set; }
+    public bool PriorRecoveryReviewRequired { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool RequiresRecoveryReview => LastResult is "InProgress" or "RecoveryFailed" ||
+        (LastResult is "Failed" or "Cancelled") && (!LastAttemptRejectedBeforeMutation || PriorRecoveryReviewRequired);
     // Older state files must not be interpreted as verified runtime results.
     public string LastRuntimeVerification { get; set; } = "UNKNOWN";
     public bool CurrentProjectHasRecordedResult { get; set; } = true;

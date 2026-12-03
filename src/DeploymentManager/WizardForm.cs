@@ -187,12 +187,14 @@ public sealed partial class WizardForm : Form
         _persistentState = _appData.LoadState();
         _projectOutcomeIsCurrent = _persistentState.CurrentProjectHasRecordedResult;
         _deploymentStatus = !_projectOutcomeIsCurrent
-            ? (_persistentState.LastResult is "InProgress" or "RecoveryFailed" or "Failed" or "Cancelled" ? "Not started — PREVIOUS PROJECT RECOVERY REVIEW REQUIRED" : "Not started")
+            ? (_persistentState.RequiresRecoveryReview ? "Not started — PREVIOUS PROJECT RECOVERY REVIEW REQUIRED" : "Not started")
             : _persistentState.LastResult switch
         {
             "RecoveryFailed" => "PREVIOUS DEPLOYMENT — RECOVERY FAILED",
             // A persisted InProgress result survives a crash and is not proof of a clean start.
             "InProgress" => InterruptedDeploymentStatus,
+            "Failed" when _persistentState.LastAttemptRejectedBeforeMutation => "PREVIOUS DEPLOYMENT REJECTED — NO IIS OR HOSTED FILE MUTATION",
+            "Cancelled" when _persistentState.LastAttemptRejectedBeforeMutation => "PREVIOUS DEPLOYMENT CANCELLED — NO IIS OR HOSTED FILE MUTATION",
             "Failed" => "PREVIOUS DEPLOYMENT UNSUCCESSFUL",
             "Cancelled" => "PREVIOUS DEPLOYMENT CANCELLED",
             "Successful" => "PREVIOUS DEPLOYMENT SUCCESSFUL — Runtime: " + _persistentState.LastRuntimeVerification,
@@ -339,10 +341,13 @@ public sealed partial class WizardForm : Form
             || _deploymentStatus.Contains("RECOVERY REVIEW REQUIRED", StringComparison.OrdinalIgnoreCase)
             || _deploymentStatus.Contains("FAILED", StringComparison.OrdinalIgnoreCase)
             || _deploymentStatus.Contains("CANCELLED", StringComparison.OrdinalIgnoreCase);
+        var rejectedBeforeMutation = _projectOutcomeIsCurrent && _persistentState.LastAttemptRejectedBeforeMutation &&
+            _persistentState.LastResult is ("Failed" or "Cancelled");
+        if (rejectedBeforeMutation) needsReview = _persistentState.PriorRecoveryReviewRequired;
         _deploymentIndicator.Text = needsReview
-            ? "⚠ RECOVERY REVIEW REQUIRED — " + _deploymentStatus + " (inspect IIS, markers and backups)"
+            ? (rejectedBeforeMutation ? "⚠ PRIOR RECOVERY REVIEW REQUIRED — " : "⚠ RECOVERY REVIEW REQUIRED — ") + _deploymentStatus + " (inspect IIS, markers and backups)"
             : "Recorded result: " + _deploymentStatus + " — live release identity not verified here";
-        _deploymentIndicator.ForeColor = needsReview ? Color.Firebrick
+        _deploymentIndicator.ForeColor = needsReview || rejectedBeforeMutation ? Color.Firebrick
             : _deploymentStatus.Contains("SUCCESSFUL", StringComparison.OrdinalIgnoreCase) ? Color.DarkGreen
             : _deploymentStatus.Contains("IN PROGRESS", StringComparison.OrdinalIgnoreCase) ? Color.RoyalBlue : Color.DimGray;
         _healthTip.SetToolTip(_deploymentIndicator, needsReview
@@ -847,11 +852,13 @@ public sealed partial class WizardForm : Form
         _lastSuccessfulPublishPath = null;
         // Start Over must not erase an unresolved prior deployment warning.
         _deploymentStatus = !_projectOutcomeIsCurrent
-            ? (_persistentState.LastResult is "InProgress" or "RecoveryFailed" or "Failed" or "Cancelled" ? "Not started — PREVIOUS PROJECT RECOVERY REVIEW REQUIRED" : "Not started")
+            ? (_persistentState.RequiresRecoveryReview ? "Not started — PREVIOUS PROJECT RECOVERY REVIEW REQUIRED" : "Not started")
             : _persistentState.LastResult switch
         {
             "InProgress" => InterruptedDeploymentStatus,
             "RecoveryFailed" => "PREVIOUS DEPLOYMENT — RECOVERY FAILED",
+            "Failed" when _persistentState.LastAttemptRejectedBeforeMutation => "PREVIOUS DEPLOYMENT REJECTED — NO IIS OR HOSTED FILE MUTATION",
+            "Cancelled" when _persistentState.LastAttemptRejectedBeforeMutation => "PREVIOUS DEPLOYMENT CANCELLED — NO IIS OR HOSTED FILE MUTATION",
             "Failed" => "PREVIOUS DEPLOYMENT UNSUCCESSFUL",
             "Cancelled" => "PREVIOUS DEPLOYMENT CANCELLED",
             "Successful" => "PREVIOUS DEPLOYMENT SUCCESSFUL — Runtime: " + _persistentState.LastRuntimeVerification,
@@ -2271,6 +2278,8 @@ public sealed partial class WizardForm : Form
         string? previousSitePath = null;
         IDisposable? iisAttempt = null;
         var engineEntered = false;
+        var readOnlyIisPreflight = false;
+        var priorRecoveryReview = _persistentState.RequiresRecoveryReview;
         string? v345SuccessMessage = null;
         string? v345SuccessTitle = null;
         var runtimeStatus = isFastLocalTest ? "NOT_APPLICABLE" : "NOT_VERIFIED";
@@ -2297,6 +2306,8 @@ public sealed partial class WizardForm : Form
             _projectOutcomeIsCurrent = true;
             _persistentState.CurrentProjectHasRecordedResult = true;
             _persistentState.LastResult = "InProgress";
+            _persistentState.LastAttemptRejectedBeforeMutation = false;
+            _persistentState.PriorRecoveryReviewRequired = priorRecoveryReview;
             _persistentState.LastRuntimeVerification = runtimeStatus;
             UpdateDeploymentIndicator();
             SetDeploymentWork("Saving deployment state and profile");
@@ -2333,6 +2344,7 @@ public sealed partial class WizardForm : Form
                 AppendLog("[PREFLIGHT] Acquiring exclusive IIS target lease...");
                 ct.ThrowIfCancellationRequested();
                 iisAttempt = await Task.Run(() => _deployment.BeginIisAttempt(_profile, historyAttempt?.AttemptId, allowFullRedeployRecovery: true));
+                readOnlyIisPreflight = true;
                 if(initialTarget is not null)
                     await Task.Run(()=>_deployment.AuthorizeInitialIisProvisionAsync(_profile,initialTarget,ct));
                 await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct));
@@ -2347,6 +2359,8 @@ public sealed partial class WizardForm : Form
                 previousSitePath = await Task.Run(() => _deployment.GetSitePhysicalPathAsync(_profile, ct));
                 await Task.Run(() => _deployment.ValidatePreviousPayloadBackupPolicy(_profile, previousSitePath), ct);
             }
+            // SQL recovery and build commands are beyond the read-only preflight boundary.
+            readOnlyIisPreflight = false;
             AppendLog($"Starting deployment. Target mode: {_profile.TargetMode}; Build mode: {BuildDependencyModes.DisplayMode(_profile.BuildMode)}; Dependency mode: {_profile.DependencyResolutionMode}; Offline build: {_profile.OfflineBuild}");
             if (!isFastLocalTest && !isRemote && DatabaseContract.NeedsSql(_profile))
             {
@@ -2416,6 +2430,8 @@ public sealed partial class WizardForm : Form
             }
             _deploymentStatus = isFastLocalTest ? "COMPILE ONLY PASSED — HOSTED IIS UNCHANGED" : "DEPLOYMENT SUCCESSFUL — Runtime: " + runtimeStatus;
             _persistentState.LastResult = "Successful";
+            _persistentState.LastAttemptRejectedBeforeMutation = false;
+            _persistentState.PriorRecoveryReviewRequired = false;
             _persistentState.LastRuntimeVerification = runtimeStatus;
             UpdateDeploymentIndicator();
             if (!isFastLocalTest) ShowTrayDeploymentResult(true);
@@ -2438,12 +2454,24 @@ public sealed partial class WizardForm : Form
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            _deploymentStatus = "DEPLOYMENT CANCELLED";
+            var rejected = readOnlyIisPreflight && iisAttempt is not null &&
+                await Task.Run(() => _deployment.TryFinalizeRejectedIisPreflight());
+            _persistentState.LastAttemptRejectedBeforeMutation = rejected;
+            _persistentState.PriorRecoveryReviewRequired = priorRecoveryReview;
+            _deploymentStatus = rejected ? "DEPLOYMENT CANCELLED — NO IIS OR HOSTED FILE MUTATION" : "DEPLOYMENT CANCELLED";
             _persistentState.LastResult = "Cancelled";
             UpdateDeploymentIndicator();
             if (!engineEntered)
             {
                 AppendLog("[CANCEL] Deployment cancelled during preparation; the deployment engine was not started.");
+                return;
+            }
+            if (rejected)
+            {
+                AppendLog("[CANCEL] Read-only IIS preflight cancelled. No rollback required for this attempt.");
+                MessageBox.Show(this, "Deployment cancelled before changing IIS or hosted files. No rollback is required for this attempt." +
+                    (priorRecoveryReview ? "\r\nA prior recovery warning is retained." : ""),
+                    "Deployment cancelled", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             SetDeploymentWork("Cancellation / rollback");
@@ -2476,10 +2504,14 @@ public sealed partial class WizardForm : Form
         }
         catch (Exception ex)
         {
-            _deploymentStatus = "DEPLOYMENT UNSUCCESSFUL";
+            var rejected = readOnlyIisPreflight && iisAttempt is not null &&
+                await Task.Run(() => _deployment.TryFinalizeRejectedIisPreflight());
+            _persistentState.LastAttemptRejectedBeforeMutation = rejected;
+            _persistentState.PriorRecoveryReviewRequired = priorRecoveryReview;
+            _deploymentStatus = rejected ? "DEPLOYMENT REJECTED — NO IIS OR HOSTED FILE MUTATION" : "DEPLOYMENT UNSUCCESSFUL";
             _persistentState.LastResult = "Failed";
             UpdateDeploymentIndicator();
-            SetDeploymentWork("Failure diagnostics / recovery");
+            SetDeploymentWork(rejected ? "Preflight rejection diagnostics" : "Failure diagnostics / recovery");
             AppendLog("DEPLOYMENT UNSUCCESSFUL: " + ex);
             if (!engineEntered)
             {
@@ -2492,7 +2524,7 @@ public sealed partial class WizardForm : Form
             var recoveryFailed = false;
             try
             {
-                if (!isFastLocalTest && _profile.TargetMode != "Remote IIS Server") await Task.Run(() => _deployment.CleanupFailedDeploymentAsync(_profile, publish, previousSitePath, CancellationToken.None));
+                if (!rejected && !isFastLocalTest && _profile.TargetMode != "Remote IIS Server") await Task.Run(() => _deployment.CleanupFailedDeploymentAsync(_profile, publish, previousSitePath, CancellationToken.None));
 
             }
             catch (Exception cleanupEx)
@@ -2530,7 +2562,9 @@ public sealed partial class WizardForm : Form
             await NotifyDeploymentOutcomeAsync(isFastLocalTest, historyAttempt?.ApplicationVersion, historyAttempt?.AttemptId, deploymentStopwatch.Elapsed, null);
             MessageBox.Show(
                 this,
-                (recoveryFailed ? "Deployment failed AND recovery failed. Previous deployment state is uncertain.\r\n\r\n" :
+                (rejected ? "IIS preflight rejected this deployment before changing IIS or hosted files. No rollback is required for this attempt.\r\n" +
+                    (priorRecoveryReview ? "A prior recovery warning is retained.\r\n" : "") + "\r\n" :
+                    recoveryFailed ? "Deployment failed AND recovery failed. Previous deployment state is uncertain.\r\n\r\n" :
                     "Deployment unsuccessful. Recovery handler completed; inspect separate cleanup warnings. Restoration was not independently verified.\r\n\r\n") +
                 GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message) + "\r\n\r\n" +
                 diagnosticLocation,

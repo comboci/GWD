@@ -391,6 +391,29 @@ public sealed class IisDeploymentAttempt : IDisposable
         // markers: the caller may already be about to mutate IIS.
         Save();
     }
+    // A rejected read-only preflight has no mutation to recover. Close only
+    // this journal after proving that no marker exists; never delete evidence.
+    internal bool TryCloseRejectedPreflight()
+    {
+        if (IsDisposed || Resolved || MutationStarted || FilesChanged ||
+            RequiresFullRedeploy || _inheritedMarkers.Count != 0) return false;
+        AssertOwnership();
+        foreach (var path in _unresolved)
+        {
+            DeploymentPathSafety.Normalize(path);
+            try { _ = File.GetAttributes(path); return false; }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
+        var previous = Recovery;
+        Recovery = "PREFLIGHT_REJECTED / NO_IIS_OR_HOSTED_FILE_MUTATION / NO_ROLLBACK_REQUIRED";
+        Resolved = true;
+        try { Save(); }
+        catch { Resolved = false; Recovery = previous; throw; }
+        // A read-only rejection must not authorize artifact/backup cleanup.
+        return true;
+    }
+
     public void Resolve()
     {
         AssertOwnership();

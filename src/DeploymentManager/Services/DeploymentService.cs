@@ -30,6 +30,21 @@ public sealed partial class DeploymentService
     private IisDeploymentAttempt? _iisAttempt;
     public bool IsFullRedeployRecovery => _iisAttempt is { IsDisposed: false, RequiresFullRedeploy: true };
     public string? CurrentVerifiedBackup => _activeRollbackFolder;
+
+    internal bool TryFinalizeRejectedIisPreflight()
+    {
+        try
+        {
+            if (_filesChanged || _iisAttempt?.TryCloseRejectedPreflight() != true) return false;
+            _runner.Report("[RECOVERY] No IIS or hosted-file mutation occurred in this attempt. No rollback required.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _runner.Report("[RECOVERY] No-mutation journal could not be finalized; review remains required: " + SecretRedactor.Redact(ex.Message));
+            return false;
+        }
+    }
     private bool _filesChanged;
     private (string Site, string Pool)? _initialIisStates;
     private long? _initialIisSiteId;

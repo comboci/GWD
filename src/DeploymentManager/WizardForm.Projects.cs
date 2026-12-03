@@ -238,7 +238,7 @@ public sealed partial class WizardForm
         _persistentState.CurrentProjectHasRecordedResult = false;
         _autoSelectedSqlInstance = false;
         // Never erase previous unresolved deployment evidence.
-        _deploymentStatus = _persistentState.LastResult is "InProgress" or "RecoveryFailed" or "Failed" or "Cancelled"
+        _deploymentStatus = _persistentState.RequiresRecoveryReview
             ? "Not started — PREVIOUS PROJECT RECOVERY REVIEW REQUIRED" : "Not started";
         _deploymentElapsedText = "Elapsed: 00:00:00";
         _deploymentUiWork = null;

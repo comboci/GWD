@@ -353,9 +353,12 @@
       "title": "Establish operation performance baseline",
       "request": "Record matched baseline before changing execution routes; separate monotonic wall phases, command invocation versus process start, requested parameters, transfer and IIS observations; opt-in diagnostics and secure handling.",
       "acceptance": "Measured matched Windows baseline; effective properties and child attribution from separately authorized Binlog/process timing; no extra diagnostic process; explicit actual command counts and no overlapping-duration double count.",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "sourceStatus": "IMPLEMENTED_PENDING_VALIDATION",
+      "implementationCommit": "d62bccc46a048fe8a13b6093b338ed884fcc8a3c",
+      "implementationNotes": "Added optional session-local GUI Log > Capture performance baseline and Copy last performance baseline, CLI --performance-baseline --output json for publish/deploy (not dry-run), and operation-local monotonic phase observations. Completed CommandRunner.RunAsync invocations are classified separately from actually started processes, with requested allowlisted option names and configuration only in baseline JSON. Existing Build Performance report includes redacted working directory, actual launched executable and process-plus-output duration; requested properties are explicitly not evaluated properties. Observed runner wall time is the union of invocation intervals; residual wall time is unclassified and not CPU/management time. IIS journal stage observations preserve repeated, skipped and incomplete stages and are not additive with outer phases. No additional external commands, source scans, restore flags, cache cleanup or deployment behavior introduced. GUI timing starts at the operation method entry and may include confirmation time; completed success/failure paths finish before final dialogs. Existing in-process SQL/HTTP, independent background workers, interactive processes and MSBuild child processes are not counted. Optional raw Binlog capture is not automated; docs/GWD-AUD-10-PERFORMANCE-BASELINE.md specifies separate owner-authorized matched benchmark and safe local diagnostic collection. Added unexecuted tests/verify-gwd-aud-10-baseline.cjs. Actual effective property comparison, child attribution and matched Windows timing remain unmeasured, so task stays PARTIAL. Stage 2 has not started."
     },
     {
       "id": "GWD-AUD-20",
@@ -427,7 +430,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "Final integration audit: compared current GUI navigation, direct Compile Only, database advisory/utility, existing target preflight, local prerequisite policy, Git removal guard and opt-in settings, activation/rollback evidence, and publish retry/performance paths. Three source integration issues corrected and final integration source guard added. No compile, test, actual cleanup, SQL, IIS, publish, deployment or benchmark executed. All five PARTIAL tasks retained and candidate remains NOT_ACCEPTED.",
+    "staticReview": "GWD-AUD-10: source-only review of operation-local baseline scope, optional GUI/CLI entrypoints, monotonic phase/runner observation, command classification, privacy boundaries, and existing trace integration. Historical five PARTIAL tasks remain open. No build, test, restore, publish, actual IIS/SQL, deployment or benchmark executed. Candidate NOT_ACCEPTED.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -439,7 +442,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "56c3465dd69df7b7a639fef438fb65959653acc9",
+  "latestSourceCommit": "d62bccc46a048fe8a13b6093b338ed884fcc8a3c",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -452,7 +455,8 @@
     "Stage 9: selected conventional intermediate directory only; the reported missing asset failure may still arise from MSBuild evaluation/target ordering or custom SDK intermediate paths. A single recovery publish remains possible for the exact recognized error and a successful scoped metadata removal. Project-owned npm ci / npm run build:locked behavior is unchanged; NSPOffice source outside scope. Failed staging retained, may consume disk. Actual single-publish behavior and performance are unverified.",
     "Stage count is source implementation sequence progress, not task closure or release acceptance. V349-PERF-01, V349-DEP-01 (early metadata collision detection), V349-COMP-01 and remaining historical audit/runtime tasks retain their recorded unresolved status.",
     "Final audit: source-only corrections do not certify runtime. Existing historical guards with retired method/call text need reconciliation before interpreting a manual CI failure as an application defect. The new V349 guards have not been executed; the current workflow dispatch list includes older guards and does not automatically cover all newer guards.",
-    "V349-DEP-01 early check only covers the known generated root release receipt in normal Core full publishing; optional verification OFF still requires actual post-publish collision approval, and other file collisions cannot be established from the old receipt alone. Unrelated or unowned recovery markers are not auto-cleared."
+    "V349-DEP-01 early check only covers the known generated root release receipt in normal Core full publishing; optional verification OFF still requires actual post-publish collision approval, and other file collisions cannot be established from the old receipt alone. Unrelated or unowned recovery markers are not auto-cleared.",
+    "GWD-AUD-10 instruments observed top-level runner calls only. No raw Binlog or process-tree sampling is run automatically; effective MSBuild properties, actual nested npm/tsc/Vite durations, in-process SQL/HTTP and independent background command counts still require separately authorized observation. The baseline uses the existing V349 workflow, not the future Direct/Fast design; no measured speedup."
   ],
   "historicalScopeAudit": {
     "baselineScope": "Report/Project-Evolution-V347.json scope and remainingV346; Report/Project-Evolution-V346.json remaining; current exact source blobs",
@@ -569,7 +573,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "APPROVED_AUDIT_ROADMAP_SOURCE_ONLY",
+    "status": "APPROVED_AUDIT_ROADMAP_STAGE_1_SOURCE_PENDING_VALIDATION",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -584,7 +588,7 @@
       "V349-PERF-01",
       "V349-DEP-01"
     ],
-    "currentSourceCommit": "56c3465dd69df7b7a639fef438fb65959653acc9"
+    "currentSourceCommit": "d62bccc46a048fe8a13b6093b338ed884fcc8a3c"
   },
   "finalIntegrationAudit": {
     "date": "2026-12-03",
@@ -729,7 +733,7 @@
     "approvalDate": "2026-12-03",
     "baselineHead": "f5761e267ca483198af0f1bb0bfda6e81f339896",
     "approvedBy": "Owner",
-    "status": "APPROVED_SOURCE_ONLY",
+    "status": "AUD_10_SOURCE_IMPLEMENTED_VALIDATION_PENDING",
     "version": "V349.0.0",
     "implementationScope": "Modern .NET / local dedicated IIS first; preserve established other technology routes until supported adapters are accepted. Five user choices composed of shared Build/Publish, file transfer and Full coordinator, not five duplicate engines.",
     "modes": [
@@ -756,6 +760,10 @@
       "GWD-AUD-70"
     ],
     "separateProductTask": "NSP-BUILD-01",
-    "auditEvidence": "Owner-supplied Work Report.html; approved architecture, section 9 roadmap and section 10 benchmark plan. No runtime evidence."
+    "auditEvidence": "Owner-supplied Work Report.html; approved architecture, section 9 roadmap and section 10 benchmark plan. No runtime evidence.",
+    "currentTask": "GWD-AUD-10",
+    "nextSourceTask": "GWD-AUD-20",
+    "planCommit": "51021af596b9f0251c398715d55dff6b08b9a40e",
+    "latestSourceCommit": "d62bccc46a048fe8a13b6093b338ed884fcc8a3c"
   }
 }

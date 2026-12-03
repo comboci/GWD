@@ -142,6 +142,17 @@
       "implementationCommit": null,
       "build": "NOT_RUN",
       "runtime": "PENDING_USER"
+    },
+    {
+      "id": "V348-IIS-01",
+      "title": "Investigate IIS app-pool state query failure",
+      "request": "Investigate V348 Full IIS Deploy failing at appcmd list apppool /name:NSPOfficePool /text:state with exit 1 and no HRESULT; distinguish absent pool, naming mismatch, access and actual IIS management failure. Owner screenshot shows rollback skipped because hosted files were not changed.",
+      "status": "OPEN",
+      "acceptance": "Read actual IIS diagnostic evidence; distinguish an absent site/pool from failed inventory/query; do not assume the pool exists or reset IIS; accurately report primary error and no-mutation outcome. Do not fabricate a successful state.",
+      "evidence": "Owner screenshot 2026-12-03, deployment error at 14:28:02, Deployment-Error-20261203-142802.txt (full log not supplied).",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
     }
   ],
   "validation": {

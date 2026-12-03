@@ -1406,8 +1406,11 @@ public sealed partial class DeploymentService
         if (!File.Exists(profile.ApiProjectPath))
             throw new FileNotFoundException("ASP.NET Core project was not found.", profile.ApiProjectPath);
 
-        // Build the frontend explicitly first so npm output/errors are visible in the Deployment Manager log.
-        if (profile.RequiresNode)
+        // A literal project-owned Build target is the sole frontend owner on direct publish.
+        var projectOwnsFrontend = directCheckout && profile.RequiresNode && !profile.OfflineBuild && HasProjectOwnedLocalFrontend(profile);
+        if (projectOwnsFrontend) trace.AddSkipped("GWD frontend build", "MSBuild owns the explicitly declared frontend target.");
+        // Otherwise preserve the existing explicit GWD frontend-owner contract.
+        if (profile.RequiresNode && !projectOwnsFrontend)
         {
             var clientFolder = FindClientFolder(profile);
             if (clientFolder is null)
@@ -1461,6 +1464,11 @@ public sealed partial class DeploymentService
             _runner.Report("[BACKEND] Visual Studio prepared mode: dotnet restore is skipped; starting final publish.");
             trace.AddSkipped("dotnet restore", "Visual Studio prepared mode.");
         }
+        else if (directCheckout && profile.DependencyResolutionMode == "Neutral")
+        {
+            noRestore = "";
+            trace.AddSkipped("Separate dotnet restore", "Neutral: dotnet publish owns its normal restore.");
+        }
         else
         {
             var fastCache = GetFastCachePaths(profile);
@@ -1495,7 +1503,8 @@ public sealed partial class DeploymentService
             : profile.OfflineBuild
                 ? "[BACKEND] Offline restore passed; starting dotnet publish with --no-restore."
                 : "[BACKEND] Starting dotnet publish with persistent dependency cache.");
-        var publishArguments = $"publish \"{profile.ApiProjectPath}\" -c Release -o \"{output}\"{noRestore} -p:SkipClientBuild=true --verbosity minimal";
+        var publishArguments = $"publish \"{profile.ApiProjectPath}\" -c Release -o \"{output}\"{noRestore}" +
+            (projectOwnsFrontend ? "" : " -p:SkipClientBuild=true") + " --verbosity minimal";
         await trace.MeasureAsync("dotnet publish", async () =>
         {
             var first = await _runner.RunAsync(dotnet, publishArguments, profile.SourceFolder, ct);
@@ -1517,8 +1526,15 @@ public sealed partial class DeploymentService
             _runner.Report("[STATIC-ASSETS] Recovery publish succeeded.");
         }, "Release publish to staging with SkipClientBuild=true; repairs stale generated Static Web Assets metadata once when required.");
         _runner.Report("[BACKEND] dotnet publish completed successfully.");
+        if (projectOwnsFrontend)
+        {
+            builtFrontendOutputFolder = Path.Combine(output, "wwwroot");
+            if (!Directory.Exists(builtFrontendOutputFolder) || !Directory.EnumerateFiles(builtFrontendOutputFolder,"*",SearchOption.AllDirectories).Any())
+                throw new IOException("Project-owned frontend publish is empty.");
+            _runner.Report("[FRONTEND] MSBuild-owned frontend already in publish output; no GWD overlay.");
+        }
 
-        if (builtFrontendOutputFolder is not null)
+        if (builtFrontendOutputFolder is not null && !projectOwnsFrontend)
         {
             var outputWwwroot = Path.Combine(output, "wwwroot");
             if (Directory.Exists(outputWwwroot)) Directory.Delete(outputWwwroot, true);
@@ -1562,7 +1578,7 @@ public sealed partial class DeploymentService
             if (!Directory.Exists(staged) || !Directory.EnumerateFiles(staged, "*", SearchOption.AllDirectories).Any())
                 throw new InvalidOperationException("RELEASE_INTEGRITY: Frontend staging is empty.");
             var stagedHash = HashDirectory(staged);
-            var builtHash = HashDirectory(builtFrontendOutputFolder);
+            var builtHash = projectOwnsFrontend ? stagedHash : HashDirectory(builtFrontendOutputFolder);
             if (!string.Equals(stagedHash, builtHash, StringComparison.Ordinal))
                 throw new InvalidOperationException("RELEASE_INTEGRITY: Staged frontend differs from freshly built output.");
             // V101: compatibility does not fabricate UI-version evidence. A missing

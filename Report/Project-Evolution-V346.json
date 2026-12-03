@@ -7,7 +7,10 @@
     "Software-level Git Verification, Stable Workspace Sync and Extended Source Verification default OFF for generic local ASP.NET Core; extended bypass currently Fast Local Test only. Revision-checked persistence.",
     "Generic local ASP.NET Core direct build and publish bypass source mirror and verified workspace artifact proof; retain SQL credentials and connection session.",
     "Minimal Fast Local Test uses standard incremental dotnet build and bypasses full GWD source SHA256 inventory and receipt. Explicit project-owned frontend or existing GWD owner. Neutral implicit restore; explicit dependency modes retain configured restore.",
-    "Source prefetch opt-in; local result uses a separate cleanup-owned operation receipt, not synthetic release provenance."
+    "Source prefetch opt-in; local result uses a separate cleanup-owned operation receipt, not synthetic release provenance.",
+    "Default Portfolio local publish bypasses Git/archive/workspace and emits a LOCAL_PUBLISH_ONLY marker with null commit. Existing deployed application ABI requires real commit, so local-only output cannot be adopted for IIS; explicit Git Verification retains the original verified-package route.",
+    "Direct static HTML package and staging use source-to-output copy with no source mirror, dotnet or npm. Browser release ABI inventory remains enforced; remove mandatory browser backup/rollback flags for ordinary non-data hosting.",
+    "Direct online generic ASP.NET Core publish delegates recognized project-owned frontend targets to MSBuild, avoids duplicate GWD frontend overlay; Neutral policy uses implicit restore."
   ],
   "audit": [
     "V345 direct checkout only covered Fast Local Test but still required Git and full input SHA256; ordinary generic publish required stable workspace and final fingerprints.",
@@ -32,12 +35,14 @@
     "sql": "NOT_RUN",
     "realPerformance": "NOT_RUN",
     "cleanupRuntime": "NOT_RUN",
-    "githubActions": "NOT_RUN (no push workflow runs returned for implementation commit)"
+    "githubActions": "NOT_RUN (no push workflow runs returned for implementation commit)",
+    "stage2SourceChecks": "PENDING_STATIC_RECHECK"
   },
   "limitations": [
     "Partial candidate, not full mission. Generic publish still uses established frontend, release integrity, staging, deployment, rollback, health and recovery contracts. Portfolio Git dependency and static browser package mirror remain. Stable workspace opt-in retains mandatory full workspace verification. Extended direct verification without Git may fail closed on generated files.",
     "No new automatic deletion or retention policy for backups. Existing safety behavior preserved.",
-    "No Windows or dotnet SDK in authoring environment; no performance or acceptance claim."
+    "No Windows or dotnet SDK in authoring environment; no performance or acceptance claim.",
+    "Portfolio application's current runtime rejects a release manifest without a real commit. GWD changes only; local build/publish works by design, IIS activation of local-only output blocked. Browser and legacy release contracts still hash their output inventory."
   ],
   "remaining": [
     "Complete minimal Publish/Deploy, software settings for remaining protections, Portfolio no-Git without synthetic commit, HTML static direct path, single frontend owner during publish, standard dependency/cache policy.",

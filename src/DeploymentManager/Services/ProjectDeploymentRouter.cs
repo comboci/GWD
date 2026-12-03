@@ -12,7 +12,7 @@ internal sealed record ProjectDeploymentRoute(string AdapterId, string Root,
 // No product identity, modal form, IIS mutation or database creation is implied.
 internal sealed record ProjectPackagePreparation(string WorkspaceRoot, string RepositoryRoot, string DependencyMode,
     string HostingRoot, string PersistentDataRoot, string BackupRoot, string DatabaseProvider,
-    bool BackgroundCleanupAfterSuccess = true);
+    bool BackgroundCleanupAfterSuccess = true, bool GitVerification = false);
 
 internal interface IProjectDeploymentAdapter
 {

@@ -41,6 +41,8 @@ public sealed partial class DeploymentService
         if(_authorizedInitialTarget is not null)await RequireAuthorizedAbsentTargetAsync(profile,ct);
         else await RequireBrowserTargetAsync(profile,ct);
         _runner.Report("[BROWSER] Fast update uses a fresh full package; no hosted artifact reuse.");
+        if(plan.Strategy==TechnologyBuildStrategy.StaticCopy && !_appData.GetSettings().StableWorkspaceSync)
+            return PrepareDirectStaticStaging(profile,source,plan,ct);
         var payload=await PrepareTechnologyPackageAsync(profile,ct);
         ct.ThrowIfCancellationRequested();
         // Promotion is only from this invocation's package output, never from an
@@ -107,6 +109,42 @@ public sealed partial class DeploymentService
         return stage;
     }
 
+
+    private string PrepareDirectStaticStaging(DeploymentProfile profile, SourceDiscoveryResult source, TechnologyPackagePlan plan, CancellationToken ct)
+    {
+        var root=DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(profile.DeploymentRoot,"Staging"));
+        foreach(var path in new[]{profile.HostingRoot,profile.SourceFolder,profile.BackupRoot,profile.DeploymentRepositoryFolder,
+            profile.DatabaseFilePath,profile.DatabaseCreationDirectory,profile.DataProtectionKeyRingPath}
+            .Where(x=>!string.IsNullOrWhiteSpace(x)))DeploymentPathSafety.RequireSeparate(root,path);
+        var stage=Path.Combine(root,DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N"));
+        DeploymentPathSafety.Normalize(stage);
+        if(Directory.Exists(stage))throw new IOException("Direct static staging collision.");
+        Directory.CreateDirectory(stage);
+        LastPerformanceSnapshot?.Measure("Direct static source copy",
+            ()=>CopyDirectStaticAssets(MapInput(source.Root,plan.EntryRelative),stage,ct),
+            "No dotnet, npm, source mirror or intermediate package.");
+        // Keep the existing browser release ABI: its per-file manifest protects
+        // the immutable browser target. No Git or source-tree fingerprint needed.
+        ValidateTechnologyPayload(TechnologyBuildStrategy.StaticCopy,stage,ct);
+        var inventory=PackageInventory(stage,ct);
+        var entry=SelectBrowserEntry(inventory.Keys);
+        var config=Path.Combine(stage,"web.config");
+        File.WriteAllText(config,BrowserWebConfig(entry),new UTF8Encoding(false));
+        inventory.Add("web.config",WorkspaceSynchronizer.Hash(config));
+        var release=new BrowserRelease(1,Guid.NewGuid().ToString("N"),plan.Strategy.ToString(),entry,inventory);
+        var manifest=Path.Combine(stage,BrowserReleaseManifest);
+        File.WriteAllText(manifest,JsonSerializer.Serialize(release,new JsonSerializerOptions{WriteIndented=true}),new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(stage,PackageIncompleteMarker),DateTimeOffset.UtcNow.ToString("O"));
+        _=ReadBrowserRelease(stage,ct);
+        _browserActivation=new(_iisAttempt!.Id,stage,DeploymentPathSafety.Normalize(profile.HostingRoot),profile.SiteName,profile.AppPoolName,
+            profile.HttpPort,profile.HostHeader,release.ReleaseId,WorkspaceSynchronizer.Hash(manifest));
+        _browserLiveVerified=false;
+        _v345CreatedStage=stage;
+        SealInitialStaging(stage,ct);
+        _runner.Report("[BROWSER] Direct static staging prepared. No source mirror or package promotion.");
+        return stage;
+    }
+
     public static string SelectBrowserEntry(IEnumerable<string> files)
     {
         var rootHtml=files.Where(x=>!x.Contains('/')&&!x.Contains('\\')&&IsBrowserEntry(x)).ToArray();
@@ -138,13 +176,12 @@ public sealed partial class DeploymentService
     {
         if(profile.TargetMode!="Local Server"||!string.Equals(profile.DeploymentLayout,"Single Folder",StringComparison.OrdinalIgnoreCase)||
             profile.UseDefaultIisWebsite||profile.DatabaseMode!=DatabaseContract.None||
-            !profile.CreateBackupBeforeDeployment||!profile.KeepPreviousDeploymentForRollback||
             string.Equals(profile.ApiVersionContractMode,"Strict",StringComparison.OrdinalIgnoreCase)||string.Equals(profile.UiVersionContractMode,"Strict",StringComparison.OrdinalIgnoreCase)||
             !string.IsNullOrWhiteSpace(profile.DataProtectionKeyRingPath)||profile.DataProtectionRequiresUserProfile||
             (profile.PreserveProductionDirectories??[]).Any(x=>!string.IsNullOrWhiteSpace(x))||
             (profile.PreserveProductionFiles??[]).Any(x=>!string.IsNullOrWhiteSpace(x)&&
                 !new[]{"appsettings.json","appsettings.Production.json"}.Contains(x,StringComparer.OrdinalIgnoreCase)))
-            throw new IOException("Browser deployment requires dedicated local Single Folder site, No Database, backup + rollback enabled, Compatible identity mode and no server/persistent-data settings.");
+            throw new IOException("Browser deployment requires dedicated local Single Folder site, No Database, Compatible identity mode and no server/persistent-data settings.");
     }
 
     public async Task RequireBrowserPoolAsync(DeploymentProfile profile,CancellationToken ct=default)

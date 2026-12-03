@@ -34,6 +34,8 @@ public sealed partial class DeploymentService
         LastPerformanceSnapshot=trace;
         try
         {
+            if (plan.Strategy == TechnologyBuildStrategy.StaticCopy && !_appData.GetSettings().StableWorkspaceSync)
+                return PrepareDirectStaticPackage(profile, root, plan, trace, ct);
             var workspaceBase=DeploymentPathSafety.RequireExclusiveLocalTarget(profile.WorkspaceRoot);
             var packageBase=DeploymentPathSafety.RequireExclusiveLocalTarget(profile.DeploymentRoot);
             var workRoot=DeploymentPathSafety.Normalize(Path.Combine(workspaceBase,"TechnologyPackages"));
@@ -269,6 +271,70 @@ public sealed partial class DeploymentService
         name.Equals("npm-shrinkwrap.json",StringComparison.OrdinalIgnoreCase)||name.Equals("README.md",StringComparison.OrdinalIgnoreCase)||
         name.Equals("LICENSE",StringComparison.OrdinalIgnoreCase)||name.Equals("LICENSE.md",StringComparison.OrdinalIgnoreCase)||
         name.Equals(".gitignore",StringComparison.OrdinalIgnoreCase)||name.Equals(".gitattributes",StringComparison.OrdinalIgnoreCase);
+
+
+    // Direct static source traversal: skip only explicit repository/editor metadata;
+    // never traverse .git, do not invoke a compiler or copy a source mirror.
+    private static void CopyDirectStaticAssets(string source, string destination, CancellationToken ct)
+    {
+        DeploymentPathSafety.RequireSeparate(source, destination);
+        void Visit(string directory)
+        {
+            ct.ThrowIfCancellationRequested();
+            DeploymentPathSafety.Normalize(directory);
+            foreach (var path in Directory.EnumerateFileSystemEntries(directory))
+            {
+                ct.ThrowIfCancellationRequested();
+                var name = Path.GetFileName(path);
+                if (new[] { ".git", ".vs", ".worktrees" }.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
+                if (IsStaticMetadata(name)) continue;
+                var attributes = File.GetAttributes(path);
+                if ((attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked static source input: " + path);
+                var relative = Path.GetRelativePath(source, path);
+                if (relative.Split(Path.DirectorySeparatorChar).Any(x =>
+                    x.StartsWith(".", StringComparison.Ordinal) ||
+                    ConventionalPersistentDirectories.Contains(x, StringComparer.OrdinalIgnoreCase) ||
+                    new[] { "App_Code", "bin", "obj", "node_modules" }.Contains(x, StringComparer.OrdinalIgnoreCase)))
+                    throw new IOException("Private, generated or persistent directory in static source: " + relative);
+                if ((attributes & FileAttributes.Directory) != 0) { Visit(path); continue; }
+                RequireBrowserAsset(path);
+                if (name.Equals("web.config", StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Custom web.config requires the explicit reviewed package workflow.");
+                var next = DeploymentPathSafety.RelativeFile(destination, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(next)!);
+                File.Copy(path, next, overwrite: false);
+            }
+        }
+        Visit(source);
+    }
+
+    private string PrepareDirectStaticPackage(DeploymentProfile profile, string source, TechnologyPackagePlan plan,
+        BuildPerformanceTrace trace, CancellationToken ct)
+    {
+        var root = DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(profile.DeploymentRoot, "BuildPackages"));
+        DeploymentPathSafety.RequireSeparate(root, source);
+        foreach (var path in new[] { profile.HostingRoot, profile.BackupRoot, profile.DatabaseFilePath,
+            profile.DatabaseCreationDirectory, profile.DataProtectionKeyRingPath, profile.DeploymentRepositoryFolder }
+            .Where(x => !string.IsNullOrWhiteSpace(x)))
+            DeploymentPathSafety.RequireSeparate(root, path);
+        var attempt = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        var payload = Path.Combine(attempt, "payload");
+        DeploymentPathSafety.Normalize(payload);
+        if (Directory.Exists(attempt)) throw new IOException("Static package collision.");
+        Directory.CreateDirectory(payload);
+        trace.Measure("Direct static source copy", () => CopyDirectStaticAssets(MapInput(source, plan.EntryRelative), payload, ct),
+            "No source mirror, dotnet or npm. One copy into the requested local package.");
+        ValidateTechnologyPayload(TechnologyBuildStrategy.StaticCopy, payload, ct);
+        File.WriteAllText(Path.Combine(payload, TechnologyPackageOnlyMarker), "Package-only static output; not deployed.");
+        // A package-only local result must not be silently promoted to IIS.
+        File.WriteAllText(Path.Combine(attempt, "gwd-package-receipt.json"), JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1, strategy = plan.Strategy.ToString(), state = "LOCAL_STATIC_PACKAGE_NOT_DEPLOYED",
+            sourceVerification = "DIRECT_COPY", deploymentAuthorized = false
+        }));
+        _runner.Report("[PACKAGE] SUCCESS — direct static package (NOT DEPLOYED): " + payload);
+        return payload;
+    }
 
     private static void RequireStaticSourceCoverage(string root,CancellationToken ct)
     {

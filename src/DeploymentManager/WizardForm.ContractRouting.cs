@@ -114,19 +114,32 @@ public sealed partial class WizardForm
     {
         var route=CurrentProjectContract??throw new IOException("Select a detected source contract.");
         if(route.ProjectFile is null)throw new IOException("This selection is already a prepared package.");
-        if(MessageBox.Show(this,"Build the exact clean Git HEAD of this trusted source in an isolated workspace? No IIS or database deployment is performed.",
-            "Confirm source build",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return false;
-        InvalidateContractApproval();
         var snapshot=_profile.SnapshotForHealth();
+        var request=ProjectDeploymentRouter.CapturePackagePreparation(route,snapshot);
+        var message=request.GitVerification
+            ? "Build the exact clean Git HEAD of this trusted source in an isolated workspace? No IIS or database deployment is performed."
+            : "Build/Publish the selected local source directly, without Git? Output is retained for local testing, not authorized for IIS activation by the existing release ABI.";
+        if(MessageBox.Show(this,message,"Confirm source build",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return false;
+        InvalidateContractApproval();
         var fingerprint=ProfileFingerprint();
         var progress=new Progress<string>(line=>{if(!IsDisposed&&!Disposing)AppendLog(line);});
         var package=await Task.Run(async()=>
         {
             ProjectDeploymentRouter.RequireCurrent(route,snapshot);
-            return await ProjectDeploymentRouter.PreparePackageAsync(route,ProjectDeploymentRouter.CapturePackagePreparation(route,snapshot),progress);
+            return await ProjectDeploymentRouter.PreparePackageAsync(route,request,progress);
         });
         if(CurrentProjectContract!=route||ProfileFingerprint()!=fingerprint)
             throw new IOException("Source selection changed; the prepared package was not adopted.");
+        if (!request.GitVerification)
+        {
+            // Never adopt a local-only output as an approved deployment package.
+            _profile.ReadyPublishFolder="";
+            AppendLog("[CONTRACT] SUCCESS — Local Publish only; no Git, IIS or SQL: "+package);
+            MessageBox.Show(this,"Local Publish succeeded.\r\n"+package+"\r\nThe existing Portfolio runtime requires a real commit for deployment. Enable Git Verification explicitly for a verified deployable package.",
+                "Local Publish successful",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            if(_pageIndex==7)RebuildCurrentPage();
+            return false; // stop automatic Check/Plan; no release identity was established
+        }
         _profile.ReadyPublishFolder=package;
         AppendLog("[CONTRACT] SUCCESS — Verified package prepared, NOT DEPLOYED: "+package);
         if(_pageIndex==7)RebuildCurrentPage();

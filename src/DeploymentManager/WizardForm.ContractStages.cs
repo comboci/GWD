@@ -93,7 +93,7 @@ public sealed partial class WizardForm
             Input("New isolated restore root",_contractOperation.RestoreRoot,v=>_contractOperation=_contractOperation with{RestoreRoot=v},true);
             var plan=new Button{Text="Check / Plan",AutoSize=true};
             var apply=new Button{Text="Apply approved plan",AutoSize=true,Enabled=false};
-            var prepare=new Button{Text="Prepare verified package",AutoSize=true,Enabled=route.ProjectFile is not null};
+            var prepare=new Button{Text=_appData.GetSettings().GitVerification?"Prepare verified Git package":"Build / Publish local source",AutoSize=true,Enabled=route.ProjectFile is not null};
             var actions=new FlowLayoutPanel{AutoSize=true,WrapContents=true,Dock=DockStyle.Fill};
             actions.Controls.AddRange([prepare,plan,apply]);Row("Actions",actions);
             var status=new Label{AutoSize=true,MaximumSize=new Size(700,0)};Row("Plan status",status);

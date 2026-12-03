@@ -103,12 +103,14 @@
       "id": "V348-AUDIT-01",
       "title": "Audit remaining historical handoff requirements",
       "request": "Compare all 17 original mission sections, V346 carryover and earlier owner GUI feedback against current code, not commit titles.",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "acceptance": "Record open/partial/implemented with evidence, no assumed completion. Runtime acceptance stays with owner.",
       "evidence": "Report/Project-Evolution-V346.json; Report/Project-Evolution-V347.json; original handoff.",
       "implementationCommit": null,
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "auditedSourceCommit": "28f8c3cbaa305fc481790c641deac2f9f4680a55",
+      "implementationNotes": "Reviewed the 17-section scope and V346 carryover recorded in Report/Project-Evolution-V347.json against current source files rather than commit titles. The historical original full handoff was not independently recovered; audit remains partial. Source audit is not acceptance and no original unresolved task was erased. Section-level current state and next work appear in historicalScopeAudit."
     },
     {
       "id": "V348-SET-01",
@@ -178,11 +180,12 @@
       "title": "No misleading recovery on pre-mutation rejection",
       "request": "Correct recovery-required warning when IIS preflight rejected target and hosted files were unchanged.",
       "acceptance": "Distinguish current no-mutation failure from unresolved previous recovery; preserve genuine recovery evidence.",
-      "status": "OPEN",
-      "implementationCommit": null,
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "implementationCommit": "3061f6520073717e023b9cca74a537a8f58f89c8",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
-      "evidence": "Owner conversation and V349 screenshot 2026-12-03."
+      "evidence": "Owner conversation and V349 screenshot 2026-12-03.",
+      "implementationNotes": "After the local IIS lease has been acquired but before SQL recovery/build, a rejected or cancelled read-only preflight is classified separately only if the current journal proves no IIS/file mutation, no inherited markers or full recovery and every expected marker is absent. Close the current journal without deleting evidence or authorizing artifact cleanup; persist no-mutation result across UI restart/project switch. Skip rollback for this proven case, keep original diagnostics and separately retain any prior unresolved/legacy recovery warning. No automatic removal of old markers or retroactive reclassification of unverified old failures. Build/runtime pending."
     },
     {
       "id": "V349-IIS-04",
@@ -213,22 +216,24 @@
       "title": "Preserve detected IIS physical root when entering Deployment Location",
       "request": "Repeated path mismatch: selected site NSPOffice actual C:\\inetpub\\wwwroot but validation used C:\\inetpub\\wwwroot\\NSP Office. User retry progressed. Remove automatic replacement of a selected existing root when opening the Location view.",
       "acceptance": "Opening Location without a user edit preserves the selected physical root even when UseDefaultIisWebsite is false; fallback is applied only after explicitly leaving default-site mode. Snapshot validation must retain current target.",
-      "status": "OPEN",
-      "implementationCommit": null,
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "implementationCommit": "3a840c1cddfe1940c54f7950ecdae916e356bf9e",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
-      "evidence": "Owner conversation and V349 runtime screenshot, 2026-12-03."
+      "evidence": "Owner conversation and V349 runtime screenshot, 2026-12-03.",
+      "implementationNotes": "DeploymentLocationView previously called ApplyDefaultMode on construction; a detected C:\\inetpub\\wwwroot with UseDefaultIisWebsite=false was rewritten to the generated per-application fallback and immediately published to the profile. Initial view construction now preserves an explicit detected root; fallback runs only on an explicit checkbox transition. The subsequent Review/menu commit also invalidates target evidence on real Location edits. Source inspected; Windows Auto Deploy re-test pending."
     },
     {
       "id": "V349-UX-01",
       "title": "Simplify Review and Deploy; move backup and log commands to menus",
       "request": "Move application backup/restore, recovery point creation/open/restore drill and equivalent actions from Review to top menus. Move Live Log footer button and Minimal/Normal/Verbose selectors into top-level Log menu. Review is informational.",
       "acceptance": "Review contains read-only mode/policy, summary, log output, progress and elapsed status; no backup/restore or log mode controls. Menu commands retain existing confirmations, action guards, SQLite applicability and current-profile scope. Main navigation/deploy controls retained.",
-      "status": "OPEN",
-      "implementationCommit": null,
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "implementationCommit": "28f8c3cbaa305fc481790c641deac2f9f4680a55",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
-      "evidence": "Owner conversation and V349 runtime screenshot, 2026-12-03."
+      "evidence": "Owner conversation and V349 runtime screenshot, 2026-12-03.",
+      "implementationNotes": "ReviewStageView is informational: mode and policy read-only, summary and shared log retained, status/elapsed/progress and adjustable split retained. Seven backup/recovery operations moved into top-level Backup menu with existing confirmation/action handlers; selected saved local profile and idle operation required, SQLite actions conditional. New Log menu contains Live Log (Ctrl+L) and checked Minimal/Normal/Verbose choices. Open deployed site/folder moved to View; lower Live Log button removed. Main navigation and Deploy remain. Source presence checked; Windows layout/menu and operation tests pending."
     }
   ],
   "validation": {
@@ -239,13 +244,128 @@
     "release": "NOT_ACCEPTED",
     "staticReview": "Reviewed changed committed source and both version values. No compilation or Windows execution."
   },
-  "latestSourceCommit": "ad65d8ed6ed36df798d6787458e8a8049270109a",
+  "latestSourceCommit": "28f8c3cbaa305fc481790c641deac2f9f4680a55",
   "limitations": [
-    "The historical 17-section handoff audit V348-AUDIT-01 remains OPEN.",
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
     "Exact name/scope of owner wording Document Cleanup Setting is not confirmed; Backup & Cleanup tab uses separate headings.",
-    "IIS verification and Clean IIS source changes are committed; build and Windows acceptance are not run. V349-IIS-03 remains OPEN; earlier unresolved recovery evidence is preserved. A fresh empty IIS inventory does not establish that every TCP port is free.",
-    "V349-IIS-05 is implemented pending build and isolated Windows test; recognized database files/recovery markers inside inetpub and unsafe paths block cleanup. Standard directory shells retained. Configuration backup is not a file backup. No full IIS reinstall or restoration of factory files/settings is performed."
-  ]
+    "V349-IIS-05 is implemented pending build and isolated Windows test; recognized database files/recovery markers inside inetpub and unsafe paths block cleanup. Standard directory shells retained. Configuration backup is not a file backup. No full IIS reinstall or restoration of factory files/settings is performed.",
+    "Three latest changes are implemented pending validation. Prior unresolved recovery/legacy warnings are deliberately retained; no retroactive clearance without proof.",
+    "Historical 17-section scope audit started against current source; original complete handoff and product/runtime evidence still needed. Windows build/test and performance NOT_RUN.",
+    "Backup menu operations require a saved local profile and no running operation. No version bump or release acceptance."
+  ],
+  "historicalScopeAudit": {
+    "baselineScope": "Report/Project-Evolution-V347.json scope and remainingV346; Report/Project-Evolution-V346.json remaining; current exact source blobs",
+    "auditedSourceCommit": "28f8c3cbaa305fc481790c641deac2f9f4680a55",
+    "status": "PARTIAL_ORIGINAL_HANDOFF_AND_RUNTIME_PENDING",
+    "sections": [
+      {
+        "section": 1,
+        "state": "PARTIAL",
+        "evidence": "GenericSourceDiscovery.cs Inspect; GenericSourceDiscovery.Technology.cs; DeploymentService.TechnologyPackages.cs PrepareTechnologyPackageCoreAsync; DeploymentService.cs PublishAsync.",
+        "remaining": "Full general-purpose parity and V346 carryover acceptance not demonstrated."
+      },
+      {
+        "section": 2,
+        "state": "PARTIAL",
+        "evidence": "Current production service inventory contains generic publish/browser/classic/technology services; legacy Portfolio fixtures reside in smoke-test tree. DeploymentService.cs PublishAsync and GenericSourceDiscovery.cs current generic routes inspected.",
+        "remaining": "Complete product-specific symbol/contract audit and compatibility verification; production absence not proven by a filename inventory alone."
+      },
+      {
+        "section": 3,
+        "state": "IMPLEMENTED_PENDING_VALIDATION",
+        "evidence": "DeploymentService.IisSettings.cs ApplyExistingIisSettingsAsync checks original root/pool/binding, applies reviewed IP/host/HTTP/path/authentication edits; WizardForm.Iis.cs, IisSafety.cs, IisPortSafety.cs and V349-IIS-02/03.",
+        "remaining": "Windows IIS binding/identity scenarios, HTTPS scope and concurrent/external IIS modifications still need verification."
+      },
+      {
+        "section": 4,
+        "state": "IMPLEMENTED_PENDING_VALIDATION",
+        "evidence": "DeploymentLocationView.cs preserves explicit detected root; WizardForm.ReviewAndLocation.cs invalidates evidence on real edits; V349-IIS-06.",
+        "remaining": "Exercise actual site-selection, default checkbox, custom path, Next and Auto Deploy."
+      },
+      {
+        "section": 5,
+        "state": "IMPLEMENTED_PENDING_VALIDATION",
+        "evidence": "DeploymentProfile.cs independent PersistentDataRoot, ApplicationBackupRoot, RecoveryBackupRoot, DatabaseBackupRoot; ProjectStorage.cs separate bases/Validate; DeploymentPathSafety.cs fixed-volume and overlap guards.",
+        "remaining": "Actual ACL, junction/UNC and storage role scenarios on Windows."
+      },
+      {
+        "section": 6,
+        "state": "PARTIAL",
+        "evidence": "DatabaseContract.cs ValidateMode, Detect, SelectedConnection, RequireSelection; DatabaseLifecycle.cs RequirePlacementAsync and PrepareAsync; DeploymentProfile.cs provider and connection key fields.",
+        "remaining": "Provider-specific runtime, connection rewrite, local/external DB and first-install placement acceptance."
+      },
+      {
+        "section": 7,
+        "state": "PARTIAL",
+        "evidence": "DeploymentService.V346.cs BuildMinimalLocalTestAsync and HasProjectOwnedLocalFrontend; DeploymentService.cs chooses frontend owner; DeploymentService.DirectPublish.cs current-attempt proof; browser/static direct staging.",
+        "remaining": "No-Git/ZIP/dirty, project-owned versus GWD-owned frontend, dependency cold/warm/offline matrix and output-verification cost."
+      },
+      {
+        "section": 8,
+        "state": "PARTIAL",
+        "evidence": "DeploymentService.cs reads GitVerification; DeploymentService.TechnologyPackages.cs Git verification mode Off unless enabled; GenericSourceDiscovery.cs generic source inspection.",
+        "remaining": "Product runtime and release manifest without Git not independently accepted; no synthetic commit permitted."
+      },
+      {
+        "section": 9,
+        "state": "IMPLEMENTED_PENDING_VALIDATION",
+        "evidence": "AppDataService.cs default-off protection properties; SettingsForm.cs policy toggles; DeploymentService.Protection.cs snapshots and flags; DeploymentService.RuntimePolicy.cs optional health with stronger recovery checks.",
+        "remaining": "All OFF/ON branches across all technology modes, not only UI persistence."
+      },
+      {
+        "section": 10,
+        "state": "IMPLEMENTED_PENDING_VALIDATION",
+        "evidence": "BuildCleanupPolicy.cs; SettingsForm.cs global controls; WizardForm.ReviewAndLocation.cs read-only effective policy; prior V348-SET-01/02.",
+        "remaining": "Settings persistence, GUI/CLI policy parity and owner review."
+      },
+      {
+        "section": 11,
+        "state": "IMPLEMENTED_PENDING_VALIDATION",
+        "evidence": "DeploymentService.ApplicationBackups.cs CaptureApplicationBackupAsync, CreateApplicationBackupNowAsync; DeploymentService.cs optional application capture; ApplicationBackupRetention.cs durable proof and retention jobs.",
+        "remaining": "Actual isolated backup/restore/expiry, interrupted deletion and persistent-data protection."
+      },
+      {
+        "section": 12,
+        "state": "PARTIAL",
+        "evidence": "DeploymentService.Minimal.cs UsesMinimalTransfer, attempt-bound transfer plan and retry; DeploymentService.cs ActivateStagingAsync; DeploymentService.RuntimePolicy.cs NOT_VERIFIED path.",
+        "remaining": "Complete minimal deploy, owned rollback/recovery and first-install acceptance; performance not measured."
+      },
+      {
+        "section": 13,
+        "state": "IMPLEMENTED_PENDING_VALIDATION",
+        "evidence": "PostSuccessArtifactCleanup.cs operation lease and durable jobs; ApplicationBackupRetention.cs retention ownership; BuildCleanupPolicy.cs global flags.",
+        "remaining": "Actual background deletion/deferral, OFF/ON, interruption, expiry, locks and performance."
+      },
+      {
+        "section": 14,
+        "state": "OPEN",
+        "evidence": "Generic source and publish services inspected; no independent execution on the three owner product repositories in this development turn.",
+        "remaining": "Test actual NSPOffice, GWD-supported portfolio and other specified product; product code changes are out of scope here."
+      },
+      {
+        "section": 15,
+        "state": "OPEN",
+        "evidence": ".github/workflows/portfolio-http.yml declares workflow_dispatch, Windows Release and regression suites; docs/V346-DOT-ACCEPTANCE.md owner test checklist.",
+        "remaining": "Owner/Dot Windows build, smoke, isolated IIS/SQL and actual acceptance; NOT_RUN."
+      },
+      {
+        "section": 16,
+        "state": "OPEN",
+        "evidence": "DeploymentService.V346.cs performance trace stages; docs/V346-DOT-ACCEPTANCE.md cold/warm comparison plan.",
+        "remaining": "Real measurements versus equivalent Visual Studio/MSBuild and identical caches/configuration; NOT_RUN."
+      },
+      {
+        "section": 17,
+        "state": "OPEN",
+        "evidence": "deployment-manager.version.json remains 349.0.0 NOT ACCEPTED; existing owner-triggered workflow and V346-DOT-ACCEPTANCE.md.",
+        "remaining": "Complete unresolved source scope, owner build/regressions, final version and Dot handoff only after verified results."
+      }
+    ],
+    "carryover": [
+      "Minimal Publish/Deploy and Git-independent product runtime: source paths exist; cross-technology acceptance and remaining contract audit open.",
+      "Single optional backup, independent retention and background cleanup: implemented in source; Windows and failure/expiry verification open.",
+      "Windows Release, regressions, three target applications, no-Git/ZIP/dirty/offline/cold/warm, OFF/ON logs, isolated IIS/SQL failure/retention and performance comparison: NOT_RUN."
+    ]
+  }
 }

@@ -338,9 +338,10 @@ public sealed partial class DeploymentService
         var keyring = DeploymentPathSafety.RequireApplicationDirectory(Environment.ExpandEnvironmentVariables(path.Trim()));
         // These trees can be replaced, copied, or cleaned; keys must never be in them.
         foreach (var root in new[] { profile.HostingRoot, Path.Combine(profile.DeploymentRoot, "Staging"),
-            GetRollbackRoot(profile), Path.Combine(profile.BackupRoot, SanitizeFolderName(profile.ApplicationName)),
+            string.IsNullOrWhiteSpace(profile.BackupRoot) ? null : profile.BackupRoot,
+            Path.Combine(profile.DeploymentRoot, "Backups", SanitizeFolderName(profile.ApplicationName)),
             profile.SourceFolder, profile.ReadyPublishFolder, profile.WorkspaceRoot }.Where(x => !string.IsNullOrWhiteSpace(x)))
-            DeploymentPathSafety.RequireSeparate(root, keyring);
+            DeploymentPathSafety.RequireSeparate(root!, keyring);
         return keyring;
     }
 

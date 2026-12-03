@@ -259,7 +259,7 @@
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
       "notes": "Product-specific frontend incremental-build contract is a separate NSPOffice issue, not permission to change that repository here. Never infer that a plain dotnet build bypasses an MSBuild-owned frontend.",
-      "implementationNotes": "Removed the IIS page's six-second external command poll (URLACL warnings no longer trigger repeated scans). Debounced port input changes and coalesced identical advisory requests. Port inspection now reads site/binding XML and URLACL plus in-process TCP listener inventory; app/vdir ownership is still independently validated. Navigation Review reuses exact fresh IIS target evidence for up to 120 seconds; actual deployment lease/preflight remains authoritative. No change to source publish retry or Static Web Assets repair yet. Added parser smoke cases and source guards; not executed. Timing improvement is unmeasured. Stage 5 eliminates routine environment and cached-installer probes for repeat modern local Single Folder deployment; advisory SDK/Node process results are reused within the session. Static Web Assets double-publish prevention and real timings remain pending."
+      "implementationNotes": "Removed the IIS page's six-second external command poll (URLACL warnings no longer trigger repeated scans). Debounced port input changes and coalesced identical advisory requests. Port inspection now reads site/binding XML and URLACL plus in-process TCP listener inventory; app/vdir ownership is still independently validated. Navigation Review reuses exact fresh IIS target evidence for up to 120 seconds; actual deployment lease/preflight remains authoritative. No change to source publish retry or Static Web Assets repair yet. Added parser smoke cases and source guards; not executed. Timing improvement is unmeasured. Stage 5 eliminates routine environment and cached-installer probes for repeat modern local Single Folder deployment; advisory SDK/Node process results are reused within the session. Static Web Assets double-publish prevention and real timings remain pending. Stage 8 (2f0a58602b2a19ea76677837398218c2deb6018d): removed one redundant staging hash read for each copied file and duplicate CLI staged-application qualification, retaining mandatory verified copy and recovery hashes. Source publish retry / Static Web Assets double-publish prevention remains the next stage; no timing claims."
     },
     {
       "id": "V349-DEP-01",
@@ -268,10 +268,11 @@
       "status": "PARTIAL",
       "acceptance": "Validate prior/current release ownership contract and handle genuinely GWD-owned release metadata safely; never overwrite unknown or foreign files based on filename alone. Where feasible detect existing ownership blockers before building. Verify no-mutation classification and preserve earlier recovery evidence; runtime acceptance remains pending.",
       "evidence": "Owner-provided 2026-12-03 runtime log; GWD 349.0.0; attempt 62cdee7160e24d7cb8a82094ab44cda6. PlanMinimalTransfer rejected gwd-release-integrity.json at 16:00:25. Rollback explicitly skipped because hosted files were not changed. The actual prior ownership receipt and destination file contents were not supplied.",
-      "implementationCommit": "f4ac975727df6070144f766e59367c52fa65fb20",
+      "implementationCommit": "2f0a58602b2a19ea76677837398218c2deb6018d",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
-      "implementationNotes": "Stage 7 generalized the safe no-IIS/hosted-mutation classification beyond the initial preflight flag, so build and activation-plan rejections can finalize only when the current journal proves no mutation and no inherited unresolved markers. Earlier recovery evidence is retained. GUI and CLI skip unnecessary live IIS diagnostics and rollback for proven read-only rejection. Release-integrity metadata collision and its earlier ownership validation remain to be implemented; no runtime validation."
+      "implementationNotes": "Stage 7 generalized the safe no-IIS/hosted-mutation classification beyond the initial preflight flag, so build and activation-plan rejections can finalize only when the current journal proves no mutation and no inherited unresolved markers. Earlier recovery evidence is retained. GUI and CLI skip unnecessary live IIS diagnostics and rollback for proven read-only rejection. Release-integrity metadata collision and its earlier ownership validation remain to be implemented; no runtime validation. Stage 8: added explicit matching-application overlay approval for changed unowned relative paths, including release-integrity metadata, instead of treating filename alone as ownership. This covers the reported type of collision subject to the target, startup and policy checks. Actual destination contents and prior receipt from the failed run remain unavailable; earlier pre-publish collision detection is not implemented. Retain PARTIAL pending evidence and Windows verification.",
+      "previousImplementationCommit": "f4ac975727df6070144f766e59367c52fa65fb20"
     },
     {
       "id": "V349-UX-02",
@@ -283,7 +284,7 @@
       "implementationCommit": "8d3486743ca93316b434b0f5cd4c7979e78c9e26",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
-      "implementationNotes": "Modern local .NET projects with detected SQL Server: independent SQL Database Utility accessible from Source and Utilities; cancellable read-only advisory probe runs independently after accepted source detection and shows actual target catalog reachability, proven absence, incomplete evidence or connection failure. Same-input requests are coalesced and stale results rejected. No mandatory SQL navigation stage, periodic administrative SQL probe, SQL installation gate or pre-publish connectivity gate in the migrated GUI path. Explicit database creation uses confirmed server/catalog and storage choice; existing relocation utility retained. Full deployment checks selected existing catalog after publish and before IIS mutation; implicit creation is disallowed in migrated activation, but existing database/IIS grant preparation and protection behavior remain. Classic, other providers and CLI retain their established behavior. Source-only SQL credentials can be tested for matching declared target; deployment's existing credential/session requirements remain. Source contract checks still apply. New regression guards added but not executed; Windows build and SQL/IIS runtime acceptance pending."
+      "implementationNotes": "Modern local .NET projects with detected SQL Server: independent SQL Database Utility accessible from Source and Utilities; cancellable read-only advisory probe runs independently after accepted source detection and shows actual target catalog reachability, proven absence, incomplete evidence or connection failure. Same-input requests are coalesced and stale results rejected. No mandatory SQL navigation stage, periodic administrative SQL probe, SQL installation gate or pre-publish connectivity gate in the migrated GUI path. Explicit database creation uses confirmed server/catalog and storage choice; existing relocation utility retained. Full deployment checks selected existing catalog after publish and before IIS mutation; implicit creation is disallowed in migrated activation, but existing database/IIS grant preparation and protection behavior remain. Classic, other providers and CLI retain their established behavior. Source-only SQL credentials can be tested for matching declared target; deployment's existing credential/session requirements remain. Source contract checks still apply. New regression guards added but not executed; Windows build and SQL/IIS runtime acceptance pending. Stage 8 (2f0a58602b2a19ea76677837398218c2deb6018d): existing local Single Folder CLI deploy also requires an existing SQL catalog after publish and before IIS mutation; implicit creation is disallowed. Other provider/technology paths and actual utility/runtime validation remain open."
     },
     {
       "id": "V349-UX-03",
@@ -337,13 +338,14 @@
       "id": "V349-DEP-02",
       "title": "Minimal repeat deployment to already configured IIS target",
       "request": "For saved valid local IIS profile: dotnet publish once to a dedicated staging/output folder, then transfer application files to existing physical hosting path and restart/reload only selected application as necessary. Do not rebuild on activation, reconfigure existing binding/pool/path, auto-create database, require optional backup or full proof/hash inventory for a user-approved dedicated target. Protect persistent data, reject unrelated paths, handle file locks and distinguish publish from activation results; no arbitrary foreign-file deletion. Prepared publish path copies without build. Keep first-time setup and utilities separate.",
-      "status": "PARTIAL",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
       "acceptance": "For saved valid local IIS profile: dotnet publish once to a dedicated staging/output folder, then transfer application files to existing physical hosting path and restart/reload only selected application as necessary. Do not rebuild on activation, reconfigure existing binding/pool/path, auto-create database, require optional backup or full proof/hash inventory for a user-approved dedicated target. Protect persistent data, reject unrelated paths, handle file locks and distinguish publish from activation results; no arbitrary foreign-file deletion. Prepared publish path copies without build. Keep first-time setup and utilities separate.",
       "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
-      "implementationCommit": "76c3a42aba63619565e8dedd3eed36f34337d2f6",
+      "implementationCommit": "2f0a58602b2a19ea76677837398218c2deb6018d",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
-      "implementationNotes": " Stage 4: repeat saved Single Folder GUI deployment no longer traverses IIS/location setup or authorizes IIS path rewrite; retained existing activation and database/ACL/recovery behavior. Minimal transfer pipeline redesign remains pending."
+      "implementationNotes": " Stage 4: repeat saved Single Folder GUI deployment no longer traverses IIS/location setup or authorizes IIS path rewrite; retained existing activation and database/ACL/recovery behavior. Minimal transfer pipeline redesign remains pending. Stage 8 (2f0a58602b2a19ea76677837398218c2deb6018d): existing local Single Folder Core application activation retains one fresh publish/staging, direct in-place transfer, and skips unchanged or explicitly preserved files. A prior ownership catalog is not required for a changed overlapping file only when an existing exclusive IIS target and matching published startup entry are established, the optional extended verification policies are OFF, and the operator explicitly approves the actual collision scope (GUI default-No prompt; CLI exact --confirm-overlay-target). First install, recovery, specialized technology contracts and stronger verification modes retain their existing fail-closed paths. The current attempt records approved old/new hashes; interrupted retries inherit approval only for the exact approved transition; committed authority is cleared after successful transfer. Unmatched and protected data are never authorized for deletion; previously verified retirement rules remain. Mandatory per-file transfer/recovery checks remain, but copied files no longer get a redundant staging hash read before the verified temporary-file replacement. Bounded sharing/lock violation retry rechecks target and original bytes; logs distinguish produced publish from activation and count actual transfers/skips. Existing physical path and pool profile setting cannot be rewritten by repeat deployment; an unmet DataProtection Load User Profile requirement is rejected before STOP. Existing keyring/data ACL and database binding safeguards remain. Local Single Folder CLI SQL deploy now verifies the existing catalog after publish and refuses implicit creation; duplicate CLI staging qualification removed in favor of the activation boundary. Prepared publish retains its no-build path. No Windows build, tests, IIS, SQL, performance or deployment executed.",
+      "previousImplementationCommit": "76c3a42aba63619565e8dedd3eed36f34337d2f6"
     }
   ],
   "validation": {
@@ -352,7 +354,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "Inspected the optional defaults, explicit setting controls, effective rollback predicate, backup stage gate, journal-based rejection and GUI/CLI paths. Source guards added but not executed; no Windows build, IIS, SQL, backup or deployment operations performed.",
+    "staticReview": "Stage 8: inspected the source diff and existing IIS target, direct publish, minimal transfer, collision ownership, retry, keyring, GUI and CLI integration paths. Stage 7 policy remains opt-in. No application build, test, Publish, Deploy, SQL, IIS or benchmark was executed; candidate remains NOT_ACCEPTED.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -364,7 +366,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "f4ac975727df6070144f766e59367c52fa65fb20",
+  "latestSourceCommit": "2f0a58602b2a19ea76677837398218c2deb6018d",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -372,7 +374,8 @@
     "V349-IIS-05 is implemented pending build and isolated Windows test; recognized database files/recovery markers inside inetpub and unsafe paths block cleanup. Standard directory shells retained. Configuration backup is not a file backup. No full IIS reinstall or restoration of factory files/settings is performed.",
     "Three latest changes are implemented pending validation. Prior unresolved recovery/legacy warnings are deliberately retained; no retroactive clearance without proof.",
     "Historical 17-section scope audit started against current source; original complete handoff and product/runtime evidence still needed. Windows build/test and performance NOT_RUN.",
-    "Backup menu operations require a saved local profile and no running operation. No version bump or release acceptance."
+    "Backup menu operations require a saved local profile and no running operation. No version bump or release acceptance.",
+    "Stage 8 changes are source-only. Explicit collision approval is available only for matching existing local Single Folder Core applications with optional extended verification OFF; missing/corrupt recovery evidence, unrelated startup identity and specialized contracts remain fail-closed. Mandatory per-file transfer integrity and recovery hashes remain. Existing keyring/data ACL and DB-binding safeguards remain. Actual collision and lock/retry behavior, build and Windows performance still require owner validation."
   ],
   "historicalScopeAudit": {
     "baselineScope": "Report/Project-Evolution-V347.json scope and remainingV346; Report/Project-Evolution-V346.json remaining; current exact source blobs",
@@ -489,7 +492,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "SEVENTH_STAGE_PENDING_VALIDATION",
+    "status": "EIGHTH_STAGE_PENDING_VALIDATION",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -504,6 +507,6 @@
       "V349-PERF-01",
       "V349-DEP-01"
     ],
-    "currentSourceCommit": "f4ac975727df6070144f766e59367c52fa65fb20"
+    "currentSourceCommit": "2f0a58602b2a19ea76677837398218c2deb6018d"
   }
 }

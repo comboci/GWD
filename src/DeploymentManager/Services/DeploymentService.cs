@@ -22,6 +22,9 @@ public sealed partial class DeploymentService
     private string? _activeRollbackManifestSha;
     private string? _activeDisplacedFolder;
     private string? _activeDisplacedTarget;
+    private string? _v345CreatedStage;
+    private string? _v345DisposableStage;
+    private List<PostSuccessArtifactCleanup.Entry>? _v345StageEntries;
     public DeploymentService(CommandRunner runner, SqlServerService sql, AppDataService appData) { _runner = runner; _sql = sql; _appData = appData; }
 
     private IisDeploymentAttempt? _iisAttempt;
@@ -67,12 +70,12 @@ public sealed partial class DeploymentService
             {
                 if (!string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) || !Directory.Exists(profile.HostingRoot))
                     throw new IOException("Automatic full recovery requires an existing, exclusively owned Single Folder target; ambiguous or missing payload retained.");
+                if (!profile.CreateBackupBeforeDeployment || !profile.KeepPreviousDeploymentForRollback)
+                    throw new IOException("RECOVERY_BACKUP_REQUIRED: explicitly enable Backup Previous Build and Keep Previous Deployment before retrying recovery; IIS was not changed.");
                 _iisAttempt.RequireFullRedeploy();
                 // Prepared publish already performs a complete replacement; it
                 // may not have a source project from which to rebuild.
                 if (profile.BuildMode != "Prepared IIS Publish") profile.BuildMode = "Full IIS Deploy";
-                profile.CreateBackupBeforeDeployment = true;
-                profile.KeepPreviousDeploymentForRollback = true;
                 _runner.Report("[RECOVERY] Previous incomplete deployment detected. Full replacement selected; verified backup and rollback retention mandatory.");
             }
         }
@@ -519,7 +522,8 @@ public sealed partial class DeploymentService
         return Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity)));
     }
 
-    private SmartDeployState ComputeSmartState(DeploymentProfile profile, string frontendOutputHash = "")
+    private SmartDeployState ComputeSmartState(DeploymentProfile profile, string frontendOutputHash = "",
+        IReadOnlyDictionary<string, string>? verifiedSourceFiles = null)
     {
         // One fresh, pruned inventory supplies all source fingerprint groups.
         // Never reuse a previous deployment's inventory or verified manifest here.
@@ -592,11 +596,27 @@ public sealed partial class DeploymentService
                 || rel.EndsWith(".sh", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(name, "global.json", StringComparison.OrdinalIgnoreCase);
         }
-        var digests = HashFingerprintGroups(root, new[]
+        var groups = new[]
         {
             frontendFiles.ToArray(), dependencyFiles.ToArray(), backendInputs,
             backendInputs.Where(MigrationInput).ToArray(), backendInputs.Where(BackendDependencyInput).ToArray()
-        }, _runner.Report);
+        };
+        // Same-operation workspace verification has already read every included
+        // source byte. Local state uses a separate, domain-tagged digest schema.
+        // Never import a prior operation's manifest or trust size/timestamps.
+        string[] digests;
+        if (verifiedSourceFiles is not null &&
+            new HashSet<string>(inventory.Select(file => Path.GetRelativePath(root, file).Replace('\\', '/')),
+                StringComparer.OrdinalIgnoreCase).SetEquals(verifiedSourceFiles.Keys))
+        {
+            digests = groups.Select(group => FastDigest(group.OrderBy(file => file, StringComparer.Ordinal)
+                .Select(file => {
+                    var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+                    return new { Path = relative, Sha256 = verifiedSourceFiles[relative] };
+                }).ToArray())).ToArray();
+            _runner.Report("[FINGERPRINT] Same-operation verified SHA256 inventory reused; no file-byte reread for grouped local fingerprint.");
+        }
+        else digests = HashFingerprintGroups(root, groups, _runner.Report);
         var sourceVersion = TryReadSourceVersionFromInventory(profile, inventory);
         // Re-enumerate names, not bytes, to reject added/removed/renamed/linked
         // inputs during grouping. This is not a claim of an atomic filesystem
@@ -618,7 +638,9 @@ public sealed partial class DeploymentService
         var repository = string.IsNullOrWhiteSpace(profile.DeploymentRepositoryFolder) ? profile.InstallerCacheFolder : profile.DeploymentRepositoryFolder;
         var keySeed = $"{profile.ApplicationName}|{Path.GetFullPath(profile.SourceFolder).TrimEnd('\\')}|{Path.GetFileName(profile.ApiProjectPath)}";
         var key = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(keySeed)))[..20];
-        var root = Path.Combine(repository, "BuildState", SanitizeFolderName(profile.ApplicationName));
+        var root = profile.BuildMode == "Fast Local Test"
+            ? Path.Combine(_appData.Root, "LocalBuildState", profile.LocalBuildConfiguration)
+            : Path.Combine(repository, "BuildState", SanitizeFolderName(profile.ApplicationName));
         Directory.CreateDirectory(root);
         return Path.Combine(root, key + ".json");
     }
@@ -629,6 +651,7 @@ public sealed partial class DeploymentService
         {
             var path = GetPersistentSmartStatePath(profile);
             if (File.Exists(path)) return JsonSerializer.Deserialize<SmartDeployState>(File.ReadAllText(path));
+            if (profile.BuildMode == "Fast Local Test") return null;
             // V14.26/14.27 compatibility: import the old hosted state once.
             var legacy = Path.Combine(profile.HostingRoot, ".smart-deploy-state.json");
             return File.Exists(legacy) ? JsonSerializer.Deserialize<SmartDeployState>(File.ReadAllText(legacy)) : null;
@@ -648,9 +671,8 @@ public sealed partial class DeploymentService
             throw new IOException("FAST_BASELINE_UNVERIFIED: an unresolved, unmodified IIS attempt is required.");
         attempt.AssertOwnership();
         if (!string.Equals(profile.TargetMode, "Local Server", StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase)
-            || !profile.CreateBackupBeforeDeployment || !profile.KeepPreviousDeploymentForRollback)
-            throw new IOException("FAST_BASELINE_UNVERIFIED: local Single Folder deployment with backup and rollback retention explicitly enabled is required.");
+            || !string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase))
+            throw new IOException("FAST_BASELINE_UNVERIFIED: an exclusively owned local Single Folder deployment is required.");
         if (_activeRollbackFolder is not null || _activeDisplacedFolder is not null
             || _activeDisplacedTarget is not null)
             throw new IOException("FAST_BASELINE_UNVERIFIED: a prior/in-progress rollback or displaced release is still owned by the engine.");
@@ -1046,9 +1068,19 @@ public sealed partial class DeploymentService
     public async Task<string> PublishAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
         PortfolioDeployment.RequireGenericTarget(profile);
+        _v345CreatedStage = null;
+        _v345DisposableStage = null;
+        _v345StageEntries = null;
+        profile.DependencyResolutionMode = NormalizeDependencyMode(profile.DependencyResolutionMode);
+        profile.OfflineBuild = IsOfflineOnly(profile);
+        var trace = new BuildPerformanceTrace(profile.BuildMode, profile.DependencyResolutionMode);
+        LastPerformanceSnapshot = trace;
+        try
+        {
         if(profile.BuildMode!="Prepared IIS Publish")
         {
-            var source=GenericSourceDiscovery.Inspect(profile.SourceFolder,profile.ApiProjectPath,ct);
+            var source=trace.Measure("Source discovery", () => GenericSourceDiscovery.Inspect(profile.SourceFolder,profile.ApiProjectPath,ct),
+                "Rechecks selected source and actual project contract at execution boundary.");
             if(!source.Ready)
             {
                 var technology=GetTechnologyPackagePlan(source);
@@ -1068,31 +1100,41 @@ public sealed partial class DeploymentService
             if(!qualified.CanPrepare||qualified.Strategy!=TechnologyBuildStrategy.DotNetPublish)
                 throw new IOException("Source package plan is not qualified: "+qualified.Detail);
         }
-        DatabaseContract.RequireSelection(profile);
-        if(profile.DatabaseMode==DatabaseContract.Local && profile.BuildMode!="Fast Local Test")DatabaseContract.RequireLocalFile(profile);
+        if (profile.BuildMode != "Fast Local Test")
+        {
+            DatabaseContract.RequireSelection(profile);
+            if (profile.DatabaseMode == DatabaseContract.Local) DatabaseContract.RequireLocalFile(profile);
+        }
         _lastPreparedState = null;
         _pendingFastArtifact = null;
         _fastArtifactReused = false;
         _fastFullFallback = false;
         IReadOnlyDictionary<string, string>? verifiedFastInputs = null;
         var incomingProfile = profile;
-        profile.DependencyResolutionMode = NormalizeDependencyMode(profile.DependencyResolutionMode);
-        profile.OfflineBuild = IsOfflineOnly(profile);
-        var trace = new BuildPerformanceTrace(profile.BuildMode, profile.DependencyResolutionMode);
-        LastPerformanceSnapshot = trace;
-        try
-        {
         // Future Git updates must finish in Incoming before entering this pipeline.
         // Keep the workspace exclusively owned through verification and publish.
         // V74: validate source provenance before copying anything to the stable workspace.
         if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase) &&
             string.Equals(profile.GitSourceVerificationMode, "Strict", StringComparison.OrdinalIgnoreCase))
-            VerifyIncomingGitProvenance(profile);
+            trace.Measure("Git verification", () => VerifyIncomingGitProvenance(profile), "Strict incoming Git provenance verification.");
         else
+        {
+            trace.AddSkipped("Git verification", "Strict Git verification is disabled by the saved profile.");
             _runner.Report("[SOURCE] Git verification OFF; source path and workspace SHA256 controls remain active.");
-        _runner.Report("[PREPARE] Acquiring stable workspace lease...");
-        using var workspaceLease = AcquireWorkspaceLease(profile);
-        if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase))
+        }
+        var directCheckout = profile.BuildMode == "Fast Local Test" && profile.DirectCheckoutBuild;
+        _runner.Report(directCheckout ? "[LOCAL] Direct checkout build writes generated build outputs to the selected source." : "[PREPARE] Acquiring stable workspace lease...");
+        using var workspaceLease = directCheckout ? AcquireDirectCheckoutLease(profile) : AcquireWorkspaceLease(profile);
+        if (directCheckout)
+        {
+            var clone = JsonSerializer.Deserialize<DeploymentProfile>(JsonSerializer.Serialize(profile))
+                ?? throw new IOException("Could not clone local build profile.");
+            clone.SourceFolder = ResolveCanonicalSourceRoot(profile.SourceFolder, profile.ApiProjectPath);
+            DeploymentPathSafety.Normalize(clone.SourceFolder);
+            profile = clone;
+            trace.AddSkipped("Stable workspace sync", "Direct checkout explicitly selected; compiler uses this checkout's incremental caches.");
+        }
+        else if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase))
         {
             var incoming = profile.SourceFolder;
             _runner.Report("[WORKSPACE] Starting required source/workspace verification. Completed advisory prefetch may supply the initial snapshot only.");
@@ -1106,6 +1148,20 @@ public sealed partial class DeploymentService
         }
         if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase))
             VerifyBuildSourceIdentity(profile);
+        if (profile.BuildMode == "Fast Local Test")
+        {
+            if (profile.LocalBuildConfiguration is not ("Debug" or "Release"))
+                throw new IOException("Unsupported local build configuration.");
+            var localRoot = Path.Combine(_appData.Root, "LocalTestResults");
+            DeploymentPathSafety.RequireSeparate(localRoot, profile.SourceFolder);
+            DeploymentPathSafety.Normalize(localRoot);
+            Directory.CreateDirectory(localRoot);
+            var localOutput = Path.Combine(localRoot, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(localOutput);
+            await BuildFastLocalTestAsync(profile, localOutput, trace, ct, verifiedFastInputs);
+            RegisterLocalTestCleanup(profile, localOutput);
+            return localOutput;
+        }
         var version = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N");
         var stagingRoot = Path.Combine(profile.DeploymentRoot, "Staging");
         var output = Path.Combine(stagingRoot, version);
@@ -1118,6 +1174,7 @@ public sealed partial class DeploymentService
             Directory.CreateDirectory(output);
             File.WriteAllText(Path.Combine(output, ".deployment-incomplete"), DateTime.Now.ToString("O"));
         }, "Creates a unique publish staging folder; other attempts and retained staging are preserved.");
+        _v345CreatedStage = output;
         _runner.Report($"[DEPLOY] Building into staging folder: {output}");
         _runner.Report($"[BUILD] Build mode: {profile.BuildMode}");
         if (string.Equals(profile.BuildMode, "Fast IIS Update", StringComparison.OrdinalIgnoreCase))
@@ -1128,15 +1185,10 @@ public sealed partial class DeploymentService
         if (profile.OfflineBuild)
             _runner.Report("[OFFLINE] Internet NuGet/npm dependency retrieval is disabled for build stages. Change-aware modes may skip restore/build when the fingerprint proves it safe.");
 
-        if (string.Equals(profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase))
-        {
-            await BuildFastLocalTestAsync(profile, output, trace, ct);
-            return output;
-        }
-
         // V296 uses only a verified pre-activation artifact, never a copy of
         // live hosted content. The older hosted-reuse branches remain disabled.
-        var fastProof = await TryCaptureFastProofAsync(incomingProfile, profile, verifiedFastInputs, ct);
+        var fastProof = await trace.MeasureAsync("Fast artifact proof", () => TryCaptureFastProofAsync(incomingProfile, profile, verifiedFastInputs, ct),
+            "Captures source, workspace and toolchain proof and records fallback reasons.");
         if (profile.BuildMode == "Fast IIS Update" && fastProof is not null)
         {
             var reused = await TryPrepareFastArtifactAsync(profile, fastProof, output, trace, ct);
@@ -1155,6 +1207,7 @@ public sealed partial class DeploymentService
                 if (Directory.Exists(output)) throw new IOException("Fallback staging path already exists.");
                 Directory.CreateDirectory(output);
                 File.WriteAllText(Path.Combine(output, ".deployment-incomplete"), DateTime.Now.ToString("O"));
+                _v345CreatedStage = output;
             }
         }
         if (profile.BuildMode == "Fast IIS Update")
@@ -1647,6 +1700,17 @@ public sealed partial class DeploymentService
         return removed;
     }
 
+    private FileStream AcquireDirectCheckoutLease(DeploymentProfile profile)
+    {
+        var root = DeploymentPathSafety.Normalize(ResolveCanonicalSourceRoot(profile.SourceFolder, profile.ApiProjectPath));
+        var locks = Path.Combine(_appData.Root, "LocalBuildLocks");
+        DeploymentPathSafety.RequireSeparate(root, locks);
+        DeploymentPathSafety.Normalize(locks);
+        Directory.CreateDirectory(locks);
+        var key = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root.ToUpperInvariant())));
+        return new FileStream(Path.Combine(locks, key + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    }
+
     private static FileStream? AcquireWorkspaceLease(DeploymentProfile profile)
     {
         if (string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase)) return null;
@@ -1745,13 +1809,31 @@ public sealed partial class DeploymentService
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
-    private async Task BuildFastLocalTestAsync(DeploymentProfile profile, string output, BuildPerformanceTrace trace, CancellationToken ct)
+    private async Task BuildFastLocalTestAsync(DeploymentProfile profile, string output, BuildPerformanceTrace trace, CancellationToken ct,
+        IReadOnlyDictionary<string, string>? verifiedSourceFiles = null)
     {
         if (!File.Exists(profile.ApiProjectPath))
             throw new FileNotFoundException("ASP.NET Core project was not found.", profile.ApiProjectPath);
 
         _runner.Report("[LOCAL] Fast Local Test: no dotnet publish, IIS staging/activation, file deployment, or rollback preparation will run.");
-        var current = trace.Measure("Fast fingerprint scan", () => ComputeSmartState(profile), "Hashes frontend/backend/dependency/migration source state.");
+        var current = trace.Measure("Fast fingerprint scan", () => ComputeSmartState(profile, verifiedSourceFiles: verifiedSourceFiles),
+            "Uses the same-operation verified workspace inventory when complete; direct checkout hashes current source bytes.");
+        var clientFolder = profile.RequiresNode ? FindClientFolder(profile)
+            ?? throw new IOException("Node.js is required but no associated frontend was found.") : null;
+        var toolchain = clientFolder is not null
+            ? await trace.MeasureAsync("Local toolchain validation", () => FastToolchainHashAsync(profile, clientFolder, ct), "Checks actual SDK, Node, npm and environment identity.")
+            : (await _runner.RunCheckedAsync(EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe"),
+                "--version", profile.SourceFolder, ct)).Output.Trim();
+        current = current with { ConfigurationHash = FastDigest(new { current.ConfigurationHash, toolchain,
+            profile.LocalBuildConfiguration, profile.DirectCheckoutBuild, Fingerprint = "V345-local-v1" }) };
+        string FrontendOutputEvidence()
+        {
+            if (clientFolder is null) return "";
+            var folder = ResolveFrontendOutputFolder(clientFolder);
+            if (folder is null || !Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Any()) return "";
+            DeploymentPathSafety.RequirePlainTree(folder);
+            return FastDigest(new { Path = Path.GetFullPath(folder), Hash = HashDirectory(folder) });
+        }
         var previous = trace.Measure("Read previous build state", () => ReadSmartState(profile), "Loads the last successful change-aware state.");
         if (previous is not null && (previous.FingerprintSchemaVersion != CurrentFingerprintSchemaVersion
             || string.IsNullOrWhiteSpace(previous.ConfigurationHash)))
@@ -1772,7 +1854,13 @@ public sealed partial class DeploymentService
         // Unknown backend-side scripts/config may also feed the frontend build.
         // Rebuild both components on any such input change instead of silently
         // trusting an unchanged ClientApp-only hash.
-        var frontendWorkRequired = frontendChanged || dependenciesChanged || backendChanged;
+        var frontendOutput = FrontendOutputEvidence();
+        var frontendHealth = clientFolder is not null
+            ? trace.Measure("Frontend cache health", () => CheckFrontendDependenciesFast(clientFolder), "Required tools and local node_modules readiness.")
+            : (Ok: true, Detail: "No frontend.");
+        var frontendWorkRequired = frontendChanged || dependenciesChanged || backendChanged ||
+            (clientFolder is not null && (!frontendHealth.Ok || string.IsNullOrWhiteSpace(frontendOutput) ||
+                !string.Equals(frontendOutput, previous?.FrontendOutputHash, StringComparison.Ordinal)));
         _runner.Report($"[LOCAL] Frontend changed: {frontendChanged}; Backend changed: {backendChanged}; Dependencies changed: {dependenciesChanged}");
 
         var frontendInstalledDuringValidation = false;
@@ -1792,9 +1880,11 @@ public sealed partial class DeploymentService
 
         if (profile.RequiresNode && frontendWorkRequired)
         {
-            var client = FindClientFolder(profile) ?? throw new InvalidOperationException("Node.js is required but no package.json was found under the selected source.");
+            var client = clientFolder!;
             var npm = EnvironmentService.ResolveExecutable("npm.cmd", @"C:\Program Files\nodejs\npm.cmd");
-            var health = trace.Measure("Frontend dependency check", () => CheckFrontendDependenciesFast(client), "Fast local node_modules/tool validation.");
+            var health = frontendInstalledDuringValidation
+                ? trace.Measure("Frontend dependency check", () => CheckFrontendDependenciesFast(client), "Checks actual locked install.")
+                : frontendHealth;
             if (!health.Ok || (dependenciesChanged && !frontendInstalledDuringValidation))
                 await trace.MeasureAsync("Frontend dependency repair", () => RepairFrontendDependenciesAsync(npm, client, profile, ct), "Repairs only an incomplete or changed frontend dependency set.");
             else if (frontendInstalledDuringValidation)
@@ -1808,7 +1898,8 @@ public sealed partial class DeploymentService
             trace.AddSkipped("Frontend build", profile.RequiresNode ? "Frontend and dependency fingerprints unchanged." : "Project does not require Node.js.");
         }
 
-        if (backendChanged)
+        // Always invoke MSBuild. Fingerprint equality does not prove that the
+        // required compiler outputs still exist or that the compiler cache is valid.
         {
             var dotnet = EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
             // A prior dependency-ready receipt is not a restore of today's Debug graph.
@@ -1822,12 +1913,16 @@ public sealed partial class DeploymentService
                     : NormalizeDependencyMode(profile.DependencyResolutionMode) == "Hybrid" ? WriteNugetConfig(profile, offlineOnly: false) : null;
                 var args = BuildSourceRestoreArguments(profile, paths.NugetPackages, config, offlineOnly);
                 await trace.MeasureAsync("dotnet local restore", () => _runner.RunCheckedAsync(dotnet, args, profile.SourceFolder, ct),
-                    "Restore the actual Debug graph once, using the selected dependency policy.");
+                    "Restore the selected configuration graph once, using the selected dependency policy.");
                 restoredThisInvocation = true;
             }
             else
-                trace.AddSkipped("dotnet local restore", "Debug restore already completed by Offline Package Validation in this invocation.");
-            var buildArguments = $"build \"{profile.ApiProjectPath}\" -c Debug --no-restore -p:SkipClientBuild=true --verbosity minimal";
+                trace.AddSkipped("dotnet local restore", "Selected-configuration restore already completed by Offline Package Validation in this invocation.");
+            var buildArguments = $"build \"{profile.ApiProjectPath}\" -c {profile.LocalBuildConfiguration} --no-restore -p:SkipClientBuild=true --verbosity minimal";
+            // Direct checkout does not get the synchronizer's updated-input
+            // timestamps. A changed content fingerprint must defeat stale MSBuild
+            // timestamp-based incremental results (even if length/time match).
+            if (profile.DirectCheckoutBuild && (backendChanged || frontendWorkRequired)) buildArguments += " --no-incremental";
             await trace.MeasureAsync("dotnet incremental build", async () =>
             {
                 var first = await _runner.RunAsync(dotnet, buildArguments, profile.SourceFolder, ct);
@@ -1844,17 +1939,16 @@ public sealed partial class DeploymentService
                 if (retry.ExitCode != 0)
                     throw new InvalidOperationException($"Static Web Assets repair was attempted once during Fast Local Test, but dotnet build still failed with code {retry.ExitCode}.\r\n{retry.Error}\r\n{retry.Output}");
                 _runner.Report("[STATIC-ASSETS] Fast Local Test recovery build succeeded.");
-            }, "Incremental Debug build; repairs stale generated Static Web Assets metadata and retries once when required. dotnet publish is intentionally not used.");
+            }, "MSBuild incremental build; repairs stale generated Static Web Assets metadata and retries once when required. dotnet publish is intentionally not used.");
         }
-        else
-        {
-            trace.AddSkipped("dotnet incremental build", "Backend and migration fingerprints unchanged.");
-        }
-
         trace.AddSkipped("dotnet publish", "Fast Local Test never publishes.");
         trace.AddSkipped("IIS activation", "Fast Local Test does not modify IIS.");
         trace.AddSkipped("Rollback preparation", "No hosted files were changed.");
-        var finalState = current with { DependenciesValidated = dependenciesReady || !profile.OfflineBuild };
+        var finalFrontendOutput = FrontendOutputEvidence();
+        if (clientFolder is not null && string.IsNullOrWhiteSpace(finalFrontendOutput))
+            throw new IOException("Frontend build output is missing or empty.");
+        var finalState = current with { DependenciesValidated = dependenciesReady || !profile.OfflineBuild,
+            FrontendOutputHash = finalFrontendOutput };
         trace.Measure("Write local build state", () => CommitPersistentSmartState(profile, finalState), "Commits fingerprints only after all required local builds succeed.");
         WriteSmartState(output, finalState);
         _runner.Report("[LOCAL] Fast Local Test completed successfully. Source compiled as required; no deployment was performed.");
@@ -1901,7 +1995,9 @@ public sealed partial class DeploymentService
         var cache = GetFastCachePaths(profile).NpmCache;
         Directory.CreateDirectory(cache);
         var mode = NormalizeDependencyMode(profile.DependencyResolutionMode);
-        var arguments = BuildNpmInstallArguments(mode, cache, "install", ignoreScripts: false);
+        var command = File.Exists(Path.Combine(clientFolder, "package-lock.json")) ||
+            File.Exists(Path.Combine(clientFolder, "npm-shrinkwrap.json")) ? "ci" : "install";
+        var arguments = BuildNpmInstallArguments(mode, cache, command, ignoreScripts: false);
         if (mode == "Offline Only")
         {
             _runner.Report($"[FRONTEND] Frontend Strategy: Offline Only. Shared npm cache: {cache}");
@@ -2016,7 +2112,8 @@ public sealed partial class DeploymentService
     {
         if (offlineOnly && string.IsNullOrWhiteSpace(config))
             throw new InvalidOperationException("Offline restore requires an explicit local-only NuGet configuration.");
-        var configuration = profile.BuildMode == "Fast Local Test" ? "Debug" : "Release";
+        var configuration = profile.BuildMode == "Fast Local Test" ? profile.LocalBuildConfiguration : "Release";
+        if (configuration is not ("Debug" or "Release")) throw new IOException("Unsupported build configuration.");
         if(!offlineOnly && NormalizeDependencyMode(profile.DependencyResolutionMode)=="Neutral")
         {
             if(!string.IsNullOrWhiteSpace(config))throw new InvalidOperationException("Neutral restore cannot inject a GWD NuGet configuration.");
@@ -2534,10 +2631,7 @@ public sealed partial class DeploymentService
         // data or application configuration may be overlaid into that inventory.
         var persistentDirectories = browser||classic ? Array.Empty<string>() : GetPersistentDirectories(profile, target);
         if (persistentDirectories.Length > 0)
-        {
-            profile.CreateBackupBeforeDeployment = true;
-            profile.KeepPreviousDeploymentForRollback = true;
-        }
+            RequireExplicitBackupForPersistentData(profile);
         var rollback = profile.CreateBackupBeforeDeployment ? CreateUniqueRollbackFolder(profile) :
             Path.Combine(GetRollbackRoot(profile), "unused-" + Guid.NewGuid().ToString("N"));
         DeploymentPathSafety.RequireSeparate(rollback, target);
@@ -2636,7 +2730,10 @@ public sealed partial class DeploymentService
             try
             {
                 if(_initialProvisionPending is not null)RequireInitialStaging(stagingFolder,ct);
-                CopyDirectory(stagingFolder, preparedRelease, ct);
+                var disposableEntries = _v345CreatedStage is not null && PathsEqual(_v345CreatedStage, stagingFolder)
+                    && !ShouldRetainFastArtifact(stagingFolder) ? new List<PostSuccessArtifactCleanup.Entry>() : null;
+                CopyDirectory(stagingFolder, preparedRelease, ct, disposableEntries);
+                _v345StageEntries = disposableEntries;
                 if(_initialProvisionPending is { } initial)
                 {
                     if(!_initialProvisionVerified||_initialProvisionSiteId is not long initialId)
@@ -2731,7 +2828,13 @@ public sealed partial class DeploymentService
             {
                 if (ShouldRetainFastArtifact(stagingFolder))
                     _runner.Report("[FAST][CACHE] Verified build candidate retained in isolated staging pending successful commit.");
-                else Directory.Delete(stagingFolder, recursive: true);
+                else if (_v345StageEntries is not null && _v345CreatedStage is not null &&
+                    PathsEqual(_v345CreatedStage, stagingFolder))
+                {
+                    _v345DisposableStage = stagingFolder;
+                    _runner.Report("[CLEANUP] Owned consumed staging queued only after successful health and recovery resolution.");
+                }
+                else _runner.Report("[CLEANUP] Unqualified staging retained for manual review.");
             }
             catch (Exception cleanupEx)
             {
@@ -3282,108 +3385,45 @@ public sealed partial class DeploymentService
         // Retain recovery ownership until the attempt journal and markers resolve.
         // A later COMMIT/Resolve failure must still be able to restore this backup.
         CleanupPreviousDeployments(profile, currentPublishFolder);
+        RegisterSuccessfulStagingCleanup(profile, currentPublishFolder);
     }
 
     public void CleanupCommittedAttempt(DeploymentProfile profile)
     {
-        // A full deployment can contain app-owned data not described by its
-        // profile. Never garbage-collect the previous tree or backup automatically.
-        if (profile.BuildMode != "Fast IIS Update" || _iisAttempt is { RequiresFullRedeploy: true } ||
-            _fastArtifactReused || _fastFullFallback ||
-            (profile.PreserveProductionDirectories?.Length ?? 0) > 0 ||
-            (!string.IsNullOrWhiteSpace(_activeDisplacedFolder) && GetPersistentDirectories(profile, _activeDisplacedFolder).Length > 0))
-        {
-            _runner.Report("[DATA] Previous payload and backup retained; explicit reviewed cleanup only.");
-            return;
-        }
-        // Journal resolution alone is not evidence that every recovery marker was
-        // removed: Resolve can retain a marker after a cleanup I/O failure.
-        // Fail closed and keep the previous payload and backup for manual review.
-        if (_iisAttempt is null || !_iisAttempt.RecoveryMarkersClearedForCleanup())
-        {
-            _runner.Report("[CLEANUP] Recovery markers not fully cleared/verified; previous release and backup retained for manual review.");
-            return;
-        }
-        // Called only after successful health, release verification and IIS attempt resolution.
-        // Do not enumerate or delete unrelated historical artifacts.
+        // V345: backups and previous payloads are not automatic retention targets.
+        // An unknown application may own unique data outside the declared paths.
+        // Even when Keep Previous is OFF, retain an unqualified displaced tree.
+        _runner.Report("[DATA] Previous payload and backup retained; explicit reviewed cleanup only.");
+        if (_iisAttempt is null || !_iisAttempt.RecoveryMarkersClearedForCleanup()) return;
         var displaced = _activeDisplacedFolder;
         var target = _activeDisplacedTarget;
-        if (!string.IsNullOrWhiteSpace(displaced) && !string.IsNullOrWhiteSpace(target) && Directory.Exists(displaced))
+        if (profile.KeepPreviousDeploymentForRollback &&
+            !string.IsNullOrWhiteSpace(displaced) && !string.IsNullOrWhiteSpace(target) &&
+            Directory.Exists(displaced))
         {
             DeploymentPathSafety.RequireApplicationDirectory(target);
-            DeploymentPathSafety.RequirePlainTree(displaced);
-            if (PathsEqual(displaced, target) || !Directory.Exists(target))
-                throw new IOException("Cleanup refused: active IIS payload cannot be positively distinguished.");
-            if (!profile.KeepPreviousDeploymentForRollback)
-            {
-                Directory.Delete(displaced, recursive: true);
-                _runner.Report("[CLEANUP] Removed current-attempt displaced release: " + displaced);
-            }
-            else
-            {
-                File.WriteAllText(Path.Combine(displaced, ".gwd-retained-by-manager"), Path.GetFullPath(target));
-                _runner.Report("[CLEANUP] Retained previous release for manual rollback: " + displaced);
-                EnforceOwnedPreviousReleaseLimit(profile, target);
-            }
+            DeploymentPathSafety.RequireSeparate(displaced, target);
+            DeploymentPathSafety.Normalize(displaced);
+            if (!Directory.Exists(target)) throw new IOException("Active IIS payload not verified.");
+            var marker = DeploymentPathSafety.RelativeFile(displaced, ".gwd-retained-by-manager");
+            if (!File.Exists(marker)) File.WriteAllText(marker, Path.GetFullPath(target));
         }
-        // Enforce the configured limit even when this attempt did not displace a release.
-        // Only explicitly manager-owned previous releases are eligible; legacy folders stay untouched.
-        if (profile.KeepPreviousDeploymentForRollback &&
-            string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase))
-        {
-            var activeTarget = ResolveActivePublishFolder(profile);
-            DeploymentPathSafety.RequireApplicationDirectory(activeTarget);
-            if (Directory.Exists(activeTarget))
-                EnforceOwnedPreviousReleaseLimit(profile, activeTarget);
-        }
-        _activeDisplacedFolder = null;
-        _activeDisplacedTarget = null;
-        var backup = _activeRollbackFolder;
-        if (!string.IsNullOrWhiteSpace(backup) && Directory.Exists(backup))
-        {
-            if (!profile.KeepPreviousDeploymentForRollback)
-            {
-                DeploymentPathSafety.RequirePlainTree(backup);
-                Directory.Delete(backup, recursive: true);
-                if (File.Exists(backup + ".complete.json")) File.Delete(backup + ".complete.json");
-                _runner.Report("[CLEANUP] Removed current-attempt backup: " + backup);
-            }
-            else _runner.Report("[CLEANUP] Retained current-attempt backup: " + backup);
-        }
-        _activeRollbackFolder = null;
-        _activeRollbackManifestSha = null;
     }
 
-    private void EnforceOwnedPreviousReleaseLimit(DeploymentProfile profile, string target)
+    private static void RequireExplicitBackupForPersistentData(DeploymentProfile profile)
     {
-        // Only this application's explicitly marked displaced releases are eligible.
-        // Legacy gwd-previous folders are never silently adopted or deleted.
-        var parent = Path.GetDirectoryName(target);
-        if (string.IsNullOrWhiteSpace(parent) || !Directory.Exists(parent)) return;
-        var prefix = Path.GetFileName(target) + ".gwd-previous-*";
-        var owned = new List<string>();
-        foreach (var path in Directory.EnumerateDirectories(parent, prefix, SearchOption.TopDirectoryOnly))
+        if (!profile.CreateBackupBeforeDeployment || !profile.KeepPreviousDeploymentForRollback)
+            throw new IOException("PERSISTENT_DATA_BACKUP_REQUIRED: enable Backup Previous Build and Keep Previous Deployment explicitly before deployment; no automatic policy change is permitted.");
+    }
+
+    // CLI must run the same policy before its legacy STOP/backup path.
+    public void ValidatePreviousPayloadBackupPolicy(DeploymentProfile profile, string? previousSitePath)
+    {
+        if (string.IsNullOrWhiteSpace(previousSitePath) || !Directory.Exists(previousSitePath)) return;
+        if (!profile.CreateBackupBeforeDeployment || !profile.KeepPreviousDeploymentForRollback)
         {
-            var marker = Path.Combine(path, ".gwd-retained-by-manager");
-            if (!File.Exists(marker)) continue;
-            try
-            {
-                if (PathsEqual(File.ReadAllText(marker).Trim(), target))
-                    owned.Add(path);
-            }
-            catch (Exception ex) { _runner.Report("[CLEANUP] Ignored invalid ownership marker: " + ex.Message); }
-        }
-        var keep = Math.Clamp(profile.PreviousDeploymentRetentionCount, 1, 20);
-        foreach (var obsolete in owned.OrderByDescending(Directory.GetLastWriteTimeUtc).Skip(keep))
-        {
-            try
-            {
-                DeploymentPathSafety.RequirePlainTree(obsolete);
-                if (PathsEqual(obsolete, target) || !Directory.Exists(target)) continue;
-                Directory.Delete(obsolete, recursive: true);
-                _runner.Report("[CLEANUP] Removed manager-owned release beyond retention limit: " + obsolete);
-            }
-            catch (Exception ex) { _runner.Report("[CLEANUP] Retention warning for " + obsolete + ": " + ex.Message); }
+            if (GetPersistentDirectories(profile, previousSitePath).Length > 0)
+                RequireExplicitBackupForPersistentData(profile);
         }
     }
 
@@ -4350,15 +4390,17 @@ public sealed partial class DeploymentService
             throw new IOException("Recovery payload SHA256/directory inventory mismatch: " + root);
     }
 
-    private static void CopyDirectory(string sourceDir, string destinationDir, CancellationToken ct = default)
+    private static void CopyDirectory(string sourceDir, string destinationDir, CancellationToken ct = default,
+        List<PostSuccessArtifactCleanup.Entry>? copiedEntries = null)
     {
         DeploymentPathSafety.RequireSeparate(sourceDir, destinationDir);
         DeploymentPathSafety.RequirePlainTree(sourceDir);
         DeploymentPathSafety.RequirePlainTree(destinationDir);
-        CopyDirectoryContents(sourceDir, destinationDir, ct);
+        CopyDirectoryContents(sourceDir, destinationDir, ct, copiedEntries, sourceDir);
     }
 
-    private static void CopyDirectoryContents(string sourceDir, string destinationDir, CancellationToken ct)
+    private static void CopyDirectoryContents(string sourceDir, string destinationDir, CancellationToken ct,
+        List<PostSuccessArtifactCleanup.Entry>? copiedEntries = null, string? inventoryRoot = null)
     {
         ct.ThrowIfCancellationRequested();
         DeploymentPathSafety.Normalize(sourceDir);
@@ -4370,11 +4412,15 @@ public sealed partial class DeploymentService
             DeploymentPathSafety.Normalize(file);
             DeploymentPathSafety.Normalize(Path.Combine(destinationDir, Path.GetFileName(file)));
             File.Copy(file, Path.Combine(destinationDir, Path.GetFileName(file)), overwrite: true);
+            if (copiedEntries is not null)
+                copiedEntries.Add(PostSuccessArtifactCleanup.Describe(inventoryRoot!, file, false));
         }
         foreach (var directory in Directory.EnumerateDirectories(sourceDir, "*", SearchOption.TopDirectoryOnly))
         {
             ct.ThrowIfCancellationRequested();
-            CopyDirectoryContents(directory, Path.Combine(destinationDir, Path.GetFileName(directory)), ct);
+            if (copiedEntries is not null)
+                copiedEntries.Add(PostSuccessArtifactCleanup.Describe(inventoryRoot!, directory, true));
+            CopyDirectoryContents(directory, Path.Combine(destinationDir, Path.GetFileName(directory)), ct, copiedEntries, inventoryRoot);
         }
     }
 

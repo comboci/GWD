@@ -20,6 +20,7 @@ public sealed partial class WizardForm
         var view = new UI.Pages.DeploymentSourceView(_profile.SourceFolder, _sourceLocked, _profile.ApplicationName,
             _profile.SiteName, _profile.DatabaseName, _profile.BuildMode, NormalizeDependencyMode(_profile.DependencyResolutionMode),
             _profile.ReadyPublishFolder, _profile.DeploymentRepositoryFolder, _profile.WorkspaceRoot, _profile.TargetMode, _profile.AppPoolName, _profile.DatabaseMode);
+        view.AddBuildCleanupSettings(_profile, UpdateNavigationState);
         var source = view.Source;
         var browse = view.Browse;
         var lockSource = view.LockSource;

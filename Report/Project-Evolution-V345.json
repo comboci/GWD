@@ -1,0 +1,58 @@
+{
+  "mission": "GWD-V345-PERFORMANCE-OPTIMIZATION-01",
+  "version": "345.0.0",
+  "baseline": "a831dc1b81e7d3ca8b533ff3558e179bf0c2c09a",
+  "verifiedMainHeads": {
+    "GWD": "a831dc1b81e7d3ca8b533ff3558e179bf0c2c09a",
+    "NSPOffice": "9d5e6e94b11f24f7f3fea62feac93eaec4b5de7d",
+    "NSP-Portfolio-Builder": "f4fe846fb246cca59d1c1af32aa66f8119a37015"
+  },
+  "status": "CANDIDATE_PARTIAL_NOT_ACCEPTED",
+  "historicalEvidence": {
+    "version": "V298",
+    "buildSeconds": 965.25,
+    "workspaceSyncSeconds": 527.666,
+    "fingerprintSeconds": 48.744,
+    "sharePercent": 59.7,
+    "notV344Benchmark": true
+  },
+  "changes": [
+    "separate local test reporting, explicit configuration and opt-in checkout build",
+    "always invoke MSBuild, preserve current restore evidence, validate frontend output/tool readiness",
+    "same-operation verified inventory for local fingerprints",
+    "independent artifact eligibility and backup policy",
+    "explicit recovery and persistent-data protection",
+    "durable scoped post-success cleanup receipts and cooperative worker; backup and retained releases protected",
+    "first-page profile settings and stage timing"
+  ],
+  "staticCandidateGuards": {
+    "passed": 18,
+    "total": 18,
+    "method": "JavaScript source assertions against candidate blobs; not compilation or runtime tests"
+  },
+  "blocked": [
+    "Windows/.NET SDK/MSBuild/IIS benchmark and runtime acceptance unavailable",
+    "local Git clone unavailable (DNS); GitHub connector used"
+  ],
+  "notRun": [
+    "Windows build",
+    "GUI/CLI operational tests",
+    "before/after timings and disk cleanup measurements",
+    "complete repository test suite"
+  ],
+  "remaining": [
+    "prerequisite page cache integration, full workspace scan reduction, full npm lock/toolchain attestation and offline validation deduplication",
+    "independent frontend graph optimization for backend-only changes",
+    "CLI legacy backup overlap and shared recovery point copy",
+    "PortfolioSourceBuilder performance and scratch cleanup",
+    "displaced release deletion only with positive unique-data and rollback proof",
+    "full per-command I/O instrumentation and SUCCESS timing validation",
+    "manual cleanup preview integration for new receipt jobs and end-to-end recovery/concurrency tests"
+  ],
+  "safeLimits": [
+    "No production IIS/SQL operations or data modifications",
+    "No automatic deletion of existing backups, retained releases, unqualified staging, delivered packages, prior unresolved attempts or old Fast Reuse artifacts",
+    "Settings persisted with explicit Save Project; no silent activation of backup policy",
+    "No benchmark, savings, or accepted status claimed"
+  ]
+}

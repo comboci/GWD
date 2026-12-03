@@ -1,6 +1,6 @@
 {
-  "version": "344.0.0",
+  "version": "345.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V344 candidate — bounded source metadata, literal framework/provider detection, qualified package plan and complete database settings preflight; NOT ACCEPTED"
+  "commitNote": "V345 performance candidate (partial mission implementation; Windows build/acceptance NOT_RUN). No measured speedup claimed."
 }

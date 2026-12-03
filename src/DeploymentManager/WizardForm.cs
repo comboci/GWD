@@ -256,6 +256,8 @@ public sealed partial class WizardForm : Form
             _trayIcon.Icon = _trayBlinkVisible ? (_persistentState.LastResult == "Successful" ? _traySuccessIcon : _trayFailureIcon) : (Icon ?? SystemIcons.Application);
         };
         _runtimeMetricsTimer.Tick += async (_, _) => await UpdateRuntimeMetricsAsync();
+        Shown += (_, _) => StartV345Cleanup();
+        Disposed += (_, _) => _v345CleanupCancellation?.Cancel();
         Shown += async (_, _) =>
         {
             if (_runtimeMetricsClosing) return;
@@ -2104,6 +2106,32 @@ public sealed partial class WizardForm : Form
         }
     }
 
+    private CancellationTokenSource? _v345CleanupCancellation;
+    private void StartV345Cleanup()
+    {
+        if (IsDisposed || Disposing || _operationRunning || !_profile.BackgroundCleanupAfterSuccess) return;
+        _v345CleanupCancellation?.Cancel();
+        var cancellation = new CancellationTokenSource();
+        _v345CleanupCancellation = cancellation;
+        var root = _appData.Root;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await PostSuccessArtifactCleanup.RunAsync(root, message =>
+                {
+                    if (!IsDisposed && !Disposing && IsHandleCreated)
+                        BeginInvoke(new Action(() => { if (!IsDisposed && !Disposing) AppendLog(message); }));
+                }, cancellation.Token);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                try { InternalDiagnostics.Record(ex, "V345 background cleanup"); } catch { }
+            }
+        });
+    }
+
     private async Task DeployAsync()
     {
         if (BlocksGenericWorkflow) throw new InvalidOperationException("Use the detected contract's standard Review operation instead of generic Deploy.");
@@ -2140,8 +2168,10 @@ public sealed partial class WizardForm : Form
             }
         }
         CancelBackgroundVerification();
+        _v345CleanupCancellation?.Cancel();
         using var request = new CancellationTokenSource();
         var ct = request.Token;
+        using var cleanupOperationLease = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, ct);
         var deploymentStopwatch = System.Diagnostics.Stopwatch.StartNew();
         using var elapsedTimer = new System.Windows.Forms.Timer { Interval = 500 };
         var codeQuality = new CodeQualitySession();
@@ -2151,6 +2181,8 @@ public sealed partial class WizardForm : Form
         string? previousSitePath = null;
         IDisposable? iisAttempt = null;
         var engineEntered = false;
+        string? v345SuccessMessage = null;
+        string? v345SuccessTitle = null;
         _deploymentCts = request;
         _operationRunning = true;
         try
@@ -2217,7 +2249,11 @@ public sealed partial class WizardForm : Form
                     AppendLog("[RECOVERY] Effective mode: " + _profile.BuildMode + "; backup and rollback retention enabled.");
                 }
             }
-            if (!isRemote && !isFastLocalTest) previousSitePath = await Task.Run(() => _deployment.GetSitePhysicalPathAsync(_profile, ct));
+            if (!isRemote && !isFastLocalTest)
+            {
+                previousSitePath = await Task.Run(() => _deployment.GetSitePhysicalPathAsync(_profile, ct));
+                await Task.Run(() => _deployment.ValidatePreviousPayloadBackupPolicy(_profile, previousSitePath), ct);
+            }
             AppendLog($"Starting deployment. Target mode: {_profile.TargetMode}; Build mode: {_profile.BuildMode}; Dependency mode: {_profile.DependencyResolutionMode}; Offline build: {_profile.OfflineBuild}");
             if (isRemote) { AppendLog("[REMOTE] Checking/bootstrapping target prerequisites..."); await _remote.BootstrapAsync(_profile, ct); }
             if (!isFastLocalTest && !isRemote && DatabaseContract.NeedsSql(_profile))
@@ -2331,10 +2367,10 @@ public sealed partial class WizardForm : Form
             // Do not count time spent reading/dismissing the success dialog as deployment runtime.
             deploymentStopwatch.Stop();
             elapsedTimer.Stop();
-            var successMessage = isFastLocalTest ? "Fast Local Test successful.\r\n\r\nRequired incremental builds completed; IIS and hosted files were not changed." : $"Deployment successful.\r\n\r\n{successUrl}";
-            var successTitle = isFastLocalTest ? "Fast Local Test successful" : "Deployment successful";
+            v345SuccessMessage = isFastLocalTest ? "Fast Local Test successful.\r\n\r\nRequired incremental builds completed; IIS and hosted files were not changed." : $"Deployment successful.\r\n\r\n{successUrl}";
+            v345SuccessTitle = isFastLocalTest ? "Fast Local Test successful" : "Deployment successful";
             await NotifyDeploymentOutcomeAsync(isFastLocalTest, historyAttempt?.ApplicationVersion, historyAttempt?.AttemptId, deploymentStopwatch.Elapsed, isFastLocalTest ? null : successUrl);
-            BeginInvoke(() => MessageBox.Show(this, successMessage, successTitle, MessageBoxButtons.OK, MessageBoxIcon.Information));
+
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -2507,6 +2543,16 @@ public sealed partial class WizardForm : Form
                     finally { UpdateNavigationState(); }
                 }
             }
+        }
+        if (v345SuccessMessage is not null && !IsDisposed && !Disposing)
+        {
+            // The finally block has released UI navigation and persisted outcome.
+            // Post cleanup into the modal dialog's message pump, not its dismissal.
+            BeginInvoke(new Action(() =>
+            {
+                BeginInvoke(new Action(StartV345Cleanup));
+                MessageBox.Show(this, v345SuccessMessage, v345SuccessTitle!, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }));
         }
     }
 

@@ -49,6 +49,13 @@ internal static class CliApplication
         }
         if (string.Equals(parsed?.Get("output"), "json", StringComparison.OrdinalIgnoreCase)) Console.Out.WriteLine(json);
         else Console.Out.WriteLine(result.Success ? $"SUCCESS: {result.Operation}" : $"FAILED ({result.ExitCode}): {string.Join("; ", result.Errors)}");
+        // Output and measured operation duration have already been published.
+        // Headless processes cannot leave an in-process worker running after exit.
+        if (result.Success && parsed?.Command == "deploy" && !parsed.Has("dry-run"))
+        {
+            try { await PostSuccessArtifactCleanup.RunAsync(new AppDataService().Root, Console.Error.WriteLine, CancellationToken.None); }
+            catch (Exception ex) { Console.Error.WriteLine("[CLEANUP] " + Redact(ex.Message)); }
+        }
         return result.ExitCode;
     }
 
@@ -82,9 +89,13 @@ internal static class CliApplication
         if (args.Command == "status") return await StatusAsync(profile);
         if (args.Command == "health-check") return await HealthAsync(profile);
         if (args.Command == "validate") return await ValidateResultAsync(profile, requireAdministrator: true, requireIisSite: true, "validate");
-        if (args.Command == "publish") return await PublishAsync(profile, args);
-        if (args.Command == "deploy") return await DeployAsync(profile, args);
-        if (args.Command == "rollback") return await RollbackAsync(profile, args);
+        if (args.Command is "publish" or "deploy" or "rollback")
+        {
+            using var cleanupLease = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(appData.Root, CancellationToken.None);
+            if (args.Command == "publish") return await PublishAsync(profile, args);
+            if (args.Command == "deploy") return await DeployAsync(profile, args);
+            return await RollbackAsync(profile, args);
+        }
         throw new CliFailure(2, "Unknown command. Use --help for supported commands.");
     }
 
@@ -147,7 +158,7 @@ internal static class CliApplication
             ["dryRun"] = dryRun,
             ["administrator"] = IsAdministrator(),
             ["readyForActualDeploy"] = validation.Success && IsAdministrator(),
-            ["plannedActions"] = new[] { "validate", "build/publish to staging", "validate artifacts", "stop IIS site and application pool", "backup", "preserve production settings", "activate files", "start IIS", "health check with retry", "automatic rollback on failure" },
+            ["plannedActions"] = new[] { "validate", "build/publish to staging", "validate artifacts", "stop IIS site and application pool", profile.CreateBackupBeforeDeployment ? "backup" : "no backup (disabled)", "preserve production settings", "activate files", "start IIS", "health check with retry", "automatic rollback on failure" },
             ["previousVersion"] = previousVersion
         };
         if (dryRun)
@@ -178,7 +189,8 @@ internal static class CliApplication
         try
         {
             previousSitePath = await deployment.GetSitePhysicalPathAsync(profile);
-            if (!deployment.IsFullRedeployRecovery)
+            deployment.ValidatePreviousPayloadBackupPolicy(profile, previousSitePath);
+            if (profile.CreateBackupBeforeDeployment && !deployment.IsFullRedeployRecovery)
             {
                 // Validate legacy backup storage before stopping IIS.
                 await deployment.PrepareLegacyFileBackupRootAsync(profile,ProjectBackupRoot(profile));
@@ -477,6 +489,8 @@ internal static class CliApplication
 
     private static string CreateBackup(DeploymentProfile profile)
     {
+        if (!profile.CreateBackupBeforeDeployment)
+            throw new InvalidOperationException("Backup disabled by project policy.");
         if (!Directory.Exists(profile.HostingRoot)) throw new DirectoryNotFoundException("Hosted site folder was not found: " + profile.HostingRoot);
         var root = ProjectBackupRoot(profile);
         Directory.CreateDirectory(root);

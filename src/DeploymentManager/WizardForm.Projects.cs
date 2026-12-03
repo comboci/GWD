@@ -55,7 +55,12 @@ public sealed partial class WizardForm
                 if (Attribute.IsDefined(property, typeof(JsonIgnoreAttribute))) continue;
                 if (!root.TryGetProperty(property.Name, out var value))
                 {
-                    if (V310OptionalProfileFields.Contains(property.Name)) continue;
+                    if (V310OptionalProfileFields.Contains(property.Name) ||
+                        property.Name is nameof(DeploymentProfile.DirectCheckoutBuild)
+                            or nameof(DeploymentProfile.LocalBuildConfiguration)
+                            or nameof(DeploymentProfile.AutomaticallyCleanOldTestArtifacts)
+                            or nameof(DeploymentProfile.TestArtifactRetentionDays)
+                            or nameof(DeploymentProfile.BackgroundCleanupAfterSuccess)) continue;
                     throw new InvalidDataException("Profile is missing required field: " + property.Name);
                 }
                 if (value.ValueKind == JsonValueKind.Null)
@@ -90,6 +95,9 @@ public sealed partial class WizardForm
             if (property.GetValue(profile) is null)
                 throw new InvalidDataException("Null profile field: " + property.Name);
         }
+        if (profile.LocalBuildConfiguration is not ("Debug" or "Release") ||
+            profile.TestArtifactRetentionDays is not (2 or 3 or 7))
+            throw new InvalidDataException("Invalid Build & Cleanup settings.");
         if (profile.BuildMode is not ("Fast Local Test" or "Fast IIS Update" or "Full IIS Deploy" or "Visual Studio prepared" or "Prepared IIS Publish") ||
             profile.TargetMode is not ("Local Server" or "Remote IIS Server") ||
             profile.HttpPort is < 1 or > 65535 || profile.RemoteWinRmPort is < 1 or > 65535 ||

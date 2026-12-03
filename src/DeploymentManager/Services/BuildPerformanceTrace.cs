@@ -4,6 +4,8 @@ namespace GenericWeb.DeploymentManager.Services;
 
 public sealed record BuildPerformanceStage(string Name, TimeSpan Elapsed, string Detail, string Status = "DONE")
 {
+    public DateTime? StartedUtc { get; init; }
+    public DateTime? FinishedUtc { get; init; }
     public bool Skipped => string.Equals(Status, "SKIPPED", StringComparison.OrdinalIgnoreCase);
 }
 
@@ -114,7 +116,9 @@ public sealed class BuildPerformanceTrace
 
     private void Add(string name, TimeSpan elapsed, string detail, string status = "DONE")
     {
-        lock (_gate) _stages.Add(new BuildPerformanceStage(name, elapsed, SecretRedactor.Redact(detail), status));
+        var finishedUtc = DateTime.UtcNow;
+        lock (_gate) _stages.Add(new BuildPerformanceStage(name, elapsed, SecretRedactor.Redact(detail), status)
+            { StartedUtc = finishedUtc - elapsed, FinishedUtc = finishedUtc });
         if (status != "SKIPPED") Volatile.Write(ref _currentWork, null);
     }
 

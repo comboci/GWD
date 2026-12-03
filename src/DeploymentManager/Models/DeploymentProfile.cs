@@ -24,6 +24,11 @@ public sealed class DeploymentProfile
     // Off by default: deployment does not require Git. Set to Strict to enforce repository provenance.
     public string GitSourceVerificationMode { get; set; } = "Off";
     public string BuildMode { get; set; } = "Fast Local Test";
+    public bool DirectCheckoutBuild { get; set; } = false;
+    public string LocalBuildConfiguration { get; set; } = "Debug";
+    public bool AutomaticallyCleanOldTestArtifacts { get; set; } = true;
+    public int TestArtifactRetentionDays { get; set; } = 2;
+    public bool BackgroundCleanupAfterSuccess { get; set; } = true;
     public bool OfflineBuild { get; set; } = false;
     public string DependencyResolutionMode { get; set; } = "Hybrid";
     public string ReadyPublishFolder { get; set; } = string.Empty;

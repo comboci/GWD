@@ -259,7 +259,7 @@
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
       "notes": "Product-specific frontend incremental-build contract is a separate NSPOffice issue, not permission to change that repository here. Never infer that a plain dotnet build bypasses an MSBuild-owned frontend.",
-      "implementationNotes": "Removed the IIS page's six-second external command poll (URLACL warnings no longer trigger repeated scans). Debounced port input changes and coalesced identical advisory requests. Port inspection now reads site/binding XML and URLACL plus in-process TCP listener inventory; app/vdir ownership is still independently validated. Navigation Review reuses exact fresh IIS target evidence for up to 120 seconds; actual deployment lease/preflight remains authoritative. No change to source publish retry or Static Web Assets repair yet. Added parser smoke cases and source guards; not executed. Timing improvement is unmeasured."
+      "implementationNotes": "Removed the IIS page's six-second external command poll (URLACL warnings no longer trigger repeated scans). Debounced port input changes and coalesced identical advisory requests. Port inspection now reads site/binding XML and URLACL plus in-process TCP listener inventory; app/vdir ownership is still independently validated. Navigation Review reuses exact fresh IIS target evidence for up to 120 seconds; actual deployment lease/preflight remains authoritative. No change to source publish retry or Static Web Assets repair yet. Added parser smoke cases and source guards; not executed. Timing improvement is unmeasured. Stage 5 eliminates routine environment and cached-installer probes for repeat modern local Single Folder deployment; advisory SDK/Node process results are reused within the session. Static Web Assets double-publish prevention and real timings remain pending."
     },
     {
       "id": "V349-DEP-01",
@@ -300,13 +300,13 @@
       "id": "V349-PREREQ-01",
       "title": "Install prerequisites once; no repeated inventory in normal builds",
       "request": "Treat owner wording pull request as likely prerequisites (SDK, hosting bundle, Node/npm etc.), not Git pull requests. Move installer/runtime preparation to Utility; cache machine/toolchain readiness, refresh on toolchain changes or explicit request, let real compiler/restore errors expose missing prerequisites; never silently skip a required dependency restore. Eliminate redundant synchronous queries and log spam; no IIS/SQL check in compile path.",
-      "status": "PARTIAL",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
       "acceptance": "Treat owner wording pull request as likely prerequisites (SDK, hosting bundle, Node/npm etc.), not Git pull requests. Move installer/runtime preparation to Utility; cache machine/toolchain readiness, refresh on toolchain changes or explicit request, let real compiler/restore errors expose missing prerequisites; never silently skip a required dependency restore. Eliminate redundant synchronous queries and log spam; no IIS/SQL check in compile path.",
       "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
-      "implementationCommit": "db0f7b36bc20e27e17ca8cc339cf5735d991e13d",
+      "implementationCommit": "a21149dfea94e2fb8a76e9daeba94bfc5ed48833",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
-      "implementationNotes": "IIS identity, port, authentication, health and hosting location edits now invalidate only IIS/location evidence, not environment SDK/Node scan evidence for unchanged environment inputs. Suppressed new background verification while editing IIS page, retained manual checks, first-install scan and current authoritative deployment checks. Prerequisite Utility, durable readiness policy, and remaining repetitive scans are not complete. Stage 3 removes SQL from normal installer cards/download-all and SQL instance discovery/admin probing for the migrated modern local GUI workflow; other runtime prerequisite scans and explicit advanced SQL setup remain."
+      "implementationNotes": "Stage 5: independent local Prerequisite Utility reuses the installer presenter with explicit re-check/download/install and return-to-workflow controls. Modern local saved Single Folder IIS target no longer traverses Environment Scan or Installers & Runtimes and does not launch routine background environment/installer probes; first-time/incomplete/versioned, classic and remote setup retain their prior requirements. Direct Compile Only remains a single dotnet build with actual MSBuild restore/project targets. SDK and Node/npm advisory success results are cached in EnvironmentService for the process/session, coalescing matching in-flight requests; key includes installed executable/file metadata, SDK directory inventory and relevant environment. Unknown identities and failed results are not cached; explicit refresh and installation invalidate results. No persistent cross-process readiness assertion, no removal of correctness-critical toolchain fingerprints for legacy fast incremental build, no bypass of leased IIS preflight or actual restore. Source guards added/updated; Windows build, utility smoke tests and timing not executed."
     },
     {
       "id": "V349-GIT-01",
@@ -349,7 +349,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "Reviewed stage 4 saved target predicate, independent utility navigation, explicit adoption, new/missing site policy, preflight and path rewrite authorization, first-install profile save. New source guard added but not executed; no build, tests, SQL or IIS operations performed.",
+    "staticReview": "Inspected the prerequisite utility navigation, saved-target skip predicate, explicit refresh/install invalidation, SDK and Node/npm cache identity, direct compile restore and retained authoritative deployment preflight. Source guards added/updated but not executed; no Windows build, tool installation, SQL or IIS operations performed.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -361,7 +361,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "76c3a42aba63619565e8dedd3eed36f34337d2f6",
+  "latestSourceCommit": "a21149dfea94e2fb8a76e9daeba94bfc5ed48833",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -486,7 +486,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "FOURTH_STAGE_PENDING_VALIDATION",
+    "status": "FIFTH_STAGE_PENDING_VALIDATION",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -501,6 +501,6 @@
       "V349-PERF-01",
       "V349-DEP-01"
     ],
-    "currentSourceCommit": "76c3a42aba63619565e8dedd3eed36f34337d2f6"
+    "currentSourceCommit": "a21149dfea94e2fb8a76e9daeba94bfc5ed48833"
   }
 }

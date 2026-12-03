@@ -53,8 +53,7 @@ public sealed partial class DeploymentService
     private static bool CanUseFastArtifact(DeploymentProfile profile) =>
         (profile.BuildMode is "Fast IIS Update" or "Full IIS Deploy") &&
         profile.TargetMode == "Local Server" && profile.DeploymentLayout == "Single Folder" &&
-        profile.RequiresNode && IsOfflineOnly(profile) &&
-        profile.CreateBackupBeforeDeployment && profile.KeepPreviousDeploymentForRollback;
+        profile.RequiresNode && IsOfflineOnly(profile);
 
     // This opt-in is a source-controlled declaration by the application's
     // maintainer. Generic GWD cannot infer that arbitrary MSBuild targets,
@@ -115,8 +114,6 @@ public sealed partial class DeploymentService
                 if (workspace.DeploymentLayout != "Single Folder") reasons.Add("layout is not Single Folder");
                 if (!workspace.RequiresNode) reasons.Add("Node frontend is not declared");
                 if (!IsOfflineOnly(workspace)) reasons.Add("dependency mode is not Offline Only");
-                if (!workspace.CreateBackupBeforeDeployment) reasons.Add("backup is disabled");
-                if (!workspace.KeepPreviousDeploymentForRollback) reasons.Add("rollback retention is disabled");
                 if (verifiedInputs is null || verifiedInputs.Count == 0) reasons.Add("verified source inventory is unavailable");
                 if (_iisAttempt is not { IsDisposed: false, MutationStarted: false, Resolved: false, RequiresFullRedeploy: false })
                     reasons.Add("normal owned IIS attempt is unavailable");
@@ -207,9 +204,17 @@ public sealed partial class DeploymentService
             var path = FastReceiptPath(proof.ScopeHash);
             if (!File.Exists(path)) { _runner.Report("[FAST][BASELINE] First run: no verified successful artifact receipt."); return false; }
             var info = new FileInfo(DeploymentPathSafety.Normalize(path));
-            if (info.Length is < 2 or > 1048576) return false;
+            if (info.Length is < 2 or > 1048576)
+            {
+                _runner.Report("[FAST][FALLBACK] Artifact receipt size is invalid.");
+                return false;
+            }
             var receipt = JsonSerializer.Deserialize<FastReceipt>(File.ReadAllText(path));
-            if (receipt is null || receipt.Schema != 1 || receipt.ScopeHash != proof.ScopeHash) return false;
+            if (receipt is null || receipt.Schema != 1 || receipt.ScopeHash != proof.ScopeHash)
+            {
+                _runner.Report("[FAST][FALLBACK] Artifact receipt schema or scope is invalid.");
+                return false;
+            }
             var plan = ChooseFastPlan(receipt.Proof, proof);
             if (plan == 0) { _runner.Report("[FAST][PLAN] Backend, dependencies, version, configuration, toolchain or independence proof changed; full publish required."); return false; }
             RequireFastHostedReusePreMutationLease(profile);

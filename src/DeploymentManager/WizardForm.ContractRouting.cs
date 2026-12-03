@@ -128,8 +128,9 @@ public sealed partial class WizardForm
         if(CurrentProjectContract!=route||ProfileFingerprint()!=fingerprint)
             throw new IOException("Source selection changed; the prepared package was not adopted.");
         _profile.ReadyPublishFolder=package;
-        AppendLog("[CONTRACT] Verified package prepared, NOT DEPLOYED: "+package);
+        AppendLog("[CONTRACT] SUCCESS — Verified package prepared, NOT DEPLOYED: "+package);
         if(_pageIndex==7)RebuildCurrentPage();
+        StartV345Cleanup();
         return true;
     }
 
@@ -169,10 +170,14 @@ public sealed partial class WizardForm
         CancelBackgroundVerification();CancelEnvironmentScan();
         AppendLog("[CONTRACT] "+current.Operation+(apply?" APPLY":" CHECK / PLAN")+" — "+current.Detail);
         var progress=new Progress<string>(line=>{if(!IsDisposed&&!Disposing)AppendLog(line);});
-        var observed=await Task.Run(()=>current.Execute(apply,proof,progress));
+        _v345CleanupCancellation?.Cancel();
+        string observed;
+        using (await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, CancellationToken.None))
+            observed = await Task.Run(()=>current.Execute(apply,proof,progress));
         RequireSame();
         if(!apply&&current.CanApply)_contractApproval=(current,fingerprint,Environment.TickCount64,observed);
         AppendLog("[CONTRACT] "+current.Operation+(apply?" completed; verify operation output.":" Check / Plan passed; no deployment performed."));
         _refreshContractActions?.Invoke();
+        if (apply) StartV345Cleanup();
     }
 }

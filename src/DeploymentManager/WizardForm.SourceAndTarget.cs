@@ -20,6 +20,25 @@ public sealed partial class WizardForm
         var view = new UI.Pages.DeploymentSourceView(_profile.SourceFolder, _sourceLocked, _profile.ApplicationName,
             _profile.SiteName, _profile.DatabaseName, _profile.BuildMode, NormalizeDependencyMode(_profile.DependencyResolutionMode),
             _profile.ReadyPublishFolder, _profile.DeploymentRepositoryFolder, _profile.WorkspaceRoot, _profile.TargetMode, _profile.AppPoolName, _profile.DatabaseMode);
+        view.AddBuildCleanupSettings(_profile, () =>
+        {
+            if (_profile.DirectCheckoutBuild) _deployment.CancelSourceInventoryPrefetch();
+            UpdateNavigationState();
+        }, async () =>
+        {
+            try
+            {
+                var report = await Task.Run(() => PostSuccessArtifactCleanup.ReadStatus(_appData.Root));
+                if (IsDisposed || Disposing) return;
+                using var dialog = new Form { Text = "Background Cleanup status", Width = 850, Height = 560,
+                    StartPosition = FormStartPosition.CenterParent };
+                var content = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
+                    ScrollBars = ScrollBars.Both, WordWrap = false, Text = report };
+                dialog.Controls.Add(content);
+                dialog.ShowDialog(this);
+            }
+            catch (Exception ex) { if (!IsDisposed && !Disposing) MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Cleanup status unavailable"); }
+        });
         var source = view.Source;
         var browse = view.Browse;
         var lockSource = view.LockSource;
@@ -539,6 +558,8 @@ public sealed partial class WizardForm
                 return;
             }
             var request = ProjectDeploymentRouter.CapturePackagePreparation(contract, owner);
+            var packageSucceeded = false;
+            _v345CleanupCancellation?.Cancel();
             await BusyAsync(view.PrepareVerifiedPackage, async () =>
             {
                 var progress = new Progress<string>(line => { if (!IsDisposed && !Disposing) AppendLog(line); });
@@ -552,9 +573,11 @@ public sealed partial class WizardForm
                     return;
                 }
                 preparedPublish.Text = package;
-                sourceTestResult.Text = "Verified package ready (not deployed): " + package;
+                sourceTestResult.Text = "SUCCESS — Verified package ready (not deployed): " + package;
                 sourceTestResult.ForeColor = Color.ForestGreen;
+                packageSucceeded = true;
             });
+            if (packageSucceeded) StartV345Cleanup();
             if (!view.IsDisposed && !view.Disposing)
                 view.PrepareVerifiedPackage.Enabled = presenterFresh() &&
                     CurrentProjectContract is { Blocked: false, ProjectFile: not null } &&

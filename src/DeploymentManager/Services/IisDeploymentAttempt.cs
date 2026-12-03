@@ -457,6 +457,16 @@ public sealed class IisDeploymentAttempt : IDisposable
             return false;
         }
     }
+    internal IReadOnlyDictionary<string, double> CaptureStageDurationsForPerformance() =>
+        new Dictionary<string, double>(_durations, StringComparer.OrdinalIgnoreCase);
+
+    internal string[] ClearedRecoveryMarkerPathsForCleanup()
+    {
+        if (!RecoveryMarkersClearedForCleanup())
+            throw new IOException("Current attempt recovery markers are not verified clear.");
+        return _unresolved.ToArray();
+    }
+
     private void RecordMarkerCleanupWarning(string path, Exception error)
     {
         try { _log("[IIS] Resolved journal; recovery marker cleanup requires manual review: " + path); }

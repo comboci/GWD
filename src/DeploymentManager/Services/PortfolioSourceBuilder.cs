@@ -115,9 +115,60 @@ internal static class PortfolioSourceBuilder
         if (extracted.Count != expected.Count) throw new IOException("Git archive omitted committed inputs.");
     }
 
-    internal static async Task<string> PrepareAsync(ProjectDeploymentRoute route, string workspaceRoot, string repository,
-        string dependencyMode, PortfolioDeploymentRequest target, IProgress<string> progress, CancellationToken ct = default)
+    // A warm owned workspace is usable only if every non-cache file
+    // has the exact committed Git blob identity. SHA256 is collected in the
+    // same read and compared after the build; timestamps alone prove nothing.
+    private static Dictionary<string, string> CaptureCommittedWorkspace(string work,
+        Dictionary<string, GitFile> expected, CancellationToken ct)
     {
+        DeploymentPathSafety.Normalize(work);
+        if (!Directory.Exists(work)) throw new DirectoryNotFoundException(work);
+        var actual = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var buffer = new byte[128 * 1024];
+        long readBytes = 0;
+        void Visit(string directory)
+        {
+            foreach (var path in Directory.EnumerateFileSystemEntries(directory))
+            {
+                ct.ThrowIfCancellationRequested();
+                var relative = Path.GetRelativePath(work, path).Replace('\\', '/');
+                var attr = File.GetAttributes(path);
+                if (attr.HasFlag(FileAttributes.Directory) && WorkspaceSynchronizer.IsExcludedDirectoryName(Path.GetFileName(path))) continue;
+                if (WorkspaceSynchronizer.IsExcluded(relative)) continue;
+                if (attr.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("Linked committed workspace input: " + relative);
+                if (attr.HasFlag(FileAttributes.Directory)) { Visit(path); continue; }
+                if (!expected.TryGetValue(relative, out var item) || item.Path != relative || actual.ContainsKey(relative))
+                    throw new IOException("Unexpected committed workspace input: " + relative);
+                using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var length = input.Length;
+                if (length < 0 || length > MaximumSnapshotBytes || checked(readBytes + length) > MaximumSnapshotBytes)
+                    throw new IOException("Committed workspace inventory exceeds snapshot limit.");
+                using var git = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+                using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                git.AppendData(Encoding.UTF8.GetBytes("blob " + length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\0"));
+                long bytes = 0; int n;
+                while ((n = input.Read(buffer, 0, buffer.Length)) != 0)
+                {
+                    ct.ThrowIfCancellationRequested(); bytes += n;
+                    git.AppendData(buffer.AsSpan(0, n)); sha.AppendData(buffer.AsSpan(0, n));
+                }
+                if (bytes != length || !Convert.ToHexString(git.GetHashAndReset()).Equals(item.Blob, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Workspace file differs from committed Git blob: " + relative);
+                readBytes += bytes;
+                actual.Add(relative, Convert.ToHexString(sha.GetHashAndReset()));
+            }
+        }
+        Visit(work);
+        if (actual.Count != expected.Count) throw new IOException("Committed workspace input inventory incomplete.");
+        return actual;
+    }
+
+    internal static async Task<string> PrepareAsync(ProjectDeploymentRoute route, string workspaceRoot, string repository,
+        string dependencyMode, PortfolioDeploymentRequest target, IProgress<string> progress, CancellationToken ct = default,
+        bool backgroundCleanup = true)
+    {
+        var appRoot = new AppDataService().Root;
+        using var operationLease = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(appRoot, ct);
         if (route.ProjectFile is null || route.Blocked) throw new IOException("A recognized source contract is required.");
         var source = DeploymentPathSafety.Normalize(route.Root);
         var checkedRoute = ProjectDeploymentRouter.Detect(source, ct);
@@ -154,25 +205,43 @@ internal static class PortfolioSourceBuilder
             throw new IOException("Existing adapter workspace has no matching ownership marker; nothing overwritten.");
         var work = Path.Combine(owner, "build");
         var attempt = Path.Combine(owner, "attempts", Guid.NewGuid().ToString("N"));
-        var snapshot = Path.Combine(attempt, "source"); var zip = Path.Combine(attempt, "source.zip");
+        var temporary = Path.Combine(attempt, "source-inputs");
+        var snapshot = Path.Combine(temporary, "source"); var zip = Path.Combine(temporary, "source.zip");
         var output = Path.Combine(attempt, "publish");
-        Directory.CreateDirectory(snapshot);
+        Dictionary<string, string>? committed = null;
         phase.Restart();
-        await GitAsync(source, ct, ["archive", "--format=zip", "--output=" + zip, head, "--", .. paths]);
-        ExtractVerifiedArchive(zip, snapshot, expected, ct);
-        var snapProject = Path.Combine(snapshot, Path.GetRelativePath(source, checkedRoute.ProjectFile));
-        var version = PortfolioHttpContractAdapter.ValidateSource(snapshot, snapProject, ct);
+        try
+        {
+            committed = CaptureCommittedWorkspace(work, expected, ct);
+            progress.Report($"[CONTRACT][SOURCE] Exact committed workspace verified: {committed.Count} files; archive/snapshot/sync skipped; elapsedMs={phase.ElapsedMilliseconds}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            progress.Report("[CONTRACT][FALLBACK] Fresh verified Git archive required: " + SecretRedactor.Redact(ex.Message));
+        }
+        var relativeProject = Path.GetRelativePath(source, checkedRoute.ProjectFile);
+        var workProject = Path.Combine(work, relativeProject);
+        string version;
+        if (committed is null)
+        {
+            Directory.CreateDirectory(snapshot);
+            phase.Restart();
+            await GitAsync(source, ct, ["archive", "--format=zip", "--output=" + zip, head, "--", .. paths]);
+            ExtractVerifiedArchive(zip, snapshot, expected, ct);
+            var snapProject = Path.Combine(snapshot, relativeProject);
+            version = PortfolioHttpContractAdapter.ValidateSource(snapshot, snapProject, ct);
+            if (version != checkedRoute.Version) throw new IOException("Committed source version differs from preview.");
+            progress.Report($"[CONTRACT][SNAPSHOT] {expected.Count} committed blob identities verified; elapsedMs={phase.ElapsedMilliseconds}");
+            phase.Restart();
+            DeploymentPathSafety.RequireSeparate(snapshot, work);
+            DeploymentPathSafety.Normalize(work);
+            var sync = WorkspaceSynchronizer.Sync(snapshot, work, progress.Report, ct);
+            if (sync.Verified != expected.Count || sync.Mismatch != 0) throw new IOException("Workspace contract inventory mismatch.");
+            progress.Report($"[CONTRACT][SYNC] elapsedMs={phase.ElapsedMilliseconds}");
+        }
+        else version = PortfolioHttpContractAdapter.ValidateSource(work, workProject, ct);
         if (version != checkedRoute.Version) throw new IOException("Committed source version differs from preview.");
-        progress.Report($"[CONTRACT][SNAPSHOT] {expected.Count} committed blob identities verified; elapsedMs={phase.ElapsedMilliseconds}");
-        phase.Restart();
-        // The small contract-specific snapshot is read-only. V305/V307 generic
-        // verification and incremental build cache behavior are preserved.
-        DeploymentPathSafety.RequireSeparate(snapshot, work);
-        DeploymentPathSafety.Normalize(work);
-        var sync = WorkspaceSynchronizer.Sync(snapshot, work, progress.Report, ct);
-        if (sync.Verified != expected.Count || sync.Mismatch != 0) throw new IOException("Workspace contract inventory mismatch.");
-        progress.Report($"[CONTRACT][SYNC] elapsedMs={phase.ElapsedMilliseconds}");
-        var profile = new DeploymentProfile { SourceFolder = work, ApiProjectPath = Path.Combine(work, Path.GetRelativePath(snapshot, snapProject)),
+        var profile = new DeploymentProfile { SourceFolder = work, ApiProjectPath = workProject,
             ApplicationName = PortfolioDeployment.Site, BuildMode = "Full IIS Deploy", RequiresNode = false,
             DeploymentRepositoryFolder = repo, InstallerCacheFolder = Path.Combine(repo, "Installers"), DependencyResolutionMode = dependencyMode };
         var runner = new CommandRunner(); runner.Output += progress.Report;
@@ -190,7 +259,13 @@ internal static class PortfolioSourceBuilder
         progress.Report($"[CONTRACT][PUBLISH] elapsedMs={phase.ElapsedMilliseconds}");
         // Build must not modify tracked build inputs; final full SHA256 checks
         // independently confirm workspace against the original archive snapshot.
-        WorkspaceSynchronizer.Verify(snapshot, work, progress.Report, ct);
+        if (committed is null) WorkspaceSynchronizer.Verify(snapshot, work, progress.Report, ct);
+        else
+        {
+            var final = CaptureCommittedWorkspace(work, expected, ct);
+            if (final.Count != committed.Count || committed.Any(x => !final.TryGetValue(x.Key, out var hash) || hash != x.Value))
+                throw new IOException("Committed workspace changed during compilation.");
+        }
         if (await RequireCleanHeadAsync(source, paths, ct) != head) throw new IOException("Source HEAD changed during preparation.");
         phase.Restart();
         var manifest = new { contract = 2, protocol = "http", serverVersion = version, browserVersion = 348, sqlSchema = 3,
@@ -200,6 +275,24 @@ internal static class PortfolioSourceBuilder
         PortfolioHttpContractAdapter.ValidatePackage(output, ct);
         await PortfolioDeployment.RunAsync(target with { Operation = "Validate", Apply = false, PackageFolder = output }, progress);
         progress.Report($"[CONTRACT][PACKAGE] Verified by embedded adapter; elapsedMs={phase.ElapsedMilliseconds}; preparationTotalMs={total.ElapsedMilliseconds}");
+        if (backgroundCleanup && committed is null)
+        {
+            try
+            {
+                var entries = expected.Keys.Select(name => PostSuccessArtifactCleanup.Describe(temporary,
+                    Path.Combine(snapshot, name.Replace('/', Path.DirectorySeparatorChar)), false)).ToList();
+                entries.Add(PostSuccessArtifactCleanup.Describe(temporary, zip, false));
+                entries.Add(PostSuccessArtifactCleanup.Describe(temporary, snapshot, true));
+                entries.AddRange(Directory.EnumerateDirectories(snapshot, "*", SearchOption.AllDirectories)
+                    .Select(path => PostSuccessArtifactCleanup.Describe(temporary, path, true)));
+                PostSuccessArtifactCleanup.Enqueue(appRoot, attempt, temporary, "PortfolioTemporary", entries,
+                    new[] { source, work, output, target.HostingRoot, target.DataRoot, target.BackupRoot,
+                        Path.Combine(repo, "NuGet"), Path.Combine(repo, "Node"), Path.Combine(repo, "Installers") },
+                    "", 0);
+                progress.Report("[CLEANUP] Pending: consumed Portfolio ZIP/snapshot; verified publish package is protected.");
+            }
+            catch (Exception ex) { progress.Report("[CLEANUP] Portfolio temporary inputs retained: " + SecretRedactor.Redact(ex.Message)); }
+        }
         return output; // retained independent package; no deployment or deletion of other packages
     }
 }

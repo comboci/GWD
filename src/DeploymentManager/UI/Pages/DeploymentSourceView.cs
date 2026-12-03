@@ -106,6 +106,37 @@ internal sealed class DeploymentSourceView : UserControl
         SetPreparedMode(string.Equals(selectedBuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase));
     }
 
+    internal void AddBuildCleanupSettings(GenericWeb.DeploymentManager.Models.DeploymentProfile profile, Action changed, Func<Task> showStatus)
+    {
+        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        void Toggle(string text, bool initial, Action<bool> set)
+        {
+            var check = new CheckBox { Text = text, AutoSize = true, Checked = initial };
+            check.CheckedChanged += (_, _) => { set(check.Checked); changed(); };
+            panel.Controls.Add(check);
+        }
+        var config = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
+        config.Items.AddRange(new object[] { "Debug", "Release" });
+        config.SelectedItem = profile.LocalBuildConfiguration;
+        config.SelectedIndexChanged += (_, _) => { profile.LocalBuildConfiguration = (string)config.SelectedItem!; changed(); };
+        panel.Controls.Add(Wrap(new Label { Text = "Local Build Configuration", AutoSize = true }, config));
+        Toggle("Direct Checkout Build (writes build outputs to selected checkout)", profile.DirectCheckoutBuild, value => profile.DirectCheckoutBuild = value);
+        Toggle("Automatically Clean Old Test Artifacts", profile.AutomaticallyCleanOldTestArtifacts, value => profile.AutomaticallyCleanOldTestArtifacts = value);
+        var retention = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
+        retention.Items.AddRange(new object[] { 2, 3, 7 });
+        retention.SelectedItem = profile.TestArtifactRetentionDays;
+        retention.SelectedIndexChanged += (_, _) => { profile.TestArtifactRetentionDays = (int)retention.SelectedItem!; changed(); };
+        panel.Controls.Add(Wrap(new Label { Text = "Retention Period (days)", AutoSize = true }, retention));
+        Toggle("Background Cleanup After Success", profile.BackgroundCleanupAfterSuccess, value => profile.BackgroundCleanupAfterSuccess = value);
+        Toggle("Backup Previous Build", profile.CreateBackupBeforeDeployment, value => profile.CreateBackupBeforeDeployment = value);
+        Toggle("Keep Previous Deployment", profile.KeepPreviousDeploymentForRollback, value => profile.KeepPreviousDeploymentForRollback = value);
+        panel.Controls.Add(new Label { AutoSize = true, Text = "Backup Cleanup: Manual Only — Save Project to persist these settings." });
+        var status = new Button { AutoSize = true, Text = "Cleanup status..." };
+        status.Click += async (_, _) => await showStatus();
+        panel.Controls.Add(status);
+        AddRow(_form, "Build & Cleanup Settings", panel);
+    }
+
     internal void SetPreparedMode(bool prepared)
     {
         if (_preparedModeVisible == prepared) return;

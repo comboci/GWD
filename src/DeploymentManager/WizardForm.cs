@@ -256,6 +256,8 @@ public sealed partial class WizardForm : Form
             _trayIcon.Icon = _trayBlinkVisible ? (_persistentState.LastResult == "Successful" ? _traySuccessIcon : _trayFailureIcon) : (Icon ?? SystemIcons.Application);
         };
         _runtimeMetricsTimer.Tick += async (_, _) => await UpdateRuntimeMetricsAsync();
+        Shown += (_, _) => StartV345Cleanup();
+        Disposed += (_, _) => _v345CleanupCancellation?.Cancel();
         Shown += async (_, _) =>
         {
             if (_runtimeMetricsClosing) return;
@@ -1089,7 +1091,8 @@ public sealed partial class WizardForm : Form
             return false;
         }
 
-        if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(_profile.WorkspaceRoot)) return false;
+        if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase) &&
+            !_profile.DirectCheckoutBuild && string.IsNullOrWhiteSpace(_profile.WorkspaceRoot)) return false;
         return EnsureNavigationSourceReadiness();
     }
 
@@ -1599,7 +1602,8 @@ public sealed partial class WizardForm : Form
             _profile.TargetMode == "Remote IIS Server") return;
         // Start after accepted source preview, before the independent environment
         // prefetch de-duplication. No source/target writes or build commands.
-        if (UsesModernDotNet&&(_profile.BuildMode is "Fast IIS Update" or "Fast Local Test"))
+        if (UsesModernDotNet&&(_profile.BuildMode == "Fast IIS Update" ||
+            (_profile.BuildMode == "Fast Local Test" && !_profile.DirectCheckoutBuild)))
             _deployment.StartSourceInventoryPrefetch(_profile.SourceFolder, _profile.ApiProjectPath);
         else _deployment.CancelSourceInventoryPrefetch();
         var key = CurrentLaterKey();
@@ -1837,17 +1841,20 @@ public sealed partial class WizardForm : Form
             var readyPublish = key.Mode == "Prepared IIS Publish";
             var requiresNode = key.Node;
             // Independent, read-only checks run concurrently off the UI thread.
-            var iisTask = Task.Run(() => _environment.CheckIisAsync(), ct);
+            var localBuildOnly = key.Mode == "Fast Local Test";
+            var iisTask = localBuildOnly ? Task.FromResult(new PrerequisiteState(true, "Not required — local build only."))
+                : Task.Run(() => _environment.CheckIisAsync(), ct);
             var browser=key.Strategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild;
             var classic=key.Strategy is TechnologyBuildStrategy.ClassicMsBuild or TechnologyBuildStrategy.ClassicWebSiteCompiler;
-            var hostingTask = browser
-                ? key.Mode=="Fast Local Test"?Task.FromResult(new PrerequisiteState(true,"Not required — package-only test.")):Task.Run(()=>_deployment.CheckBrowserIisFeaturesAsync(ct),ct)
-                : classic?(key.Mode=="Fast Local Test"?Task.FromResult(new PrerequisiteState(true,"Not required — package-only test.")):Task.Run(()=>_deployment.CheckClassicRuntimeFeaturesAsync(ct),ct)):Task.Run(() => _environment.CheckHostingBundleAsync(major, ct), ct);
+            var hostingTask = localBuildOnly ? Task.FromResult(new PrerequisiteState(true, "Not required — local build only."))
+                : browser ? Task.Run(()=>_deployment.CheckBrowserIisFeaturesAsync(ct),ct)
+                : classic ? Task.Run(()=>_deployment.CheckClassicRuntimeFeaturesAsync(ct),ct)
+                : Task.Run(() => _environment.CheckHostingBundleAsync(major, ct), ct);
             var sdkTask = readyPublish||browser ? Task.FromResult(new PrerequisiteState(true, browser?"Not required — browser-only build.":"Not required — prepared publish.")) :
                 classic?Task.Run(()=>_deployment.CheckClassicBuildToolchainAsync(key.Strategy,key.Source,ct),ct):Task.Run(() => _environment.CheckDotNetSdkAsync(major), ct);
             var nodeTask = readyPublish ? Task.FromResult(new PrerequisiteState(true, "Not required — prepared publish.")) :
                 key.Strategy==TechnologyBuildStrategy.NpmBrowserBuild?Task.Run(()=>_deployment.CheckBrowserNodeToolchainAsync(key.Source,ct),ct):Task.Run(() => _environment.CheckNodeAsync(requiresNode), ct);
-            var sqlTask = key.DatabaseMode == DatabaseContract.SqlServer ? Task.Run(() => _sql.DetectInstancesAsync(ct), ct) : Task.FromResult(new List<SqlInstanceInfo>());
+            var sqlTask = !localBuildOnly && key.DatabaseMode == DatabaseContract.SqlServer ? Task.Run(() => _sql.DetectInstancesAsync(ct), ct) : Task.FromResult(new List<SqlInstanceInfo>());
             await Task.WhenAll(iisTask, hostingTask, sdkTask, nodeTask, sqlTask);
             var iisState = await iisTask;
             var hostingState = await hostingTask;
@@ -2104,6 +2111,32 @@ public sealed partial class WizardForm : Form
         }
     }
 
+    private CancellationTokenSource? _v345CleanupCancellation;
+    private void StartV345Cleanup()
+    {
+        if (IsDisposed || Disposing || _operationRunning || !_profile.BackgroundCleanupAfterSuccess) return;
+        _v345CleanupCancellation?.Cancel();
+        var cancellation = new CancellationTokenSource();
+        _v345CleanupCancellation = cancellation;
+        var root = _appData.Root;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await PostSuccessArtifactCleanup.RunAsync(root, message =>
+                {
+                    if (!IsDisposed && !Disposing && IsHandleCreated)
+                        BeginInvoke(new Action(() => { if (!IsDisposed && !Disposing) AppendLog(message); }));
+                }, cancellation.Token);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                try { InternalDiagnostics.Record(ex, "V345 background cleanup"); } catch { }
+            }
+        });
+    }
+
     private async Task DeployAsync()
     {
         if (BlocksGenericWorkflow) throw new InvalidOperationException("Use the detected contract's standard Review operation instead of generic Deploy.");
@@ -2140,8 +2173,10 @@ public sealed partial class WizardForm : Form
             }
         }
         CancelBackgroundVerification();
+        _v345CleanupCancellation?.Cancel();
         using var request = new CancellationTokenSource();
         var ct = request.Token;
+        IDisposable? cleanupOperationLease = null;
         var deploymentStopwatch = System.Diagnostics.Stopwatch.StartNew();
         using var elapsedTimer = new System.Windows.Forms.Timer { Interval = 500 };
         var codeQuality = new CodeQualitySession();
@@ -2151,6 +2186,8 @@ public sealed partial class WizardForm : Form
         string? previousSitePath = null;
         IDisposable? iisAttempt = null;
         var engineEntered = false;
+        string? v345SuccessMessage = null;
+        string? v345SuccessTitle = null;
         _deploymentCts = request;
         _operationRunning = true;
         try
@@ -2162,6 +2199,7 @@ public sealed partial class WizardForm : Form
             _deployment.ResetPerformanceSnapshot();
             Interlocked.Exchange(ref _lastDeploymentLogStamp, System.Diagnostics.Stopwatch.GetTimestamp());
             SetDeploymentWork("Preparing deployment");
+            cleanupOperationLease = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, ct);
             elapsedTimer.Tick += (_, _) =>
             {
                 _deploymentElapsedText = $"Elapsed: {deploymentStopwatch.Elapsed:hh\\:mm\\:ss}";
@@ -2217,7 +2255,11 @@ public sealed partial class WizardForm : Form
                     AppendLog("[RECOVERY] Effective mode: " + _profile.BuildMode + "; backup and rollback retention enabled.");
                 }
             }
-            if (!isRemote && !isFastLocalTest) previousSitePath = await Task.Run(() => _deployment.GetSitePhysicalPathAsync(_profile, ct));
+            if (!isRemote && !isFastLocalTest)
+            {
+                previousSitePath = await Task.Run(() => _deployment.GetSitePhysicalPathAsync(_profile, ct));
+                await Task.Run(() => _deployment.ValidatePreviousPayloadBackupPolicy(_profile, previousSitePath), ct);
+            }
             AppendLog($"Starting deployment. Target mode: {_profile.TargetMode}; Build mode: {_profile.BuildMode}; Dependency mode: {_profile.DependencyResolutionMode}; Offline build: {_profile.OfflineBuild}");
             if (isRemote) { AppendLog("[REMOTE] Checking/bootstrapping target prerequisites..."); await _remote.BootstrapAsync(_profile, ct); }
             if (!isFastLocalTest && !isRemote && DatabaseContract.NeedsSql(_profile))
@@ -2330,11 +2372,14 @@ public sealed partial class WizardForm : Form
             AppendLog(isFastLocalTest ? "FAST LOCAL TEST SUCCESSFUL — no deployment was performed." : $"DEPLOYMENT SUCCESSFUL: {successUrl}");
             // Do not count time spent reading/dismissing the success dialog as deployment runtime.
             deploymentStopwatch.Stop();
+            _deployment.RecordOperationToSuccess(deploymentStopwatch.Elapsed);
             elapsedTimer.Stop();
-            var successMessage = isFastLocalTest ? "Fast Local Test successful.\r\n\r\nRequired incremental builds completed; IIS and hosted files were not changed." : $"Deployment successful.\r\n\r\n{successUrl}";
-            var successTitle = isFastLocalTest ? "Fast Local Test successful" : "Deployment successful";
-            await NotifyDeploymentOutcomeAsync(isFastLocalTest, historyAttempt?.ApplicationVersion, historyAttempt?.AttemptId, deploymentStopwatch.Elapsed, isFastLocalTest ? null : successUrl);
-            BeginInvoke(() => MessageBox.Show(this, successMessage, successTitle, MessageBoxButtons.OK, MessageBoxIcon.Information));
+            v345SuccessMessage = isFastLocalTest ? "Fast Local Test successful.\r\n\r\nRequired incremental builds completed; IIS and hosted files were not changed." : $"Deployment successful.\r\n\r\n{successUrl}";
+            v345SuccessTitle = isFastLocalTest ? "Fast Local Test successful" : "Deployment successful";
+            // Capture the immutable message inputs now; notification I/O is not
+            // on the successful operation's critical path.
+            _ = NotifyDeploymentOutcomeAsync(isFastLocalTest, historyAttempt?.ApplicationVersion, historyAttempt?.AttemptId, deploymentStopwatch.Elapsed, isFastLocalTest ? null : successUrl);
+
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -2480,6 +2525,7 @@ public sealed partial class WizardForm : Form
             }
             finally
             {
+                cleanupOperationLease?.Dispose();
                 _deploymentCts = null;
                 _operationRunning = false;
                 _deploymentUiWork = null;
@@ -2507,6 +2553,23 @@ public sealed partial class WizardForm : Form
                     finally { UpdateNavigationState(); }
                 }
             }
+        }
+        if (v345SuccessMessage is not null && !IsDisposed && !Disposing)
+        {
+            // The outcome is durable and all operation leases have been released.
+            // A modeless success window leaves the main UI and hosted runtime usable.
+            var dialog = new Form { Text = v345SuccessTitle!, StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+                ShowInTaskbar = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+            var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(18),
+                FlowDirection = FlowDirection.TopDown, WrapContents = false };
+            var message = new Label { Text = v345SuccessMessage, AutoSize = true, MaximumSize = new Size(600, 0) };
+            var close = new Button { Text = "OK", AutoSize = true };
+            close.Click += (_, _) => dialog.Close();
+            panel.Controls.Add(message); panel.Controls.Add(close); dialog.Controls.Add(panel);
+            dialog.AcceptButton = close;
+            dialog.Shown += (_, _) => StartV345Cleanup();
+            dialog.Show(this);
         }
     }
 

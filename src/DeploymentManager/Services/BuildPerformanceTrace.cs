@@ -5,7 +5,12 @@ namespace GenericWeb.DeploymentManager.Services;
 public sealed record BuildPerformanceStage(string Name, TimeSpan Elapsed, string Detail, string Status = "DONE")
 {
     public bool Skipped => string.Equals(Status, "SKIPPED", StringComparison.OrdinalIgnoreCase);
+    public DateTimeOffset StartedAtUtc { get; init; }
+    public DateTimeOffset EndedAtUtc { get; init; }
 }
+
+public sealed record BuildCommandInvocation(string Stage, string Executable, string Arguments, string WorkingDirectory,
+    DateTimeOffset StartedAtUtc, DateTimeOffset EndedAtUtc, double ElapsedMilliseconds, int? ExitCode, string Status);
 
 public sealed record DeploymentWorkProgress(string Stage, long StartedTimestamp, int Completed = 0, int? Total = null)
 {
@@ -17,6 +22,27 @@ public sealed class BuildPerformanceTrace
 {
     private readonly Stopwatch _total = Stopwatch.StartNew();
     private readonly List<BuildPerformanceStage> _stages = new();
+    private readonly List<BuildCommandInvocation> _commands = new();
+    public IReadOnlyList<BuildCommandInvocation> Commands { get { lock (_gate) return _commands.ToArray(); } }
+    public double? OperationToSuccessMilliseconds { get; private set; }
+    public IReadOnlyDictionary<string, double> IisStageMilliseconds { get; private set; } = new Dictionary<string, double>();
+    public double CompileMilliseconds => Commands.Where(command =>
+    {
+        var exe = Path.GetFileNameWithoutExtension(command.Executable);
+        return (exe.Equals("dotnet", StringComparison.OrdinalIgnoreCase) &&
+                (command.Arguments.StartsWith("build ", StringComparison.OrdinalIgnoreCase) ||
+                 command.Arguments.StartsWith("publish ", StringComparison.OrdinalIgnoreCase))) ||
+               (exe.Equals("npm", StringComparison.OrdinalIgnoreCase) &&
+                command.Arguments.StartsWith("run build", StringComparison.OrdinalIgnoreCase));
+    }).Sum(x => x.ElapsedMilliseconds);
+    public double? OutsideBuildMilliseconds => OperationToSuccessMilliseconds is double total
+        ? Math.Max(0, total - TotalElapsed.TotalMilliseconds) : null;
+    public void RecordOperationToSuccess(TimeSpan elapsed, IReadOnlyDictionary<string,double>? iisStages)
+    {
+        OperationToSuccessMilliseconds = elapsed.TotalMilliseconds;
+        IisStageMilliseconds = iisStages is null ? new Dictionary<string,double>() : new Dictionary<string,double>(iisStages);
+    }
+    internal void RecordCommand(BuildCommandInvocation command) { lock (_gate) _commands.Add(command); }
     private readonly object _gate = new();
     private DeploymentWorkProgress? _currentWork;
     public DeploymentWorkProgress? CurrentWork => Volatile.Read(ref _currentWork);
@@ -46,28 +72,31 @@ public sealed class BuildPerformanceTrace
     public T Measure<T>(string name, Func<T> action, string detail = "")
     {
         UpdateWork(name, 0, null);
+        var startedAt = DateTimeOffset.UtcNow;
         var sw = Stopwatch.StartNew();
         try
         {
             var result = action();
             sw.Stop();
-            AddMeasuredResult(name, sw.Elapsed, detail, result);
+            AddMeasuredResult(name, sw.Elapsed, detail, result, startedAt);
             return result;
         }
-        catch (Exception ex) { sw.Stop(); Add(name, sw.Elapsed, AppendError(detail, ex), "FAILED"); throw; }
+        catch (Exception ex) { sw.Stop(); Add(name, sw.Elapsed, AppendError(detail, ex), "FAILED", startedAt); throw; }
     }
 
     public void Measure(string name, Action action, string detail = "")
     {
         UpdateWork(name, 0, null);
+        var startedAt = DateTimeOffset.UtcNow;
         var sw = Stopwatch.StartNew();
-        try { action(); sw.Stop(); Add(name, sw.Elapsed, detail); }
-        catch (Exception ex) { sw.Stop(); Add(name, sw.Elapsed, AppendError(detail, ex), "FAILED"); throw; }
+        try { action(); sw.Stop(); Add(name, sw.Elapsed, detail, startedAtUtc: startedAt); }
+        catch (Exception ex) { sw.Stop(); Add(name, sw.Elapsed, AppendError(detail, ex), "FAILED", startedAt); throw; }
     }
 
     public async Task<T> MeasureAsync<T>(string name, Func<Task<T>> action, string detail = "")
     {
         UpdateWork(name, 0, null);
+        var startedAt = DateTimeOffset.UtcNow;
         var sw = Stopwatch.StartNew();
         try
         {
@@ -75,18 +104,19 @@ public sealed class BuildPerformanceTrace
             sw.Stop();
             // RunAsync returns nonzero exit codes instead of throwing (including retryable failures).
             // Preserve the result for the caller's retry/error policy, but never label it DONE.
-            AddMeasuredResult(name, sw.Elapsed, detail, result);
+            AddMeasuredResult(name, sw.Elapsed, detail, result, startedAt);
             return result;
         }
-        catch (Exception ex) { sw.Stop(); Add(name, sw.Elapsed, AppendError(detail, ex), "FAILED"); throw; }
+        catch (Exception ex) { sw.Stop(); Add(name, sw.Elapsed, AppendError(detail, ex), "FAILED", startedAt); throw; }
     }
 
     public async Task MeasureAsync(string name, Func<Task> action, string detail = "")
     {
         UpdateWork(name, 0, null);
+        var startedAt = DateTimeOffset.UtcNow;
         var sw = Stopwatch.StartNew();
-        try { await action(); sw.Stop(); Add(name, sw.Elapsed, detail); }
-        catch (Exception ex) { sw.Stop(); Add(name, sw.Elapsed, AppendError(detail, ex), "FAILED"); throw; }
+        try { await action(); sw.Stop(); Add(name, sw.Elapsed, detail, startedAtUtc: startedAt); }
+        catch (Exception ex) { sw.Stop(); Add(name, sw.Elapsed, AppendError(detail, ex), "FAILED", startedAt); throw; }
     }
 
     public void AddSkipped(string name, string detail)
@@ -100,21 +130,23 @@ public sealed class BuildPerformanceTrace
         CompletedAt = DateTime.Now;
     }
 
-    private void AddMeasuredResult<T>(string name, TimeSpan elapsed, string detail, T result)
+    private void AddMeasuredResult<T>(string name, TimeSpan elapsed, string detail, T result, DateTimeOffset startedAt)
     {
         if (result is CommandResult command && command.ExitCode != 0)
-            Add(name, elapsed, detail + $" Process exit code: {command.ExitCode}.", "FAILED");
+            Add(name, elapsed, detail + $" Process exit code: {command.ExitCode}.", "FAILED", startedAt);
         else if (result is DeploymentService.OfflinePackageValidation offline && !offline.Ok)
-            Add(name, elapsed, detail + " Validation failed: " + offline.Detail, "FAILED");
+            Add(name, elapsed, detail + " Validation failed: " + offline.Detail, "FAILED", startedAt);
         else if (result is ValueTuple<bool, string> probe && !probe.Item1)
-            Add(name, elapsed, detail + " Validation failed: " + probe.Item2, "FAILED");
+            Add(name, elapsed, detail + " Validation failed: " + probe.Item2, "FAILED", startedAt);
         else
-            Add(name, elapsed, detail);
+            Add(name, elapsed, detail, startedAtUtc: startedAt);
     }
 
-    private void Add(string name, TimeSpan elapsed, string detail, string status = "DONE")
+    private void Add(string name, TimeSpan elapsed, string detail, string status = "DONE", DateTimeOffset? startedAtUtc = null)
     {
-        lock (_gate) _stages.Add(new BuildPerformanceStage(name, elapsed, SecretRedactor.Redact(detail), status));
+        var ended = DateTimeOffset.UtcNow;
+        lock (_gate) _stages.Add(new BuildPerformanceStage(name, elapsed, SecretRedactor.Redact(detail), status)
+            { StartedAtUtc = startedAtUtc ?? ended, EndedAtUtc = ended });
         if (status != "SKIPPED") Volatile.Write(ref _currentWork, null);
     }
 
@@ -149,6 +181,16 @@ public sealed class BuildPerformanceTrace
             lines.Add("Top time consumers:");
             for (var i = 0; i < top.Length; i++) lines.Add($"{i + 1}. {top[i].Name} — {top[i].Elapsed:hh\\:mm\\:ss\\.fff}");
         }
+        lines.Add("");
+        lines.Add($"Compiler commands (top-level): {CompileMilliseconds / 1000:F3} s");
+        lines.Add($"Total until SUCCESS status: {OperationToSuccessMilliseconds / 1000:F3} s");
+        lines.Add($"Outside build pipeline (includes IIS, history and other unclassified work): {OutsideBuildMilliseconds / 1000:F3} s");
+        lines.Add("IIS stage durations (journal observations; separate from Build TOTAL):");
+        foreach (var item in IisStageMilliseconds) lines.Add($"{item.Key}: {item.Value:F0} ms");
+        lines.Add("Command invocations (logical process timings; physical disk I/O not measured):");
+        foreach (var command in Commands)
+            lines.Add($"{command.StartedAtUtc:O} - {command.EndedAtUtc:O} | {command.Stage} | exit={command.ExitCode} | {command.ElapsedMilliseconds:F0}ms | {command.Executable} {command.Arguments}");
+        lines.Add("Background Cleanup duration/status is recorded independently in the PostSuccessCleanup receipts.");
         return SecretRedactor.Redact(string.Join(Environment.NewLine, lines));
     }
 }

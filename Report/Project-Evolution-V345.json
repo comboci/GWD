@@ -1,0 +1,43 @@
+{
+  "version": "V345.0.0",
+  "parent": "a831dc1b81e7d3ca8b533ff3558e179bf0c2c09a",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Optional direct checkout and Debug/Release local MSBuild without IIS staging; owned workspace and same-operation fingerprint evidence.",
+    "Locked npm installation receipt and one frontend owner; conservative independence declaration.",
+    "Backup flags decoupled from artifact eligibility; explicit recovery/persistent-data refusal; retain backups and displaced releases.",
+    "Durable post-success cleanup with ownership, protected paths, leases, status and real counters; GUI modeless success and CLI separate worker.",
+    "Portfolio committed-workspace reuse with full verification and fallback; source temporary cleanup; timing and command instrumentation."
+  ],
+  "validation": {
+    "windowsBuild": "BLOCKED",
+    "windowsSmoke": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN",
+    "realPerformance": "NOT_RUN",
+    "realCleanup": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "sourceGuards": {
+      "status": "PASS",
+      "passed": 113,
+      "total": 113,
+      "method": "Evaluated exact JavaScript guard expressions on candidate Git file contents using equivalent read/section/ordered helpers; not a full local Node checkout or compiled Windows suite.",
+      "suites": {
+        "V293": "18/18",
+        "V296": "14/14",
+        "V297": "14/14",
+        "V305": "12/12",
+        "V306": "12/12",
+        "V307": "12/12",
+        "V308": "12/12",
+        "V345": "19/19"
+      }
+    }
+  },
+  "limitations": [
+    "No real Windows build/test environment available. No claimed time savings.",
+    "Final stable-workspace verification remains mandatory; legacy unowned workspace may cold-build in a new scoped path.",
+    "Backup ON duplicate-copy reduction is incomplete; unknown displaced releases retained; no indiscriminate historical cleanup.",
+    "Per-stage I/O instrumentation and full dependency corruption detection are incomplete; NSPOffice frontend independence is not asserted."
+  ]
+}

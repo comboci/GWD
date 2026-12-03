@@ -52,6 +52,8 @@ public sealed partial class DeploymentService
         _minimalStaging = null;
         _activeRollbackManifestSha = null;
         _directSourcePublishProof = null;
+        _operationManifestDigest = null;
+        _lastPreparedState = null;
         _applicationPublishProof = null;
         _previousApplicationPublishProof = null;
         _applicationPublishStage = null;
@@ -2642,6 +2644,8 @@ public sealed partial class DeploymentService
                 throw new IOException("Direct publish staging path differs from the current attempt.");
             VerifyDirectSourcePublishedPayload(profile, stagingFolder);
         }
+        else if (_operationManifestDigest is not null)
+            VerifyCurrentOperationPublishDisk(profile, stagingFolder);
         else VerifyServerHostedStagingIfDeclared(stagingFolder,profile);
         if(profile.BuildMode=="Prepared IIS Publish")ValidatePreparedRecoveryIntegrity(stagingFolder);
         // A confirmed absent target must remain absent. Never fall through into
@@ -2834,6 +2838,8 @@ public sealed partial class DeploymentService
                 if(!classic)PreparePersistentKeyringConfiguration(profile, preparedRelease);
                 if (_directSourcePublishProof is not null)
                     VerifyDirectSourcePublishedPayload(profile, preparedRelease, intermediate: true);
+                else if (_operationManifestDigest is not null)
+                    VerifyCurrentOperationPublishDisk(profile, preparedRelease);
                 else VerifyServerHostedStagingIfDeclared(preparedRelease,profile);
                 // Old data/configuration may not change executable or frontend
                 // release bytes. Revalidate the actual replacement before the swap.
@@ -3198,8 +3204,10 @@ public sealed partial class DeploymentService
             }
             if (_operationManifestDigest is not null && (!Protection.ExtendedSourceVerification || !FullSha256Enabled))
             {
-                ValidateDirectPublishDisk(publishFolder, profile.RequiresNode, _operationManifestDigest);
-                return (true, "Current operation publish receipt and startup entry verified; extended source verification was OFF.");
+                VerifyCurrentOperationPublishDisk(profile, publishFolder);
+                return (true, "Current operation publish receipt and startup entry verified; Extended Source Verification=" +
+                    (Protection.ExtendedSourceVerification ? "ON" : "OFF") + "; Full SHA256 Verification=" +
+                    (FullSha256Enabled ? "ON" : "OFF") + ".");
             }
             if(_classicActivation is not null||File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
             {

@@ -248,11 +248,12 @@ public sealed partial class DeploymentService
         File.WriteAllText(DeploymentPathSafety.RelativeFile(profile.HostingRoot, ".deployment-incomplete"), DateTime.UtcNow.ToString("O"));
         var entries = _v345CreatedStage is not null && PathsEqual(_v345CreatedStage, staging) && !ShouldRetainFastArtifact(staging)
             ? new List<PostSuccessArtifactCleanup.Entry>() : null;
+        var retiredCount = 0;
         foreach (var pair in plan.Retired)
         {
             ct.ThrowIfCancellationRequested();
             RequireOwnedIisTarget(profile, requireMutation: true);
-            await WaitForAppPoolStoppedAsync(profile, ct);
+            if ((retiredCount++ & 63) == 0) await WaitForAppPoolStoppedAsync(profile, ct);
             var file = DeploymentPathSafety.RelativeFile(profile.HostingRoot, pair.Key);
             if (MinimalMetadata(pair.Key) || MinimalProtected(profile, pair.Key) || MinimalMutableConfiguration(profile, pair.Key))
                 throw new IOException("Retirement plan contains a protected file: " + pair.Key);

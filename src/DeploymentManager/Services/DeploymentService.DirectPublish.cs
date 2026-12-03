@@ -32,11 +32,22 @@ public sealed partial class DeploymentService
         manifest.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() ?? "" : "";
 
-    private static void RejectForeignDirectState(string folder)
+    private void RejectForeignDirectState(string folder, bool allowCurrentSmartState = false)
     {
         foreach (var name in new[] { ".smart-deploy-state.json", BrowserReleaseManifest, ClassicReleaseManifest, TechnologyPackageOnlyMarker })
-            if (SourceMetadata.OptionalFile(Path.Combine(folder, name)))
-                throw new IOException("Direct publish contains foreign or incompatible GWD release state: " + name);
+        {
+            var path = Path.Combine(folder, name);
+            if (!SourceMetadata.OptionalFile(path)) continue;
+            if (name == ".smart-deploy-state.json" && allowCurrentSmartState && _lastPreparedState is not null)
+            {
+                var recorded = JsonSerializer.Deserialize<SmartDeployState>(SourceMetadata.ReadText(path, 1024 * 1024));
+                if (recorded == _lastPreparedState) continue;
+            }
+            throw new IOException("Direct publish contains foreign or incompatible GWD release state: " + name);
+        }
+        if (allowCurrentSmartState && (_lastPreparedState is null ||
+            !SourceMetadata.OptionalFile(Path.Combine(folder, ".smart-deploy-state.json"))))
+            throw new IOException("Current extended source state is missing from the produced release.");
     }
 
     private void SealDirectSourcePublish(DeploymentProfile selection, DeploymentProfile compiled, string stage)
@@ -61,9 +72,10 @@ public sealed partial class DeploymentService
         _runner.Report("[SOURCE] Extended source fingerprint OFF. Fresh publish receipt recorded; full source provenance is not asserted.");
     }
 
-    private void ValidateDirectPublishDisk(string folder, bool requiresNode, string expectedManifestDigest)
+    private void ValidateDirectPublishDisk(string folder, bool requiresNode, string expectedManifestDigest,
+        bool allowCurrentSmartState = false)
     {
-        RejectForeignDirectState(folder);
+        RejectForeignDirectState(folder, allowCurrentSmartState);
         var json = ReadDirectReleaseManifest(folder);
         if (!string.Equals(DirectReleaseManifestDigest(json), expectedManifestDigest, StringComparison.Ordinal))
             throw new IOException("Direct publish release manifest differs from the current attempt.");
@@ -81,6 +93,22 @@ public sealed partial class DeploymentService
             FullSha256Enabled && (!string.Equals(ManifestString(manifest, "frontendSha256"), HashDirectory(wwwroot), StringComparison.Ordinal) ||
             !string.Equals(ManifestString(manifest, "apiPayloadSha256"), HashPublishedApiPayload(folder), StringComparison.Ordinal)))
             throw new IOException("Direct published API or frontend payload differs from the produced release.");
+    }
+
+    // The operation receipt is also needed when source fingerprinting is ON
+    // but optional release-byte hashing is OFF. Accept only the exact smart
+    // state produced by this invocation, not an arbitrary historical file.
+    private void VerifyCurrentOperationPublishDisk(DeploymentProfile profile, string folder)
+    {
+        if (_operationManifestDigest is not { } digest)
+            throw new IOException("Current publish operation receipt is missing.");
+        var operation = RequirePublishOperationId();
+        using var doc = JsonDocument.Parse(ReadDirectReleaseManifest(folder));
+        if (ManifestString(doc.RootElement, "identityKind") != "GwdOperation" ||
+            ManifestString(doc.RootElement, "operationId") != operation)
+            throw new IOException("Release receipt does not identify the current publish operation.");
+        ValidateDirectPublishDisk(folder, profile.RequiresNode, digest,
+            allowCurrentSmartState: Protection.ExtendedSourceVerification);
     }
 
     private void VerifyDirectSourcePublishedPayload(DeploymentProfile profile, string folder, bool intermediate = false)

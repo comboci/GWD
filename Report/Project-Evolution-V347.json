@@ -4,14 +4,15 @@
   "currentReleaseVersion": "V346.0.0",
   "baseline": "006333db1f63ad6a46e82d7f408d468a48f431aa",
   "status": "IMPLEMENTATION_PARTIAL_NOT_ACCEPTED",
-  "stage": "02 — generic declared database connection keys",
+  "stage": "02 — generic declared database keys and regression guard registration",
   "implemented": [
     "Remove product-name-based rewriting from NormalizeAutoHostingRoot and UpdateAutoHostingRootForApplicationName; blank path derives from application name.",
     "Generic source discovery fills blank application/site/pool identity only; changing source/version cannot overwrite an existing identity.",
     "New blank project backup destination C:\\WebDeploymentBackups; existing serialized profiles and legacy readers unchanged; backup remains OFF by default.",
     "Add eight Windows profile path regression assertions and one new blank-profile backup assertion.",
     "Eliminate DefaultConnection/NSPOffice injection from generic publish configuration; use only declared key(s). Explicitly selected key is matched case-insensitively; unnamed legacy SQL profile requires one unique declared key across base/Production. No new sections or aliases. Ambiguity or missing key aborts before any write.",
-    "Add eight synthetic JSON configuration assertions (no SQL or IIS)."
+    "Add eight synthetic JSON configuration assertions (no SQL or IIS).",
+    "Register V346 and V347 source guards in existing owner-triggered Windows workflow; add V347 generic profile/connection guard. Repair stale V310 guard to examine actual no-database empty-plan return, without weakening checks."
   ],
   "decisions": [
     "Preserve all nonempty hosting paths, including automatically suggested ones; further rename/path changes require explicit Location-stage edit.",
@@ -55,6 +56,31 @@
         "new smoke fixtures present"
       ],
       "method": "Unique source context transformations against exact committed blobs, JS assertions; no compiled smoke tests."
+    },
+    "committedSourceGuardRecheck": {
+      "testedSourceCommit": "594eea6ed50b0ddb66ccfd2beb1023873349a139",
+      "status": "PASS_WITH_PREEXISTING_STALE_GUARD",
+      "passed": 63,
+      "total": 64,
+      "suites": {
+        "V345": "23/23",
+        "V346": "13/13",
+        "V311": "12/12",
+        "V310": "15/16"
+      },
+      "method": "Exact committed source blobs; equivalent JS read/app/section/ordered helpers and assertion shim. V310 predicate failed on baseline and stage 02 because it expected return; rather than return plans;. No Node checkout or compiled Windows tests.",
+      "preexistingFailure": {
+        "suite": "V310",
+        "check": "named connection rewrite or skip no-db",
+        "verifiedOnBaseline": "006333db1f63ad6a46e82d7f408d468a48f431aa",
+        "fix": "Guard now checks empty plan return inside InspectPublishedConnectionSettings and actual iteration in writer. Windows synthetic No Database fixture remains required."
+      }
+    },
+    "v347SourceGuardProspective": {
+      "status": "PASS_STATIC_ONLY",
+      "passed": 10,
+      "total": 10,
+      "method": "New exact guard evaluated over committed stage 02 blobs plus proposed workflow registration. Post-commit execution and compiled acceptance remain separate."
     }
   },
   "scope": [

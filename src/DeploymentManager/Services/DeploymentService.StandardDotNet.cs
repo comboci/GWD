@@ -133,7 +133,7 @@ public sealed partial class DeploymentService
                 artifact = trace.Measure("Publish generation inventory / commit",
                     () => generation!.Complete(settings.FullSha256Verification, ct));
                 _runner.Report($"[PUBLISH] Standard folder output completed: {output}; generation={artifact.GenerationId}; files={artifact.FileCount}; bytes={artifact.TotalBytes}; proof={artifact.ProofKind}.");
-                _runner.Report("[PUBLISH] Prior generations retained. Native compiler caches were not cleared.");
+                _runner.Report("[PUBLISH] Only the current output is kept. Earlier owned outputs were discarded; native compiler caches were not cleared.");
             }
             else _runner.Report("[COMPILE] PASS — dotnet returned exit code 0.");
 
@@ -142,8 +142,27 @@ public sealed partial class DeploymentService
         }
         catch
         {
-            if (attemptRoot is not null)
-                _runner.Report("[PUBLISH] Attempt not returned as successful; retained for diagnosis: " + attemptRoot);
+            if (generation is not null)
+            {
+                try
+                {
+                    generation.DiscardFailed();
+                    _runner.Report("[PUBLISH] Failed current output discarded; no failed Publish archive.");
+                }
+                catch (Exception cleanupError)
+                {
+                    // Preserve the actual compiler error. An unsafe or locked
+                    // output cannot be silently removed or reported as deleted.
+                    try
+                    {
+                        _runner.Report("[PUBLISH] OUTPUT_CLEANUP_BLOCKED: " + SecretRedactor.Redact(cleanupError.Message) +
+                            ". No new publish can supersede this output until owned cleanup succeeds.");
+                    }
+                    catch (Exception logError) { try { InternalDiagnostics.Record(logError, "Report blocked publish output cleanup"); } catch { } }
+                }
+            }
+            else if (attemptRoot is not null)
+                _runner.Report("[PUBLISH] Output allocation failed: " + attemptRoot);
             throw;
         }
         finally

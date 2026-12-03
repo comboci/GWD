@@ -1,0 +1,14 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const root=path.join(__dirname,'..','src','DeploymentManager','Services');
+const read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const store=read('StandardPublishStore.cs'), engine=read('DeploymentService.StandardDotNet.cs');
+assert(store.includes('RetirePreviousOutputs(store, ct)') && store.includes('OpenCurrentLease(store)'));
+assert(store.indexOf('RetirePreviousOutputs(store, ct)') < store.indexOf('var generationId = Guid.NewGuid()'));
+assert(store.includes('DiscardOwnedGeneration(_scopeFolder, _scopeId, _generationId, CancellationToken.None)'));
+assert(store.includes('DiscardCurrent()') && store.includes('RequireCurrentPointer(') && store.includes('SourceMetadata.OptionalFile(DeploymentPathSafety.RelativeFile(folder, DiscardName))'));
+assert(store.includes('Directory.Delete(payload, recursive: true)') && store.includes('DeploymentPathSafety.RequirePlainTree(payload)'));
+assert(store.includes('Unknown publish generation entry; deletion blocked') && store.includes('receipt.ScopeId != scopeId'));
+assert(engine.includes('generation.DiscardFailed()') && engine.includes('OUTPUT_CLEANUP_BLOCKED'));
+assert(!engine.includes('Directory.Delete(') && !engine.includes('File.Delete('));
+console.log('AUD-30R source guard only; build/runtime/cleanup NOT_RUN.');

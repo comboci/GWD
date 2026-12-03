@@ -239,13 +239,14 @@
       "id": "V349-COMP-01",
       "title": "Strict minimal .NET Compile Only",
       "request": "Owner requests a simple direct dotnet compilation without unrelated SQL, IIS, Git/PR, repeated prerequisite scans, deploy or recovery work. Owner clarified only ordinary compilation; eliminate mandatory environment/installer stages, do not force Git/workspace checks, database and IIS management are independent utilities.",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "acceptance": "For modern .NET Compile Only, source/project selection plus a single standard dotnet build with selected Debug/Release configuration; no deployment-related stages, SQL/IIS/HTTP checks or GWD source snapshot/Git verification; no independent frontend reification unless expressly required by the selected project build contract. Preserve source, user data and deployment modes. Respect cancellation, compiler output and actual exit code. Compare equivalent command/configuration/cache state with Visual Studio or CLI before acceptance. Do not silently skip a project's own required build targets. UI source and compile result only for modern .NET; no forced GWD frontend rebuild; project/MSBuild owns its own targets. Separate explicit backend-only command if project declares support. Build target may restore if needed.",
       "evidence": "Owner-provided 2026-12-03 runtime log; GWD 349.0.0; attempt 62cdee7160e24d7cb8a82094ab44cda6.",
-      "implementationCommit": null,
+      "implementationCommit": "37868cf64f8d0ef2aea7e66919891bc596777b8b",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
-      "notes": "The reported run was Full IIS Deploy, not Compile Only. Current minimal build already invokes dotnet build, but the wider GUI/service and optional Git/workspace policies still exist. Project-owned MSBuild targets can run npm even when GWD executes only dotnet. No implementation or benchmark claimed."
+      "notes": "The reported run was Full IIS Deploy, not Compile Only. Current minimal build already invokes dotnet build, but the wider GUI/service and optional Git/workspace policies still exist. Project-owned MSBuild targets can run npm even when GWD executes only dotnet. No implementation or benchmark claimed.",
+      "implementationNotes": "Modern .NET GUI Compile Only now takes a separate path from the deploy engine. Source selection offers Compile directly; sidebar keeps Project Source and Compile Result only, no mandatory profile save, Environment Scan, Installers, SQL, IIS or deployment-location stage. Direct command is one dotnet build of the selected .csproj with global Debug/Release and existing configured NuGet dependency policy; MSBuild-owned targets remain active, no separate GWD npm build. Direct checkout lock, cancellation, elapsed/logging and actual exit code retained. Background deployment health monitor does not issue IIS/SQL/HTTP probes in Compile Only; independent source-selected SQL advisory probe remains V349-UX-02. Compile result is kept separate from persistent deployment/recovery state. Existing source recognition and compiler restore are retained. CLI and non-modern technology compile routes have not been simplified yet. Windows build, existing smoke regression, timing comparison and runtime UI acceptance NOT_RUN."
     },
     {
       "id": "V349-PERF-01",
@@ -343,7 +344,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "Reviewed changed committed source and both version values. No compilation or Windows execution.",
+    "staticReview": "Inspected modern .NET direct GUI source changes and existing restore-policy implementation; no compilation or runtime executed.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -355,7 +356,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "28f8c3cbaa305fc481790c641deac2f9f4680a55",
+  "latestSourceCommit": "37868cf64f8d0ef2aea7e66919891bc596777b8b",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -480,7 +481,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "OWNER_REQUESTED",
+    "status": "FIRST_STAGE_PARTIAL_PENDING_VALIDATION",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -494,6 +495,7 @@
       "V349-DEP-02",
       "V349-PERF-01",
       "V349-DEP-01"
-    ]
+    ],
+    "currentSourceCommit": "37868cf64f8d0ef2aea7e66919891bc596777b8b"
   }
 }

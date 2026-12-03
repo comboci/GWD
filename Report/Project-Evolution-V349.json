@@ -252,13 +252,14 @@
       "id": "V349-PERF-01",
       "title": "Avoid repeated full publish and prerequisite/URLACL scans",
       "request": "Investigate repeated compilation and repetitive read-only commands in the reported slow Full IIS Deploy.",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "acceptance": "Identify and fix stale static web assets before expensive publish where provably safe; retain bounded fallback and fail closed. Coalesce equivalent read-only navigation probes and reduce repetitive logs without dropping real errors or authoritative pre-mutation target validation. Benchmark and report actual cold/warm duration, frontend install/build counts and GWD overhead separately.",
       "evidence": "Owner-provided 2026-12-03 runtime log; GWD 349.0.0; attempt 62cdee7160e24d7cb8a82094ab44cda6. First dotnet publish exit 1 after 264.4s due to missing prior hashed JS asset. GWD removed 14 generated metadata items and retried once; second publish exit 0 after 260.7s. Build pipeline total 525.780s. NSPOffice's project BuildClientApp target invokes npm run build:locked; its script intentionally invokes npm ci and npm run build:source for every invocation. Repeated site/app/vdir/URLACL queries observed.",
-      "implementationCommit": null,
+      "implementationCommit": "db0f7b36bc20e27e17ca8cc339cf5735d991e13d",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
-      "notes": "Product-specific frontend incremental-build contract is a separate NSPOffice issue, not permission to change that repository here. Never infer that a plain dotnet build bypasses an MSBuild-owned frontend."
+      "notes": "Product-specific frontend incremental-build contract is a separate NSPOffice issue, not permission to change that repository here. Never infer that a plain dotnet build bypasses an MSBuild-owned frontend.",
+      "implementationNotes": "Removed the IIS page's six-second external command poll (URLACL warnings no longer trigger repeated scans). Debounced port input changes and coalesced identical advisory requests. Port inspection now reads site/binding XML and URLACL plus in-process TCP listener inventory; app/vdir ownership is still independently validated. Navigation Review reuses exact fresh IIS target evidence for up to 120 seconds; actual deployment lease/preflight remains authoritative. No change to source publish retry or Static Web Assets repair yet. Added parser smoke cases and source guards; not executed. Timing improvement is unmeasured."
     },
     {
       "id": "V349-DEP-01",
@@ -297,12 +298,13 @@
       "id": "V349-PREREQ-01",
       "title": "Install prerequisites once; no repeated inventory in normal builds",
       "request": "Treat owner wording pull request as likely prerequisites (SDK, hosting bundle, Node/npm etc.), not Git pull requests. Move installer/runtime preparation to Utility; cache machine/toolchain readiness, refresh on toolchain changes or explicit request, let real compiler/restore errors expose missing prerequisites; never silently skip a required dependency restore. Eliminate redundant synchronous queries and log spam; no IIS/SQL check in compile path.",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "acceptance": "Treat owner wording pull request as likely prerequisites (SDK, hosting bundle, Node/npm etc.), not Git pull requests. Move installer/runtime preparation to Utility; cache machine/toolchain readiness, refresh on toolchain changes or explicit request, let real compiler/restore errors expose missing prerequisites; never silently skip a required dependency restore. Eliminate redundant synchronous queries and log spam; no IIS/SQL check in compile path.",
       "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
-      "implementationCommit": null,
+      "implementationCommit": "db0f7b36bc20e27e17ca8cc339cf5735d991e13d",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "implementationNotes": "IIS identity, port, authentication, health and hosting location edits now invalidate only IIS/location evidence, not environment SDK/Node scan evidence for unchanged environment inputs. Suppressed new background verification while editing IIS page, retained manual checks, first-install scan and current authoritative deployment checks. Prerequisite Utility, durable readiness policy, and remaining repetitive scans are not complete."
     },
     {
       "id": "V349-GIT-01",
@@ -344,7 +346,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "Inspected modern .NET direct GUI source changes and existing restore-policy implementation; no compilation or runtime executed.",
+    "staticReview": "Reviewed exact source changes, confirmed removal of periodic IIS port polling, two primary port inventory commands, preserved full ownership parser and deploy preflight; added source-contract and parser smoke-test code. No build, test execution or actual IIS/SQL changes.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -356,7 +358,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "37868cf64f8d0ef2aea7e66919891bc596777b8b",
+  "latestSourceCommit": "db0f7b36bc20e27e17ca8cc339cf5735d991e13d",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -481,7 +483,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "FIRST_STAGE_PARTIAL_PENDING_VALIDATION",
+    "status": "SECOND_STAGE_PARTIAL_PENDING_VALIDATION",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -496,6 +498,6 @@
       "V349-PERF-01",
       "V349-DEP-01"
     ],
-    "currentSourceCommit": "37868cf64f8d0ef2aea7e66919891bc596777b8b"
+    "currentSourceCommit": "db0f7b36bc20e27e17ca8cc339cf5735d991e13d"
   }
 }

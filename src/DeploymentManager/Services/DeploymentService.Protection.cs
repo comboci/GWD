@@ -44,15 +44,9 @@ public sealed partial class DeploymentService
         if (saved.IsReadOnlyFallback) throw new IOException("Protection settings are unreadable; operation was not started.");
         if (saved.SourceSnapshot && saved.StableWorkspaceSync)
             throw new IOException("Choose either Source Snapshot or Stable Workspace Sync in Software Settings.");
-        return new()
-        {
-            GitVerification = saved.GitVerification, RemoteVersionCheck = saved.RemoteVersionCheck,
-            ExtendedSourceVerification = saved.ExtendedSourceVerification, StableWorkspaceSync = saved.StableWorkspaceSync,
-            SourceSnapshot = saved.SourceSnapshot, FullSha256Verification = saved.FullSha256Verification,
-            ExtendedReleaseVerification = saved.ExtendedReleaseVerification, KeepPreviousDeployment = saved.KeepPreviousDeployment,
-            AutomaticRollback = saved.AutomaticRollback, AdvancedHealthCheck = saved.AdvancedHealthCheck,
-            AutomaticRecoveryBackup = saved.AutomaticRecoveryBackup
-        };
+        // This deserialized instance belongs to the current operation.
+        saved.BuildCleanup.Validate();
+        return saved;
     }
 
     private DeploymentProfile CreateSourceSnapshot(DeploymentProfile selected, CancellationToken ct)

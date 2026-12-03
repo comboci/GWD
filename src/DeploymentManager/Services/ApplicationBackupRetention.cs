@@ -295,8 +295,9 @@ internal static class ApplicationBackupRetention
             }
             if (matches.Count != 1) throw new RetainedException("Saved retention policy is missing or ambiguous; application backup retained.");
             var selected = matches[0];
+            AppDataService.ReadOperationSettings(appRoot).ApplyOperationPolicy(selected);
             if (!selected.BackgroundCleanupAfterSuccess || !selected.AutomaticallyCleanExpiredApplicationBackups)
-                throw new RetainedException("Automatic application backup cleanup is disabled in the current saved profile.");
+                throw new DeferredException("Automatic application backup cleanup is disabled in Software Settings.");
             if (selected.ApplicationBackupRetentionDays is < 1 or > 3650 ||
                 !SamePath(Path.GetDirectoryName(job.Folder)!, BackupRoot(selected)))
                 throw new RetainedException("Current backup root or retention policy differs from this queued backup.");
@@ -444,6 +445,8 @@ internal static class ApplicationBackupRetention
 
     internal static async Task RunAsync(string appRoot, Action<string> report, CancellationToken ct)
     {
+        var settings = AppDataService.ReadOperationSettings(appRoot);
+        if (!settings.BuildCleanup.BackgroundCleanupAfterSuccess || !settings.BuildCleanup.AutomaticallyCleanExpiredApplicationBackups) return;
         var queue = Queue(appRoot);
         if (!Directory.Exists(queue)) return;
         foreach (var receiptPath in Directory.EnumerateFiles(queue, "*.json", SearchOption.TopDirectoryOnly))
@@ -476,7 +479,7 @@ internal static class ApplicationBackupRetention
                     // Keep Previous is an explicit rollback policy. Until a newer
                     // independently verified rollback copy can be established,
                     // retain this copy even when its ordinary retention expires.
-                    if (policy.Profile.KeepPreviousDeploymentForRollback || new AppDataService().GetSettings().KeepPreviousDeployment)
+                    if (policy.Profile.KeepPreviousDeploymentForRollback)
                         throw new RetainedException("Keep Previous Deployment is enabled; rollback backup retained for explicit review.");
                     job.FreeBytesBefore ??= FreeBytes(job.Folder);
                     if (!job.PayloadRemoved)
@@ -512,7 +515,7 @@ internal static class ApplicationBackupRetention
                         var manifest = RequireEvidence(appRoot, job);
                         RequireRecoveryClear(job);
                         job.DueUtc = manifest.CreatedUtc!.Value.AddDays(Math.Max(7, policy.Profile.ApplicationBackupRetentionDays));
-                        if (job.DueUtc > DateTime.UtcNow || policy.Profile.KeepPreviousDeploymentForRollback || new AppDataService().GetSettings().KeepPreviousDeployment)
+                        if (job.DueUtc > DateTime.UtcNow || policy.Profile.KeepPreviousDeploymentForRollback)
                             throw new RetainedException("Current saved policy protects this application backup.");
                         ThrowIfBuildRequested(appRoot, ct);
                         RequireRetirementMarker(job, allowCreate: false);
@@ -548,7 +551,7 @@ internal static class ApplicationBackupRetention
                     using var policy = CurrentPolicy(appRoot, job);
                     var manifest = RequireEvidence(appRoot, job);
                     RequireRecoveryClear(job);
-                    if (manifest.CreatedUtc!.Value.AddDays(Math.Max(7, policy.Profile.ApplicationBackupRetentionDays)) > DateTime.UtcNow || policy.Profile.KeepPreviousDeploymentForRollback || new AppDataService().GetSettings().KeepPreviousDeployment)
+                    if (manifest.CreatedUtc!.Value.AddDays(Math.Max(7, policy.Profile.ApplicationBackupRetentionDays)) > DateTime.UtcNow || policy.Profile.KeepPreviousDeploymentForRollback)
                         throw new RetainedException("Current saved policy protects the remaining backup evidence.");
                     ThrowIfBuildRequested(appRoot, ct);
                     RequireRetirementMarker(job, allowCreate: false);

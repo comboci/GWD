@@ -27,7 +27,6 @@ public sealed partial class WizardForm
             _profile.UseDefaultIisWebsite = choice.UseDefault;
             _profile.HostingRoot = choice.Folder;
             _profile.DeploymentLayout = choice.Layout;
-            _profile.CleanupPreviousDeployments = choice.CleanupOlder;
             if (_profile.UseDefaultIisWebsite) { _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
             // Project-specific settings are written only by Save Project Profile.
             UpdateNavigationState();
@@ -39,6 +38,7 @@ public sealed partial class WizardForm
 
     private void BuildReviewPage()
     {
+        if (!_operationRunning && !_autoDeployRunning) RefreshSoftwareOperationPolicy();
         _pageTitle.Text = "Review and deploy";
         _pageDescription.Text = "Review the plan. Depending on Build mode, Deploy either builds the source or uses prepared publish files, then prepares the database, configures IIS, and performs runtime verification when required by the selected protection policy.";
         var deploymentReady = (CurrentProjectResult == "Successful" && !string.IsNullOrWhiteSpace(_lastSuccessfulPublishPath)) || Directory.Exists(_profile.HostingRoot);
@@ -46,7 +46,7 @@ public sealed partial class WizardForm
         var siteUrl = _profile.HttpPort == 80 ? $"http://{host}" : $"http://{host}:{_profile.HttpPort}";
         var folder = string.IsNullOrWhiteSpace(_lastSuccessfulPublishPath) ? _profile.HostingRoot : _lastSuccessfulPublishPath;
         var state = new ReviewStageState(_profile.BuildMode, DescribeReview(), _deploymentStatus,
-            _profile.CreateBackupBeforeDeployment, _appData.GetSettings().KeepPreviousDeployment || _profile.KeepPreviousDeploymentForRollback,
+            _profile.CreateBackupBeforeDeployment, _profile.KeepPreviousDeploymentForRollback,
             _profile.PreviousDeploymentRetentionCount, _operationRunning, deploymentReady,
             _activity.Text, _deploymentElapsedText, ReviewElapsedColor(), _logViewMode.ToString(), _reviewSplitRatio,
             _profile.ApplicationBackupRetentionDays, _profile.AutomaticallyCleanExpiredApplicationBackups);
@@ -62,25 +62,14 @@ public sealed partial class WizardForm
                 UpdateDashboard();
                 return DescribeReview();
             },
-            (backup, keep, count) =>
-            {
-                if (backup.HasValue) _profile.CreateBackupBeforeDeployment = backup.Value;
-                if (count.HasValue) _profile.PreviousDeploymentRetentionCount = count.Value;
-                UpdateNavigationState(); // Changing recovery policy makes the selected profile dirty.
-            },
+            (_, _, _) => { }, // Global policy is edited only in Software Settings.
             selected =>
             {
                 if (Enum.TryParse<LogViewMode>(selected, out var mode)) { _logViewMode = mode; RenderVisibleLog(); }
             },
             ratio => _reviewSplitRatio = ratio,
             () => OpenSiteWithBrowser(siteUrl, new BrowserChoice("System Default", null)),
-            () => OpenTarget(folder!),
-            (days, cleanExpired) =>
-            {
-                if (days.HasValue) _profile.ApplicationBackupRetentionDays = days.Value;
-                if (cleanExpired.HasValue) _profile.AutomaticallyCleanExpiredApplicationBackups = cleanExpired.Value;
-                UpdateNavigationState(); // The complete profile fingerprint includes retention settings.
-            }));
+            () => OpenTarget(folder!)));
         view.ApplicationBackup.Click += async (_, _) => await ManualApplicationBackupAsync(view.ApplicationBackup, restore: false);
         view.ApplicationRestore.Click += async (_, _) => await ManualApplicationBackupAsync(view.ApplicationRestore, restore: true);
         var onlineAllowed=!IsRemoteTarget&&!_profile.UseDefaultIisWebsite&&

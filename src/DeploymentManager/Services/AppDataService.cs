@@ -153,7 +153,8 @@ public sealed class AppDataService
         bool? gitVerification = null, bool? stableWorkspaceSync = null, bool? extendedSourceVerification = null,
         bool? automaticRecoveryBackup = null, bool? advancedHealthCheck = null,
         bool? remoteVersionCheck = null, bool? sourceSnapshot = null, bool? fullSha256Verification = null,
-        bool? extendedReleaseVerification = null, bool? keepPreviousDeployment = null, bool? automaticRollback = null)
+        bool? extendedReleaseVerification = null, bool? keepPreviousDeployment = null, bool? automaticRollback = null,
+        BuildCleanupPolicy? buildCleanup = null)
     {
         WithSettingsWriter(() =>
         {
@@ -178,6 +179,7 @@ public sealed class AppDataService
             if (extendedReleaseVerification is not null) current.ExtendedReleaseVerification = extendedReleaseVerification.Value;
             if (keepPreviousDeployment is not null) current.KeepPreviousDeployment = keepPreviousDeployment.Value;
             if (automaticRollback is not null) current.AutomaticRollback = automaticRollback.Value;
+            if (buildCleanup is not null) { buildCleanup.Validate(); current.BuildCleanup = buildCleanup; }
             if (current.SourceSnapshot && current.StableWorkspaceSync)
                 throw new InvalidOperationException("Choose either Source Snapshot or Stable Workspace Sync.");
             SaveSettingsCore(current);
@@ -529,6 +531,7 @@ public sealed class AppDataService
             profile.ApiProjectPath = discovery.StartupProject ?? "";
             profile.RequiresNode = discovery.RequiresNode;
             if (discovery.FrameworkMajor > 0) profile.TargetFrameworkMajor = discovery.FrameworkMajor;
+            GetSettings().ApplyOperationPolicy(profile);
             ProjectStorage.Validate(profile);
             new RecentProjectStore(this).Save(entry.Path, profile, entry.SourceLocked, entry.FileHash);
             return source;
@@ -616,11 +619,17 @@ public sealed class AppDataService
         internal SettingsContentException() : base("settings.json is malformed or unsupported.") { }
     }
 
-    private DeploymentManagerSettings ReadSettingsCore()
+    private DeploymentManagerSettings ReadSettingsCore() => ReadSettingsFile(SettingsFile);
+
+    // Workers read the same settings file for their actual queue root.
+    internal static DeploymentManagerSettings ReadOperationSettings(string appRoot) =>
+        ReadSettingsFile(Path.Combine(appRoot, "settings.json"));
+
+    private static DeploymentManagerSettings ReadSettingsFile(string settingsFile)
     {
         try
         {
-            using var input = new FileStream(SettingsFile, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var input = new FileStream(settingsFile, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (input.Length == 0 || input.Length > MaximumSettingsBytes) throw new SettingsContentException();
             using var json = JsonDocument.Parse(input, new JsonDocumentOptions { MaxDepth = 32 });
             if (json.RootElement.ValueKind != JsonValueKind.Object) throw new SettingsContentException();
@@ -629,7 +638,10 @@ public sealed class AppDataService
                 if (!fields.Add(property.Name) || (property.Value.ValueKind == JsonValueKind.Null &&
                     typeof(DeploymentManagerSettings).GetProperty(property.Name)?.PropertyType == typeof(string)))
                     throw new SettingsContentException();
-            return json.RootElement.Deserialize<DeploymentManagerSettings>() ?? throw new SettingsContentException();
+            var settings = json.RootElement.Deserialize<DeploymentManagerSettings>() ?? throw new SettingsContentException();
+            if (settings.BuildCleanup is null) throw new SettingsContentException();
+            settings.BuildCleanup.Validate();
+            return settings;
         }
         catch (FileNotFoundException) { return new(); }
         catch (JsonException) { throw new SettingsContentException(); }
@@ -741,6 +753,13 @@ public sealed class DeploymentManagerSettings
     public bool ExtendedReleaseVerification { get; set; } = false;
     public bool KeepPreviousDeployment { get; set; } = false;
     public bool AutomaticRollback { get; set; } = false;
+    public BuildCleanupPolicy BuildCleanup { get; set; } = new();
+
+    public void ApplyOperationPolicy(DeploymentProfile profile)
+    {
+        if (IsReadOnlyFallback) throw new IOException("Software settings are unreadable; operation was not started.");
+        BuildCleanup.ApplyTo(profile, KeepPreviousDeployment);
+    }
     public string DefaultProjectFolder { get; set; } = string.Empty;
     public string DependencyResolutionMode { get; set; } = "Hybrid";
     public BuildDependencyModes? BuildDependencyModes { get; set; }

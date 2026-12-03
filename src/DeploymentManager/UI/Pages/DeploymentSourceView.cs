@@ -88,8 +88,19 @@ internal sealed class DeploymentSourceView : UserControl
         AddRow(form, "Application name", Wrap(App, _technologyMark, _technologyName));
         AddRow(form, "Database (name / type / status)", Wrap(Database, DatabaseStatus, DatabaseSettings));
         AddRow(form, "Deployment target", TargetMode);
-        AddRow(form, "Build / deployment mode", BuildMode);
-        AddRow(form, "Selected behavior", ModeMeaning);
+        var modeRow = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 };
+        modeRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        modeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        ModeMeaning.Margin = new Padding(10, 5, 3, 3);
+        modeRow.Controls.Add(BuildMode, 0, 0);
+        modeRow.Controls.Add(ModeMeaning, 1, 0);
+        modeRow.ClientSizeChanged += (_, _) =>
+        {
+            var width = Math.Max(80, modeRow.ClientSize.Width - BuildMode.Width - BuildMode.Margin.Horizontal - ModeMeaning.Margin.Horizontal - 8);
+            var limit = new Size(width, 0);
+            if (ModeMeaning.MaximumSize != limit) ModeMeaning.MaximumSize = limit;
+        };
+        AddRow(form, "Build / deployment mode", modeRow);
         _preparedFolderRow = form.RowCount;
         AddRow(form, "Prepared publish folder", preparedPublishRow);
         _preparedValidationRow = form.RowCount;
@@ -134,37 +145,6 @@ internal sealed class DeploymentSourceView : UserControl
         DatabaseStatus.AccessibleDescription = detail;
         _databaseDetail.SetToolTip(DatabaseStatus, detail);
         _databaseDetail.SetToolTip(Database, detail);
-    }
-
-    internal void AddBuildCleanupSettings(GenericWeb.DeploymentManager.Models.DeploymentProfile profile, Action changed, Func<Task> showStatus)
-    {
-        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        void Toggle(string text, bool initial, Action<bool> set)
-        {
-            var check = new CheckBox { Text = text, AutoSize = true, Checked = initial };
-            check.CheckedChanged += (_, _) => { set(check.Checked); changed(); };
-            panel.Controls.Add(check);
-        }
-        var config = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
-        config.Items.AddRange(new object[] { "Debug", "Release" });
-        config.SelectedItem = profile.LocalBuildConfiguration;
-        config.SelectedIndexChanged += (_, _) => { profile.LocalBuildConfiguration = (string)config.SelectedItem!; changed(); };
-        panel.Controls.Add(Wrap(new Label { Text = "Local Build Configuration", AutoSize = true }, config));
-        panel.Controls.Add(new Label { AutoSize = true, Text = "Generic local ASP.NET Core: direct build by default. Change Stable Workspace Sync in Software Settings." });
-        Toggle("Automatically Clean Old Test Artifacts", profile.AutomaticallyCleanOldTestArtifacts, value => profile.AutomaticallyCleanOldTestArtifacts = value);
-        var retention = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
-        retention.Items.AddRange(new object[] { 2, 3, 7 });
-        retention.SelectedItem = profile.TestArtifactRetentionDays;
-        retention.SelectedIndexChanged += (_, _) => { profile.TestArtifactRetentionDays = (int)retention.SelectedItem!; changed(); };
-        panel.Controls.Add(Wrap(new Label { Text = "Retention Period (days)", AutoSize = true }, retention));
-        Toggle("Background Cleanup After Success", profile.BackgroundCleanupAfterSuccess, value => profile.BackgroundCleanupAfterSuccess = value);
-        Toggle("Backup Previous Build", profile.CreateBackupBeforeDeployment, value => profile.CreateBackupBeforeDeployment = value);
-        Toggle("Retain previous deployment for this project", profile.KeepPreviousDeploymentForRollback, value => profile.KeepPreviousDeploymentForRollback = value);
-        panel.Controls.Add(new Label { AutoSize = true, Text = "Application backups are eligible for cleanup after seven days or the longer period selected on Review." });
-        var status = new Button { AutoSize = true, Text = "Cleanup status..." };
-        status.Click += async (_, _) => await showStatus();
-        panel.Controls.Add(status);
-        AddRow(_form, "Build & Cleanup Settings", panel);
     }
 
     internal void SetPreparedMode(bool prepared)

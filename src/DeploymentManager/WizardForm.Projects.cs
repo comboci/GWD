@@ -14,9 +14,16 @@ public sealed partial class WizardForm
 
     // Complete flat JSON remains compatible with DeploymentProfile readers.
     // The model's JsonIgnore contract excludes passwords and verification state.
-    internal static void WriteProjectProfileFile(string path, DeploymentProfile profile, bool sourceLocked)
+    private static JsonObject ProjectOnlyProfileNode(DeploymentProfile profile)
     {
         var node = JsonSerializer.SerializeToNode(profile)!.AsObject();
+        foreach (var field in BuildCleanupPolicy.ProfileFields) node.Remove(field);
+        return node;
+    }
+
+    internal static void WriteProjectProfileFile(string path, DeploymentProfile profile, bool sourceLocked)
+    {
+        var node = ProjectOnlyProfileNode(profile);
         node["SchemaVersion"] = ProjectFileSchema;
         node["SourceLocked"] = sourceLocked;
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -52,7 +59,7 @@ public sealed partial class WizardForm
                 throw new InvalidDataException("Unsupported or incomplete profile schema.");
             foreach (var property in typeof(DeploymentProfile).GetProperties())
             {
-                if (Attribute.IsDefined(property, typeof(JsonIgnoreAttribute))) continue;
+                if (Attribute.IsDefined(property, typeof(JsonIgnoreAttribute)) || BuildCleanupPolicy.ProfileFields.Contains(property.Name)) continue;
                 if (!root.TryGetProperty(property.Name, out var value))
                 {
                     if (V310OptionalProfileFields.Contains(property.Name) ||
@@ -101,19 +108,13 @@ public sealed partial class WizardForm
         }
         foreach (var property in typeof(DeploymentProfile).GetProperties())
         {
-            if (Attribute.IsDefined(property, typeof(JsonIgnoreAttribute))) continue;
+            if (Attribute.IsDefined(property, typeof(JsonIgnoreAttribute)) || BuildCleanupPolicy.ProfileFields.Contains(property.Name)) continue;
             if (property.GetValue(profile) is null)
                 throw new InvalidDataException("Null profile field: " + property.Name);
         }
-        if (profile.LocalBuildConfiguration is not ("Debug" or "Release") ||
-            profile.TestArtifactRetentionDays is not (2 or 3 or 7))
-            throw new InvalidDataException("Invalid Build & Cleanup settings.");
-        if (profile.ApplicationBackupRetentionDays is < 1 or > 3650)
-            throw new InvalidDataException("Application backup retention must be between 1 and 3650 days.");
         if (profile.BuildMode is not ("Fast Local Test" or "Fast IIS Update" or "Full IIS Deploy" or "Visual Studio prepared" or "Prepared IIS Publish") ||
             profile.TargetMode is not ("Local Server" or "Remote IIS Server") ||
             profile.HttpPort is < 1 or > 65535 || profile.RemoteWinRmPort is < 1 or > 65535 ||
-            profile.PreviousDeploymentRetentionCount is < 1 or > 20 ||
             profile.DeploymentLayout is not ("Single Folder" or "Versioned Folders"))
             throw new InvalidDataException("Profile has an unsupported mode, port, layout or retention count.");
         IisEndpoint.Validate(profile);
@@ -210,6 +211,7 @@ public sealed partial class WizardForm
         previous.SqlCredentialConfigured = false;
         previous.RemotePassword = "";
         _profile = next;
+        RefreshSoftwareOperationPolicy();
         _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
         _sourceLocked = locked;
         _selectedProjectPath = null;

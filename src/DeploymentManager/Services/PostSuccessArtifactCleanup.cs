@@ -318,8 +318,21 @@ public static class PostSuccessArtifactCleanup
         return rows.Count == 0 ? "No cleanup jobs recorded." : string.Join("\r\n\r\n", rows);
     }
 
+    private static bool CleanupEnabled(string appRoot, Job? job = null)
+    {
+        var policy = AppDataService.ReadOperationSettings(appRoot).BuildCleanup;
+        if (!policy.BackgroundCleanupAfterSuccess) return false;
+        if (job?.Kind != "LocalTest") return true;
+        if (!policy.AutomaticallyCleanOldTestArtifacts) return false;
+        // Respect increased retention of queued artifacts; never shorten a durable due date.
+        var currentDue = job.FinishedUtc.AddDays(policy.TestArtifactRetentionDays);
+        if (currentDue > job.DueUtc) job.DueUtc = currentDue;
+        return job.DueUtc <= DateTime.UtcNow;
+    }
+
     public static async Task RunAsync(string appRoot, Action<string> report, CancellationToken ct)
     {
+        if (!CleanupEnabled(appRoot)) { report("[CLEANUP] Disabled in Software Settings."); return; }
         var queue = QueueRoot(appRoot);
         using var worker = TryLease(Path.Combine(queue, "worker.lock"));
         if (worker is null) { report("[CLEANUP] Skipped: another cleanup worker owns the queue."); return; }
@@ -338,7 +351,7 @@ public static class PostSuccessArtifactCleanup
                     DeploymentPathSafety.Normalize(receipt);
                     job = JsonSerializer.Deserialize<Job>(File.ReadAllText(receipt));
                     if (job is null || Path.GetFileName(receipt) != job.Id + ".json") throw new IOException("Invalid cleanup receipt.");
-                    if (job.Status == "Completed" || job.DueUtc > DateTime.UtcNow) { job = null; continue; }
+                    if (job.Status == "Completed" || job.DueUtc > DateTime.UtcNow || !CleanupEnabled(appRoot, job)) { job = null; continue; }
                     ValidateScope(appRoot, job, inspectEntries: true);
                     if (job.Kind == "ConsumedStaging" && ApplicationPayloadProofStore.HasPendingStage(appRoot, job.Folder))
                         throw new CleanupRefusedException("Publish ownership proof is pending; staging retained for background verification.");
@@ -367,6 +380,7 @@ public static class PostSuccessArtifactCleanup
                     using (var lease = TryAcquireCleanupLease(appRoot))
                     {
                         if (lease is null) { job.Status = "Pending"; job.Detail = "Build/deploy lease active."; Save(receipt, job); return; }
+                        if (!CleanupEnabled(appRoot, job)) throw new CleanupDeferredException();
                         CheckOwner(job); CheckRecovery(job);
                         var path = DeploymentPathSafety.RelativeFile(job.Folder, entry.RelativePath);
                         if (entry.Directory)
@@ -399,6 +413,7 @@ public static class PostSuccessArtifactCleanup
                 using (var lease = TryAcquireCleanupLease(appRoot))
                 {
                     if (lease is null) { job.Status = "Pending"; job.Detail = "Build/deploy lease active."; Save(receipt, job); return; }
+                    if (!CleanupEnabled(appRoot, job)) throw new CleanupDeferredException();
                     CheckOwner(job); CheckRecovery(job);
                     if (Directory.EnumerateFileSystemEntries(job.Folder).Any(x => Path.GetFileName(x) != Marker))
                         throw new CleanupRefusedException("Unrecorded or changed contents retained.");

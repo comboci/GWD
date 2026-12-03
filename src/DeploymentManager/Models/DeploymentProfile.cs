@@ -25,7 +25,7 @@ public sealed class DeploymentProfile
     public string GitSourceVerificationMode { get; set; } = "Off";
     public string BuildMode { get; set; } = "Fast Local Test";
     public bool DirectCheckoutBuild { get; set; } = false;
-    public string LocalBuildConfiguration { get; set; } = "Debug";
+    public string LocalBuildConfiguration { get; set; } = "Release";
     public bool AutomaticallyCleanOldTestArtifacts { get; set; } = true;
     public int TestArtifactRetentionDays { get; set; } = 7;
     public bool BackgroundCleanupAfterSuccess { get; set; } = true;

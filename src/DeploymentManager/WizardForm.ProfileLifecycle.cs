@@ -17,7 +17,7 @@ public sealed partial class WizardForm
     private string? _selectedProjectPath, _savedProfileFingerprint, _savedProfileFileHash;
     private bool _autoDeployAllowed;
     private string ProfileFingerprint() => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-        JsonSerializer.Serialize(new{profile=_profile,locked=_sourceLocked}))));
+        JsonSerializer.Serialize(new{profile=ProjectOnlyProfileNode(_profile),locked=_sourceLocked}))));
     private bool ProjectHasUnsavedChanges => _savedProfileFingerprint != ProfileFingerprint();
     private bool ProjectProfileSaved => _selectedProjectPath is not null && File.Exists(_selectedProjectPath) && !ProjectHasUnsavedChanges;
     private void RequireSavedProjectProfile()
@@ -83,7 +83,7 @@ public sealed partial class WizardForm
                 var expectedFileHash=_selectedProjectPath is null?null:_savedProfileFileHash;
                 await Task.Run(()=>new RecentProjectStore(_appData).Save(path!,captured,locked,expectedFileHash));
                 var verified=await Task.Run(()=>ReadProjectProfileFile(path!));
-                if(JsonSerializer.Serialize(verified.Profile)!=JsonSerializer.Serialize(captured)||verified.SourceLocked!=locked)
+                if(ProjectOnlyProfileNode(verified.Profile).ToJsonString()!=ProjectOnlyProfileNode(captured).ToJsonString()||verified.SourceLocked!=locked)
                     throw new IOException("Saved profile verification differs.");
                 _selectedProjectPath=path;_savedProfileFingerprint=fingerprint;_savedProfileFileHash=WorkspaceSynchronizer.Hash(path!);
                 new RecentProjectStore(_appData).RecordUse(path!);

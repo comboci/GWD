@@ -20,25 +20,6 @@ public sealed partial class WizardForm
         var view = new UI.Pages.DeploymentSourceView(_profile.SourceFolder, _sourceLocked, _profile.ApplicationName,
             _profile.DatabaseName, _profile.BuildMode, NormalizeDependencyMode(_profile.DependencyResolutionMode),
             _profile.ReadyPublishFolder, _profile.TargetMode, _profile.DatabaseMode);
-        view.AddBuildCleanupSettings(_profile, () =>
-        {
-            if (!_appData.GetSettings().StableWorkspaceSync) _deployment.CancelSourceInventoryPrefetch();
-            UpdateNavigationState();
-        }, async () =>
-        {
-            try
-            {
-                var report = await Task.Run(() => PostSuccessArtifactCleanup.ReadStatus(_appData.Root));
-                if (IsDisposed || Disposing) return;
-                using var dialog = new Form { Text = "Background Cleanup status", Width = 850, Height = 560,
-                    StartPosition = FormStartPosition.CenterParent };
-                var content = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
-                    ScrollBars = ScrollBars.Both, WordWrap = false, Text = report };
-                dialog.Controls.Add(content);
-                dialog.ShowDialog(this);
-            }
-            catch (Exception ex) { if (!IsDisposed && !Disposing) MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Cleanup status unavailable"); }
-        });
         var source = view.Source;
         var browse = view.Browse;
         var lockSource = view.LockSource;

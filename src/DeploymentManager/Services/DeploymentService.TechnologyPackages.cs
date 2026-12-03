@@ -19,9 +19,12 @@ public sealed partial class DeploymentService
 
     private async Task<string> PrepareProtectedPackageAsync(DeploymentProfile selection, CancellationToken ct)
     {
-        ProjectStorage.Validate(selection);
         var previous = _buildProtection;
-        _buildProtection = Protection;
+        var operationSettings = _iisAttempt is { IsDisposed: false } && _attemptProtection is not null
+            ? _attemptProtection : previous ?? ReadProtection();
+        operationSettings.ApplyOperationPolicy(selection);
+        ProjectStorage.Validate(selection);
+        _buildProtection = operationSettings;
         try { return await PrepareTechnologyPackageCoreAsync(selection, ct); }
         finally { _buildProtection = previous; }
     }
@@ -32,6 +35,7 @@ public sealed partial class DeploymentService
         // SQL credentials. The established Deploy/fast-artifact pipeline stays unchanged.
         var profile=selection.SnapshotForHealth();
         profile.SqlPassword="";profile.SqlCredentialConfigured=false;
+        var configuration = selection.BuildMode == "Fast Local Test" ? selection.LocalBuildConfiguration : "Release";
         profile.BuildMode="Full IIS Deploy";
         var protection = Protection;
         if (protection.IsReadOnlyFallback) throw new IOException("Build protection settings are unreadable.");
@@ -190,7 +194,7 @@ public sealed partial class DeploymentService
                 case TechnologyBuildStrategy.DotNetPublish:
                 {
                     var dotnet=FindPackageTool("dotnet.exe",root,attempt,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"dotnet","dotnet.exe"));
-                    var publish = $"publish \"{profile.ApiProjectPath}\" -c Release -o \"{generated}\"" +
+                    var publish = $"publish \"{profile.ApiProjectPath}\" -c {configuration} -o \"{generated}\"" +
                         BuildRestoreProperties(profile) + (nodeOutput is null ? "" : " -p:SkipClientBuild=true") + " --verbosity minimal";
                     await trace.MeasureAsync("Package dotnet publish",()=>_runner.RunCheckedAsync(dotnet,publish,work,ct,TimeSpan.FromMinutes(30)));
                     if (projectOwnsFrontend && (!Directory.Exists(Path.Combine(generated, "wwwroot")) ||
@@ -216,7 +220,7 @@ public sealed partial class DeploymentService
                     var solutionRoot = Path.GetDirectoryName(profile.ApiProjectPath)!;
                     while (!PathsEqual(solutionRoot, work) && !Directory.EnumerateFiles(solutionRoot, "*.sln", SearchOption.TopDirectoryOnly).Any())
                         solutionRoot = Path.GetDirectoryName(solutionRoot)!;
-                    var publish=$"\"{profile.ApiProjectPath}\" /restore /t:Build /p:RestorePackagesConfig=true /p:Configuration=Release /p:BuildProjectReferences=true /p:DeployOnBuild=true /p:WebPublishMethod=FileSystem \"/p:PublishUrl={generated}\" /p:DeleteExistingFiles=false /nologo /verbosity:minimal" +
+                    var publish=$"\"{profile.ApiProjectPath}\" /restore /t:Build /p:RestorePackagesConfig=true /p:Configuration={configuration} /p:BuildProjectReferences=true /p:DeployOnBuild=true /p:WebPublishMethod=FileSystem \"/p:PublishUrl={generated}\" /p:DeleteExistingFiles=false /nologo /verbosity:minimal" +
                         $" \"-p:RestoreSolutionDirectory={solutionRoot}\" \"-p:SolutionDir={solutionRoot}/\"" + BuildRestoreProperties(profile);
                     await trace.MeasureAsync("Classic MSBuild web publish",()=>_runner.RunCheckedAsync(msbuild,publish,work,ct,TimeSpan.FromMinutes(30)));
                     break;

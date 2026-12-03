@@ -123,10 +123,15 @@ public sealed partial class WizardForm
         if (!CanNavigateInteractively() || !DrainSettingsSaves()) return;
         using var dialog = new SettingsForm(_appData);
         if (dialog.ShowDialog(owner) != DialogResult.OK) return;
-        // Existing project path overrides remain untouched; new projects use the updated defaults.
+        // Storage paths remain project-specific; the operation policy is global.
+        _v345CleanupCancellation?.Cancel();
+        RefreshSoftwareOperationPolicy();
+        InvalidateDependencyReadiness("Software build settings changed.");
+        InvalidateEnvironmentEvidence();
+        if (_pageIndex == _steps.Length - 1) BuildReviewPageRefresh();
+        UpdateNavigationState();
         AppendLog("Settings updated. Release output: " + _appData.GetManagerReleaseRoot());
         NotifyUi(UiNoticeKind.Info, "Settings saved.");
-        RefreshDependencySummary();
     }
 
     // One dependency owner shared by the menu and the compact source-page link.

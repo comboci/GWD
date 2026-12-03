@@ -206,7 +206,7 @@ internal static class CliApplication
             ["protection"] = new { settings.GitVerification, settings.RemoteVersionCheck, settings.StableWorkspaceSync,
                 settings.SourceSnapshot, settings.ExtendedSourceVerification, settings.FullSha256Verification,
                 settings.ExtendedReleaseVerification, settings.AdvancedHealthCheck, settings.AutomaticRecoveryBackup,
-                keepPreviousDeployment = settings.KeepPreviousDeployment || profile.KeepPreviousDeploymentForRollback,
+                keepPreviousDeployment = settings.KeepPreviousDeployment,
                 automaticRollback = settings.AutomaticRollback && !args.Has("no-auto-rollback") },
             ["administrator"] = IsAdministrator(),
             ["readyForActualDeploy"] = validation.Success && IsAdministrator(),
@@ -472,7 +472,11 @@ internal static class CliApplication
     private static DeploymentProfile ResolveProject(AppDataService appData, string name)
     {
         var stored = appData.LoadProjectProfile(name);
-        if (stored is not null) return stored;
+        if (stored is not null)
+        {
+            appData.GetSettings().ApplyOperationPolicy(stored);
+            return stored;
+        }
         throw new CliFailure(9, "Managed project was not found: " + name + ". Save or import its profile explicitly in GWD.");
     }
 

@@ -224,6 +224,7 @@ public sealed partial class WizardForm : Form
         _profile.DeploymentLayout = hostingSettings.DeploymentLayout;
         _profile.CleanupPreviousDeployments = hostingSettings.CleanupPreviousDeployments;
         _profile.UseDefaultIisWebsite = hostingSettings.UseDefaultIisWebsite;
+        RefreshSoftwareOperationPolicy();
         if (_profile.UseDefaultIisWebsite) { _profile.HostingRoot = @"C:\inetpub\wwwroot"; _profile.DeploymentLayout = "Single Folder"; _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
         _runner.Output += AppendLog;
 
@@ -1906,6 +1907,7 @@ public sealed partial class WizardForm : Form
 
     private void ValidateDeploymentLocationPage()
     {
+        _appData.GetSettings().ApplyOperationPolicy(_profile);
         if (string.IsNullOrWhiteSpace(_profile.HostingRoot)) throw new InvalidOperationException("Choose a hosted site folder before continuing.");
         if (!Path.IsPathRooted(_profile.HostingRoot)) throw new InvalidOperationException("The hosted site folder must be an absolute Windows path.");
         if (_profile.UseDefaultIisWebsite) { _profile.HostingRoot = @"C:\inetpub\wwwroot"; _profile.DeploymentLayout = "Single Folder"; _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
@@ -2103,10 +2105,19 @@ public sealed partial class WizardForm : Form
         finally { _cleanupStartQueued = false; }
     }
 
+    private void RefreshSoftwareOperationPolicy()
+    {
+        var settings = _appData.GetSettings();
+        if (settings.IsReadOnlyFallback) return; // Display only; operation entry points reject unreadable settings.
+        settings.ApplyOperationPolicy(_profile);
+    }
+
     private void StartV345Cleanup()
     {
         if (IsDisposed || Disposing || _operationRunning || _pageActionRunning || _autoDeployRunning ||
-            _cleanupWorker is { IsCompleted: false } || !_profile.BackgroundCleanupAfterSuccess) return;
+            _cleanupWorker is { IsCompleted: false }) return;
+        var settings = _appData.GetSettings();
+        if (settings.IsReadOnlyFallback || !settings.BuildCleanup.BackgroundCleanupAfterSuccess) return;
         _v345CleanupCancellation?.Dispose();
         var cancellation = new CancellationTokenSource();
         _v345CleanupCancellation = cancellation;
@@ -2132,6 +2143,7 @@ public sealed partial class WizardForm : Form
     private async Task DeployAsync()
     {
         RequireSavedProjectProfile();
+        _appData.GetSettings().ApplyOperationPolicy(_profile);
         if(!StandardModeAllowed||!TechnologyDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible. Classic SQL requires existing local Windows Authentication.");
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);

@@ -21,6 +21,15 @@ public sealed class SettingsForm : Form
     private readonly CheckBox _extendedReleaseVerification = new() { Text = "Extended Release Verification", AutoSize = true };
     private readonly CheckBox _keepPreviousDeployment = new() { Text = "Keep Previous Deployment", AutoSize = true };
     private readonly CheckBox _automaticRollback = new() { Text = "Automatic Rollback", AutoSize = true };
+    private readonly ComboBox _compileConfiguration = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
+    private readonly CheckBox _applicationBackup = new() { Text = "Back up application before deploy", AutoSize = true };
+    private readonly NumericUpDown _keepCount = new() { Minimum = 1, Maximum = 20, Width = 80 };
+    private readonly CheckBox _backgroundCleanup = new() { Text = "Background Cleanup After Success", AutoSize = true };
+    private readonly CheckBox _cleanLocalArtifacts = new() { Text = "Automatically Clean Old Test Artifacts", AutoSize = true };
+    private readonly ComboBox _testRetention = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
+    private readonly CheckBox _cleanApplicationBackups = new() { Text = "Automatically clean expired application backups", AutoSize = true };
+    private readonly NumericUpDown _backupRetention = new() { Minimum = 7, Maximum = 3650, Width = 80 };
+    private readonly CheckBox _cleanPrevious = new() { Text = "Clean eligible older versioned deployment artifacts", AutoSize = true };
 
     public SettingsForm(AppDataService appData)
     {
@@ -51,6 +60,30 @@ public sealed class SettingsForm : Form
         _extendedReleaseVerification.Checked = _settings.ExtendedReleaseVerification;
         _keepPreviousDeployment.Checked = _settings.KeepPreviousDeployment;
         _automaticRollback.Checked = _settings.AutomaticRollback;
+        var policy = _settings.BuildCleanup;
+        _compileConfiguration.Items.AddRange(new object[] { "Release", "Debug" });
+        _compileConfiguration.SelectedItem = policy.LocalBuildConfiguration;
+        _applicationBackup.Checked = policy.CreateBackupBeforeDeployment;
+        _keepCount.Value = policy.PreviousDeploymentRetentionCount;
+        _backgroundCleanup.Checked = policy.BackgroundCleanupAfterSuccess;
+        _cleanLocalArtifacts.Checked = policy.AutomaticallyCleanOldTestArtifacts;
+        _testRetention.Items.AddRange(new object[] { 2, 3, 7 });
+        _testRetention.SelectedItem = policy.TestArtifactRetentionDays;
+        _cleanApplicationBackups.Checked = policy.AutomaticallyCleanExpiredApplicationBackups;
+        _backupRetention.Value = policy.ApplicationBackupRetentionDays;
+        _cleanPrevious.Checked = policy.CleanupPreviousDeployments;
+        void RefreshPolicyControls()
+        {
+            _keepCount.Enabled = _keepPreviousDeployment.Checked;
+            _cleanLocalArtifacts.Enabled = _cleanApplicationBackups.Enabled = _cleanPrevious.Enabled = _backgroundCleanup.Checked;
+            _testRetention.Enabled = _backgroundCleanup.Checked && _cleanLocalArtifacts.Checked;
+            _backupRetention.Enabled = _backgroundCleanup.Checked && _cleanApplicationBackups.Checked;
+        }
+        _backgroundCleanup.CheckedChanged += (_, _) => RefreshPolicyControls();
+        _cleanLocalArtifacts.CheckedChanged += (_, _) => RefreshPolicyControls();
+        _cleanApplicationBackups.CheckedChanged += (_, _) => RefreshPolicyControls();
+        _keepPreviousDeployment.CheckedChanged += (_, _) => RefreshPolicyControls();
+        RefreshPolicyControls();
         _automaticRollback.CheckedChanged += (_, _) => { if (_automaticRollback.Checked) _keepPreviousDeployment.Checked = true; };
         _keepPreviousDeployment.CheckedChanged += (_, _) => { if (!_keepPreviousDeployment.Checked) _automaticRollback.Checked = false; };
         _sourceSnapshot.CheckedChanged += (_, _) => { if (_sourceSnapshot.Checked) _stableWorkspaceSync.Checked = false; };
@@ -83,25 +116,82 @@ public sealed class SettingsForm : Form
         AddFullRow(grid, _sourceSnapshot);
         AddFullRow(grid, _fullSha256Verification);
         AddFullRow(grid, _extendedReleaseVerification);
-        AddFullRow(grid, _keepPreviousDeployment);
-        AddFullRow(grid, _automaticRollback);
-        AddFullRow(grid, _automaticRecoveryBackup);
         AddFullRow(grid, _advancedHealthCheck);
         AddFullRow(grid, new Label { Text = "Advanced Health Check OFF reports runtime NOT_VERIFIED. Path safety, operation ownership, command success and protection of persistent data always apply. Automatic Rollback requires Keep Previous Deployment.", AutoSize = true, MaximumSize = new Size(770, 0), ForeColor = Color.DimGray });
-        root.Controls.Add(grid, 0, 1);
-        grid.Enabled = status.Warning is null && !_settings.IsReadOnlyFallback;
+        var tabs = new TabControl { Dock = DockStyle.Fill };
+        void AddTab(string title, Control content)
+        {
+            var tab = new TabPage(title) { AutoScroll = true, Padding = new Padding(10) };
+            tab.Controls.Add(content);
+            tabs.TabPages.Add(tab);
+        }
+        TableLayoutPanel NewPolicyGrid()
+        {
+            var table = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, Padding = new Padding(8) };
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230));
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            return table;
+        }
+        void PolicyRow(TableLayoutPanel table, string caption, Control input)
+        {
+            var row = table.RowCount++;
+            table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            table.Controls.Add(new Label { Text = caption, AutoSize = true, Padding = new Padding(0, 7, 4, 0) }, 0, row);
+            table.Controls.Add(input, 1, row);
+        }
+        void Heading(TableLayoutPanel table, string title) =>
+            AddFullRow(table, new Label { Text = title, Font = GwdUi.Section, AutoSize = true, Padding = new Padding(0, 10, 0, 4) });
+        AddTab("Paths & Protection", grid);
+        var build = NewPolicyGrid();
+        Heading(build, "Compile Only");
+        PolicyRow(build, "Local Build Configuration", _compileConfiguration);
+        AddFullRow(build, new Label { Text = "Release is the default. Debug is optional. IIS publish continues to use Release.", AutoSize = true, MaximumSize = new Size(700, 0) });
+        AddTab("Build", build);
+        var backup = NewPolicyGrid();
+        Heading(backup, "Backup");
+        AddFullRow(backup, _applicationBackup);
+        AddFullRow(backup, _automaticRecoveryBackup);
+        AddFullRow(backup, _keepPreviousDeployment);
+        PolicyRow(backup, "Previous deployment keep count", _keepCount);
+        AddFullRow(backup, _automaticRollback);
+        Heading(backup, "Cleanup");
+        AddFullRow(backup, _backgroundCleanup);
+        AddFullRow(backup, _cleanLocalArtifacts);
+        PolicyRow(backup, "Test artifact retention (days)", _testRetention);
+        AddFullRow(backup, _cleanApplicationBackups);
+        PolicyRow(backup, "Application backup retention (days)", _backupRetention);
+        AddFullRow(backup, _cleanPrevious);
+        AddFullRow(backup, new Label { Text = "These policies apply to all projects. Only owned, eligible artifacts may be removed. Database backups, recovery points and unknown data are retained.", AutoSize = true, MaximumSize = new Size(700, 0) });
+        var cleanupStatus = new Button { Text = "Cleanup status...", AutoSize = true };
+        cleanupStatus.Click += async (_, _) =>
+        {
+            try
+            {
+                var report = await Task.Run(() => PostSuccessArtifactCleanup.ReadStatus(_appData.Root));
+                if (IsDisposed || Disposing) return;
+                using var dialog = new Form { Text = "Background Cleanup status", Width = 850, Height = 560, StartPosition = FormStartPosition.CenterParent };
+                dialog.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Text = report });
+                dialog.ShowDialog(this);
+            }
+            catch (Exception ex) { if (!IsDisposed && !Disposing) MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Cleanup status unavailable"); }
+        };
+        AddFullRow(backup, cleanupStatus);
+        AddTab("Backup & Cleanup", backup);
+        root.Controls.Add(tabs, 0, 1);
+        tabs.Enabled = status.Warning is null && !_settings.IsReadOnlyFallback;
 
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
         var save = new Button { Text = "Save", Width = 110, Height = 36 };
         var cancel = new Button { Text = "Cancel", Width = 110, Height = 36 };
-        save.Enabled = grid.Enabled;
+        save.Enabled = tabs.Enabled;
         save.Click += (_, _) => SaveAndClose();
-        if (!grid.Enabled)
+        if (!tabs.Enabled)
         {
             var recovery = new Button { Text = "Preserve and reset…", AutoSize = true, Enabled = status.CanReset };
             recovery.Click += (_, _) => RecoverSettings();
             buttons.Controls.Add(recovery);
-            grid.Visible = false;
+            tabs.Visible = false;
             root.Controls.Add(new Label
             {
                 Text = status.Warning ?? "Settings changed while opening. Close and reopen to reload.",
@@ -172,9 +262,14 @@ public sealed class SettingsForm : Form
             bool? releaseVerification = _extendedReleaseVerification.Checked != _settings.ExtendedReleaseVerification ? _extendedReleaseVerification.Checked : null;
             bool? keep = _keepPreviousDeployment.Checked != _settings.KeepPreviousDeployment ? _keepPreviousDeployment.Checked : null;
             bool? rollback = _automaticRollback.Checked != _settings.AutomaticRollback ? _automaticRollback.Checked : null;
-            if (release is not null || repository is not null || workspace is not null || git is not null || sync is not null || extended is not null || recovery is not null || health is not null || remote is not null || snapshot is not null || sha is not null || releaseVerification is not null || keep is not null || rollback is not null)
+            var policy = new BuildCleanupPolicy(
+                (string)_compileConfiguration.SelectedItem!, _cleanLocalArtifacts.Checked,
+                (int)_testRetention.SelectedItem!, _backgroundCleanup.Checked, _applicationBackup.Checked,
+                (int)_backupRetention.Value, _cleanApplicationBackups.Checked, (int)_keepCount.Value, _cleanPrevious.Checked);
+            policy.Validate();
+            if (release is not null || repository is not null || workspace is not null || git is not null || sync is not null || extended is not null || recovery is not null || health is not null || remote is not null || snapshot is not null || sha is not null || releaseVerification is not null || keep is not null || rollback is not null || policy != _settings.BuildCleanup)
                 _appData.SaveManagerPaths(_settings.Revision, release, repository, workspace, git, sync, extended, recovery, health,
-                    remote, snapshot, sha, releaseVerification, keep, rollback);
+                    remote, snapshot, sha, releaseVerification, keep, rollback, policy);
             DialogResult = DialogResult.OK;
             Close();
         }

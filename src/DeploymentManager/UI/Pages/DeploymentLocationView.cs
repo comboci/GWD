@@ -11,7 +11,7 @@ internal sealed class DeploymentLocationView : UserControl
     private readonly TextBox _hostingRoot;
     private readonly RadioButton _single;
     private readonly RadioButton _versioned;
-    private readonly CheckBox _cleanup;
+    private readonly bool _cleanup; // Effective global policy; no project editor.
     private readonly Button _browse;
     private readonly string _fallbackRoot;
     private string _lastCustomRoot;
@@ -34,7 +34,7 @@ internal sealed class DeploymentLocationView : UserControl
         var single = string.Equals(layout, "Single Folder", StringComparison.OrdinalIgnoreCase);
         _single = new RadioButton { Text = "Single Folder — always deploy the active site into this exact folder", AutoSize = true, Checked = single };
         _versioned = new RadioButton { Text = "Versioned Folders — keep releases as subfolders under this root", AutoSize = true, Checked = !single };
-        _cleanup = new CheckBox { Text = "After a successful versioned deployment, delete older release folders", AutoSize = true, Checked = cleanup };
+        _cleanup = cleanup;
         var hint = new Label { AutoSize = true, MaximumSize = new Size(720, 0), Text = @"Dedicated folder example: C:\inetpub\wwwroot\WebApplication
 Default website mode: C:\inetpub\wwwroot, HTTP port 80. A different IIS site owning port 80 blocks deployment; reconfigure its binding explicitly first." };
 
@@ -42,7 +42,7 @@ Default website mode: C:\inetpub\wwwroot, HTTP port 80. A different IIS site own
         AddRow(form, "Application", new TextBox { Text = application, Dock = DockStyle.Fill, ReadOnly = true });
         AddRow(form, "Default IIS website", _useDefault);
         AddRow(form, "Hosted site folder", Wrap(_hostingRoot, _browse));
-        AddRow(form, "Deployment layout", VerticalWrap(_single, _versioned, _cleanup));
+        AddRow(form, "Deployment layout", VerticalWrap(_single, _versioned));
         AddRow(form, "", hint);
         Controls.Add(form);
         ApplyDefaultMode();
@@ -50,7 +50,6 @@ Default website mode: C:\inetpub\wwwroot, HTTP port 80. A different IIS site own
         _hostingRoot.Leave += (_, _) => _flush?.Invoke();
         _single.CheckedChanged += (_, _) => { if (_single.Checked) PublishCurrent(); };
         _versioned.CheckedChanged += (_, _) => { if (_versioned.Checked) PublishCurrent(); };
-        _cleanup.CheckedChanged += (_, _) => PublishCurrent();
         _useDefault.CheckedChanged += (_, _) => { ApplyDefaultMode(); PublishCurrent(); };
         _browse.Click += (_, _) =>
         {
@@ -74,9 +73,8 @@ Default website mode: C:\inetpub\wwwroot, HTTP port 80. A different IIS site own
     internal void PublishCurrent()
     {
         if (_applyingMode || IsDisposed || Disposing || _changed is not { } changed) return;
-        _cleanup.Enabled = !_useDefault.Checked && _versioned.Checked;
         changed(new LocationChoice(_hostingRoot.Text.Trim(), _useDefault.Checked || _single.Checked ? "Single Folder" : "Versioned Folders",
-            _useDefault.Checked, _cleanup.Checked));
+            _useDefault.Checked, _cleanup));
     }
 
     private void ApplyDefaultMode()
@@ -98,7 +96,6 @@ Default website mode: C:\inetpub\wwwroot, HTTP port 80. A different IIS site own
             _browse.Enabled = !_useDefault.Checked;
             _single.Enabled = !_useDefault.Checked;
             _versioned.Enabled = !_useDefault.Checked;
-            _cleanup.Enabled = !_useDefault.Checked && _versioned.Checked;
         }
         finally { _applyingMode = false; }
     }

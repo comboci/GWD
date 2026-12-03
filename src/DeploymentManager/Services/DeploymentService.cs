@@ -40,9 +40,9 @@ public sealed partial class DeploymentService
         if (!string.Equals(profile.TargetMode, "Local Server", StringComparison.OrdinalIgnoreCase)
             || !new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost))
             throw new IOException("LOCAL_TARGET_SAFETY_BLOCK: a remote or unknown target profile cannot be executed by the local IIS engine.");
-        ValidateDeploymentPaths(profile);
         var attemptSettings = ReadProtection();
-        attemptSettings.KeepPreviousDeployment |= profile.KeepPreviousDeploymentForRollback;
+        attemptSettings.ApplyOperationPolicy(profile);
+        ValidateDeploymentPaths(profile);
         if (disableAutomaticRollback) attemptSettings.AutomaticRollback = false;
         _attemptProtection = attemptSettings;
         if (attemptSettings.IsReadOnlyFallback)
@@ -1116,8 +1116,10 @@ public sealed partial class DeploymentService
 
     private async Task<string> PublishCoreAsync(DeploymentProfile profile, CancellationToken ct)
     {
+        var operationSettings = _iisAttempt is { IsDisposed: false } && _attemptProtection is not null ? _attemptProtection : ReadProtection();
+        operationSettings.ApplyOperationPolicy(profile);
         ProjectStorage.Validate(profile);
-        _buildProtection = _iisAttempt is { IsDisposed: false } && _attemptProtection is not null ? _attemptProtection : ReadProtection();
+        _buildProtection = operationSettings;
         _operationManifestDigest = null;
         _v345CreatedStage = null;
         _v345DisposableStage = null;
@@ -2167,6 +2169,7 @@ public sealed partial class DeploymentService
 
     public async Task<OfflinePackageValidation> PrepareOfflinePackageAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
+        ReadProtection().ApplyOperationPolicy(profile);
         ProjectStorage.Validate(profile);
         if (NormalizeDependencyMode(profile.DependencyResolutionMode) == "Online")
             return new(true, "Online mode: offline repository preparation skipped.");
@@ -2215,6 +2218,7 @@ public sealed partial class DeploymentService
 
     public async Task<OfflinePackageValidation> ValidateOfflinePackageAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
+        ReadProtection().ApplyOperationPolicy(profile);
         if (!IsOfflineOnly(profile))
             return new(false, $"Offline readiness validation was skipped because Dependency Mode is {NormalizeDependencyMode(profile.DependencyResolutionMode)}.");
         return await ValidateOfflinePackageCoreAsync(profile, ct);
@@ -4397,7 +4401,7 @@ public sealed partial class DeploymentService
         if (journal.Value.Observations?.Contains("BACKUP_COMPLETE " + receipt.Sha256 + " " + folder, StringComparer.OrdinalIgnoreCase) != true)
             throw new IOException("The successful attempt did not record this exact backup receipt and folder.");
         var settings = _appData.GetSettings();
-        if (settings.IsReadOnlyFallback || profile.KeepPreviousDeploymentForRollback || settings.KeepPreviousDeployment ||
+        if (settings.IsReadOnlyFallback || settings.KeepPreviousDeployment ||
             File.Exists(DeploymentPathSafety.RelativeFile(Path.Combine(profile.DeploymentRoot, "PreviousDeployments"), manifest.AttemptId + ".previous.json")))
             throw new IOException("The previous deployment is protected.");
         VerifyRecoveryInventory(folder, manifest.Inventory, ct);

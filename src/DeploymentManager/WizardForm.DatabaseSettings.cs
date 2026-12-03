@@ -1,5 +1,6 @@
 using GenericWeb.DeploymentManager.Models;
 using GenericWeb.DeploymentManager.Services;
+using static GenericWeb.DeploymentManager.UI.Controls.WizardLayout;
 
 namespace GenericWeb.DeploymentManager;
 

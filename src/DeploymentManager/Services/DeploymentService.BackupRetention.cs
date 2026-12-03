@@ -65,7 +65,7 @@ public sealed partial class DeploymentService
                 _activeRollbackFolder is not null && _activeRollbackManifestSha is not null)
                 ApplicationBackupRetention.Enqueue(_appData.Root, profile, _activeRollbackFolder,
                     _activeRollbackManifestSha, _iisAttempt.Id, _iisAttempt.ClearedRecoveryMarkerPathsForCleanup(),
-                    _previousApplicationPublishProof);
+                    _currentRecoveryPoint is null ? _previousApplicationPublishProof : _applicationPublishProof);
         }
         catch (Exception ex)
         {

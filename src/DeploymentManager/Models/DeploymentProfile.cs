@@ -27,7 +27,7 @@ public sealed class DeploymentProfile
     public bool DirectCheckoutBuild { get; set; } = false;
     public string LocalBuildConfiguration { get; set; } = "Debug";
     public bool AutomaticallyCleanOldTestArtifacts { get; set; } = true;
-    public int TestArtifactRetentionDays { get; set; } = 2;
+    public int TestArtifactRetentionDays { get; set; } = 7;
     public bool BackgroundCleanupAfterSuccess { get; set; } = true;
     public bool OfflineBuild { get; set; } = false;
     public string DependencyResolutionMode { get; set; } = "Hybrid";

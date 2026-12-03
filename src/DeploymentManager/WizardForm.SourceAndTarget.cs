@@ -542,11 +542,13 @@ public sealed partial class WizardForm
             var owner = _profile;
             var snapshot = owner.SnapshotForHealth();
             _v345CleanupCancellation?.Cancel();
+            var prepared = false;
             await BusyAsync(view.PrepareVerifiedPackage, async () =>
             {
                 using var operation = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, CancellationToken.None);
                 var package = await Task.Run(() => _deployment.PrepareTechnologyPackageAsync(snapshot));
                 if (IsDisposed || Disposing) return;
+                prepared = true;
                 AppendLog("[SOURCE][PACKAGE] Technology package prepared (not deployed): " + package);
                 if (view.IsDisposed || view.Disposing || !ReferenceEquals(owner, _profile) || key != NavigationSourceKey() || !presenterFresh()) return;
                 sourceTestResult.Text = "Package prepared (NOT DEPLOYED): " + package;
@@ -554,6 +556,7 @@ public sealed partial class WizardForm
             });
             if (!view.IsDisposed && !view.Disposing)
                 view.PrepareVerifiedPackage.Enabled = presenterFresh() && acceptedPackagePlan?.CanPrepare == true;
+            if (prepared) QueueCleanupAfterSuccess();
         };
         recheckSource.Click += (_, _) =>
         {

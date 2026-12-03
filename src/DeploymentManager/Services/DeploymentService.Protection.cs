@@ -63,18 +63,25 @@ public sealed partial class DeploymentService
         foreach (var path in new[] { selected.HostingRoot, selected.DeploymentRepositoryFolder, selected.DatabaseFilePath, ProjectStorage.Data(selected),
             selected.ApplicationBackupRoot, selected.RecoveryBackupRoot, selected.DatabaseBackupRoot }
             .Where(x => !string.IsNullOrWhiteSpace(x))) DeploymentPathSafety.RequireSeparate(root, path);
+        var container = Path.GetDirectoryName(root)!;
+        if (Directory.Exists(container)) throw new IOException("Snapshot directory already exists.");
+        Directory.CreateDirectory(container);
+        var artifact = OwnBuildArtifact(selected, container, "SourceSnapshot");
         void Copy(string from, string to)
         {
             ct.ThrowIfCancellationRequested();
             DeploymentPathSafety.Normalize(from);
             Directory.CreateDirectory(to);
+            RecordArtifactPath(artifact, to, true);
             foreach (var file in Directory.EnumerateFiles(from))
             {
                 ct.ThrowIfCancellationRequested();
                 var relative = Path.GetRelativePath(source, file);
                 if (WorkspaceSynchronizer.IsExcluded(relative)) continue;
                 DeploymentPathSafety.Normalize(file);
-                File.Copy(file, DeploymentPathSafety.RelativeFile(root, relative), overwrite: false);
+                var destination = DeploymentPathSafety.RelativeFile(root, relative);
+                File.Copy(file, destination, overwrite: false);
+                RecordArtifactPath(artifact, destination, false);
             }
             foreach (var child in Directory.EnumerateDirectories(from))
             {

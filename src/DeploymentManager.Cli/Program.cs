@@ -114,6 +114,20 @@ internal static class CliApplication
         var profile = ResolveProject(appData, projectName);
         if (args.Command == "project" && args.Subcommand == "show") return CliResult.Ok("project show", projectName, PublicProfile(profile));
         if (args.Command == "backups" && args.Subcommand == "list") return ListBackups(profile);
+        if (args.Command == "backups" && args.Subcommand is "create" or "restore")
+        {
+            RequireNonInteractive(args);
+            EnsureAdministrator();
+            using var operation = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(appData.Root, CancellationToken.None);
+            if (args.Subcommand == "restore") return await RollbackAsync(profile, args);
+            using var project = AcquireProjectLock(profile.ApplicationName);
+            var (runner, deployment, _) = CreateEngine();
+            runner.Output += line => Console.Error.WriteLine(Redact(line));
+            var folder = await deployment.CreateApplicationBackupNowAsync(profile);
+            var result = CliResult.Ok("backups create", profile.ApplicationName, new() { ["backupPath"] = folder });
+            result.StartCleanup = profile.BackgroundCleanupAfterSuccess;
+            return result;
+        }
         if (args.Command == "status") return await StatusAsync(profile);
         if (args.Command == "health-check") return await HealthAsync(profile);
         if (args.Command == "validate") return await ValidateResultAsync(profile, requireAdministrator: true, requireIisSite: true, "validate");
@@ -146,7 +160,9 @@ internal static class CliApplication
         string stage;
         try { stage = await PublishWithQualityAsync(runner, deployment, profile); }
         catch (Exception ex) { throw new CliFailure(3, "Build/publish failed: " + ex.Message); }
-        return CliResult.Ok("publish", profile.ApplicationName, new() { ["sourcePath"] = profile.SourceFolder, ["publishPath"] = stage, ["version"] = DetectVersion(stage) });
+        var result = CliResult.Ok("publish", profile.ApplicationName, new() { ["sourcePath"] = profile.SourceFolder, ["publishPath"] = stage, ["version"] = DetectVersion(stage) });
+        result.StartCleanup = profile.BackgroundCleanupAfterSuccess;
+        return result;
     }
 
     private static async Task<string> PublishWithQualityAsync(CommandRunner runner, DeploymentService deployment, DeploymentProfile profile)
@@ -305,103 +321,18 @@ internal static class CliApplication
         var requested = args.Get("to") ?? "latest";
         var backup = requested.Equals("latest", StringComparison.OrdinalIgnoreCase) ? backups.FirstOrDefault() : backups.FirstOrDefault(x => Path.GetFileName(x).Equals(requested, StringComparison.OrdinalIgnoreCase));
         if (backup is null) throw new CliFailure(9, "Requested backup was not found.");
-        if(profile.DeploymentLayout!="Single Folder"||profile.UseDefaultIisWebsite)
-            throw new CliFailure(2,"Manual rollback requires a dedicated Single Folder site.");
         var (runner, deployment, _) = CreateEngine();
-        using var iisAttempt = deployment.BeginIisAttempt(profile);
-        await deployment.ValidateIisPreflightAsync(profile);
-        var prepared=DeploymentPathSafety.Normalize(profile.HostingRoot)+".__cli_prepared_"+Guid.NewGuid().ToString("N");
-        var displacedOriginal = false;
-        var replacementStarted = false;
-        var failed = profile.HostingRoot.TrimEnd('\\') + ".__cli_failed_" + DateTime.Now.ToString("yyyyMMddHHmmss") + "_" + Guid.NewGuid().ToString("N");
+        runner.Output += line => Console.Error.WriteLine(Redact(line));
         try
         {
-            DeploymentPathSafety.RequireSeparate(backup, profile.HostingRoot);
-            DeploymentPathSafety.RequirePlainTree(backup);
-            DeploymentPathSafety.RequirePlainTree(profile.HostingRoot);
-            await deployment.ValidateManualRollbackLocationAsync(profile,backup,prepared);
-            DeploymentCapacityGuard.Check(Path.GetDirectoryName(prepared)!,DeploymentCapacityGuard.EstimateCopyBytes(backup,CancellationToken.None),null,0);
-            var approved=BackupIntegrity.PrepareVerifiedCopy(backup,prepared,profile.ApplicationName,profile.HostingRoot);
-            await deployment.StopSiteForDeploymentAsync(profile);
-            BackupIntegrity.Verify(prepared,approved.Inventory);
-            await deployment.PrepareManualRollbackDataAsync(profile,prepared);
-            // Write-ahead recovery evidence before the first folder move/copy.
-            // If journal persistence fails, abort before changing hosted files;
-            // the CLI's existing pre-swap catch path restores original IIS states.
-            deployment.RecordExternallyManagedFileMutation();
-            if (Directory.Exists(profile.HostingRoot)) { Directory.Move(profile.HostingRoot, failed); displacedOriginal = true; }
-            replacementStarted = true;
-            // The approved copy and current persistent data are prepared before
-            // the first move. Retain the displaced live payload for recovery.
-            Directory.Move(prepared,profile.HostingRoot);
-            await deployment.RestartAppAsync(profile);
-            var engineHealth = await deployment.HealthCheckAsync(profile);
-            deployment.RecordDeploymentHealth(engineHealth.Classification + "; " + engineHealth.Detail);
-            if (!engineHealth.Ok) throw new CliFailure(5, engineHealth.Detail);
-            var health = await HealthWithRetryAsync(profile, 4, TimeSpan.FromSeconds(3));
-            if (!health.Passed) throw new IOException("Restored backup failed health check.");
-            await deployment.VerifyDatabaseAfterStartupAsync(profile);
-            var api=await deployment.VerifyRunningApiReleaseAsync(profile,profile.HostingRoot);
-            var frontend=await deployment.VerifyRunningFrontendReleaseAsync(profile,profile.HostingRoot);
-            if(!api.Ok||!frontend.Ok)throw new IOException("Restored release identity failed: "+api.Detail+"; "+frontend.Detail);
-            // Keep the displaced original until the successful attempt is durably resolved.
-            // If resolution fails, the catch path still needs these files for recovery.
-            deployment.ResolveIisAttempt();
-            // Retain the displaced original as a manual recovery point; no age-based deletion.
-            return CliResult.Ok("rollback", profile.ApplicationName, new() { ["backupPath"] = backup, ["targetPath"] = profile.HostingRoot, ["healthCheck"] = health });
+            var restored = await deployment.RestoreApplicationBackupAsync(profile, backup);
+            var result = CliResult.Ok(args.Command == "backups" ? "backups restore" : "rollback", profile.ApplicationName,
+                new() { ["backupPath"] = backup, ["targetPath"] = restored.Target, ["previousPath"] = restored.PreviousFolder, ["runtime"] = restored.Runtime });
+            result.StartCleanup = profile.BackgroundCleanupAfterSuccess;
+            return result;
         }
-        catch (Exception ex)
-        {
-            if (!displacedOriginal)
-            {
-                if (replacementStarted)
-                    throw new CliFailure(7, "Rollback failed without a displaced original; partial files and recovery markers retained: " + ex.Message);
-                try { await deployment.CleanupFailedDeploymentAsync(profile, null, null, CancellationToken.None); }
-                catch (Exception recoveryEx) { throw new CliFailure(7, "Rollback failed: " + ex.Message + "; IIS state recovery failed: " + recoveryEx.Message); }
-                throw new CliFailure(5, "Rollback failed before file replacement; IIS recovery handler completed (see attempt journal): " + ex.Message);
-            }
-            try
-            {
-                await deployment.StopSiteForDeploymentAsync(profile);
-                // Never remove the attempted restore unless the displaced original still exists.
-                // A missing original requires manual recovery, not destructive cleanup.
-                if (!Directory.Exists(failed))
-                    throw new IOException("Pre-rollback site folder is missing; attempted restore preserved for inspection.");
-                DeploymentPathSafety.RequirePlainTree(failed);
-                DeploymentPathSafety.RequirePlainTree(profile.HostingRoot);
-                // Never destroy the attempted restore before the original release is back.
-                // A sibling quarantine preserves both payloads if either move fails.
-                var quarantine = profile.HostingRoot.TrimEnd('\\', '/') + ".__cli_recovery_" + Guid.NewGuid().ToString("N");
-                var quarantinedRestore = false;
-                if (Directory.Exists(profile.HostingRoot))
-                {
-                    DeploymentPathSafety.RequireSeparate(profile.HostingRoot, quarantine);
-                    Directory.Move(profile.HostingRoot, quarantine);
-                    quarantinedRestore = true;
-                }
-                try
-                {
-                    Directory.Move(failed, profile.HostingRoot);
-                }
-                catch (Exception moveEx)
-                {
-                    if (quarantinedRestore && !Directory.Exists(profile.HostingRoot) && Directory.Exists(quarantine))
-                    {
-                        try { Directory.Move(quarantine, profile.HostingRoot); }
-                        catch (Exception compensationEx)
-                        {
-                            throw new AggregateException("Original release restoration failed and attempted restore could not be returned to the active path; both payloads retained for manual recovery.", moveEx, compensationEx);
-                        }
-                    }
-                    throw;
-                }
-                // Keep the attempted restore in quarantine for manual inspection.
-                await deployment.RestoreOriginalIisStatesAsync(profile);
-                runner.Report("[ROLLBACK] Original files and IIS states restored; HTTP health not checked; unresolved evidence retained.");
-            }
-            catch (Exception recoveryEx) { throw new CliFailure(7, "Rollback failed: " + ex.Message + "; Pre-rollback recovery failed: " + recoveryEx.Message); }
-            throw new CliFailure(5, "Rollback failed; original files and IIS states restored, HTTP health not checked: " + ex.Message);
-        }
+        catch (AggregateException ex) { throw new CliFailure(7, ex.Message); }
+        catch (Exception ex) { throw new CliFailure(5, ex.Message); }
     }
 
     private static async Task<Validation> ValidateAsync(DeploymentProfile profile, bool requireAdministrator, bool requireIisSite)
@@ -598,6 +529,8 @@ DeploymentManager.exe deploy --project "My Web App" --mode full|fast --non-inter
 DeploymentManager.exe status --project "My Web App" --output json
 DeploymentManager.exe health-check --project "My Web App" --output json
 DeploymentManager.exe rollback --project "My Web App" --to latest --non-interactive --output json
+DeploymentManager.exe backups create --project "My Web App" --non-interactive --output json
+DeploymentManager.exe backups restore --project "My Web App" --to BACKUP_NAME --non-interactive --output json
 DeploymentManager.exe backups list --project "My Web App" --output json
 DeploymentManager.exe backups plan --root "C:\Deploy" [--keep 5] [--min-age-days 30] --output json
   Read-only stdout report; --result-file is ignored for backups plan.

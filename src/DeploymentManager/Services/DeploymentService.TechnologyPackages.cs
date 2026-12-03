@@ -14,7 +14,10 @@ public sealed partial class DeploymentService
 
     public static TechnologyPackagePlan GetTechnologyPackagePlan(SourceDiscoveryResult source) => TechnologyPackagePlan.Inspect(source);
 
-    public async Task<string> PrepareTechnologyPackageAsync(DeploymentProfile selection,CancellationToken ct=default)
+    public Task<string> PrepareTechnologyPackageAsync(DeploymentProfile selection, CancellationToken ct = default) =>
+        WithBuildArtifactsAsync(selection, () => PrepareProtectedPackageAsync(selection, ct));
+
+    private async Task<string> PrepareProtectedPackageAsync(DeploymentProfile selection, CancellationToken ct)
     {
         ProjectStorage.Validate(selection);
         var previous = _buildProtection;
@@ -103,6 +106,7 @@ public sealed partial class DeploymentService
             DeploymentPathSafety.Normalize(attempt);DeploymentPathSafety.Normalize(finalAttempt);
             if(Directory.Exists(attempt)||Directory.Exists(finalAttempt))throw new IOException("Package attempt directory collision.");
             Directory.CreateDirectory(attempt);
+            var artifact = OwnBuildArtifact(profile, attempt, "PackageWork");
             using var lease=new FileStream(Path.Combine(attempt,".gwd-package.lock"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None);
             // A Web Site's bin can contain supplied references. Keep its explicit mirror
             // isolated from previous assemblies; other compilers retain a stable cache.
@@ -120,11 +124,37 @@ public sealed partial class DeploymentService
                     ()=>WorkspaceSynchronizer.Sync(root,work,_runner.Report,ct,(phase,done,total)=>trace.UpdateWork(phase,done,total)),
                     "Explicit Stable Workspace Sync; source-copy safety verification.");
                 _runner.CodeQuality?.BindVerifiedSourceFingerprint(sync.VerifiedSourceFiles);
-                if (isolatedSite && classicReferences is not null && Directory.Exists(classicReferences))
-                    CopyDirectory(classicReferences, Path.Combine(MapInput(work, plan.EntryRelative), "bin"), ct);
+                if (isolatedSite)
+                {
+                    if (artifact is not null)
+                    {
+                        var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { work };
+                        foreach (var relative in sync.VerifiedSourceFiles.Keys.Append(".gwd-workspace-manifest.json"))
+                        {
+                            var file = DeploymentPathSafety.RelativeFile(work, relative);
+                            RecordArtifactPath(artifact, file, false);
+                            var parent = Path.GetDirectoryName(file);
+                            while (parent is not null && directories.Add(parent)) parent = Path.GetDirectoryName(parent);
+                        }
+                        foreach (var directory in directories) RecordArtifactPath(artifact, directory, true);
+                    }
+                    if (classicReferences is not null && Directory.Exists(classicReferences))
+                    {
+                        var references = Path.Combine(MapInput(work, plan.EntryRelative), "bin");
+                        var copies = artifact is null ? null : new List<PostSuccessArtifactCleanup.Entry>();
+                        CopyDirectory(classicReferences, references, ct, copies);
+                        if (artifact is not null)
+                        {
+                            RecordArtifactPath(artifact, references, true);
+                            foreach (var copy in copies!)
+                                RecordArtifactPath(artifact, DeploymentPathSafety.RelativeFile(references, copy.RelativePath), copy.Directory);
+                        }
+                    }
+                }
             }
             else trace.AddSkipped("Package source mirror", "Stable Workspace Sync OFF: compile directly from the selected source or explicitly requested snapshot.");
             var workspaceProject=plan.ProjectRelative.Length==0?null:MapInput(work,plan.ProjectRelative);
+            if (artifact is not null) RecordArtifactPath(artifact, lease.Name, false);
             var workDiscovery = useWorkspace || protection.SourceSnapshot ? GenericSourceDiscovery.Inspect(work,workspaceProject,ct) : incoming;
             var confirmed=TechnologyPackagePlan.Inspect(workDiscovery);
             if(!confirmed.CanPrepare||confirmed!=plan)
@@ -140,6 +170,21 @@ public sealed partial class DeploymentService
             var projectOwnsFrontend = plan.Strategy == TechnologyBuildStrategy.DotNetPublish && HasProjectOwnedLocalFrontend(profile);
             if(plan.RequiresNode && !projectOwnsFrontend)
                 nodeOutput=await BuildLockedBrowserPackageAsync(profile,plan,root,work,attempt,trace,ct);
+            void CopyBrowserOutput(string output, string destination)
+            {
+                var redirected = Path.Combine(attempt, "browser-output");
+                if (artifact is null || !DeploymentPathSafety.Contains(redirected, output))
+                {
+                    CopyDirectory(output, destination, ct);
+                    return;
+                }
+                var entries = new List<PostSuccessArtifactCleanup.Entry>();
+                CopyDirectory(output, destination, ct, entries);
+                for (var directory = output; !PathsEqual(directory, attempt); directory = Path.GetDirectoryName(directory)!)
+                    RecordArtifactPath(artifact, directory, true);
+                artifact.Entries.AddRange(entries.Select(entry => entry with
+                { RelativePath = Path.Combine(Path.GetRelativePath(attempt, output), entry.RelativePath) }));
+            }
             switch(plan.Strategy)
             {
                 case TechnologyBuildStrategy.DotNetPublish:
@@ -160,7 +205,7 @@ public sealed partial class DeploymentService
                             DeploymentPathSafety.RequirePlainTree(wwwroot);
                             Directory.Delete(wwwroot,true); // generated attempt output only
                         }
-                        CopyDirectory(nodeOutput,wwwroot,ct);
+                        CopyBrowserOutput(nodeOutput, wwwroot);
                         if(FullSha256Enabled && HashDirectory(nodeOutput)!=HashDirectory(wwwroot))throw new IOException("Fresh frontend overlay differs from generated browser output.");
                     }
                     break;
@@ -189,7 +234,7 @@ public sealed partial class DeploymentService
                     break;
                 case TechnologyBuildStrategy.NpmBrowserBuild:
                     if(nodeOutput is null)throw new IOException("Frontend build returned no fresh browser output.");
-                    trace.Measure("Browser output staging",()=>CopyDirectory(nodeOutput,generated,ct));
+                    trace.Measure("Browser output staging",()=>CopyBrowserOutput(nodeOutput, generated));
                     break;
                 default:throw new InvalidOperationException("Unimplemented technology package strategy.");
             }
@@ -215,7 +260,14 @@ public sealed partial class DeploymentService
             // Establish the non-deployable state before any payload bytes are copied.
             File.WriteAllText(Path.Combine(payload,TechnologyPackageOnlyMarker),"Package-only output. Common IIS activation contract not yet qualified.");
             File.WriteAllText(Path.Combine(payload,PackageIncompleteMarker),"Package preparation incomplete.");
-            CopyDirectory(generated,payload,ct);
+            var copiedEntries = artifact is null ? null : new List<PostSuccessArtifactCleanup.Entry>();
+            CopyDirectory(generated,payload,ct,copiedEntries);
+            if (artifact is not null)
+            {
+                RecordArtifactPath(artifact, generated, true);
+                artifact.Entries.AddRange(copiedEntries!.Select(entry => entry with
+                { RelativePath = Path.Combine("generated", entry.RelativePath) }));
+            }
             var copied=PackageInventory(payload,ct,allowIncompleteMarker:true);
             if(inventory.Count!=copied.Count||inventory.Any(x=>!copied.TryGetValue(x.Key,out var sha)||sha!=x.Value))
                 throw new IOException("Package copy does not match the generated inventory.");

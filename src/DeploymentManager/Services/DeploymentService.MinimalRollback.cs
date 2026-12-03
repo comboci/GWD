@@ -67,16 +67,24 @@ public sealed partial class DeploymentService
         if ((!KeepPreviousDeploymentEnabled && !AutomaticRollbackEnabled) || _initialProvisionPending is not null ||
             _iisAttempt!.RequiresFullRedeploy || !Directory.EnumerateFileSystemEntries(plan.Target).Any()) return;
 
+        if (_activeRollbackFolder is null && _currentRecoveryPoint is { } point && _currentRecoveryPointManifestSha is { } digest)
+            _previousPayload = ReadRecoveryApplication(profile, point, digest, plan.AttemptId, plan.Target, ct).Folder;
+
         if (KeepPreviousDeploymentEnabled)
         {
             var root = await PrivatePreviousRootAsync(profile, ct);
             var prior = DeploymentPathSafety.RelativeFile(root, plan.AttemptId);
             if (_activeRollbackFolder is { } backup)
             {
-                _ = RequireCompleteRollback(backup, plan.Target);
+                _ = RequireCompleteRollback(profile, backup, plan.Target, out var backupPayload);
                 RecoveryPointContract.WriteComplete(prior + ".previous.json", new { plan.AttemptId, plan.Project, plan.Site,
                     plan.Pool, plan.Target, Folder = backup, ManifestSha256 = _activeRollbackManifestSha });
-                _previousPayload = backup;
+                _previousPayload = backupPayload;
+            }
+            else if (_previousPayload is not null)
+            {
+                RecoveryPointContract.WriteComplete(prior + ".previous.json", new { plan.AttemptId, plan.Project, plan.Site,
+                    plan.Pool, plan.Target, Folder = _currentRecoveryPoint, ManifestSha256 = _currentRecoveryPointManifestSha });
             }
             else
             {
@@ -92,7 +100,11 @@ public sealed partial class DeploymentService
             ReportIis("[DEPLOY] Previous deployment retained: " + _previousPayload);
         }
         if (!AutomaticRollbackEnabled) return;
-        _previousPayload ??= _activeRollbackFolder;
+        if (_previousPayload is null && _activeRollbackFolder is { } catalog)
+        {
+            _ = RequireCompleteRollback(profile, catalog, plan.Target, out var payload);
+            _previousPayload = payload;
+        }
         var candidates = new HashSet<string>(plan.Retired.Keys, StringComparer.OrdinalIgnoreCase);
         foreach (var item in plan.Existing)
             if (item.Value != plan.Incoming[item.Key] && !MinimalMutableConfiguration(profile, item.Key))

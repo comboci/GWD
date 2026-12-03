@@ -50,6 +50,7 @@ public sealed partial class DeploymentService
         _advancedHealthCheckForAttempt = attemptSettings.AdvancedHealthCheck;
         _automaticRecoveryBackupForAttempt = attemptSettings.AutomaticRecoveryBackup;
         _activeRollbackFolder = null;
+        _deploymentArtifacts = null;
         _minimalTransfer = null;
         _minimalStaging = null;
         _activeRollbackManifestSha = null;
@@ -1101,7 +1102,10 @@ public sealed partial class DeploymentService
         return new FastCachePaths(repository, Path.Combine(repository, "Node", "npm-cache"), Path.Combine(repository, "NuGet", "packages"));
     }
 
-    public async Task<string> PublishAsync(DeploymentProfile profile, CancellationToken ct = default)
+    public Task<string> PublishAsync(DeploymentProfile profile, CancellationToken ct = default) =>
+        WithBuildArtifactsAsync(profile, () => PublishCoreAsync(profile, ct));
+
+    private async Task<string> PublishCoreAsync(DeploymentProfile profile, CancellationToken ct)
     {
         ProjectStorage.Validate(profile);
         _buildProtection = _iisAttempt is { IsDisposed: false } && _attemptProtection is not null ? _attemptProtection : ReadProtection();
@@ -2420,9 +2424,10 @@ public sealed partial class DeploymentService
         // do not inspect an unused backup volume or size the entire old release.
         var stagedBytes = minimalPlan is null ? DeploymentCapacityGuard.EstimateCopyBytes(stagingFolder, ct)
             : EstimateMinimalTransferBytes(profile, stagingFolder, minimalPlan, ct);
-        var backupBytes = applicationBackupRequested
+        var backupBytes = applicationBackupRequested && !_automaticRecoveryBackupForAttempt
             ? DeploymentCapacityGuard.EstimateCopyBytes(previousPayload, ct) : 0L;
-        var rollbackReserve = !minimal && AutomaticRollbackEnabled ? backupBytes : 0L;
+        var rollbackReserve = !minimal && AutomaticRollbackEnabled && applicationBackupRequested
+            ? (_automaticRecoveryBackupForAttempt ? DeploymentCapacityGuard.EstimateCopyBytes(previousPayload, ct) : backupBytes) : 0L;
         long preservedReserve = 0;
         foreach (var relative in persistentDirectories)
             preservedReserve = checked(preservedReserve + DeploymentCapacityGuard.EstimateCopyBytes(
@@ -2470,28 +2475,10 @@ public sealed partial class DeploymentService
         if(classic)await RequireClassicTargetAsync(profile,ct);
         if (!singleFolder) await RequireExclusivePhysicalTargetAsync(previousSite, ct);
         Directory.CreateDirectory(Path.GetDirectoryName(target) ?? profile.HostingRoot);
-        if (rollback is not null && Directory.Exists(previousPayload) && Directory.EnumerateFileSystemEntries(previousPayload).Any())
-        {
-            await PrepareLegacyFileBackupRootAsync(profile, GetRollbackRoot(profile), ct);
-            var inventory = CaptureRecoveryInventory(previousPayload, ct);
-            var poolSid = await ResolvePoolSidAsync(profile, ct);
-            BackupIntegrity.CopyNewTree(previousPayload, rollback, ct, folder => RequirePrivateRecoveryDirectory(folder, poolSid));
-            VerifyRecoveryInventory(rollback, inventory, ct);
-            VerifyRecoveryInventory(previousPayload, inventory, ct);
-            // The sidecar is outside the payload. Incomplete copies never become active
-            // rollback sources, even when their directory already exists.
-            var manifest = new RecoveryBackup(_iisAttempt!.Id, Path.GetFullPath(previousPayload), inventory,
-                Guid.NewGuid().ToString("N"), profile.ApplicationName, DateTime.UtcNow);
-            _activeRollbackManifestSha = RecoveryPointContract.WriteComplete(rollback + ".complete.json", manifest);
-            _activeRollbackFolder = rollback;
-            _iisAttempt.Observe($"BACKUP_COMPLETE path={rollback}; manifest={rollback}.complete.json");
-            _runner.Report($"[DEPLOY] BACKUP = PASS; SHA256 inventory verified; path={rollback}");
-        }
-        else _runner.Report(profile.CreateBackupBeforeDeployment ? "[DEPLOY] BACKUP = NOT_REQUIRED; no previous application payload." : "[DEPLOY] BACKUP = SKIPPED; disabled by project policy.");
-        // A self-contained recovery point protects the same stopped prior
-        // application and its selected database, independently of short-lived
-        // file rollback retention. Failure aborts before hosted replacement.
         await CaptureDeploymentRecoveryPointAsync(profile,ct);
+        if (rollback is not null && Directory.Exists(previousPayload) && Directory.EnumerateFileSystemEntries(previousPayload).Any())
+            await CaptureApplicationBackupAsync(profile, previousPayload, rollback, ct);
+        else _runner.Report(applicationBackupRequested ? "[BACKUP] No previous application to capture." : "[BACKUP] Application backup disabled.");
         if (minimalPlan is not null) await PrepareMinimalUndoAsync(profile, minimalPlan, ct);
         IisStage("BACKUP", _activeRollbackFolder is not null || CurrentRecoveryPoint is not null ? "PASS" : "SKIPPED");
         }
@@ -3085,6 +3072,7 @@ public sealed partial class DeploymentService
         // A later COMMIT/Resolve failure must still be able to restore this backup.
         CleanupPreviousDeployments(profile, currentPublishFolder);
         RegisterSuccessfulStagingCleanup(profile, currentPublishFolder);
+        RegisterDeploymentBuildArtifacts(profile, currentPublishFolder);
         if (profile.BackgroundCleanupAfterSuccess)
         {
             try { RegisterMinimalUndoCleanup(profile, currentPublishFolder); }
@@ -3437,7 +3425,7 @@ public sealed partial class DeploymentService
             // A missing/corrupt manifest must not take a potentially healthy site offline.
             var target = Path.GetFullPath(profile.HostingRoot);
             DeploymentPathSafety.RequireApplicationDirectory(target);
-            var approvedRollback = RequireCompleteRollback(rollback, target);
+            var approvedRollback = RequireCompleteRollback(profile, rollback, target, out var rollbackPayload);
             _iisAttempt?.RecordRecovery("FILES_NOT_RESTORED / IIS_UNVERIFIED");
             DeploymentPathSafety.RequirePlainTree(target);
             // Prepare the recovery payload before touching the active folder. A failed
@@ -3447,7 +3435,7 @@ public sealed partial class DeploymentService
             var displaced = Path.Combine(parent, Path.GetFileName(target) + ".gwd-displaced-" + Guid.NewGuid().ToString("N"));
             try
             {
-                CopyRecoveryPayloadWithDeadline(rollback, prepared, approvedRollback.Inventory);
+                CopyRecoveryPayloadWithDeadline(rollbackPayload, prepared, approvedRollback.Inventory);
 
                 // Do not stop a potentially healthy site until the verified recovery copy is ready.
                 // A partially completed STOP or a failed state verification must not
@@ -4068,9 +4056,9 @@ public sealed partial class DeploymentService
     }
 
     private sealed record RecoveryBackup(string AttemptId, string Target, Dictionary<string, string> Inventory,
-        string? Id = null, string? Project = null, DateTime? CreatedUtc = null);
+        string? Id = null, string? Project = null, DateTime? CreatedUtc = null, string? RecoveryPointId = null, string? RecoveryManifestSha = null);
 
-    private RecoveryBackup RequireCompleteRollback(string rollback, string target)
+    private RecoveryBackup RequireCompleteRollback(DeploymentProfile profile, string rollback, string target, out string payload)
     {
         if (_iisAttempt is null || _iisAttempt.IsDisposed || _activeRollbackFolder != rollback ||
             _activeRollbackManifestSha is null)
@@ -4081,8 +4069,9 @@ public sealed partial class DeploymentService
         if (manifest.AttemptId != _iisAttempt.Id || !PathsEqual(manifest.Target, target) || manifest.Inventory is null)
             throw new IOException("Rollback completion manifest does not match this attempt and target.");
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(10));
-        VerifyRecoveryInventory(rollback, manifest.Inventory, deadline.Token);
-        return manifest;
+        var bound = ResolveApplicationPayload(profile, rollback, manifest, deadline.Token);
+        payload = bound.Folder;
+        return manifest with { Inventory = bound.Inventory };
     }
 
     private static Dictionary<string, string> CaptureRecoveryInventory(string root, CancellationToken ct)
@@ -4348,13 +4337,8 @@ public sealed partial class DeploymentService
                 || hosting.StartsWith(path.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
             // A matching folder name is not proof that GWD created it.
             // Unknown and incomplete recovery artifacts are visible but never deletable here.
-            bool verifiedOwnership = item.Kind switch
-            {
-                "Previous IIS release" => File.Exists(Path.Combine(path, ".gwd-retained-by-manager"))
-                    && PathsEqual(File.ReadAllText(Path.Combine(path, ".gwd-retained-by-manager")).Trim(), hosting),
-                "Application backup" => File.Exists(path + ".complete.json"),
-                _ => false
-            };
+            bool verifiedOwnership = item.Kind == "Application backup" && !BackupIntegrity.IsRetiring(path) &&
+                File.Exists(path + ".complete.json");
             var retainedRoots = new[] { ProjectStorage.Data(profile), profile.SourceFolder, profile.ReadyPublishFolder,
                 profile.WorkspaceRoot, profile.DeploymentRepositoryFolder, profile.InstallerCacheFolder,
                 profile.DataProtectionKeyRingPath, profile.DatabaseFilePath, profile.DatabaseCreationDirectory,
@@ -4380,21 +4364,70 @@ public sealed partial class DeploymentService
     public async Task DeleteDeploymentCleanupCandidateAsync(DeploymentProfile profile, string selectedPath, CancellationToken ct = default)
     {
         if (_iisAttempt is { IsDisposed: false }) throw new IOException("Cleanup blocked during an active deployment attempt.");
+        using var operation = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, ct);
         var candidates = await DiscoverDeploymentCleanupAsync(profile, ct);
-        var candidate = candidates.SingleOrDefault(x => PathsEqual(x.Path, selectedPath))
-            ?? throw new IOException("Selected path is not an approved cleanup candidate; rescan required.");
-        if (candidate.IsActive) throw new IOException("Deletion refused: path is active or contains the active IIS directory.");
-        DeploymentPathSafety.RequirePlainTree(candidate.Path);
-        // Recheck the active IIS path immediately before the destructive operation.
-        var currentIisPath = await GetSitePhysicalPathAsync(profile, ct);
-        if (string.IsNullOrWhiteSpace(currentIisPath) || !PathsEqual(currentIisPath, profile.HostingRoot)
-            && (PathsEqual(currentIisPath, candidate.Path) || currentIisPath.StartsWith(candidate.Path.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)))
-            throw new IOException("Cleanup blocked: active IIS path changed or overlaps the selected directory.");
-        Directory.Delete(candidate.Path, recursive: true);
-        if (candidate.Kind == "Application backup" && File.Exists(candidate.Path + ".complete.json"))
-            File.Delete(candidate.Path + ".complete.json");
-        _runner.Report("[CLEANUP] Operator-confirmed removal: " + candidate.Path);
+        var candidate = candidates.SingleOrDefault(x => PathsEqual(x.Path, selectedPath) && !x.IsActive && x.Kind == "Application backup")
+            ?? throw new IOException("This directory has no eligible application backup receipt.");
+        var folder = candidate.Path;
+        if (!PathsEqual(Path.GetDirectoryName(folder)!, GetApplicationBackupRoot(profile))) throw new IOException("Unexpected backup root.");
+        var sidecar = folder + ".complete.json";
+        using var receipt = RecoveryReceiptLease<RecoveryBackup>.Open(sidecar);
+        var manifest = receipt.Value;
+        if (!Guid.TryParseExact(manifest.Id, "N", out _) || !Guid.TryParseExact(manifest.AttemptId, "N", out _) ||
+            manifest.Project != profile.ApplicationName || !PathsEqual(manifest.Target, profile.HostingRoot))
+            throw new IOException("Selected backup does not match the project and hosting target.");
+        var proof = new ApplicationPayloadProof(profile.ApplicationName, profile.SiteName, profile.AppPoolName,
+            profile.HostingRoot, manifest.AttemptId, manifest.Inventory);
+        using var target = ApplicationBackupRetention.AcquireTargetLease(proof) ?? throw new IOException("IIS target is busy.");
+        await RequireRecoveryRootOutsideIisAsync(folder, ct);
+        RequirePrivateRecoveryDirectory(folder);
+        ApplicationBackupRetention.RequireClearTarget(proof);
+        ApplicationBackupRetention.ValidateSuccessfulAttempt(_appData.Root, proof, allowManualBackup: true);
+        using var journal = RecoveryReceiptLease<BackupCaptureEvidence>.Open(DeploymentPathSafety.RelativeFile(
+            Path.Combine(_appData.Root, "IisAttempts"), manifest.AttemptId + ".json"));
+        if (journal.Value.Observations?.Contains("BACKUP_COMPLETE " + receipt.Sha256 + " " + folder, StringComparer.OrdinalIgnoreCase) != true)
+            throw new IOException("The successful attempt did not record this exact backup receipt and folder.");
+        var settings = _appData.GetSettings();
+        if (settings.IsReadOnlyFallback || profile.KeepPreviousDeploymentForRollback || settings.KeepPreviousDeployment ||
+            File.Exists(DeploymentPathSafety.RelativeFile(Path.Combine(profile.DeploymentRoot, "PreviousDeployments"), manifest.AttemptId + ".previous.json")))
+            throw new IOException("The previous deployment is protected.");
+        VerifyRecoveryInventory(folder, manifest.Inventory, ct);
+        if (manifest.RecoveryPointId is null && manifest.RecoveryManifestSha is null)
+        {
+            using var published = RecoveryReceiptLease<ApplicationPayloadProof>.Open(ApplicationPublishProofPath(profile));
+            if (published.Value.Project != proof.Project || published.Value.Site != proof.Site || published.Value.Pool != proof.Pool ||
+                !PathsEqual(published.Value.Target, proof.Target)) throw new IOException("Published file evidence belongs to another target.");
+            ApplicationBackupRetention.ValidateSuccessfulAttempt(_appData.Root, published.Value);
+            ApplicationBackupRetention.RequirePublishedInventory(folder, published.Value.Inventory, manifest.Inventory);
+        }
+        else if (!Guid.TryParseExact(manifest.RecoveryPointId, "N", out _) || manifest.RecoveryManifestSha is not { Length: 64 } ||
+            manifest.Inventory.Count != 1 || manifest.Inventory.GetValueOrDefault("D:.") != "")
+            throw new IOException("Unrecognized recovery point reference; directory retained.");
+        var retiring = folder + ".retiring.json";
+        RecoveryPointContract.WriteComplete(retiring, new { manifest.AttemptId, receipt.Sha256, Manual = true });
+        long bytes = 0;
+        var count = 0;
+        foreach (var (key, hash) in manifest.Inventory.Where(x => x.Key.StartsWith("F:", StringComparison.Ordinal)))
+        {
+            ct.ThrowIfCancellationRequested();
+            var file = DeploymentPathSafety.RelativeFile(folder, key[2..]);
+            using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Delete);
+            if (Convert.ToHexString(SHA256.HashData(input)) != hash) throw new IOException("Backup file changed; retained: " + file);
+            File.Delete(file);
+            bytes += input.Length;
+            count++;
+        }
+        foreach (var key in manifest.Inventory.Keys.Where(k => k.StartsWith("D:", StringComparison.Ordinal) && k != "D:.")
+            .OrderByDescending(k => k.Length))
+            Directory.Delete(DeploymentPathSafety.RelativeFile(folder, key[2..]), false);
+        Directory.Delete(folder, false);
+        receipt.Dispose();
+        File.Delete(sidecar);
+        File.Delete(retiring);
+        _runner.Report($"[CLEANUP] Removed {count} application backup files ({bytes} bytes): {folder}");
     }
+
+    private sealed record BackupCaptureEvidence(string[]? Observations);
 
     public void CleanupPreviousDeployments(DeploymentProfile profile, string currentPublishFolder)
     {

@@ -19,6 +19,8 @@ internal sealed class ReviewStageView : UserControl
     private readonly Label _statusBanner;
     private ReviewStageActions? _actions;
     private readonly Color _defaultElapsedColor;
+    internal Button ApplicationBackup { get; }
+    internal Button ApplicationRestore { get; }
     internal Button BackupNow { get; }
     internal Button OpenRecoveryPoints { get; }
     internal Button RestoreDrill { get; }
@@ -69,8 +71,8 @@ internal sealed class ReviewStageView : UserControl
             ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : Color.DarkOrange });
         top.Controls.Add(protection);
         var retention = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Padding = new Padding(8, 2, 8, 2) };
-        var retentionDays = new NumericUpDown { Minimum = 1, Maximum = 3650,
-            Value = Math.Clamp(state.ApplicationBackupRetentionDays, 1, 3650), Width = 75, Enabled = !state.OperationRunning };
+        var retentionDays = new NumericUpDown { Minimum = 7, Maximum = 3650,
+            Value = Math.Clamp(state.ApplicationBackupRetentionDays, 7, 3650), Width = 75, Enabled = !state.OperationRunning };
         var cleanExpiredBackups = new CheckBox { Text = "Automatically clean expired application backups", AutoSize = true,
             Checked = state.AutomaticallyCleanExpiredApplicationBackups, Enabled = !state.OperationRunning };
         retention.Controls.Add(new Label { Text = "Application backup retention (days):", AutoSize = true, Padding = new Padding(0, 4, 4, 0) });
@@ -80,12 +82,14 @@ internal sealed class ReviewStageView : UserControl
             AutoSize = true, MaximumSize = new Size(650, 0), ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : Color.DimGray });
         top.Controls.Add(retention);
         var recoveryActions=new FlowLayoutPanel {AutoSize=true,WrapContents=true,Padding=new Padding(8,0,8,2)};
+        ApplicationBackup = new Button { Text = "Back up application files", AutoSize = true, Enabled = !state.OperationRunning };
+        ApplicationRestore = new Button { Text = "Restore application files", AutoSize = true, Enabled = !state.OperationRunning };
         BackupNow=new Button{Name="BackupNow",Text="Create recovery point now",AutoSize=true,Enabled=!state.OperationRunning};
         OpenRecoveryPoints=new Button{Name="OpenRecoveryPoints",Text="Open recovery points",AutoSize=true,Enabled=!state.OperationRunning};
         RestoreDrill=new Button{Name="RestoreDrill",Text="Restore to new test copy",AutoSize=true,Enabled=!state.OperationRunning};
         SqliteOnlineBackup=new Button{Name="SqliteOnlineBackup",Text="SQLite online backup (DB only)",AutoSize=true,Enabled=!state.OperationRunning,Visible=false};
         SqliteOnlineRestore=new Button{Name="SqliteOnlineRestore",Text="SQLite DB-only restore drill",AutoSize=true,Enabled=!state.OperationRunning,Visible=false};
-        recoveryActions.Controls.AddRange(new Control[]{BackupNow,OpenRecoveryPoints,RestoreDrill,SqliteOnlineBackup,SqliteOnlineRestore});
+        recoveryActions.Controls.AddRange(new Control[]{ApplicationBackup, ApplicationRestore, BackupNow,OpenRecoveryPoints,RestoreDrill,SqliteOnlineBackup,SqliteOnlineRestore});
         top.Controls.Add(recoveryActions);
         root.Controls.Add(top, 0, 0);
 

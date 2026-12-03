@@ -278,15 +278,48 @@ public sealed partial class DeploymentService
         await RequireExclusivePhysicalTargetAsync(profile,ct);
         if(!PathsEqual(Path.GetDirectoryName(DeploymentPathSafety.Normalize(prepared))!,Path.GetDirectoryName(DeploymentPathSafety.Normalize(profile.HostingRoot))!))
             throw new IOException("Manual rollback prepared copy must be a sibling of the live target.");
-        // Do not overlay mutable files into immutable browser/classic contracts.
-        if(File.Exists(Path.Combine(prepared,BrowserReleaseManifest))||File.Exists(Path.Combine(prepared,ClassicReleaseManifest))||
-            File.Exists(Path.Combine(profile.HostingRoot,BrowserReleaseManifest))||File.Exists(Path.Combine(profile.HostingRoot,ClassicReleaseManifest)))
-            throw new IOException("Manual file rollback for browser/classic contracts requires their explicit release workflow.");
         await RequireRecoveryRootOutsideIisAsync(prepared,ct);
         if(HasIncompletePayload(prepared))throw new IOException("Incomplete backup release cannot be activated.");
-        ValidatePreparedRecoveryIntegrity(prepared);
-        PreserveRollbackPersistentData(profile,profile.HostingRoot,prepared,ct);
-        ValidatePreparedRecoveryIntegrity(prepared);
+        var specialized = ExistsRegularFile(Path.Combine(prepared, BrowserReleaseManifest)) ||
+            ExistsRegularFile(Path.Combine(prepared, ClassicReleaseManifest));
+        var integrity = ExistsRegularFile(Path.Combine(prepared, "gwd-release-integrity.json"));
+        var classicConfig = !specialized && !integrity && !ValidatePreparedPublish(prepared).Ok &&
+            ExistsRegularFile(Path.Combine(prepared, "web.config"));
+        void VerifyPreparedApplication()
+        {
+            if (specialized) return;
+            if (integrity) ValidatePreparedRecoveryIntegrity(prepared);
+            else if (!ValidatePreparedPublish(prepared).Ok)
+            {
+                var classic = classicConfig && Directory.Exists(Path.Combine(prepared, "bin"));
+                ValidateTechnologyPayload(classic ? TechnologyBuildStrategy.ClassicMsBuild : TechnologyBuildStrategy.StaticCopy, prepared, ct);
+            }
+        }
+        VerifyPreparedApplication();
+        var dataProfile = profile.SnapshotForHealth();
+        var currentFiles = new HashSet<string>(profile.PreserveProductionFiles ?? [], StringComparer.OrdinalIgnoreCase);
+        if (classicConfig) currentFiles.Add("web.config");
+        foreach (var root in new[] { profile.HostingRoot, prepared })
+        {
+            DeploymentPathSafety.RequirePlainTree(root);
+            foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            {
+                ct.ThrowIfCancellationRequested();
+                var relative = Path.GetRelativePath(root, path);
+                if (MinimalPersistentFile(relative) || (!string.IsNullOrWhiteSpace(profile.DatabaseFilePath) &&
+                    PathsEqual(Path.Combine(profile.HostingRoot, relative), profile.DatabaseFilePath)))
+                {
+                    if (specialized) throw new IOException("Immutable release contains a database or key file: " + relative);
+                    currentFiles.Add(relative);
+                }
+            }
+        }
+        dataProfile.PreserveProductionFiles = currentFiles.ToArray();
+        PreserveRollbackPersistentData(dataProfile,profile.HostingRoot,prepared,ct);
+        VerifyPreparedApplication();
+        if (ExistsRegularFile(Path.Combine(prepared, ClassicReleaseManifest)) &&
+            ReadClassicRelease(prepared, ct).DatabaseBinding != ClassicDatabaseBinding(profile))
+            throw new IOException("Classic backup database selection differs from the selected profile.");
         await RequireObservedSiteIdentityAsync(profile,ct);
         await RequireExclusivePhysicalTargetAsync(profile,ct);
         states=await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct);

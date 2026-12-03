@@ -120,6 +120,7 @@ public sealed partial class DeploymentService
         _browserActivation=new(_iisAttempt!.Id,stage,DeploymentPathSafety.Normalize(profile.HostingRoot),profile.SiteName,profile.AppPoolName,
             profile.HttpPort,profile.HostHeader,release.OperationId,WorkspaceSynchronizer.Hash(manifest));
         _browserLiveVerified=false;
+        _v345CreatedStage=stage;
         SealInitialStaging(stage,ct);
         _runner.Report("[BROWSER] Verified current-attempt staging prepared. Package-only receipt retained separately; no package marker removed.");
         return stage;

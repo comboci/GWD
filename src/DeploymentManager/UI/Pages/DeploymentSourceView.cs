@@ -133,7 +133,7 @@ internal sealed class DeploymentSourceView : UserControl
         Toggle("Background Cleanup After Success", profile.BackgroundCleanupAfterSuccess, value => profile.BackgroundCleanupAfterSuccess = value);
         Toggle("Backup Previous Build", profile.CreateBackupBeforeDeployment, value => profile.CreateBackupBeforeDeployment = value);
         Toggle("Retain previous deployment for this project", profile.KeepPreviousDeploymentForRollback, value => profile.KeepPreviousDeploymentForRollback = value);
-        panel.Controls.Add(new Label { AutoSize = true, Text = "Backup Cleanup: Manual Only — Save Project to persist these settings." });
+        panel.Controls.Add(new Label { AutoSize = true, Text = "Application backups are eligible for cleanup after seven days or the longer period selected on Review." });
         var status = new Button { AutoSize = true, Text = "Cleanup status..." };
         status.Click += async (_, _) => await showStatus();
         panel.Controls.Add(status);

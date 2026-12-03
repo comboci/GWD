@@ -258,8 +258,9 @@ public sealed partial class WizardForm : Form
             _trayIcon.Icon = _trayBlinkVisible ? (_persistentState.LastResult == "Successful" ? _traySuccessIcon : _trayFailureIcon) : (Icon ?? SystemIcons.Application);
         };
         _runtimeMetricsTimer.Tick += async (_, _) => await UpdateRuntimeMetricsAsync();
-        Shown += (_, _) => StartV345Cleanup();
-        Disposed += (_, _) => _v345CleanupCancellation?.Cancel();
+        _cleanupSchedule.Tick += (_, _) => StartV345Cleanup();
+        Shown += (_, _) => { _cleanupSchedule.Start(); StartV345Cleanup(); };
+        Disposed += (_, _) => { _cleanupSchedule.Dispose(); _v345CleanupCancellation?.Cancel(); };
         Shown += async (_, _) =>
         {
             if (_runtimeMetricsClosing) return;
@@ -2082,15 +2083,34 @@ public sealed partial class WizardForm : Form
         }
     }
 
+    private readonly System.Windows.Forms.Timer _cleanupSchedule = new() { Interval = 15 * 60 * 1000 };
+    private Task? _cleanupWorker;
     private CancellationTokenSource? _v345CleanupCancellation;
+    private bool _cleanupStartQueued;
+    private async void QueueCleanupAfterSuccess()
+    {
+        if (_cleanupStartQueued || IsDisposed || Disposing) return;
+        _cleanupStartQueued = true;
+        try
+        {
+            await Task.Yield();
+            while (!IsDisposed && !Disposing && !_operationRunning &&
+                (_pageActionRunning || _navigationInProgress || _autoDeployRunning || _cleanupWorker is { IsCompleted: false }))
+                await Task.Delay(100);
+            StartV345Cleanup();
+        }
+        finally { _cleanupStartQueued = false; }
+    }
+
     private void StartV345Cleanup()
     {
-        if (IsDisposed || Disposing || _operationRunning || !_profile.BackgroundCleanupAfterSuccess) return;
-        _v345CleanupCancellation?.Cancel();
+        if (IsDisposed || Disposing || _operationRunning || _pageActionRunning || _autoDeployRunning ||
+            _cleanupWorker is { IsCompleted: false } || !_profile.BackgroundCleanupAfterSuccess) return;
+        _v345CleanupCancellation?.Dispose();
         var cancellation = new CancellationTokenSource();
         _v345CleanupCancellation = cancellation;
         var root = _appData.Root;
-        _ = Task.Run(async () =>
+        _cleanupWorker = Task.Run(async () =>
         {
             try
             {
@@ -2460,33 +2480,36 @@ public sealed partial class WizardForm : Form
             }
             finally
             {
-                cleanupOperationLease?.Dispose();
-                _deploymentCts = null;
-                _operationRunning = false;
-                _deploymentUiWork = null;
-                if (!IsDisposed && !Disposing)
+                try
                 {
-                    try
+                    _deploymentCts = null;
+                    _operationRunning = false;
+                    _deploymentUiWork = null;
+                    if (!IsDisposed && !Disposing)
                     {
-                        _progress.Style = ProgressBarStyle.Continuous;
-                        _progress.Value = _persistentState.LastResult == "Successful" ? 100 : 0;
-                        _progress.AccessibleName = "Last deployment outcome; not a running estimate";
-                        UpdateDeploymentIndicator();
-                        if (_pageIndex == _steps.Length - 1)
+                        try
                         {
-                            _next.Text = _persistentState.LastResult switch
+                            _progress.Style = ProgressBarStyle.Continuous;
+                            _progress.Value = _persistentState.LastResult == "Successful" ? 100 : 0;
+                            _progress.AccessibleName = "Last deployment outcome; not a running estimate";
+                            UpdateDeploymentIndicator();
+                            if (_pageIndex == _steps.Length - 1)
                             {
-                                "Failed" or "RecoveryFailed" => "Retry Deploy",
-                                "Successful" => "Deploy Again",
-                                _ => "Deploy"
-                            };
-                            // BuildReviewPage uses the operation flag when setting
-                            // local Enabled values, not just the parent panel.
-                            BuildReviewPageRefresh();
+                                _next.Text = _persistentState.LastResult switch
+                                {
+                                    "Failed" or "RecoveryFailed" => "Retry Deploy",
+                                    "Successful" => "Deploy Again",
+                                    _ => "Deploy"
+                                };
+                                // BuildReviewPage uses the operation flag when setting
+                                // local Enabled values, not just the parent panel.
+                                BuildReviewPageRefresh();
+                            }
                         }
+                        finally { UpdateNavigationState(); }
                     }
-                    finally { UpdateNavigationState(); }
                 }
+                finally { cleanupOperationLease?.Dispose(); }
             }
         }
         if (v345SuccessMessage is not null && !IsDisposed && !Disposing)
@@ -2503,7 +2526,7 @@ public sealed partial class WizardForm : Form
             close.Click += (_, _) => dialog.Close();
             panel.Controls.Add(message); panel.Controls.Add(close); dialog.Controls.Add(panel);
             dialog.AcceptButton = close;
-            dialog.Shown += (_, _) => StartV345Cleanup();
+            dialog.Shown += (_, _) => QueueCleanupAfterSuccess();
             dialog.Show(this);
         }
     }

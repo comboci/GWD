@@ -81,6 +81,8 @@ public sealed partial class WizardForm
                 if (cleanExpired.HasValue) _profile.AutomaticallyCleanExpiredApplicationBackups = cleanExpired.Value;
                 UpdateNavigationState(); // The complete profile fingerprint includes retention settings.
             }));
+        view.ApplicationBackup.Click += async (_, _) => await ManualApplicationBackupAsync(view.ApplicationBackup, restore: false);
+        view.ApplicationRestore.Click += async (_, _) => await ManualApplicationBackupAsync(view.ApplicationRestore, restore: true);
         var onlineAllowed=!IsRemoteTarget&&!_profile.UseDefaultIisWebsite&&
             _profile.DatabaseMode==DatabaseContract.Local&&_profile.DatabaseProvider=="SQLite";
         view.SqliteOnlineBackup.Visible=onlineAllowed;
@@ -172,6 +174,47 @@ public sealed partial class WizardForm
         "Cancelled" => Color.DarkOrange,
         _ => Color.RoyalBlue
     };
+
+    private async Task ManualApplicationBackupAsync(Button button, bool restore)
+    {
+        string? success = null;
+        await BusyAsync(button, async () =>
+        {
+            var profile = _profile.SnapshotForHealth();
+            var root = DeploymentService.GetApplicationBackupRoot(profile);
+            var message = $"Back up '{profile.ApplicationName}' to {root}?";
+            string? backup = null;
+            if (restore)
+            {
+                using var picker = new FolderBrowserDialog { SelectedPath = root, ShowNewFolderButton = false,
+                    Description = "Select the completed application backup to restore" };
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                backup = DeploymentPathSafety.Normalize(picker.SelectedPath);
+                if (!string.Equals(Path.GetDirectoryName(backup), root, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Select a backup from this project's application backup directory.");
+                message = $"Restore application files from {backup} to {profile.HostingRoot}? The current application is retained in a separate folder.";
+            }
+            if (MessageBox.Show(this, message + "\r\nThe IIS site and pool will be stopped briefly and returned to their original states.",
+                restore ? "Restore application files" : "Back up application files", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            _v345CleanupCancellation?.Cancel();
+            CancelBackgroundVerification();
+            using var operation = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, CancellationToken.None);
+            if (backup is null)
+                success = "Application backup completed: " + await Task.Run(() => _deployment.CreateApplicationBackupNowAsync(profile));
+            else
+            {
+                var result = await Task.Run(() => _deployment.RestoreApplicationBackupAsync(profile, backup));
+                success = $"Application restored to {result.Target}. Previous files: {result.PreviousFolder}. Runtime: {result.Runtime}.";
+            }
+            AppendLog(success);
+        });
+        if (success is not null && !IsDisposed && !Disposing)
+        {
+            NotifyUi(UiNoticeKind.Success, success);
+            QueueCleanupAfterSuccess();
+        }
+    }
 
     private string DescribeReview() => $"Application: {_profile.ApplicationName}\r\nBuild mode (selected on Project Source): {_profile.BuildMode}\r\nHosted website action: {(_profile.BuildMode == "Fast Local Test" ? "UNCHANGED — compile only" : "UPDATE after successful build")}\r\nDependency mode: {_profile.DependencyResolutionMode}\r\nOffline build: {_profile.OfflineBuild}\r\nTarget mode: {_profile.TargetMode}\r\nTarget: {_profile.TargetHost}\r\nDeployment Repository: {_profile.DeploymentRepositoryFolder}\r\nStable Build Workspace: {_profile.WorkspaceRoot}\r\nIncoming Source: {_profile.SourceFolder}\r\nReady publish folder: {_profile.ReadyPublishFolder}\r\nAPI project: {_profile.ApiProjectPath}\r\nBuild strategy: {_standardBuildStrategy}\r\nTarget runtime: {(BrowserWorkflow?"IIS Static Content / No Managed Code":ClassicWorkflow?"Classic .NET Framework / CLR v4 x64 Integrated":".NET "+_profile.TargetFrameworkMajor)}\r\nNode required: {_profile.RequiresNode}\r\nSQL: {_profile.SqlInstance}\r\nDatabase type: {_profile.DatabaseMode}\r\nDatabase: {_profile.DatabaseName}\r\nConnection key: {_profile.ConnectionStringName}\r\nDatabase file: {_profile.DatabaseFilePath}\r\nFirst SQL storage: {_profile.DatabaseCreationPolicy} {_profile.DatabaseCreationDirectory}\r\nHosted site folder: {_profile.HostingRoot}\r\nDeployment layout: {_profile.DeploymentLayout}\r\nDefault IIS website: {_profile.UseDefaultIisWebsite}\r\nPersistent data root: {ProjectStorage.Data(_profile)}\r\nApplication backup base: {ProjectStorage.ApplicationBase(_profile)}\r\nRecovery backup base: {ProjectStorage.RecoveryBase(_profile)}\r\nDatabase backup base: {ProjectStorage.DatabaseBase(_profile)}\r\nApplication backup: {(_profile.CreateBackupBeforeDeployment ? "ENABLED" : "DISABLED")}\r\nAutomatic recovery backup: configured separately in Software Settings\r\nDatabase rollback: explicit restore drill only; production data never overwritten automatically\r\nIIS site: {_profile.SiteName}\r\nApp pool: {_profile.AppPoolName}\r\nPort: {_profile.HttpPort}\r\nHealth: {_profile.HealthPath}";
 

@@ -39,7 +39,7 @@ internal static class ApplicationBackupRetention
     }
 
     private sealed record Manifest(string AttemptId, string Target, Dictionary<string, string> Inventory,
-        string? Id = null, string? Project = null, DateTime? CreatedUtc = null);
+        string? Id = null, string? Project = null, DateTime? CreatedUtc = null, string? RecoveryPointId = null, string? RecoveryManifestSha = null);
     private sealed record RetirementMarker(string JobId, string AttemptId, string ManifestSha);
     private sealed class RetainedException(string reason) : IOException(reason);
     private sealed class DeferredException(string reason) : IOException(reason);
@@ -85,7 +85,7 @@ internal static class ApplicationBackupRetention
             Folder = DeploymentPathSafety.Normalize(folder), ManifestSha = manifestSha, AttemptId = attemptId,
             RecoveryMarkers = recoveryMarkers.ToArray(), Proof = proof is null ? null : proof with
             { Inventory = new Dictionary<string, string>(proof.Inventory, StringComparer.OrdinalIgnoreCase) },
-            EnqueuedUtc = DateTime.UtcNow
+            EnqueuedUtc = DateTime.UtcNow, DueUtc = DateTime.UtcNow.AddDays(7)
         };
         ValidateRequest(job);
         if (!SamePath(Path.GetDirectoryName(job.Folder)!, BackupRoot(profile)))
@@ -148,7 +148,7 @@ internal static class ApplicationBackupRetention
         catch { foreach (var stream in streams.AsEnumerable().Reverse()) stream.Dispose(); throw; }
     }
 
-    internal static void ValidateSuccessfulAttempt(string appRoot, ApplicationPayloadProof proof)
+    internal static void ValidateSuccessfulAttempt(string appRoot, ApplicationPayloadProof proof, bool allowManualBackup = false)
     {
         if (!Guid.TryParseExact(proof.AttemptId, "N", out _) || string.IsNullOrWhiteSpace(proof.Project) ||
             string.IsNullOrWhiteSpace(proof.Site) || string.IsNullOrWhiteSpace(proof.Pool))
@@ -157,11 +157,13 @@ internal static class ApplicationBackupRetention
         using var receipt = RecoveryReceiptLease<JsonElementBox>.Open(path);
         // The journal is an anonymous JSON object, so inspect its exact leased bytes.
         var journal = receipt.Value;
+        var manualBackup = allowManualBackup && !journal.FilesChanged &&
+            journal.Recovery == "APPLICATION_BACKUP_COMPLETE / FILES_UNCHANGED / ORIGINAL_IIS_STATES_VERIFIED";
         if (journal.AttemptId != proof.AttemptId || !journal.Resolved || !journal.MutationStarted ||
             journal.ContentRoot is null || !SamePath(journal.ContentRoot, proof.Target) || journal.TargetKeys is null ||
             !journal.TargetKeys.Order(StringComparer.Ordinal).SequenceEqual(TargetKeys(proof), StringComparer.Ordinal) ||
-            journal.Stages is null || !journal.Stages.TryGetValue("COMMIT", out var commit) || commit != "PASS" ||
-            !HasCompletedRuntimePolicy(journal))
+            (!manualBackup && (journal.Stages is null || !journal.Stages.TryGetValue("COMMIT", out var commit) ||
+                commit != "PASS" || !HasCompletedRuntimePolicy(journal))))
             throw new RetainedException("Application backup attempt is unresolved or successful release ownership is unproven.");
     }
 
@@ -186,6 +188,7 @@ internal static class ApplicationBackupRetention
         public bool RequiresFullRedeploy { get; set; }
         public bool RuntimeCompletionWithoutHttp { get; set; }
         public bool MinimalRecoveryCompletionWithoutHttp { get; set; }
+        public string? Recovery { get; set; }
         public string? ContentRoot { get; set; }
         public string[]? TargetKeys { get; set; }
         public Dictionary<string, string>? Stages { get; set; }
@@ -197,18 +200,28 @@ internal static class ApplicationBackupRetention
         if (!Same(job.Project, proof.Project) || !Same(job.Site, proof.Site) || !Same(job.Pool, proof.Pool) ||
             !SamePath(job.Target, proof.Target)) throw new RetainedException("Prior staged-output proof belongs to another application target.");
         ValidateSuccessfulAttempt(appRoot, proof);
-        ValidateSuccessfulAttempt(appRoot, proof with { AttemptId = job.AttemptId });
+        ValidateSuccessfulAttempt(appRoot, proof with { AttemptId = job.AttemptId }, allowManualBackup: true);
         using var receipt = RecoveryReceiptLease<Manifest>.Open(job.Folder + ".complete.json", job.ManifestSha);
         var manifest = receipt.Value;
         if (!Guid.TryParseExact(manifest.Id, "N", out _) || manifest.AttemptId != job.AttemptId ||
             !Same(manifest.Project, job.Project) || !SamePath(manifest.Target, job.Target) ||
             manifest.CreatedUtc is not { Kind: DateTimeKind.Utc } created || created > DateTime.UtcNow.AddMinutes(5))
             throw new RetainedException("Backup completion identity or recorded creation time is missing or changed.");
-        var expected = NormalizeInventory(job.Folder, proof.Inventory);
-        var actual = NormalizeInventory(job.Folder, manifest.Inventory);
+        // A combined backup owns only its empty catalog directory and completion sidecar.
+        // Never follow the recovery point reference during retention.
+        if (Guid.TryParseExact(manifest.RecoveryPointId, "N", out _) && manifest.RecoveryManifestSha is { Length: 64 } digest &&
+            digest.All(Uri.IsHexDigit) && manifest.Inventory.Count == 1 && manifest.Inventory.GetValueOrDefault("D:.") == "")
+            return manifest;
+        RequirePublishedInventory(job.Folder, proof.Inventory, manifest.Inventory);
+        return manifest;
+    }
+
+    internal static void RequirePublishedInventory(string folder, Dictionary<string, string> published, Dictionary<string, string> captured)
+    {
+        var expected = NormalizeInventory(folder, published);
+        var actual = NormalizeInventory(folder, captured);
         if (actual.Count != expected.Count || actual.Any(item => !expected.TryGetValue(item.Key, out var hash) || !Same(item.Value, hash)))
             throw new RetainedException("Application backup contains bytes or directories not proven to originate in published output.");
-        return manifest;
     }
 
     private static Dictionary<string, string> NormalizeInventory(string folder, Dictionary<string, string> inventory)
@@ -301,6 +314,9 @@ internal static class ApplicationBackupRetention
         }
     }
 
+    internal static void RequireClearTarget(ApplicationPayloadProof proof) =>
+        RequireRecoveryClear(new Job { Proof = proof, Target = proof.Target });
+
     private static void RequireRecoveryClear(Job job)
     {
         var proof = job.Proof!;
@@ -319,7 +335,7 @@ internal static class ApplicationBackupRetention
             throw new RetainedException("Active application success marker is unavailable.");
     }
 
-    private static async Task RequireUnusedByIisAsync(string folder, CancellationToken ct)
+    private static async Task RequireUnusedByIisAsync(string appRoot, string folder, CancellationToken ct)
     {
         var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "inetsrv", "appcmd.exe");
         var start = new ProcessStartInfo(exe, "list vdir /xml")
@@ -329,7 +345,7 @@ internal static class ApplicationBackupRetention
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
         var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
-        try { await process.WaitForExitAsync(timeout.Token); }
+        try { if (!await PostSuccessArtifactCleanup.WaitForInventoryAsync(appRoot, process, timeout.Token)) throw new DeferredException("Build/deploy requested the shared operation lease."); }
         catch { try { process.Kill(true); } catch { } throw; }
         var xml = await stdout;
         _ = await stderr;
@@ -419,7 +435,7 @@ internal static class ApplicationBackupRetention
                 var job = receipt.Value;
                 rows.Add($"{job.Status} | ApplicationBackup | due={job.DueUtc?.ToString("u") ?? "not evaluated"}\r\n{job.Folder}\r\n" +
                     $"Files={job.FilesDeleted}; folders={job.DirectoriesDeleted}; logical bytes={job.LogicalBytesDeleted}; " +
-                    $"free before={job.FreeBytesBefore?.ToString() ?? "unavailable"}; free after={job.FreeBytesAfter?.ToString() ?? "unavailable"}; elapsed={job.ElapsedMs} ms\r\n{job.Detail}");
+                    $"free before={job.FreeBytesBefore?.ToString() ?? "unavailable"}; free after={job.FreeBytesAfter?.ToString() ?? "unavailable"}; observed free-space delta={(job.FreeBytesAfter - job.FreeBytesBefore)?.ToString() ?? "unavailable"}; elapsed={job.ElapsedMs} ms\r\n{job.Detail}");
             }
             catch (Exception ex) { rows.Add("Application backup receipt unavailable: " + SecretRedactor.Redact(ex.Message)); }
         }
@@ -441,16 +457,17 @@ internal static class ApplicationBackupRetention
                 if (Path.GetFileName(receiptPath) != job.Id + ".json") throw new RetainedException("Cleanup receipt filename differs from its identity.");
                 ValidateRequest(job);
                 if (job.Status == "Completed") { job = null; continue; }
+                if (!job.DeletionStarted && job.EnqueuedUtc > DateTime.UtcNow.AddDays(-7)) { job = null; continue; }
                 if (job.Proof is null) throw new RetainedException("No prior staged-output proof; application backup retained.");
                 using (var operation = PostSuccessArtifactCleanup.TryAcquireCleanupLease(appRoot))
                 {
                     if (operation is null) throw new DeferredException("Build/deploy requested the shared operation lease.");
                     using var target = AcquireTargetLease(job.Proof) ?? throw new DeferredException("IIS target lease is active or unavailable.");
-                    await RequireUnusedByIisAsync(job.Folder, ct);
+                    await RequireUnusedByIisAsync(appRoot, job.Folder, ct);
                     using var policy = CurrentPolicy(appRoot, job);
                     var manifest = RequireEvidence(appRoot, job);
                     RequireRecoveryClear(job);
-                    job.DueUtc = manifest.CreatedUtc!.Value.AddDays(policy.Profile.ApplicationBackupRetentionDays);
+                    job.DueUtc = manifest.CreatedUtc!.Value.AddDays(Math.Max(7, policy.Profile.ApplicationBackupRetentionDays));
                     if (job.DueUtc > DateTime.UtcNow)
                     {
                         job.Status = "Pending"; job.Detail = "Current saved application backup retention period has not expired.";
@@ -459,7 +476,7 @@ internal static class ApplicationBackupRetention
                     // Keep Previous is an explicit rollback policy. Until a newer
                     // independently verified rollback copy can be established,
                     // retain this copy even when its ordinary retention expires.
-                    if (new AppDataService().GetSettings().KeepPreviousDeployment)
+                    if (policy.Profile.KeepPreviousDeploymentForRollback || new AppDataService().GetSettings().KeepPreviousDeployment)
                         throw new RetainedException("Keep Previous Deployment is enabled; rollback backup retained for explicit review.");
                     job.FreeBytesBefore ??= FreeBytes(job.Folder);
                     if (!job.PayloadRemoved)
@@ -490,12 +507,12 @@ internal static class ApplicationBackupRetention
                     {
                         if (operation is null) throw new DeferredException("Build/deploy requested the shared operation lease.");
                         using var target = AcquireTargetLease(job.Proof) ?? throw new DeferredException("IIS target lease is active or unavailable.");
-                        await RequireUnusedByIisAsync(job.Folder, ct);
+                        await RequireUnusedByIisAsync(appRoot, job.Folder, ct);
                         using var policy = CurrentPolicy(appRoot, job);
                         var manifest = RequireEvidence(appRoot, job);
                         RequireRecoveryClear(job);
-                        job.DueUtc = manifest.CreatedUtc!.Value.AddDays(policy.Profile.ApplicationBackupRetentionDays);
-                        if (job.DueUtc > DateTime.UtcNow || new AppDataService().GetSettings().KeepPreviousDeployment)
+                        job.DueUtc = manifest.CreatedUtc!.Value.AddDays(Math.Max(7, policy.Profile.ApplicationBackupRetentionDays));
+                        if (job.DueUtc > DateTime.UtcNow || policy.Profile.KeepPreviousDeploymentForRollback || new AppDataService().GetSettings().KeepPreviousDeployment)
                             throw new RetainedException("Current saved policy protects this application backup.");
                         ThrowIfBuildRequested(appRoot, ct);
                         RequireRetirementMarker(job, allowCreate: false);
@@ -527,11 +544,11 @@ internal static class ApplicationBackupRetention
                 {
                     if (operation is null) throw new DeferredException("Build/deploy requested the shared operation lease.");
                     using var target = AcquireTargetLease(job.Proof) ?? throw new DeferredException("IIS target lease is active or unavailable.");
-                    await RequireUnusedByIisAsync(job.Folder, ct);
+                    await RequireUnusedByIisAsync(appRoot, job.Folder, ct);
                     using var policy = CurrentPolicy(appRoot, job);
                     var manifest = RequireEvidence(appRoot, job);
                     RequireRecoveryClear(job);
-                    if (manifest.CreatedUtc!.Value.AddDays(policy.Profile.ApplicationBackupRetentionDays) > DateTime.UtcNow || new AppDataService().GetSettings().KeepPreviousDeployment)
+                    if (manifest.CreatedUtc!.Value.AddDays(Math.Max(7, policy.Profile.ApplicationBackupRetentionDays)) > DateTime.UtcNow || policy.Profile.KeepPreviousDeploymentForRollback || new AppDataService().GetSettings().KeepPreviousDeployment)
                         throw new RetainedException("Current saved policy protects the remaining backup evidence.");
                     ThrowIfBuildRequested(appRoot, ct);
                     RequireRetirementMarker(job, allowCreate: false);

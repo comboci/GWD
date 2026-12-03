@@ -11,10 +11,12 @@ public static class BackupIntegrity
     // real attempt id and exact target are still mandatory; this compatibility
     // reader grants manual restore authority only, never automatic deletion.
     private sealed record StoredManifest(string? Id, string? Project, string Target,
-        Dictionary<string, string> Inventory, string? AttemptId = null);
+        Dictionary<string, string> Inventory, string? AttemptId = null, string? RecoveryPointId = null);
 
     private static Manifest ReadCompatibleManifest(StoredManifest stored, string project, string target)
     {
+        if (stored.RecoveryPointId is not null)
+            throw new IOException("Resolve this application backup using its project recovery point.");
         var legacy = stored.Id is null && stored.Project is null;
         var manifest = legacy
             ? new Manifest(stored.AttemptId ?? "", project, stored.Target, stored.Inventory)

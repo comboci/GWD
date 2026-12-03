@@ -217,6 +217,7 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')),DB_N
         _classicActivation=new(_iisAttempt!.Id,stage,DeploymentPathSafety.Normalize(profile.HostingRoot),profile.SiteName,profile.AppPoolName,
             profile.HttpPort,profile.HostHeader,release.OperationId,WorkspaceSynchronizer.Hash(manifest),release.DatabaseBinding,health);
         _classicLiveVerified=false;
+        _v345CreatedStage=stage;
         SealInitialStaging(stage,ct);
         _runner.Report("[CLASSIC] Verified current-attempt staging; database settings bound in web.config without changing source or database. Fast update uses fresh full package.");
         return stage;

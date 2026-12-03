@@ -153,12 +153,46 @@
       "id": "V348-IIS-01",
       "title": "Investigate IIS app-pool state query failure",
       "request": "Investigate V348 Full IIS Deploy failing at appcmd list apppool /name:NSPOfficePool /text:state with exit 1 and no HRESULT; distinguish absent pool, naming mismatch, access and actual IIS management failure. Owner screenshot shows rollback skipped because hosted files were not changed.",
-      "status": "OPEN",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
       "acceptance": "Read actual IIS diagnostic evidence; distinguish an absent site/pool from failed inventory/query; do not assume the pool exists or reset IIS; accurately report primary error and no-mutation outcome. Do not fabricate a successful state.",
       "evidence": "Owner screenshot 2026-12-03, deployment error at 14:28:02, Deployment-Error-20261203-142802.txt (full log not supplied).",
+      "implementationCommit": "b9250c7be890479f4947bb09d4e5350d69ecf398",
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER",
+      "implementationNotes": "Diagnostic bundle and owner screenshot: configured NSPOfficePool versus actual NSPOffice. Source commits d80763a493b350277601d9afe8a8386dd5bf7382 (existing-site synchronization) and b9250c7be890479f4947bb09d4e5350d69ecf398 (root pool identity and failure classification). Updated screenshot confirms mismatch diagnostic; deployment acceptance remains pending."
+    },
+    {
+      "id": "V349-IIS-02",
+      "title": "Verify actual IIS target before skipping IIS stage",
+      "request": "Fix repeated NSPOfficePool mismatch despite IIS step green; background, Next and Auto Deploy must verify actual target before deployment.",
+      "acceptance": "Fresh target-specific evidence for site/pool/path/binding; no false green from installation alone; wait for initial inventory, fail before deployment when mismatch persists.",
+      "status": "OPEN",
       "implementationCommit": null,
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "evidence": "Owner conversation and V349 screenshot 2026-12-03."
+    },
+    {
+      "id": "V349-IIS-03",
+      "title": "No misleading recovery on pre-mutation rejection",
+      "request": "Correct recovery-required warning when IIS preflight rejected target and hosted files were unchanged.",
+      "acceptance": "Distinguish current no-mutation failure from unresolved previous recovery; preserve genuine recovery evidence.",
+      "status": "OPEN",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER",
+      "evidence": "Owner conversation and V349 screenshot 2026-12-03."
+    },
+    {
+      "id": "V349-IIS-04",
+      "title": "Explicit Clean IIS for local test server",
+      "request": "Enable Clean IIS in IIS management page; enumerate all sites, bindings and pools, show two explicit warnings, progress, then clear IIS objects on user-confirmed local test server.",
+      "acceptance": "Two default-No confirmations, read-only inventory before deletion, local target only, observable progress and verified residual inventory; no automatic operation. Physical content and databases outside IIS configuration cleanup unless separately requested.",
+      "status": "OPEN",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER",
+      "evidence": "Owner conversation and V349 screenshot 2026-12-03."
     }
   ],
   "validation": {
@@ -169,12 +203,12 @@
     "release": "NOT_ACCEPTED",
     "staticReview": "Reviewed changed committed source and both version values. No compilation or Windows execution."
   },
-  "latestSourceCommit": "7b60e8caf8c4b3206cfc8792c9e49f2d5e3b8533",
+  "latestSourceCommit": "b9250c7be890479f4947bb09d4e5350d69ecf398",
   "limitations": [
-    "IIS app-pool query failure V348-IIS-01 is OPEN; full diagnostic report and actual target state not supplied. No IIS behavior changed for this error in V349.",
     "The historical 17-section handoff audit V348-AUDIT-01 remains OPEN.",
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
-    "Exact name/scope of owner wording Document Cleanup Setting is not confirmed; Backup & Cleanup tab uses separate headings."
+    "Exact name/scope of owner wording Document Cleanup Setting is not confirmed; Backup & Cleanup tab uses separate headings.",
+    "IIS root-pool mismatch diagnosis implemented but owner screenshot confirms unresolved saved profile / navigation verification issue; V349-IIS-02 through 04 remain open."
   ]
 }

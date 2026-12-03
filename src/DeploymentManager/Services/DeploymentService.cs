@@ -41,6 +41,11 @@ public sealed partial class DeploymentService
             || !new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost))
             throw new IOException("LOCAL_TARGET_SAFETY_BLOCK: a remote or unknown target profile cannot be executed by the local IIS engine.");
         ValidateDeploymentPaths(profile);
+        var attemptSettings = _appData.GetSettings();
+        if (attemptSettings.IsReadOnlyFallback)
+            throw new IOException("Deployment protection settings are unreadable. Review or recover settings before changing IIS.");
+        _advancedHealthCheckForAttempt = attemptSettings.AdvancedHealthCheck;
+        _automaticRecoveryBackupForAttempt = attemptSettings.AutomaticRecoveryBackup;
         _activeRollbackFolder = null;
         _activeRollbackManifestSha = null;
         _applicationPublishProof = null;
@@ -3581,8 +3586,15 @@ public sealed partial class DeploymentService
             _runner.Report("[IIS] Browser release: compatible existing No Managed Code pool retained; no server data ACL or keyring mutation.");
             return;
         }
-        // Upgrade existing sites in place. Never delete a site or take over a binding.
-        await iis.CheckedAsync($"set vdir /vdir.name:\"{profile.SiteName}/\" /physicalPath:\"{publishFolder}\"", ct);
+        // Do not rewrite an unchanged physical path. Versioned layouts may
+        // legitimately select a different verified release path.
+        var existingPath = await GetSitePhysicalPathAsync(profile, ct);
+        if (string.IsNullOrWhiteSpace(existingPath))
+            throw new IOException("IIS physical path is unavailable; configuration was not changed.");
+        if (!PathsEqual(existingPath, folder))
+            await iis.CheckedAsync($"set vdir /vdir.name:\"{profile.SiteName}/\" /physicalPath:\"{publishFolder}\"", ct);
+        else
+            _runner.Report("[IIS] Existing physical path matches the selected release; no IIS path rewrite.");
         var dataFolder = Path.Combine(profile.DeploymentRoot, "Data");
         DeploymentPathSafety.RequireSeparate(profile.HostingRoot, dataFolder);
         Directory.CreateDirectory(dataFolder);
@@ -4140,7 +4152,10 @@ public sealed partial class DeploymentService
         await iis.TransitionAsync("site", profile.SiteName, "Started", ct);
     }
 
-    public sealed record HealthCheckResult(bool Ok, string Detail, string Classification, int? HttpStatus = null, string? Url = null);
+    public sealed record HealthCheckResult(bool Ok, string Detail, string Classification, int? HttpStatus = null, string? Url = null)
+    {
+        public int? Attempts { get; init; }
+    }
 
     public async Task<HealthCheckResult> HealthCheckAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
@@ -4211,7 +4226,7 @@ public sealed partial class DeploymentService
                     ? "ASP.NET_CORE_STARTUP_FAILURE_500_30"
                     : status == 404 ? "HEALTH_ENDPOINT_NOT_FOUND"
                     : response.IsSuccessStatusCode ? "HEALTHY" : "HTTP_FAILURE";
-                last = new(response.IsSuccessStatusCode && !protocolMismatch, $"Layer IIS: Site/AppPool Started. Layer HTTP/Application: {status} {response.StatusCode} — {url} (attempt {attempt}/4)\r\n{body}", classification, status, url);
+                last = new(response.IsSuccessStatusCode && !protocolMismatch, $"Layer IIS: Site/AppPool Started. Layer HTTP/Application: {status} {response.StatusCode} — {url} (attempt {attempt}/4)\r\n{body}", classification, status, url) { Attempts = attempt };
                 if (last.Ok) return last;
                 if (protocolMismatch)
                     return last with { Detail = "HTTP-only deployment: the application or IIS requires HTTPS. No certificate, binding, or environment change was made. " + last.Detail };
@@ -4222,7 +4237,7 @@ public sealed partial class DeploymentService
                         var rootUrl = $"http://{host}:{profile.HttpPort}/";
                         using var rootResponse = await http.GetAsync(rootUrl, ct);
                         if (rootResponse.IsSuccessStatusCode)
-                            return new(true, $"Configured health endpoint returned 404, but application root is reachable: {(int)rootResponse.StatusCode} {rootResponse.StatusCode} — {rootUrl}. No rollback required for a missing optional endpoint.", "HEALTH_ENDPOINT_MISSING_APP_REACHABLE", (int)rootResponse.StatusCode, rootUrl);
+                            return new(true, $"Configured health endpoint returned 404, but application root is reachable: {(int)rootResponse.StatusCode} {rootResponse.StatusCode} — {rootUrl}. No rollback required for a missing optional endpoint.", "HEALTH_ENDPOINT_MISSING_APP_REACHABLE", (int)rootResponse.StatusCode, rootUrl) { Attempts = attempt };
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { _runner.Report("[HEALTH] Root fallback after health-endpoint 404 failed: " + ex.Message); }
                 }
@@ -4231,7 +4246,7 @@ public sealed partial class DeploymentService
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                last = new(false, $"Layer IIS: Site/AppPool Started. Layer HTTP: request failed — {url} (attempt {attempt}/4)\r\n{ex.Message}", "HTTP_UNREACHABLE", null, url);
+                last = new(false, $"Layer IIS: Site/AppPool Started. Layer HTTP: request failed — {url} (attempt {attempt}/4)\r\n{ex.Message}", "HTTP_UNREACHABLE", null, url) { Attempts = attempt };
             }
             if (attempt < 4) await Task.Delay(TimeSpan.FromSeconds(2 * attempt), ct);
         }

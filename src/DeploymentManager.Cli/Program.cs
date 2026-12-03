@@ -180,7 +180,7 @@ internal static class CliApplication
             ["dryRun"] = dryRun,
             ["administrator"] = IsAdministrator(),
             ["readyForActualDeploy"] = validation.Success && IsAdministrator(),
-            ["plannedActions"] = new[] { "validate", "build/publish to staging", "validate artifacts", "stop IIS site and application pool", profile.CreateBackupBeforeDeployment ? "backup" : "no backup (disabled)", "preserve production settings", "activate files", "start IIS", "health check with retry", "automatic rollback on failure" },
+            ["plannedActions"] = new[] { "validate", "build/publish to staging", "validate artifacts", "stop IIS site and application pool", profile.CreateBackupBeforeDeployment ? "backup" : "no backup (disabled)", "preserve production settings", "activate files", "start IIS", "apply advanced runtime verification policy", "automatic rollback only under selected recovery policy" },
             ["previousVersion"] = previousVersion
         };
         if (dryRun)
@@ -245,19 +245,27 @@ internal static class CliApplication
             await deployment.RestartAppAsync(profile);
             deployment.IisStage("START", "PASS");
             deployment.IisStage("HEALTH", "RUNNING");
-            var engineHealth = await deployment.HealthCheckAsync(profile);
-            deployment.RecordDeploymentHealth(engineHealth.Classification + "; " + engineHealth.Detail);
-            if (!engineHealth.Ok) throw new CliFailure(5, engineHealth.Detail);
-            var health = await HealthWithRetryAsync(profile, 4, TimeSpan.FromSeconds(3));
-            if (!health.Passed) throw new CliFailure(5, "HTTP health failed after deployment.");
-            await deployment.VerifyDatabaseAfterStartupAsync(profile);
-            var verification = deployment.VerifyActivatedDeployment(profile, target);
-            if (!verification.Ok) throw new CliFailure(5, verification.Detail);
-            var apiRelease = await deployment.VerifyRunningApiReleaseAsync(profile, target);
-            if (!apiRelease.Ok) throw new CliFailure(5, apiRelease.Detail);
-            var frontendRelease = await deployment.VerifyRunningFrontendReleaseAsync(profile, target);
-            if (!frontendRelease.Ok) throw new CliFailure(5, frontendRelease.Detail);
-            deployment.IisStage("HEALTH", "PASS");
+            var runtimeStatus = "NOT_VERIFIED";
+            HealthResult? health = null;
+            if (deployment.RequiresAdvancedRuntimeVerification(profile, target))
+            {
+                var engineHealth = await deployment.HealthCheckAsync(profile);
+                deployment.RecordDeploymentHealth(engineHealth.Classification + "; " + engineHealth.Detail);
+                if (!engineHealth.Ok) throw new CliFailure(5, engineHealth.Detail);
+                // The shared engine already ran its own retry policy.
+                health = new(engineHealth.Url ?? "", engineHealth.HttpStatus, engineHealth.Ok, engineHealth.Attempts, null);
+                await deployment.VerifyDatabaseAfterStartupAsync(profile);
+                var verification = deployment.VerifyActivatedDeployment(profile, target);
+                if (!verification.Ok) throw new CliFailure(5, verification.Detail);
+                var apiRelease = await deployment.VerifyRunningApiReleaseAsync(profile, target);
+                if (!apiRelease.Ok) throw new CliFailure(5, apiRelease.Detail);
+                var frontendRelease = await deployment.VerifyRunningFrontendReleaseAsync(profile, target);
+                if (!frontendRelease.Ok) throw new CliFailure(5, frontendRelease.Detail);
+                runtimeStatus = "VERIFIED";
+                deployment.IisStage("HEALTH", "PASS");
+            }
+            else
+                await deployment.CompleteWithoutAdvancedRuntimeAsync(profile, target);
             deployment.IisStage("COMMIT", "RUNNING");
             deployment.IisStage("COMMIT", "PASS");
             // Preserve the recovery lease until both completion markers are durable.
@@ -277,7 +285,7 @@ internal static class CliApplication
                 ["mode"] = deployment.IsFullRedeployRecovery ? "full" : mode, ["sourcePath"] = profile.SourceFolder, ["publishPath"] = target,
                 ["targetPath"] = profile.HostingRoot, ["backupPath"] = backup,
                 ["previousVersion"] = previousVersion, ["deployedVersion"] = DetectVersion(target),
-                ["healthCheck"] = health, ["rolledBack"] = false
+                ["healthCheck"] = health, ["runtimeVerification"] = runtimeStatus, ["rolledBack"] = false
             });
             result.StartCleanup = profile.BackgroundCleanupAfterSuccess;
             return result;
@@ -624,7 +632,7 @@ internal sealed class CliResult
 }
 
 internal sealed record Validation(bool Success, int ExitCode, List<string> Errors, Dictionary<string, object?> Data);
-internal sealed record HealthResult(string Url, int? StatusCode, bool Passed, int Attempts, string? Error);
+internal sealed record HealthResult(string Url, int? StatusCode, bool Passed, int? Attempts, string? Error);
 internal sealed class CliFailure(int exitCode, string message) : Exception(message) { public int ExitCode { get; } = exitCode; }
 internal sealed class MutexLease(Mutex mutex) : IDisposable { public void Dispose() { try { mutex.ReleaseMutex(); } catch { } mutex.Dispose(); } }
 

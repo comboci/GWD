@@ -160,9 +160,21 @@ internal static class ApplicationBackupRetention
         if (journal.AttemptId != proof.AttemptId || !journal.Resolved || !journal.MutationStarted ||
             journal.ContentRoot is null || !SamePath(journal.ContentRoot, proof.Target) || journal.TargetKeys is null ||
             !journal.TargetKeys.Order(StringComparer.Ordinal).SequenceEqual(TargetKeys(proof), StringComparer.Ordinal) ||
-            journal.Stages is null || !journal.Stages.TryGetValue("HEALTH", out var health) || health != "PASS" ||
-            !journal.Stages.TryGetValue("COMMIT", out var commit) || commit != "PASS")
+            journal.Stages is null || !journal.Stages.TryGetValue("COMMIT", out var commit) || commit != "PASS" ||
+            !HasCompletedRuntimePolicy(journal))
             throw new RetainedException("Application backup attempt is unresolved or successful release ownership is unproven.");
+    }
+
+    // Retention proves replaceable published bytes, not HTTP health. An
+    // unchecked deployment must carry explicit durable completion evidence.
+    private static bool HasCompletedRuntimePolicy(JsonElementBox journal)
+    {
+        if (journal.Stages is not { } stages || !stages.TryGetValue("HEALTH", out var health)) return false;
+        if (health == "PASS") return true;
+        return health == "NOT_VERIFIED" && journal.RuntimeCompletionWithoutHttp &&
+            !journal.RequiresFullRedeploy && journal.FilesChanged &&
+            new[] { "PREFLIGHT", "BUILD", "STOP", "FILE_DEPLOY", "CONFIGURE", "START" }
+                .All(stage => stages.TryGetValue(stage, out var state) && state == "PASS");
     }
 
     private sealed class JsonElementBox
@@ -170,6 +182,9 @@ internal static class ApplicationBackupRetention
         public string AttemptId { get; set; } = "";
         public bool Resolved { get; set; }
         public bool MutationStarted { get; set; }
+        public bool FilesChanged { get; set; }
+        public bool RequiresFullRedeploy { get; set; }
+        public bool RuntimeCompletionWithoutHttp { get; set; }
         public string? ContentRoot { get; set; }
         public string[]? TargetKeys { get; set; }
         public Dictionary<string, string>? Stages { get; set; }

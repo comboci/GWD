@@ -188,7 +188,7 @@ public sealed partial class WizardForm : Form
             "InProgress" => InterruptedDeploymentStatus,
             "Failed" => "PREVIOUS DEPLOYMENT UNSUCCESSFUL",
             "Cancelled" => "PREVIOUS DEPLOYMENT CANCELLED",
-            "Successful" => "PREVIOUS DEPLOYMENT SUCCESSFUL",
+            "Successful" => "PREVIOUS DEPLOYMENT SUCCESSFUL — Runtime: " + _persistentState.LastRuntimeVerification,
             _ => "Not started"
         };
         _environment = new EnvironmentService(_runner);
@@ -845,7 +845,7 @@ public sealed partial class WizardForm : Form
             "RecoveryFailed" => "PREVIOUS DEPLOYMENT — RECOVERY FAILED",
             "Failed" => "PREVIOUS DEPLOYMENT UNSUCCESSFUL",
             "Cancelled" => "PREVIOUS DEPLOYMENT CANCELLED",
-            "Successful" => "PREVIOUS DEPLOYMENT SUCCESSFUL",
+            "Successful" => "PREVIOUS DEPLOYMENT SUCCESSFUL — Runtime: " + _persistentState.LastRuntimeVerification,
             _ => "Not started"
         };
         _deploymentElapsedText = "Elapsed: 00:00:00";
@@ -2172,6 +2172,7 @@ public sealed partial class WizardForm : Form
         var engineEntered = false;
         string? v345SuccessMessage = null;
         string? v345SuccessTitle = null;
+        var runtimeStatus = isFastLocalTest ? "NOT_APPLICABLE" : "NOT_VERIFIED";
         _deploymentCts = request;
         _operationRunning = true;
         try
@@ -2195,6 +2196,7 @@ public sealed partial class WizardForm : Form
             _projectOutcomeIsCurrent = true;
             _persistentState.CurrentProjectHasRecordedResult = true;
             _persistentState.LastResult = "InProgress";
+            _persistentState.LastRuntimeVerification = runtimeStatus;
             UpdateDeploymentIndicator();
             SetDeploymentWork("Saving deployment state and profile");
             await Task.Run(() => _appData.SaveState(_persistentState), ct);
@@ -2275,6 +2277,7 @@ public sealed partial class WizardForm : Form
                 var remoteHealth = await _remote.HealthCheckAsync(_profile, ct);
                 AppendLog("Remote health check: " + remoteHealth.Detail);
                 if (!remoteHealth.Ok) throw new InvalidOperationException("Remote deployment completed but the health check failed. Review the log.");
+                runtimeStatus = "VERIFIED";
                 AppendLog("[VERIFY] Remote health passed. File-level frontend fingerprint verification is performed for local IIS deployments; remote file-level verification remains transport-dependent.");
                 try { Directory.Delete(stagedPublish, true); } catch (Exception ex) { InternalDiagnostics.Record(ex, "Cleanup staged publish folder"); }
                 stagedPublish = null;
@@ -2296,8 +2299,10 @@ public sealed partial class WizardForm : Form
                 _deployment.IisStage("START", "RUNNING");
                 await Task.Run(() => _deployment.RestartAppAsync(_profile, ct));
                 _deployment.IisStage("START", "PASS");
-                SetDeploymentWork("Health and release verification");
+                SetDeploymentWork("Deployment completion / runtime policy");
                 _deployment.IisStage("HEALTH", "RUNNING");
+                if (await Task.Run(() => _deployment.RequiresAdvancedRuntimeVerification(_profile, publish), ct))
+                {
                 await Task.Delay(2500, ct);
                 var health = await Task.Run(() => _deployment.HealthCheckAsync(_profile, ct));
                 AppendLog($"Health check [{health.Classification}]: " + health.Detail);
@@ -2323,12 +2328,18 @@ public sealed partial class WizardForm : Form
                 AppendLog("Running frontend release verification: " + frontendRelease.Detail);
                 if (!frontendRelease.Ok) throw new InvalidOperationException(frontendRelease.Detail);
                 await Task.Run(()=>_deployment.CompleteInitialIisTargetAsync(_profile,ct));
+                runtimeStatus = "VERIFIED";
+                }
+                else
+                {
+                    await Task.Run(() => _deployment.CompleteWithoutAdvancedRuntimeAsync(_profile, publish, ct));
+                }
             }
 
             if (!isFastLocalTest)
             {
-                _deployment.IisStage("HEALTH", "PASS");
-                SetDeploymentWork("Commit verified deployment");
+                if (runtimeStatus == "VERIFIED") _deployment.IisStage("HEALTH", "PASS");
+                SetDeploymentWork("Commit completed deployment");
                 _deployment.IisStage("COMMIT", "RUNNING");
             }
             if (!isFastLocalTest)
@@ -2344,21 +2355,22 @@ public sealed partial class WizardForm : Form
                 try { await Task.Run(() => _deployment.CleanupCommittedAttempt(_profile)); } catch (Exception cleanupEx) { AppendLog("[CLEANUP] Current-attempt cleanup warning: " + cleanupEx.Message); }
                 _lastSuccessfulPublishPath = publish;
             }
-            _deploymentStatus = isFastLocalTest ? "FAST LOCAL TEST PASSED — HOSTED IIS UNCHANGED" : "DEPLOYMENT SUCCESSFUL";
+            _deploymentStatus = isFastLocalTest ? "FAST LOCAL TEST PASSED — HOSTED IIS UNCHANGED" : "DEPLOYMENT SUCCESSFUL — Runtime: " + runtimeStatus;
             _persistentState.LastResult = "Successful";
+            _persistentState.LastRuntimeVerification = runtimeStatus;
             UpdateDeploymentIndicator();
             if (!isFastLocalTest) ShowTrayDeploymentResult(true);
             _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = 100;
-            _reviewView?.ShowWorkProgress("Deployment verified");
+            _reviewView?.ShowWorkProgress(isFastLocalTest ? "Build completed" : "Deployment completed; runtime: " + runtimeStatus);
             var host = string.IsNullOrWhiteSpace(_profile.HostHeader) ? "localhost" : _profile.HostHeader;
             var successUrl = _profile.HttpPort == 80 ? $"http://{host}" : $"http://{host}:{_profile.HttpPort}";
-            AppendLog(isFastLocalTest ? "FAST LOCAL TEST SUCCESSFUL — no deployment was performed." : $"DEPLOYMENT SUCCESSFUL: {successUrl}");
+            AppendLog(isFastLocalTest ? "FAST LOCAL TEST SUCCESSFUL — no deployment was performed." : $"DEPLOYMENT SUCCESSFUL: {successUrl}; Runtime: {runtimeStatus}");
             // Do not count time spent reading/dismissing the success dialog as deployment runtime.
             deploymentStopwatch.Stop();
             _deployment.RecordOperationToSuccess(deploymentStopwatch.Elapsed);
             elapsedTimer.Stop();
-            v345SuccessMessage = isFastLocalTest ? "Fast Local Test successful.\r\n\r\nRequired incremental builds completed; IIS and hosted files were not changed." : $"Deployment successful.\r\n\r\n{successUrl}";
+            v345SuccessMessage = isFastLocalTest ? "Fast Local Test successful.\r\n\r\nRequired incremental builds completed; IIS and hosted files were not changed." : $"Deployment successful.\r\nRuntime: {runtimeStatus}\r\n\r\n{successUrl}";
             v345SuccessTitle = isFastLocalTest ? "Fast Local Test successful" : "Deployment successful";
             // Capture the immutable message inputs now; notification I/O is not
             // on the successful operation's critical path.
@@ -2573,7 +2585,7 @@ public sealed partial class WizardForm : Form
             var subject = $"[GWD] {project} {release} - {operation}: {result}";
             var body = $"Project: {project}\r\nVersion: {release}\r\nOperation: {operation}\r\nResult: {result}\r\nAttempt: {EmailNotificationService.SingleLine(attemptId ?? "Unknown")}\r\nFinished: {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}\r\nElapsed: {elapsed:c}\r\n";
             // Do not email raw logs, exception messages, credentials, or database details.
-            if (!string.IsNullOrWhiteSpace(url)) body += $"Site: {EmailNotificationService.SingleLine(url)}\r\n";
+            if (!string.IsNullOrWhiteSpace(url)) body += $"Site: {EmailNotificationService.SingleLine(url)}\r\nRuntime: {EmailNotificationService.SingleLine(_persistentState.LastRuntimeVerification)}\r\n";
             if (result == "RecoveryFailed") body += "Recovery failed. Previous deployment state is uncertain. Review GWD on the deployment computer.\r\n";
             else if (result != "Successful") body += "Review GWD locally for failure/cancellation and recovery details.\r\n";
             await EmailNotificationService.SendAsync(settings, subject, body);

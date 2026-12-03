@@ -50,10 +50,24 @@ internal static class FullRedeployRecoveryTests
             retry.Stage("HEALTH", "FAILED");
         }
         Check(markers.All(x => File.Exists(x) && File.ReadAllText(x) == "prior"), "failed retry retains prior evidence");
+        var runtimePolicy = typeof(DeploymentService).GetMethod("ShouldVerifyRuntime", BindingFlags.Static | BindingFlags.NonPublic)!;
+        bool RequiresRuntime(params bool[] inputs) => (bool)runtimePolicy.Invoke(null, inputs.Cast<object>().ToArray())!;
+        Check(!new DeploymentManagerSettings().AdvancedHealthCheck && !RequiresRuntime(false, false, false, false, false, false),
+            "ordinary existing Core deployment defaults to no advanced runtime probes");
+        for (var option = 0; option < 6; option++)
+        {
+            var inputs = new bool[6]; inputs[option] = true;
+            Check(RequiresRuntime(inputs), "enabled health or required contract keeps runtime verification: " + option);
+        }
         using (var retry = new IisDeploymentAttempt(locks, journals, targets, "verified", _ => { }, allowFullRedeployRecovery: true))
         {
             retry.BeginMutation();
             Refuses(retry.ConfirmVerifiedRedeploy, "health and commit evidence required");
+            retry.Stage("HEALTH", "NOT_VERIFIED");
+            retry.Stage("COMMIT", "PASS");
+            Refuses(retry.ConfirmVerifiedRedeploy, "runtime NOT_VERIFIED never resolves a recovery attempt");
+            var authorizeUnchecked=typeof(IisDeploymentAttempt).GetMethod("AuthorizeUnverifiedRuntimeCompletion",BindingFlags.Instance|BindingFlags.NonPublic)!;
+            Refuses(()=>authorizeUnchecked.Invoke(retry,null),"recovery cannot authorize no-HTTP completion");
             retry.Stage("HEALTH", "PASS");
             retry.Stage("COMMIT", "PASS");
             retry.ConfirmVerifiedRedeploy();
@@ -249,6 +263,9 @@ internal static class FullRedeployRecoveryTests
         {
             var requireCompletion=typeof(IisDeploymentAttempt).GetMethod("RequireCompletionEvidence",BindingFlags.Instance|BindingFlags.NonPublic)!;
             Refuses(()=>requireCompletion.Invoke(noMutation,[rollbackLive]),"unmutated attempt cannot publish deployment success");
+            noMutation.Stage("HEALTH","NOT_VERIFIED");
+            noMutation.Stage("COMMIT","PASS");
+            Refuses(()=>requireCompletion.Invoke(noMutation,[rollbackLive]),"NOT_VERIFIED text alone cannot authorize success");
         }
         Console.WriteLine(count + " synthetic full-redeploy recovery checks. No real IIS, SQL or production data touched.");
     }

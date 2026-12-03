@@ -14,6 +14,7 @@ public sealed class SettingsForm : Form
     private readonly CheckBox _stableWorkspaceSync = new() { Text = "Stable Workspace Sync (includes workspace SHA256 verification)", AutoSize = true };
     private readonly CheckBox _extendedSourceVerification = new() { Text = "Extended Source Verification (Fast Local Test only)", AutoSize = true };
     private readonly CheckBox _automaticRecoveryBackup = new() { Text = "Automatic Recovery Backup (application and database)", AutoSize = true };
+    private readonly CheckBox _advancedHealthCheck = new() { Text = "Advanced Health Check (HTTP and live release probes after ordinary deploy)", AutoSize = true };
 
     public SettingsForm(AppDataService appData)
     {
@@ -37,6 +38,7 @@ public sealed class SettingsForm : Form
         _stableWorkspaceSync.Checked = _settings.StableWorkspaceSync;
         _extendedSourceVerification.Checked = _settings.ExtendedSourceVerification;
         _automaticRecoveryBackup.Checked = _settings.AutomaticRecoveryBackup;
+        _advancedHealthCheck.Checked = _settings.AdvancedHealthCheck;
 
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(18), ColumnCount = 1, RowCount = 3 };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -62,6 +64,8 @@ public sealed class SettingsForm : Form
         AddFullRow(grid, _stableWorkspaceSync);
         AddFullRow(grid, _extendedSourceVerification);
         AddFullRow(grid, _automaticRecoveryBackup);
+        AddFullRow(grid, _advancedHealthCheck);
+        AddFullRow(grid, new Label { Text = "OFF: ordinary existing Core deployments report runtime NOT_VERIFIED. Recovery, first installation, strict and specialized release contracts retain required acceptance checks.", AutoSize = true, MaximumSize = new Size(770, 0), ForeColor = Color.DimGray });
         root.Controls.Add(grid, 0, 1);
         grid.Enabled = status.Warning is null && !_settings.IsReadOnlyFallback;
 
@@ -137,8 +141,9 @@ public sealed class SettingsForm : Form
             bool? sync = _stableWorkspaceSync.Checked != _settings.StableWorkspaceSync ? _stableWorkspaceSync.Checked : null;
             bool? extended = _extendedSourceVerification.Checked != _settings.ExtendedSourceVerification ? _extendedSourceVerification.Checked : null;
             bool? recovery = _automaticRecoveryBackup.Checked != _settings.AutomaticRecoveryBackup ? _automaticRecoveryBackup.Checked : null;
-            if (release is not null || repository is not null || workspace is not null || git is not null || sync is not null || extended is not null || recovery is not null)
-                _appData.SaveManagerPaths(_settings.Revision, release, repository, workspace, git, sync, extended, recovery);
+            bool? health = _advancedHealthCheck.Checked != _settings.AdvancedHealthCheck ? _advancedHealthCheck.Checked : null;
+            if (release is not null || repository is not null || workspace is not null || git is not null || sync is not null || extended is not null || recovery is not null || health is not null)
+                _appData.SaveManagerPaths(_settings.Revision, release, repository, workspace, git, sync, extended, recovery, health);
             DialogResult = DialogResult.OK;
             Close();
         }

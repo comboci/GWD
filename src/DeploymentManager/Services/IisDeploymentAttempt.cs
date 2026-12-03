@@ -15,6 +15,7 @@ public sealed class IisDeploymentAttempt : IDisposable
     private readonly Dictionary<string, string> _inheritedMarkers = new(StringComparer.OrdinalIgnoreCase);
     public bool RequiresFullRedeploy { get; private set; }
     private bool _verifiedRedeploy;
+    private bool _runtimeCompletionWithoutHttp;
     private readonly bool _allowFullRedeployRecovery;
     public void RequireFullRedeploy()
     {
@@ -486,14 +487,32 @@ public sealed class IisDeploymentAttempt : IDisposable
             throw new IOException("IIS target/profile differs from the active deployment lease.");
     }
 
+    private bool HasCompletedDeploymentStages() =>
+        new[] { "PREFLIGHT", "BUILD", "STOP", "FILE_DEPLOY", "CONFIGURE", "START" }
+            .All(stage => _states.TryGetValue(stage, out var state) && state == "PASS");
+
+    // This is an engine authorization, not a way to relabel failed health.
+    internal void AuthorizeUnverifiedRuntimeCompletion()
+    {
+        AssertOwnership();
+        if (Resolved || RequiresFullRedeploy || !MutationStarted || !FilesChanged || _contentRoot is null ||
+            !HasCompletedDeploymentStages() || !_states.TryGetValue("HEALTH", out var health) || health != "RUNNING")
+            throw new IOException("Unverified runtime completion requires an ordinary, fully completed owned deployment.");
+        _runtimeCompletionWithoutHttp = true;
+        Save();
+    }
+
     internal void RequireCompletionEvidence(string publishFolder)
     {
         AssertOwnership();
+        var runtimeComplete = _states.TryGetValue("HEALTH", out var health) &&
+            (health == "PASS" || (health == "NOT_VERIFIED" && _runtimeCompletionWithoutHttp &&
+                !RequiresFullRedeploy && FilesChanged && HasCompletedDeploymentStages()));
         if(Resolved||!MutationStarted||_contentRoot is null||
             !DeploymentPathSafety.Contains(_contentRoot,DeploymentPathSafety.Normalize(publishFolder))||
-            !_states.TryGetValue("HEALTH",out var health)||health!="PASS"||
+            !runtimeComplete||
             !_states.TryGetValue("COMMIT",out var commit)||commit!="PASS")
-            throw new IOException("Deployment success requires current target ownership, mutation and verified health/commit stages.");
+            throw new IOException("Deployment success requires current target ownership, mutation, completed runtime policy and commit stage.");
     }
 
     public void AssertOwnership()
@@ -514,7 +533,7 @@ public sealed class IisDeploymentAttempt : IDisposable
         var temporary = _journal + ".tmp";
         using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            JsonSerializer.Serialize(stream, new { AttemptId = Id, TargetKeys = _targetKeys, ContentRoot = _contentRoot, InheritedMarkers = _inheritedMarkers, RequiresFullRedeploy, UpdatedUtc = DateTime.UtcNow, MutationStarted, FilesChanged, Resolved, Recovery, Stages = _states, DurationMs = _durations, Observations = _observations });
+            JsonSerializer.Serialize(stream, new { AttemptId = Id, TargetKeys = _targetKeys, ContentRoot = _contentRoot, InheritedMarkers = _inheritedMarkers, RequiresFullRedeploy, RuntimeCompletionWithoutHttp = _runtimeCompletionWithoutHttp, UpdatedUtc = DateTime.UtcNow, MutationStarted, FilesChanged, Resolved, Recovery, Stages = _states, DurationMs = _durations, Observations = _observations });
             stream.Flush(flushToDisk: true);
         }
         File.Move(temporary, _journal, overwrite: true);

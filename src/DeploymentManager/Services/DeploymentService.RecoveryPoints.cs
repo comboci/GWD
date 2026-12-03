@@ -115,7 +115,7 @@ public sealed partial class DeploymentService
 
     private async Task CaptureDeploymentRecoveryPointAsync(DeploymentProfile profile,CancellationToken ct,bool explicitlyRequested=false)
     {
-        _recoveryPointRequired=explicitlyRequested||_appData.GetSettings().AutomaticRecoveryBackup;
+        _recoveryPointRequired=explicitlyRequested||_automaticRecoveryBackupForAttempt;
         if(!_recoveryPointRequired)
         {
             _runner.Report("[RECOVERY POINT] SKIPPED: Automatic Recovery Backup is OFF. Application backup does not enable database recovery.");

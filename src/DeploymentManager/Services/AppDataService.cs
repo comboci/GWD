@@ -151,7 +151,7 @@ public sealed class AppDataService
 
     public void SaveManagerPaths(Guid expectedRevision, string? release, string? repository, string? workspace,
         bool? gitVerification = null, bool? stableWorkspaceSync = null, bool? extendedSourceVerification = null,
-        bool? automaticRecoveryBackup = null)
+        bool? automaticRecoveryBackup = null, bool? advancedHealthCheck = null)
     {
         WithSettingsWriter(() =>
         {
@@ -169,6 +169,7 @@ public sealed class AppDataService
             if (stableWorkspaceSync is not null) current.StableWorkspaceSync = stableWorkspaceSync.Value;
             if (extendedSourceVerification is not null) current.ExtendedSourceVerification = extendedSourceVerification.Value;
             if (automaticRecoveryBackup is not null) current.AutomaticRecoveryBackup = automaticRecoveryBackup.Value;
+            if (advancedHealthCheck is not null) current.AdvancedHealthCheck = advancedHealthCheck.Value;
             SaveSettingsCore(current);
             if (repository is not null) MirrorInstallerCacheFolder(repository);
             return true;
@@ -710,6 +711,8 @@ public sealed class DeploymentState
     public string LastStage { get; set; } = "Welcome";
     public int FooterPanelHeight { get; set; } = 104; // logical 96-DPI pixels
     public string LastResult { get; set; } = "NotStarted";
+    // Older state files must not be interpreted as verified runtime results.
+    public string LastRuntimeVerification { get; set; } = "UNKNOWN";
     public bool CurrentProjectHasRecordedResult { get; set; } = true;
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
@@ -732,6 +735,7 @@ public sealed class DeploymentManagerSettings
     public bool StableWorkspaceSync { get; set; } = false;
     public bool ExtendedSourceVerification { get; set; } = false;
     public bool AutomaticRecoveryBackup { get; set; } = false;
+    public bool AdvancedHealthCheck { get; set; } = false;
     public string DefaultProjectFolder { get; set; } = string.Empty;
     public string DependencyResolutionMode { get; set; } = "Hybrid";
     public BuildDependencyModes? BuildDependencyModes { get; set; }

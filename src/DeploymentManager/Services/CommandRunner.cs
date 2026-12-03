@@ -46,6 +46,12 @@ public sealed class CommandRunner
         var stage = performance?.CurrentWork?.Stage ?? "Unclassified";
         var startedAtUtc = DateTimeOffset.UtcNow;
         var performanceWatch = Stopwatch.StartNew();
+        var invocationTimestamp = Stopwatch.GetTimestamp();
+        var baseline = OperationPerformanceBaseline.Current;
+        var baselinePhase = baseline?.CurrentPhase;
+        Stopwatch? processWatch = null;
+        string? launchedExecutable = null;
+        var processStarted = false;
         var quality = CodeQuality;
         var qualityStage = quality?.Begin(fileName, arguments);
         int? qualityExitCode = null;
@@ -132,7 +138,10 @@ public sealed class CommandRunner
         };
 
         var started = DateTime.UtcNow;
+        launchedExecutable = psi.FileName;
+        processWatch = Stopwatch.StartNew();
         if (!process.Start()) throw new InvalidOperationException($"Could not start {fileName}.");
+        processStarted = true;
         try
         {
             process.BeginOutputReadLine();
@@ -212,9 +221,32 @@ public sealed class CommandRunner
         finally
         {
             performanceWatch.Stop();
-            performance?.RecordCommand(new BuildCommandInvocation(stage, SecretRedactor.Redact(fileName),
-                SecretRedactor.Redact(arguments), SecretRedactor.Redact(workingDirectory ?? Environment.CurrentDirectory),
-                startedAtUtc, DateTimeOffset.UtcNow, performanceWatch.Elapsed.TotalMilliseconds, qualityExitCode, qualityStatus));
+            processWatch?.Stop();
+            // The process interval includes startup, output draining and termination handling,
+            // not exclusively CPU time. A failed launch is an invocation, not a child process.
+            var processMs = processStarted ? processWatch?.Elapsed.TotalMilliseconds : null;
+            if (performance is not null)
+                performance.RecordCommand(new BuildCommandInvocation(stage, SecretRedactor.Redact(fileName),
+                    SecretRedactor.Redact(arguments), SecretRedactor.Redact(workingDirectory ?? Environment.CurrentDirectory),
+                    startedAtUtc, DateTimeOffset.UtcNow, performanceWatch.Elapsed.TotalMilliseconds, qualityExitCode, qualityStatus)
+                {
+                    ProcessStarted = processStarted,
+                    ActualExecutable = SecretRedactor.Redact(launchedExecutable),
+                    ProcessAndOutputMilliseconds = processMs
+                });
+            if (baseline is not null)
+            {
+                try
+                {
+                    baseline.RecordCommand(baselinePhase, stage, fileName, launchedExecutable, arguments,
+                        invocationTimestamp, performanceWatch.Elapsed.TotalMilliseconds, processStarted, processMs, qualityExitCode, qualityStatus);
+                }
+                catch (Exception ex)
+                {
+                    baseline.NoteObserverError();
+                    try { InternalDiagnostics.Record(ex, "Performance baseline command observation"); } catch { }
+                }
+            }
             quality?.End(qualityStage, qualityExitCode, qualityStatus);
         }
     }

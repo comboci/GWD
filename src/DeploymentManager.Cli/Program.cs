@@ -18,6 +18,7 @@ internal static class CliApplication
     {
         var started = Stopwatch.StartNew();
         Arguments? parsed = null;
+        OperationPerformanceBaseline? baseline = null;
         CliResult result;
         try
         {
@@ -36,6 +37,11 @@ internal static class CliApplication
                 return 0;
             }
             AppContext.SetSwitch("Switch.Microsoft.Data.SqlClient.UseManagedNetworkingOnWindows", true);
+            if (parsed.Has("performance-baseline") && parsed.Command is ("publish" or "deploy") && !parsed.Has("dry-run"))
+            {
+                baseline = OperationPerformanceBaseline.Begin("CLI " + parsed.Command);
+                baseline.MarkPhase("Profile loading / validation");
+            }
             result = await ExecuteAsync(parsed);
         }
         catch (CliFailure ex)
@@ -48,6 +54,11 @@ internal static class CliApplication
             result = CliResult.Fail(parsed?.Command ?? args.FirstOrDefault() ?? "", parsed?.Project, Redact(ex.Message), 1);
         }
         result.DurationSeconds = Math.Round(started.Elapsed.TotalSeconds, 3);
+        if (baseline is not null)
+        {
+            try { result.Data["performanceBaseline"] = baseline.Complete(result.Success ? "SUCCESS" : "FAILED"); }
+            finally { baseline.Dispose(); }
+        }
         var json = JsonSerializer.Serialize(result, JsonOptions);
         if (!(parsed?.Command == "backups" && parsed.Subcommand == "plan") && !string.IsNullOrWhiteSpace(parsed?.Get("result-file")))
         {
@@ -158,8 +169,10 @@ internal static class CliApplication
         var (runner, deployment, _) = CreateEngine();
         runner.Output += line => Console.Error.WriteLine(Redact(line));
         string stage;
+        OperationPerformanceBaseline.Current?.MarkPhase("Build / publish");
         try { stage = await PublishWithQualityAsync(runner, deployment, profile); }
         catch (Exception ex) { throw new CliFailure(3, "Build/publish failed: " + ex.Message); }
+        OperationPerformanceBaseline.Current?.MarkPhase("Publish result");
         var result = CliResult.Ok("publish", profile.ApplicationName, new() { ["sourcePath"] = profile.SourceFolder, ["publishPath"] = stage, ["version"] = DetectVersion(stage) });
         result.StartCleanup = profile.BackgroundCleanupAfterSuccess;
         return result;
@@ -233,6 +246,7 @@ internal static class CliApplication
 
         var (runner, deployment, sql) = CreateEngine();
         runner.Output += line => Console.Error.WriteLine(Redact(line));
+        OperationPerformanceBaseline.Current?.MarkPhase("Database placement");
         try
         {
             if (requireExistingSql) DatabaseContract.RequireSelection(profile);
@@ -240,10 +254,12 @@ internal static class CliApplication
         }
         catch(Exception ex) when(ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
         {throw new CliFailure(2,"Database placement is incomplete: "+Redact(ex.Message));}
+        OperationPerformanceBaseline.Current?.MarkPhase("IIS preflight / lease");
         using var iisAttempt = deployment.BeginIisAttempt(profile, allowFullRedeployRecovery: true,
             disableAutomaticRollback: args.Has("no-auto-rollback"));
         try { await deployment.ValidateIisPreflightAsync(profile, requireExistingTarget: true); }
         catch { deployment.TryFinalizeRejectedIisPreflight(); throw; }
+        OperationPerformanceBaseline.Current?.MarkPhase("Build / publish");
         deployment.IisStage("BUILD", "RUNNING");
         string stage;
         try
@@ -261,6 +277,7 @@ internal static class CliApplication
         string backup = string.Empty;
         string? previousSitePath = null;
         var preparationPhase = "activation validation";
+        OperationPerformanceBaseline.Current?.MarkPhase("Activation validation");
         try
         {
             if (requireExistingSql && !(await sql.InspectDatabasePlacementAsync(profile)).Exists)
@@ -274,6 +291,7 @@ internal static class CliApplication
         }
         catch (Exception ex)
         {
+            OperationPerformanceBaseline.Current?.MarkPhase("Activation rejection / recovery");
             if (deployment.TryFinalizeRejectedIisPreflight())
                 throw new CliFailure(5, "Activation validation failed before IIS or hosted-file mutation; no rollback required: " + ex.Message);
             // Recover with an uncancelled token if mutation was not conclusively excluded;
@@ -293,19 +311,25 @@ internal static class CliApplication
         try
         {
             Func<IReadOnlyList<string>, bool>? overlayApproval = overlayTargetConfirmed ? _ => true : null;
+            OperationPerformanceBaseline.Current?.MarkPhase("Activation / transfer");
             target = await deployment.ActivateStagingAsync(profile, stage, CancellationToken.None, approveExistingOverlay: overlayApproval);
             backup = deployment.CurrentVerifiedBackup ?? backup;
+            OperationPerformanceBaseline.Current?.MarkPhase("IIS configuration");
             deployment.IisStage("CONFIGURE", "RUNNING");
             await deployment.ConfigureIisAsync(profile, target, approvedPreviousPath: args.Get("confirm-path-from"), approvedNextPath: args.Get("confirm-path-to"));
             deployment.IisStage("CONFIGURE", "PASS");
+            OperationPerformanceBaseline.Current?.MarkPhase("Database preparation");
             await deployment.PrepareDatabaseForActivationAsync(profile,target,requireExistingSqlDatabase: requireExistingSql);
+            OperationPerformanceBaseline.Current?.MarkPhase("IIS start");
             deployment.IisStage("START", "RUNNING");
             await deployment.RestartAppAsync(profile);
             deployment.IisStage("START", "PASS");
+            OperationPerformanceBaseline.Current?.MarkPhase("Runtime verification");
             var verified = await deployment.CompleteDeploymentRuntimeAsync(profile, target);
             var runtimeStatus = verified is null ? "NOT_VERIFIED" : "VERIFIED";
             HealthResult? health = verified is null ? null :
                 new(verified.Url ?? "", verified.HttpStatus, verified.Ok, verified.Attempts, null);
+            OperationPerformanceBaseline.Current?.MarkPhase("Commit / completion");
             deployment.IisStage("COMMIT", "RUNNING");
             deployment.IisStage("COMMIT", "PASS");
             // Preserve the recovery lease until both completion markers are durable.
@@ -332,6 +356,7 @@ internal static class CliApplication
         }
         catch (Exception ex)
         {
+            OperationPerformanceBaseline.Current?.MarkPhase("Deployment failure / recovery");
             if (deployment.TryFinalizeRejectedIisPreflight())
                 throw new CliFailure(5, "Deploy failed before IIS or hosted-file mutation; no rollback required: " + ex.Message);
             try { await deployment.CollectIisFailureDiagnosticsAsync(profile); }
@@ -573,6 +598,8 @@ DeploymentManager.exe backups plan --root "C:\Deploy" [--keep 5] [--min-age-days
   Read-only stdout report; --result-file is ignored for backups plan.
 
 Optional: --result-file "C:\Temp\deploy-result.json"
+For publish or deploy (not dry-run), add --performance-baseline --output json
+to include observed operation phases, runner invocations and IIS journal timings. No extra process is launched.
 """.Replace("{VERSION}", Version.Split('.')[0]);
 }
 

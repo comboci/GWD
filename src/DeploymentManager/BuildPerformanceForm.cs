@@ -27,7 +27,7 @@ public sealed class BuildPerformanceForm : Form
             Font = GwdUi.DialogHeading,
             Text = $"Build Performance  |  {trace.BuildMode}  |  Total {trace.TotalElapsed:hh\\:mm\\:ss\\.fff}\r\n" +
                    $"Dependency Mode: {trace.DependencyMode}   Started: {trace.StartedAt:yyyy-MM-dd HH:mm:ss}\r\n" +
-                   $"Compiler: {trace.CompileMilliseconds / 1000:F3}s | To SUCCESS: {trace.OperationToSuccessMilliseconds / 1000:F3}s | Outside build: {trace.OutsideBuildMilliseconds / 1000:F3}s\r\n" +
+                   $"Compiler command total (not C# time): {trace.CompileMilliseconds / 1000:F3}s | To SUCCESS: {trace.OperationToSuccessMilliseconds / 1000:F3}s | Outside build: {trace.OutsideBuildMilliseconds / 1000:F3}s\r\n" +
                    "Background Cleanup is timed separately; see cleanup receipts and logs."
         };
         root.Controls.Add(header, 0, 0);

@@ -23,6 +23,8 @@ public sealed partial class WizardForm
     private async Task RunDirectDotNetCompileAsync()
     {
         if (!CanNavigateInteractively() || !DirectDotNetCompile) return;
+        using var baseline = BeginSelectedPerformanceBaseline("GUI Compile Only");
+        baseline?.MarkPhase("Compile selection / preparation");
         // The source presenter has already identified the selected project.
         // On Review the service still validates its current path and existence.
         if (_pageIndex == 0 && !EnsureNavigationSourceReadiness()) return;
@@ -54,6 +56,7 @@ public sealed partial class WizardForm
             };
             timer.Start();
             await Task.Run(() => _deployment.CompileSelectedDotNetOnlyAsync(selected, request.Token));
+            baseline?.Complete("SUCCESS");
             SetDirectCompileStatus("COMPILE PASSED — no deployment performed", Color.ForestGreen);
             _activity.Text = "Compile completed";
             _reviewView?.ShowWorkProgress("Compile completed");
@@ -62,6 +65,7 @@ public sealed partial class WizardForm
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
+            baseline?.Complete("CANCELLED");
             SetDirectCompileStatus("COMPILE CANCELLED", Color.DarkOrange);
             _reviewView?.ShowWorkProgress("Compile cancelled");
             AppendLog("[COMPILE] Cancelled; no deployment or recovery operation was performed.");
@@ -70,6 +74,7 @@ public sealed partial class WizardForm
         }
         catch (Exception ex)
         {
+            baseline?.Complete("FAILED");
             var detail = SecretRedactor.Redact(ex.Message);
             SetDirectCompileStatus("COMPILE FAILED — see Log", Color.Firebrick);
             _reviewView?.ShowWorkProgress("Compile failed");

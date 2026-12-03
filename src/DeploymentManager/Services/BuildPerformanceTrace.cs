@@ -12,7 +12,12 @@ public sealed record BuildPerformanceStage(string Name, TimeSpan Elapsed, string
 }
 
 public sealed record BuildCommandInvocation(string Stage, string Executable, string Arguments, string WorkingDirectory,
-    DateTimeOffset StartedAtUtc, DateTimeOffset EndedAtUtc, double ElapsedMilliseconds, int? ExitCode, string Status);
+    DateTimeOffset StartedAtUtc, DateTimeOffset EndedAtUtc, double ElapsedMilliseconds, int? ExitCode, string Status)
+{
+    public bool ProcessStarted { get; init; }
+    public string? ActualExecutable { get; init; }
+    public double? ProcessAndOutputMilliseconds { get; init; }
+}
 
 public sealed record DeploymentWorkProgress(string Stage, long StartedTimestamp, int Completed = 0, int? Total = null)
 {
@@ -188,16 +193,26 @@ public sealed class BuildPerformanceTrace
         int CountCommands(string executable, string prefix) => commands.Count(command =>
             Path.GetFileNameWithoutExtension(command.Executable).Equals(executable, StringComparison.OrdinalIgnoreCase) &&
             command.Arguments.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-        lines.Add($"Compiler commands (top-level): {CompileMilliseconds / 1000:F3} s");
+        lines.Add($"Compiler commands (top-level, sum of runner durations): {CompileMilliseconds / 1000:F3} s");
+        lines.Add("Stage and command durations may overlap. This is not exclusive C# compiler time; do not sum overlapping stages.");
         lines.Add($"Top-level command counts: dotnet build={CountCommands("dotnet", "build ")}; dotnet publish={CountCommands("dotnet", "publish ")}; GWD npm build={CountCommands("npm", "run build")}.");
-        lines.Add("MSBuild-owned child processes are included in parent elapsed time; their invocation counts are not inferred.");
+        lines.Add($"All runner invocations={commands.Count}; processes started={commands.Count(c => c.ProcessStarted)}; failed launches/not started={commands.Count(c => !c.ProcessStarted)}.");
+        int CountStarted(string executable, string prefix) => commands.Count(command => command.ProcessStarted &&
+            Path.GetFileNameWithoutExtension(command.Executable).Equals(executable, StringComparison.OrdinalIgnoreCase) &&
+            command.Arguments.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        lines.Add($"Actually started: dotnet build={CountStarted("dotnet", "build ")}; dotnet publish={CountStarted("dotnet", "publish ")}; GWD npm build={CountStarted("npm", "run build")}.");
+        lines.Add("MSBuild-owned child processes are included in parent elapsed time; their invocation counts are not inferred. Use a separate opt-in Binlog capture for evaluated properties and internal target timing.");
         lines.Add($"Total until SUCCESS status: {OperationToSuccessMilliseconds / 1000:F3} s");
         lines.Add($"Outside build pipeline (includes IIS, history and other unclassified work): {OutsideBuildMilliseconds / 1000:F3} s");
         lines.Add("IIS stage durations (journal observations; separate from Build TOTAL):");
         foreach (var item in IisStageMilliseconds) lines.Add($"{item.Key}: {item.Value:F0} ms");
         lines.Add("Command invocations (logical process timings; physical disk I/O not measured):");
-        foreach (var command in Commands)
-            lines.Add($"{command.StartedAtUtc:O} - {command.EndedAtUtc:O} | {command.Stage} | exit={command.ExitCode} | {command.ElapsedMilliseconds:F0}ms | {command.Executable} {command.Arguments}");
+        foreach (var command in commands)
+        {
+            lines.Add($"{command.StartedAtUtc:O} - {command.EndedAtUtc:O} | {command.Stage} | {command.Status} | exit={command.ExitCode?.ToString() ?? "unknown"} | runner={command.ElapsedMilliseconds:F0}ms | process+output={command.ProcessAndOutputMilliseconds?.ToString("F0") ?? "not started"}ms | {command.Executable} {command.Arguments}");
+            lines.Add($"  cwd={command.WorkingDirectory}; launched={command.ActualExecutable ?? "unknown"}; started={command.ProcessStarted}");
+        }
+        lines.Add("Recorded arguments are requested properties, not MSBuild-evaluated properties. Review redacted reports locally before sharing; do not export raw Binlogs automatically.");
         lines.Add("Background Cleanup duration/status is recorded independently in the PostSuccessCleanup receipts.");
         return SecretRedactor.Redact(string.Join(Environment.NewLine, lines));
     }

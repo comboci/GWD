@@ -161,6 +161,7 @@ public sealed partial class DeploymentService
         if (state == "RUNNING")
             Volatile.Write(ref _currentIisWork, new DeploymentWorkProgress(stage, System.Diagnostics.Stopwatch.GetTimestamp()));
         _iisAttempt?.Stage(stage, state);
+        if (_iisAttempt is not null) OperationPerformanceBaseline.Current?.ObserveIisStage(stage, state);
         if (state != "RUNNING" && CurrentIisWork?.Stage == stage)
             Volatile.Write(ref _currentIisWork, null);
     }

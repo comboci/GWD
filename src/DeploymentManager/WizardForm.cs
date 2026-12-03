@@ -681,6 +681,7 @@ public sealed partial class WizardForm : Form
         {
             foreach (var (mode, item) in logModes) item.Checked = mode == _logViewMode;
         };
+        AddPerformanceBaselineMenu(logMenu);
         menu.Items.Add(logMenu);
         var viewMenu = new ToolStripMenuItem("&View");
         viewMenu.DropDownItems.Add(new ToolStripMenuItem("Deployment Status & Evidence...", null, (_, _) => OpenDashboardEvidence()));
@@ -2244,6 +2245,7 @@ public sealed partial class WizardForm : Form
     private void SetDeploymentWork(string stage)
     {
         _deploymentUiWork = new DeploymentWorkProgress(stage, System.Diagnostics.Stopwatch.GetTimestamp());
+        OperationPerformanceBaseline.Current?.MarkPhase(stage);
         RenderDeploymentWork();
     }
 
@@ -2329,6 +2331,8 @@ public sealed partial class WizardForm : Form
 
     private async Task DeployAsync()
     {
+        using var baseline = BeginSelectedPerformanceBaseline("GUI " + _profile.BuildMode);
+        baseline?.MarkPhase("Deployment selection / preflight");
         RequireSavedProjectProfile();
         _appData.GetSettings().ApplyOperationPolicy(_profile);
         if(!StandardModeAllowed||!TechnologyDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible. Classic SQL requires existing local Windows Authentication.");
@@ -2562,6 +2566,7 @@ public sealed partial class WizardForm : Form
             // Do not count time spent reading/dismissing the success dialog as deployment runtime.
             deploymentStopwatch.Stop();
             _deployment.RecordOperationToSuccess(deploymentStopwatch.Elapsed);
+            baseline?.Complete("SUCCESS");
             elapsedTimer.Stop();
             v345SuccessMessage = isFastLocalTest ? "Compile Only successful.\r\n\r\nRequired incremental builds completed; IIS and hosted files were not changed." : $"Deployment successful.\r\nRuntime: {runtimeStatus}\r\n\r\n{successUrl}";
             v345SuccessTitle = isFastLocalTest ? "Compile Only successful" : "Deployment successful";
@@ -2582,11 +2587,13 @@ public sealed partial class WizardForm : Form
             if (!engineEntered)
             {
                 AppendLog("[CANCEL] Deployment cancelled during preparation; the deployment engine was not started.");
+                baseline?.Complete("CANCELLED");
                 return;
             }
             if (rejected)
             {
                 AppendLog("[CANCEL] Read-only IIS preflight cancelled. No rollback required for this attempt.");
+                baseline?.Complete("CANCELLED_BEFORE_MUTATION");
                 MessageBox.Show(this, "Deployment cancelled before changing IIS or hosted files. No rollback is required for this attempt." +
                     (priorRecoveryReview ? "\r\nA prior recovery warning is retained." : ""),
                     "Deployment cancelled", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -2615,6 +2622,7 @@ public sealed partial class WizardForm : Form
                 ShowTrayDeploymentResult(false);
             }
             deploymentStopwatch.Stop();
+            baseline?.Complete(cleanupOk ? "CANCELLED" : "RECOVERY_FAILED");
             elapsedTimer.Stop();
             await NotifyDeploymentOutcomeAsync(isFastLocalTest, historyAttempt?.ApplicationVersion, historyAttempt?.AttemptId, deploymentStopwatch.Elapsed, null);
             MessageBox.Show(this,
@@ -2635,6 +2643,7 @@ public sealed partial class WizardForm : Form
             AppendLog("DEPLOYMENT UNSUCCESSFUL: " + ex);
             if (!engineEntered)
             {
+                baseline?.Complete("FAILED_BEFORE_ENGINE");
                 MessageBox.Show(this, "Deployment preparation failed; the deployment engine was not started.\r\n\r\n" +
                     SecretRedactor.Redact(ex.Message), "Deployment preparation failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
@@ -2679,6 +2688,7 @@ public sealed partial class WizardForm : Form
                     "Active log: " + _logService.LogFile;
             }
             deploymentStopwatch.Stop();
+            baseline?.Complete(recoveryFailed ? "RECOVERY_FAILED" : rejected ? "REJECTED_BEFORE_MUTATION" : "FAILED");
             elapsedTimer.Stop();
             await NotifyDeploymentOutcomeAsync(isFastLocalTest, historyAttempt?.ApplicationVersion, historyAttempt?.AttemptId, deploymentStopwatch.Elapsed, null);
             MessageBox.Show(

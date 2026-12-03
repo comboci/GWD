@@ -109,6 +109,17 @@
       "implementationCommit": null,
       "build": "NOT_RUN",
       "runtime": "PENDING_USER"
+    },
+    {
+      "id": "V348-SET-01",
+      "title": "Global Build, Backup & Cleanup settings",
+      "request": "Move the lower Project Source Build & Cleanup Settings and backup/cleanup policy controls into a dedicated Software Settings tab. These policies are application-wide, not independently editable per project.",
+      "status": "OPEN",
+      "acceptance": "One persistent global policy for local build configuration, automatic cleanup of old test artifacts, retention, background cleanup, application backup, previous-deployment retention and application backup cleanup/retention. Remove duplicated project-page and Review policy editors; show effective read-only policy where useful. Preserve project-specific storage paths and explicit manual backup/restore actions. All projects and normal GUI/CLI operations consume the same settings; legacy per-project fields must not override global policy. No automatic file deletion or build during development.",
+      "evidence": "Owner feedback 2026-12-03; DeploymentSourceView.AddBuildCleanupSettings, ReviewStageView, DeploymentProfile, SettingsForm, AppDataService.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
     }
   ],
   "validation": {

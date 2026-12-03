@@ -42,7 +42,7 @@ public sealed partial class WizardForm
         _pageTitle.Text = "Review and deploy";
         _pageDescription.Text = "Review the plan. Depending on Build mode, Deploy either builds the source or uses prepared publish files, then prepares the database, configures IIS, and performs runtime verification when required by the selected protection policy.";
         var deploymentReady = (CurrentProjectResult == "Successful" && !string.IsNullOrWhiteSpace(_lastSuccessfulPublishPath)) || Directory.Exists(_profile.HostingRoot);
-        var host = string.IsNullOrWhiteSpace(_profile.HostHeader) ? "localhost" : _profile.HostHeader;
+        var host = IisEndpoint.DisplayHost(_profile);
         var siteUrl = _profile.HttpPort == 80 ? $"http://{host}" : $"http://{host}:{_profile.HttpPort}";
         var folder = string.IsNullOrWhiteSpace(_lastSuccessfulPublishPath) ? _profile.HostingRoot : _lastSuccessfulPublishPath;
         var state = new ReviewStageState(_profile.BuildMode, DescribeReview(), _deploymentStatus,

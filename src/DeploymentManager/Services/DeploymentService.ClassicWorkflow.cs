@@ -298,10 +298,10 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')),DB_N
     private async Task<HealthCheckResult> VerifyClassicHttpAsync(DeploymentProfile profile,string folder,ClassicRelease release,CancellationToken ct)
     {
         if (!FullSha256Enabled) return await VerifySpecializedIdentityAsync(profile, ClassicReleaseManifest, release.ReleaseId, ct);
-        var url=new UriBuilder("http","127.0.0.1",profile.HttpPort,"/").Uri;
+        var url=new UriBuilder("http",IisEndpoint.LocalHost(profile),profile.HttpPort,"/").Uri;
         try
         {
-            using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,AutomaticDecompression=DecompressionMethods.None}){Timeout=TimeSpan.FromSeconds(12)};
+            using var client=IisEndpoint.LocalClient(profile, TimeSpan.FromSeconds(12));
             HttpRequestMessage Request(string path)
             {
                 var request=new HttpRequestMessage(HttpMethod.Get,new Uri(url,path));

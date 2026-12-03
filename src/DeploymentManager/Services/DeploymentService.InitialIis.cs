@@ -8,7 +8,7 @@ namespace GenericWeb.DeploymentManager.Services;
 public sealed partial class DeploymentService
 {
     internal sealed record InitialIisTargetPlan(string Site,string Pool,string Root,int Port,string Host,
-        TechnologyBuildStrategy Strategy,int FrameworkMajor,string Runtime);
+        TechnologyBuildStrategy Strategy,int FrameworkMajor,string Runtime,string Ip = "*",string Authentication = "Preserve");
     private InitialIisTargetPlan? _authorizedInitialTarget;
     private InitialIisTargetPlan? _initialProvisionPending;
     private long? _initialProvisionSiteId;
@@ -67,6 +67,8 @@ public sealed partial class DeploymentService
             !new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost)||profile.UseDefaultIisWebsite||
             profile.DeploymentLayout!="Single Folder")
             throw new IOException("Initial provisioning requires Full IIS Deploy and a dedicated local Single Folder site.");
+        if(profile.IisSiteSelection == "Existing")throw new IOException("Selected existing IIS site is missing.");
+        IisEndpoint.Validate(profile);
         IisHostingContract.ValidateNewIdentity(profile.SiteName,profile.AppPoolName,profile.HttpPort,profile.HostHeader);
         ValidateDeploymentPaths(profile);
         var source=GenericSourceDiscovery.Inspect(profile.SourceFolder,profile.ApiProjectPath,ct);
@@ -125,7 +127,7 @@ public sealed partial class DeploymentService
             var hosting=await new EnvironmentService(_runner).CheckHostingBundleAsync(source.FrameworkMajor,ct);
             if(!hosting.Installed)throw new IOException(hosting.Detail);
         }
-        return new(profile.SiteName,profile.AppPoolName,target,profile.HttpPort,profile.HostHeader,strategy,source.FrameworkMajor,runtime.ManagedRuntimeVersion);
+        return new(profile.SiteName,profile.AppPoolName,target,profile.HttpPort,profile.HostHeader,strategy,source.FrameworkMajor,runtime.ManagedRuntimeVersion,IisEndpoint.BindingIp(profile),profile.IisAuthenticationMode);
     }
 
     internal async Task AuthorizeInitialIisProvisionAsync(DeploymentProfile profile,InitialIisTargetPlan approved,CancellationToken ct)
@@ -240,7 +242,7 @@ public sealed partial class DeploymentService
     {
         _iisAttempt!.AssertOwnership();
         if(!PathsEqual(profile.HostingRoot,plan.Root)||profile.SiteName!=plan.Site||profile.AppPoolName!=plan.Pool||
-            profile.HttpPort!=plan.Port||profile.HostHeader!=plan.Host)
+            profile.HttpPort!=plan.Port||profile.HostHeader!=plan.Host||IisEndpoint.BindingIp(profile)!=plan.Ip||profile.IisAuthenticationMode!=plan.Authentication)
             throw new IOException("Initial target identity changed.");
         if(await RunInitialIisConfigurationAsync(plan,autostart?"verify-enabled":"verify-disabled",id,ct)!=id)
             throw new IOException("New IIS site identity mismatch.");
@@ -284,7 +286,7 @@ public sealed partial class DeploymentService
         if(!_initialProvisionVerified||_initialProvisionSiteId is not long id||_iisAttempt is not {IsDisposed:false,Resolved:false})
             throw new IOException("Initial IIS creation result is uncertain. New resources and unresolved recovery journal retained; review manually.");
         if(!PathsEqual(profile.HostingRoot,plan.Root)||profile.SiteName!=plan.Site||profile.AppPoolName!=plan.Pool||
-            profile.HttpPort!=plan.Port||profile.HostHeader!=plan.Host)
+            profile.HttpPort!=plan.Port||profile.HostHeader!=plan.Host||IisEndpoint.BindingIp(profile)!=plan.Ip||profile.IisAuthenticationMode!=plan.Authentication)
             throw new IOException("Initial target identity changed; automatic recovery blocked.");
         _iisAttempt.AssertOwnership();
         if(await RunInitialIisConfigurationAsync(plan,"disable",id,CancellationToken.None)!=id)
@@ -305,6 +307,7 @@ public sealed partial class DeploymentService
         {
             ["GWD_IIS_INIT_ASSEMBLY"]=assembly,["GWD_IIS_INIT_SITE"]=plan.Site,["GWD_IIS_INIT_POOL"]=plan.Pool,
             ["GWD_IIS_INIT_ROOT"]=plan.Root,["GWD_IIS_INIT_PORT"]=plan.Port.ToString(CultureInfo.InvariantCulture),
+            ["GWD_IIS_INIT_IP"]=plan.Ip,["GWD_IIS_INIT_AUTH"]=plan.Authentication,
             ["GWD_IIS_INIT_HOST"]=plan.Host,["GWD_IIS_INIT_CLR"]=plan.Runtime,
             ["GWD_IIS_INIT_OPERATION"]=operation,["GWD_IIS_INIT_ID"]=expectedId.ToString(CultureInfo.InvariantCulture)
         };
@@ -328,7 +331,7 @@ $siteName = [string]$env:GWD_IIS_INIT_SITE
 $poolName = [string]$env:GWD_IIS_INIT_POOL
 $root = [System.IO.Path]::GetFullPath([string]$env:GWD_IIS_INIT_ROOT).TrimEnd('\')
 $port = [int]$env:GWD_IIS_INIT_PORT
-$binding = '*:' + $port + ':' + [string]$env:GWD_IIS_INIT_HOST
+$binding = [string]$env:GWD_IIS_INIT_IP + ':' + $port + ':' + [string]$env:GWD_IIS_INIT_HOST
 $runtime = [string]$env:GWD_IIS_INIT_CLR
 $op = [string]$env:GWD_IIS_INIT_OPERATION
 $expected = [long]$env:GWD_IIS_INIT_ID
@@ -363,6 +366,11 @@ try {
         $anon = $manager.GetApplicationHostConfiguration().GetSection('system.webServer/security/authentication/anonymousAuthentication',$siteName)
         $anon.SetAttributeValue('userName','')
         $anon.SetAttributeValue('password','')
+        if ($env:GWD_IIS_INIT_AUTH -ne 'Preserve') {
+            $windows = $manager.GetApplicationHostConfiguration().GetSection('system.webServer/security/authentication/windowsAuthentication',$siteName)
+            $windows.SetAttributeValue('enabled',($env:GWD_IIS_INIT_AUTH -eq 'Windows'))
+            $anon.SetAttributeValue('enabled',($env:GWD_IIS_INIT_AUTH -eq 'Anonymous'))
+        }
         $id = $site.Id
         $manager.CommitChanges()
         Write-Output ("GWD_IIS_SITE_ID=" + $id)

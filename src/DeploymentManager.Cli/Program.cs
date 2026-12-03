@@ -238,7 +238,7 @@ internal static class CliApplication
             target = await deployment.ActivateStagingAsync(profile, stage);
             backup = deployment.CurrentVerifiedBackup ?? backup;
             deployment.IisStage("CONFIGURE", "RUNNING");
-            await deployment.ConfigureIisAsync(profile, target);
+            await deployment.ConfigureIisAsync(profile, target, approvedPreviousPath: args.Get("confirm-path-from"), approvedNextPath: args.Get("confirm-path-to"));
             deployment.IisStage("CONFIGURE", "PASS");
             await deployment.PrepareDatabaseForActivationAsync(profile,target);
             deployment.IisStage("START", "RUNNING");
@@ -479,14 +479,15 @@ internal static class CliApplication
 
     private static async Task<HealthResult> HealthWithRetryAsync(DeploymentProfile profile, int attempts, TimeSpan delay)
     {
-        var host = string.IsNullOrWhiteSpace(profile.HostHeader) ? "localhost" : profile.HostHeader;
-        var url = profile.HttpPort == 80 ? $"http://{host}{profile.HealthPath}" : $"http://{host}:{profile.HttpPort}{profile.HealthPath}";
+        var host = IisEndpoint.LocalHost(profile);
+        var path = "/" + profile.HealthPath.TrimStart('/');
+        var url = profile.HttpPort == 80 ? $"http://{host}{path}" : $"http://{host}:{profile.HttpPort}{path}";
         string? error = null;
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
             try
             {
-                using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
+                using var client = IisEndpoint.LocalClient(profile, TimeSpan.FromSeconds(15));
                 using var response = await client.GetAsync(url);
                 if (response.IsSuccessStatusCode) return new(url, (int)response.StatusCode, true, attempt, null);
                 error = $"HTTP {(int)response.StatusCode}";
@@ -568,7 +569,7 @@ internal static class CliApplication
     private static string SafeName(string value) { foreach (var c in Path.GetInvalidFileNameChars()) value = value.Replace(c, '-'); return value.Trim(); }
     private static string? DetectVersion(string folder) { try { var state = Path.Combine(folder, ".smart-deploy-state.json"); if (File.Exists(state)) { using var doc = JsonDocument.Parse(File.ReadAllText(state)); if (doc.RootElement.TryGetProperty("SourceVersion", out var v)) return v.GetString(); if (doc.RootElement.TryGetProperty("sourceVersion", out v)) return v.GetString(); } var dll = Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*.dll", SearchOption.TopDirectoryOnly).FirstOrDefault() : null; return dll is null ? null : FileVersionInfo.GetVersionInfo(dll).FileVersion; } catch { return null; } }
     private static string Redact(string text) => SecretRedactor.Redact(text);
-    private static Dictionary<string, object?> PublicProfile(DeploymentProfile p) => new() { ["name"] = p.ApplicationName, ["sourcePath"] = p.SourceFolder, ["apiProjectPath"] = p.ApiProjectPath, ["siteName"] = p.SiteName, ["appPoolName"] = p.AppPoolName, ["targetPath"] = p.HostingRoot, ["healthUrl"] = (p.HttpPort == 80 ? "http://localhost" : $"http://localhost:{p.HttpPort}") + p.HealthPath, ["backupRoot"] = p.BackupRoot, ["dependencyMode"] = p.DependencyResolutionMode, ["workspaceRoot"] = p.WorkspaceRoot, ["preserveProductionFiles"] = p.PreserveProductionFiles };
+    private static Dictionary<string, object?> PublicProfile(DeploymentProfile p) => new() { ["name"] = p.ApplicationName, ["sourcePath"] = p.SourceFolder, ["apiProjectPath"] = p.ApiProjectPath, ["siteName"] = p.SiteName, ["appPoolName"] = p.AppPoolName, ["targetPath"] = p.HostingRoot, ["bindingIp"] = p.IisBindingIp, ["hostHeader"] = p.HostHeader, ["authentication"] = p.IisAuthenticationMode, ["healthUrl"] = $"http://{IisEndpoint.DisplayHost(p)}:{p.HttpPort}/{p.HealthPath.TrimStart('/')}", ["backupRoot"] = p.BackupRoot, ["dependencyMode"] = p.DependencyResolutionMode, ["workspaceRoot"] = p.WorkspaceRoot, ["preserveProductionFiles"] = p.PreserveProductionFiles };
 
     private static string HelpText() => """
 Deployment Manager CLI V{VERSION}
@@ -577,7 +578,7 @@ DeploymentManager.exe projects list --output json
 DeploymentManager.exe project show --project "NSP Office" --output json
 DeploymentManager.exe validate --project "NSP Office" --output json
 DeploymentManager.exe publish --project "NSP Office" --output json
-DeploymentManager.exe deploy --project "NSP Office" --mode full|fast --non-interactive [--dry-run] [--no-auto-rollback] --output json
+DeploymentManager.exe deploy --project "NSP Office" --mode full|fast --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] --output json
 DeploymentManager.exe status --project "NSP Office" --output json
 DeploymentManager.exe health-check --project "NSP Office" --output json
 DeploymentManager.exe rollback --project "NSP Office" --to latest --non-interactive --output json

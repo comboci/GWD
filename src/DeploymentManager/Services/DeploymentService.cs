@@ -182,6 +182,7 @@ public sealed partial class DeploymentService
         // BeginIisAttempt resets backup ownership; a repeated preflight within
         // this attempt must not discard an already verified rollback receipt.
         IisStage("PREFLIGHT", "RUNNING");
+        IisEndpoint.Validate(profile);
         var port=await new IisPortSafety(_runner).InspectAsync(profile,ct);
         if(port.BlocksDeployment)throw new IOException(port.Detail);
         var present=await GetSitePhysicalPathAsync(profile,ct);
@@ -193,7 +194,7 @@ public sealed partial class DeploymentService
             ReportIis("[PREFLIGHT] Confirmed free first-install target; IIS objects will be created only after verified staging.");
             return;
         }
-        if(_authorizedInitialTarget is not null&&!_initialProvisionVerified)
+        if((profile.IisSiteSelection == "New" || _authorizedInitialTarget is not null) && !_initialProvisionVerified)
             throw new IOException("A previously absent IIS target appeared after confirmation; no existing resource will be adopted.");
         var state = await Iis().ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
         ReportIis($"[PREFLIGHT] IIS observation; initial_site={state.Site}; initial_pool={state.Pool}; stopped_policy=allow_verified_stop_then_start");
@@ -208,6 +209,7 @@ public sealed partial class DeploymentService
             throw new IOException("IIS application pool differs from the selected target; configuration was not changed.");
         await Iis().RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
         await RequireSelectedHttpBindingAsync(profile, ct);
+        await VerifyAuthenticationAsync(profile, ct);
         if (_iisAttempt is { IsDisposed: false })
         {
             if (HasIncompletePayload(profile.HostingRoot) && !_iisAttempt.RequiresFullRedeploy)
@@ -526,7 +528,7 @@ public sealed partial class DeploymentService
             profile.SourceFolder, profile.TargetFrameworkMajor, profile.RequiresNode,
             profile.BuildMode, profile.TargetMode, profile.TargetHost,
             profile.SiteName, profile.AppPoolName, profile.HostingRoot, profile.DeploymentLayout,
-            profile.HttpPort, profile.HostHeader, profile.HealthPath,
+            profile.HttpPort, profile.HostHeader, profile.IisBindingIp, profile.IisAuthenticationMode, profile.HealthPath,
             profile.UseDefaultIisWebsite, profile.SqlInstance, profile.DatabaseName,
             profile.DatabaseMode, profile.DatabaseProvider, profile.ConnectionStringName, profile.DatabaseFilePath,
             profile.DatabaseCreationDirectory, profile.DatabaseCreationPolicy,
@@ -2650,7 +2652,7 @@ public sealed partial class DeploymentService
         if(profile.BuildMode=="Prepared IIS Publish")ValidatePreparedRecoveryIntegrity(stagingFolder);
         // A confirmed absent target must remain absent. Never fall through into
         // existing-target activation if an external IIS administrator creates it.
-        if(_authorizedInitialTarget is not null&&!_initialProvisionVerified)
+        if(_authorizedInitialTarget is not null && !_initialProvisionVerified)
         {
             await ProvisionInitialTargetAsync(profile,stagingFolder,browser,ct);
             await ValidateIisPreflightAsync(profile,ct);
@@ -3343,11 +3345,11 @@ public sealed partial class DeploymentService
             if (!hasExpectedVersion && strictApiVersion)
                 return (false, "RELEASE_VERSION: Strict mode requires a valid expected API version.");
             var expected = hasExpectedVersion ? expectedValue.GetString()!.Trim() : "";
-            var host = string.IsNullOrWhiteSpace(profile.HostHeader) ? "localhost" : profile.HostHeader;
+            var host = IisEndpoint.LocalHost(profile);
             var path=string.IsNullOrWhiteSpace(profile.HealthPath)?"/":profile.HealthPath;
             if(!path.StartsWith('/'))path="/"+path;
             var url = $"http://{host}:{profile.HttpPort}{path}";
-            using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(12) };
+            using var client = IisEndpoint.LocalClient(profile, TimeSpan.FromSeconds(12));
             using var response = await client.GetAsync(url, ct);
             if (!response.IsSuccessStatusCode)
                 return (false, $"RELEASE_VERSION: API version probe returned HTTP {(int)response.StatusCode}.");
@@ -3427,9 +3429,9 @@ public sealed partial class DeploymentService
             var hash = root.TryGetProperty("frontendSha256", out var recordedHash) ? recordedHash : default;
             if (FullSha256Enabled && hash.ValueKind != JsonValueKind.String)
                 return (false, "FRONTEND_RELEASE: Frontend hash missing.");
-            var host = string.IsNullOrWhiteSpace(profile.HostHeader) ? "localhost" : profile.HostHeader;
+            var host = IisEndpoint.LocalHost(profile);
             var url = $"http://{host}:{profile.HttpPort}/gwd-frontend-release.json";
-            using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(12) };
+            using var client = IisEndpoint.LocalClient(profile, TimeSpan.FromSeconds(12));
             using var response = await client.GetAsync(url, ct);
             if (!response.IsSuccessStatusCode)
                 return (false, $"FRONTEND_RELEASE: HTTP {(int)response.StatusCode} retrieving frontend marker.");
@@ -3584,7 +3586,7 @@ public sealed partial class DeploymentService
         return string.IsNullOrWhiteSpace(name) || name is "." or ".." ? "release" : name;
     }
 
-    public async Task ConfigureIisAsync(DeploymentProfile profile, string publishFolder, CancellationToken ct = default)
+    public async Task ConfigureIisAsync(DeploymentProfile profile, string publishFolder, CancellationToken ct = default, string? approvedPreviousPath = null, string? approvedNextPath = null)
     {
         if(File.Exists(Path.Combine(publishFolder,TechnologyPackageOnlyMarker)))
             throw new IOException("Package-only output cannot be configured on IIS.");
@@ -3626,7 +3628,11 @@ public sealed partial class DeploymentService
         if (string.IsNullOrWhiteSpace(existingPath))
             throw new IOException("IIS physical path is unavailable; configuration was not changed.");
         if (!PathsEqual(existingPath, folder))
+        {
+            if (approvedPreviousPath is null || approvedNextPath is null || !PathsEqual(existingPath, approvedPreviousPath) || !PathsEqual(folder, approvedNextPath))
+                throw new IOException("Changing the IIS physical path requires confirmation of both paths.");
             await iis.CheckedAsync($"set vdir /vdir.name:\"{profile.SiteName}/\" /physicalPath:\"{publishFolder}\"", ct);
+        }
         else
             _runner.Report("[IIS] Existing physical path matches the selected release; no IIS path rewrite.");
         var dataFolder = Path.Combine(profile.DeploymentRoot, "Data");
@@ -4257,11 +4263,11 @@ public sealed partial class DeploymentService
             {return new(false,SecretRedactor.Redact(ex.Message),"BROWSER_RELEASE_INVALID");}
         }
 
-        var host = string.IsNullOrWhiteSpace(profile.HostHeader) ? "localhost" : profile.HostHeader;
+        var host = IisEndpoint.LocalHost(profile);
         var path = string.IsNullOrWhiteSpace(profile.HealthPath) ? "/" : profile.HealthPath;
         if (!path.StartsWith('/')) path = "/" + path;
         var url = $"http://{host}:{profile.HttpPort}{path}";
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(12) };
+        using var http = IisEndpoint.LocalClient(profile, TimeSpan.FromSeconds(12));
         HealthCheckResult? last = null;
         for (var attempt = 1; attempt <= 4; attempt++)
         {

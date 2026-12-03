@@ -19,7 +19,6 @@ public sealed class BackgroundHealthMonitor : IDisposable
     private readonly EnvironmentService _environment;
     private readonly SqlServerService _sql;
     private readonly CancellationTokenSource _stop = new();
-    private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };
     private readonly object _gate = new();
     private DeploymentProfile _input;
     private long _generation;
@@ -70,7 +69,8 @@ public sealed class BackgroundHealthMonitor : IDisposable
     private static bool SameInput(DeploymentProfile current, DeploymentProfile submitted) =>
         current.TargetMode == submitted.TargetMode && current.TargetHost == submitted.TargetHost &&
         current.SiteName == submitted.SiteName && current.HttpPort == submitted.HttpPort &&
-        current.HealthPath == (submitted.HealthPath ?? "") && current.SqlInstance == (submitted.SqlInstance ?? "") &&
+        current.HostHeader == submitted.HostHeader && current.IisBindingIp == submitted.IisBindingIp &&
+        current.IisAuthenticationMode == submitted.IisAuthenticationMode && current.HealthPath == (submitted.HealthPath ?? "") && current.SqlInstance == (submitted.SqlInstance ?? "") &&
         current.DatabaseName == (submitted.DatabaseName ?? "") && current.SqlUserName == submitted.SqlUserName &&
         current.SqlPassword == submitted.SqlPassword && current.UseWindowsAuthentication == submitted.UseWindowsAuthentication &&
         current.SqlCredentialConfigured == submitted.SqlCredentialConfigured;
@@ -258,9 +258,10 @@ public sealed class BackgroundHealthMonitor : IDisposable
             try
             {
                 var parts = source.HealthPath.Split('?', 2);
-                var probe = new UriBuilder(Uri.UriSchemeHttp, "localhost", source.HttpPort)
+                var probe = new UriBuilder(Uri.UriSchemeHttp, IisEndpoint.LocalHost(source), source.HttpPort)
                 { Path = parts[0], Query = parts.Length == 2 ? parts[1] : string.Empty };
-                using var response = await _http.GetAsync(probe.Uri, HttpCompletionOption.ResponseHeadersRead, ct);
+                using var http = IisEndpoint.LocalClient(source, TimeSpan.FromSeconds(8));
+                using var response = await http.GetAsync(probe.Uri, HttpCompletionOption.ResponseHeadersRead, ct);
                 httpStatus = (int)response.StatusCode;
                 httpDetail = "HTTP " + httpStatus;
             }
@@ -293,7 +294,6 @@ public sealed class BackgroundHealthMonitor : IDisposable
         _ = running.ContinueWith(completed =>
         {
             if (completed.IsFaulted) InternalDiagnostics.Record(completed.Exception!, "Background health monitor shutdown");
-            _http.Dispose();
             _stop.Dispose();
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }

@@ -44,7 +44,7 @@ public sealed partial class DeploymentService
         return true;
     }
 
-    public static bool MatchesHttpBinding(string bindings, int port, string? host)
+    public static bool MatchesHttpBinding(string bindings, int port, string? host, string? ip = null)
     {
         if (port is < 1 or > 65535) return false;
         host = (host ?? "").Trim();
@@ -53,6 +53,7 @@ public sealed partial class DeploymentService
             var match = Regex.Match(binding, @"\Ahttp/(?<ip>.+):(?<port>[0-9]+):(?<host>[^:]*)\z",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             if (match.Success && int.TryParse(match.Groups["port"].Value, out var actualPort) &&
+                (string.IsNullOrEmpty(ip) || string.Equals(match.Groups["ip"].Value, ip, StringComparison.OrdinalIgnoreCase)) &&
                 actualPort == port && string.Equals(match.Groups["host"].Value, host, StringComparison.OrdinalIgnoreCase))
                 return true;
         }
@@ -68,7 +69,7 @@ public sealed partial class DeploymentService
     private async Task RequireSelectedHttpBindingAsync(DeploymentProfile profile, CancellationToken ct)
     {
         var bindings = await Iis().CheckedAsync($"list site /name:\"{profile.SiteName}\" /text:bindings", ct);
-        if (!MatchesHttpBinding(bindings.Output.Trim(), profile.HttpPort, profile.HostHeader))
+        if (!MatchesHttpBinding(bindings.Output.Trim(), profile.HttpPort, profile.HostHeader, string.IsNullOrEmpty(profile.IisBindingIp) ? null : IisEndpoint.BindingIp(profile)))
             throw new IOException($"HTTP_BINDING_MISMATCH: selected site must own an HTTP binding for port {profile.HttpPort} and selected host. No HTTPS binding, certificate, or other site binding was modified.");
     }
 

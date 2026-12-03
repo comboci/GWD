@@ -102,10 +102,12 @@ public sealed partial class DeploymentService
     {
         if (!Protection.RemoteVersionCheck) return;
         if (_authorizedInitialTarget is not null) { _runner.Report("[REMOTE VERSION] New target; no previous runtime version exists."); return; }
-        var host = string.IsNullOrWhiteSpace(profile.HostHeader)
-            ? profile.TargetMode == "Local Server" ? "localhost" : profile.TargetHost : profile.HostHeader;
-        var url = new UriBuilder("http", host, profile.HttpPort, string.IsNullOrWhiteSpace(profile.HealthPath) ? "/" : profile.HealthPath).Uri;
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
+        var local = profile.TargetMode == "Local Server";
+        var host = local ? IisEndpoint.LocalHost(profile) : string.IsNullOrWhiteSpace(profile.HostHeader) ? profile.TargetHost : profile.HostHeader;
+        var path = "/" + (profile.HealthPath ?? "").TrimStart('/');
+        var url = $"http://{host}:{profile.HttpPort}{path}";
+        using var http = local ? IisEndpoint.LocalClient(profile, TimeSpan.FromSeconds(15)) :
+            new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
         using var response = await http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
         var json = await response.Content.ReadAsStringAsync(ct);

@@ -28,6 +28,11 @@ internal sealed class IisManagementView : UserControl
     internal TextBox TargetHealth { get; }
     internal TextBox TargetSite { get; }
     internal TextBox TargetPool { get; }
+    internal ComboBox SiteChoices { get; } = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+    internal TextBox TargetIp { get; } = new() { Dock = DockStyle.Fill, PlaceholderText = "* (all addresses)" };
+    internal TextBox TargetRoot { get; } = new() { Dock = DockStyle.Fill };
+    internal ComboBox Authentication { get; } = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+    internal Button ApplySettings { get; } = new() { AutoSize = true, Text = "Review and apply to existing site" };
     internal GroupBox Status { get; }
 
     internal IisManagementView(bool installed, string detail, bool defaultSite, int httpPort,
@@ -93,15 +98,24 @@ internal sealed class IisManagementView : UserControl
         TargetPort = new NumericUpDown { Minimum = 1, Maximum = 65535, Value = defaultSite ? 80 : Math.Clamp(httpPort, 1, 65535), Width = 120, Enabled = !defaultSite };
         TargetHost = new TextBox { Text = hostHeader, Dock = DockStyle.Fill, Enabled = !defaultSite };
         TargetHealth = new TextBox { Text = healthPath, Dock = DockStyle.Fill };
-        AddRow(targetForm, "Hosted site folder", new TextBox { Text = hostingRoot, Dock = DockStyle.Fill, ReadOnly = true });
+        TargetRoot.Text = hostingRoot;
+        TargetRoot.ReadOnly = defaultSite;
+        TargetIp.Enabled = !defaultSite;
+        Authentication.Items.AddRange(new object[] { "Preserve", "Anonymous", "Windows" });
+        AddRow(targetForm, "Select IIS target", SiteChoices);
+        AddRow(targetForm, "Physical path", TargetRoot);
         TargetSite=new TextBox{Text=siteName,Dock=DockStyle.Fill};
         TargetPool=new TextBox{Text=appPoolName,Dock=DockStyle.Fill};
         AddRow(targetForm,"IIS site name",TargetSite);
         AddRow(targetForm,"Application pool",TargetPool);
         AddRow(targetForm, "HTTP port", TargetPort); AddRow(targetForm, "Host header", TargetHost); AddRow(targetForm, "Health-check path", TargetHealth);
+        AddRow(targetForm, "IP binding", TargetIp);
+        AddRow(targetForm, "Authentication mode", Authentication);
+        AddRow(targetForm, "", ApplySettings);
         targetSettings.Controls.Add(targetForm);
         root.Controls.Add(targetSettings,0,2); // standard settings never hidden by Advanced management
         root.Controls.Add(Management, 0, 3);
+        root.AutoScroll = true;
         Controls.Add(root);
     }
 }

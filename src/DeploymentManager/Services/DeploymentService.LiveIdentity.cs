@@ -8,10 +8,9 @@ public sealed partial class DeploymentService
     private async Task<HealthCheckResult> VerifySpecializedIdentityAsync(DeploymentProfile profile,
         string manifest, string expectedOperation, CancellationToken ct)
     {
-        var host = string.IsNullOrWhiteSpace(profile.HostHeader) ? "localhost" : profile.HostHeader;
+        var host = IisEndpoint.LocalHost(profile);
         var url = new UriBuilder("http", host, profile.HttpPort, "/" + manifest).Uri;
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseDefaultCredentials = true })
-            { Timeout = TimeSpan.FromSeconds(15) };
+        using var http = IisEndpoint.LocalClient(profile, TimeSpan.FromSeconds(15), preserveWindowsCredentials: true);
         using var response = await http.GetAsync(url, ct);
         if (!response.IsSuccessStatusCode) return new(false, "Live operation marker is unavailable.", "LIVE_IDENTITY_UNAVAILABLE", (int)response.StatusCode, url.ToString());
         var text = await response.Content.ReadAsStringAsync(ct);

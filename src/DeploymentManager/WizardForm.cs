@@ -120,10 +120,10 @@ public sealed partial class WizardForm : Form
     private LocationCheckKey? _verifiedLocation;
     private sealed record LocationCheckKey(string Application, string Hosting, string Deployment, string Backup,
         string Source, string Prepared, string BuildMode, string TargetMode, string Site, string Pool, int Port,
-        string HostHeader, string Layout, bool DefaultSite);
+        string HostHeader, string Layout, bool DefaultSite, string BindingIp, string Authentication, string SiteSelection);
     private LocationCheckKey CurrentLocationKey() => new(_profile.ApplicationName, _profile.HostingRoot, _profile.DeploymentRoot,
         _profile.BackupRoot, _profile.SourceFolder, _profile.ReadyPublishFolder, _profile.BuildMode, _profile.TargetMode,
-        _profile.SiteName, _profile.AppPoolName, _profile.HttpPort, _profile.HostHeader, _profile.DeploymentLayout, _profile.UseDefaultIisWebsite);
+        _profile.SiteName, _profile.AppPoolName, _profile.HttpPort, _profile.HostHeader, _profile.DeploymentLayout, _profile.UseDefaultIisWebsite, _profile.IisBindingIp, _profile.IisAuthenticationMode, _profile.IisSiteSelection);
     private sealed record LaterCheckKey(DeploymentProfile Owner, EnvironmentCheckKey Environment, LocationCheckKey Location,
         string SqlFingerprint, string InstallerRoot, string SqlVersion);
     private LaterCheckKey CurrentLaterKey() => new(_profile, CurrentEnvironmentKey(), CurrentLocationKey(),
@@ -1965,6 +1965,7 @@ public sealed partial class WizardForm : Form
             if(profile.BuildMode!="Full IIS Deploy")throw new IOException("A missing IIS target requires Full IIS Deploy for first installation.");
             _=await Task.Run(()=>_deployment.PlanInitialIisTargetAsync(profile,ct),ct);
         }
+        else if(profile.IisSiteSelection == "New")throw new IOException("New site name is already in use.");
         else if(BrowserWorkflow)
             await Task.Run(()=>_deployment.RequireBrowserPoolAsync(profile,ct),ct);
         else if(ClassicWorkflow)
@@ -2136,7 +2137,7 @@ public sealed partial class WizardForm : Form
             if(await Task.Run(()=>_deployment.GetSitePhysicalPathAsync(snapshot)) is null)
             {
                 initialTarget=await Task.Run(()=>_deployment.PlanInitialIisTargetAsync(snapshot));
-                var text=$"Create new dedicated IIS website '{initialTarget.Site}', pool '{initialTarget.Pool}', HTTP port {initialTarget.Port}, folder {initialTarget.Root}?\r\n\r\nBoth names and port must still be free; creation occurs only after verified build output. No existing site or pool is modified.";
+                var text=$"Create new dedicated IIS website '{initialTarget.Site}', pool '{initialTarget.Pool}', HTTP {initialTarget.Ip}:{initialTarget.Port}:{initialTarget.Host}, authentication {initialTarget.Authentication}, folder {initialTarget.Root}?\r\n\r\nBoth names and port must still be free; creation occurs only after verified build output. No existing site or pool is modified.";
                 if(MessageBox.Show(this,text,"Confirm first IIS installation",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             }
         }
@@ -2275,7 +2276,11 @@ public sealed partial class WizardForm : Form
                 SetDeploymentWork("Configuring IIS");
                 AppendLog("Configuring IIS site and application pool...");
                 _deployment.IisStage("CONFIGURE", "RUNNING");
-                await Task.Run(() => _deployment.ConfigureIisAsync(_profile, publish, ct));
+                var currentPath = await _deployment.GetSitePhysicalPathAsync(_profile, ct);
+                if (currentPath is not null && !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(currentPath)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(publish)), StringComparison.OrdinalIgnoreCase) &&
+                    MessageBox.Show(this, $"Change the physical path of {_profile.SiteName}?\r\n{currentPath} → {publish}", "Confirm IIS path change", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                    throw new OperationCanceledException("IIS physical path change declined.");
+                await Task.Run(() => _deployment.ConfigureIisAsync(_profile, publish, ct, currentPath, publish));
                 _deployment.IisStage("CONFIGURE", "PASS");
                 SetDeploymentWork("Database preparation");
                 await Task.Run(() => _deployment.PrepareDatabaseForActivationAsync(_profile, publish, ct));
@@ -2337,6 +2342,7 @@ public sealed partial class WizardForm : Form
                 // attempt and deployment completion markers have both succeeded.
                 try { await Task.Run(() => _deployment.FinalizeSuccessfulDeployment(_profile, publish)); } catch (Exception cleanupEx) { AppendLog("[CLEANUP] Post-success cleanup warning: " + cleanupEx.Message); }
                 try { await Task.Run(() => _deployment.CleanupCommittedAttempt(_profile)); } catch (Exception cleanupEx) { AppendLog("[CLEANUP] Current-attempt cleanup warning: " + cleanupEx.Message); }
+                if (initialTarget is not null) _profile.IisSiteSelection = "Existing";
                 _lastSuccessfulPublishPath = publish;
             }
             _deploymentStatus = isFastLocalTest ? "FAST LOCAL TEST PASSED — HOSTED IIS UNCHANGED" : "DEPLOYMENT SUCCESSFUL — Runtime: " + runtimeStatus;
@@ -2347,7 +2353,7 @@ public sealed partial class WizardForm : Form
             _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = 100;
             _reviewView?.ShowWorkProgress(isFastLocalTest ? "Build completed" : "Deployment completed; runtime: " + runtimeStatus);
-            var host = string.IsNullOrWhiteSpace(_profile.HostHeader) ? "localhost" : _profile.HostHeader;
+            var host = IisEndpoint.DisplayHost(_profile);
             var successUrl = _profile.HttpPort == 80 ? $"http://{host}" : $"http://{host}:{_profile.HttpPort}";
             AppendLog(isFastLocalTest ? "FAST LOCAL TEST SUCCESSFUL — no deployment was performed." : $"DEPLOYMENT SUCCESSFUL: {successUrl}; Runtime: {runtimeStatus}");
             // Do not count time spent reading/dismissing the success dialog as deployment runtime.

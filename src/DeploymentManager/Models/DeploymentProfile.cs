@@ -67,6 +67,9 @@ public sealed class DeploymentProfile
     public string AppPoolName { get; set; } = "WebApplication";
     public int HttpPort { get; set; } = 8080;
     public string HostHeader { get; set; } = string.Empty;
+    public string IisBindingIp { get; set; } = ""; // Legacy profiles select by host and port.
+    public string IisAuthenticationMode { get; set; } = "Preserve";
+    public string IisSiteSelection { get; set; } = "By name";
     public string HealthPath { get; set; } = "/";
 
     public string SqlInstance { get; set; } = string.Empty;

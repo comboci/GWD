@@ -39,7 +39,7 @@ public sealed partial class DeploymentService
     {
         schema = 1, profile.ApplicationName, profile.ApiProjectPath, profile.SourceFolder,
         profile.SiteName, profile.AppPoolName, profile.HostingRoot, profile.DeploymentLayout,
-        profile.TargetMode, profile.TargetHost, profile.HttpPort, profile.HostHeader, profile.HealthPath,
+        profile.TargetMode, profile.TargetHost, profile.HttpPort, profile.HostHeader, profile.IisBindingIp, profile.IisAuthenticationMode, profile.HealthPath,
         profile.TargetFrameworkMajor, profile.RequiresNode, profile.DependencyResolutionMode,
         profile.WorkspaceRoot, profile.DeploymentRepositoryFolder, profile.DeploymentRoot, profile.BackupRoot,
         profile.DatabaseName, profile.SqlInstance, profile.UseWindowsAuthentication, profile.SqlUserName,

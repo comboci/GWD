@@ -57,6 +57,9 @@ public sealed partial class WizardForm
                 {
                     if (V310OptionalProfileFields.Contains(property.Name) ||
                         property.Name is nameof(DeploymentProfile.DirectCheckoutBuild)
+                            or nameof(DeploymentProfile.IisBindingIp)
+                            or nameof(DeploymentProfile.IisAuthenticationMode)
+                            or nameof(DeploymentProfile.IisSiteSelection)
                             or nameof(DeploymentProfile.LocalBuildConfiguration)
                             or nameof(DeploymentProfile.AutomaticallyCleanOldTestArtifacts)
                             or nameof(DeploymentProfile.TestArtifactRetentionDays)
@@ -108,6 +111,7 @@ public sealed partial class WizardForm
             profile.PreviousDeploymentRetentionCount is < 1 or > 20 ||
             profile.DeploymentLayout is not ("Single Folder" or "Versioned Folders"))
             throw new InvalidDataException("Profile has an unsupported mode, port, layout or retention count.");
+        IisEndpoint.Validate(profile);
         DatabaseContract.ValidateMode(profile);
         profile.DependencyResolutionMode = NormalizeDependencyMode(profile.DependencyResolutionMode);
         profile.OfflineBuild = profile.DependencyResolutionMode == "Offline Only";

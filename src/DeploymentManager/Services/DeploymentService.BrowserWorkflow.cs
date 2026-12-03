@@ -327,11 +327,11 @@ public sealed partial class DeploymentService
     private async Task<HealthCheckResult> VerifyBrowserHttpAsync(DeploymentProfile profile,string folder,BrowserRelease release,CancellationToken ct)
     {
         if (!FullSha256Enabled) return await VerifySpecializedIdentityAsync(profile, BrowserReleaseManifest, release.ReleaseId, ct);
-        var url=new UriBuilder("http","127.0.0.1",profile.HttpPort,"/").Uri;
+        var url=new UriBuilder("http",IisEndpoint.LocalHost(profile),profile.HttpPort,"/").Uri;
         try
         {
             // Connect to local IIS, not DNS for the configured Host Header.
-            using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,AutomaticDecompression=DecompressionMethods.None}){Timeout=TimeSpan.FromSeconds(12)};
+            using var client=IisEndpoint.LocalClient(profile, TimeSpan.FromSeconds(12));
             async Task<bool> Matches(string relative,string localFile,string sha)
             {
                 using var request=new HttpRequestMessage(HttpMethod.Get,new Uri(url,relative));

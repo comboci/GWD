@@ -7,6 +7,11 @@ namespace GenericWeb.DeploymentManager;
 
 public sealed partial class WizardForm
 {
+    private sealed record IisSiteChoice(IisSiteInfo Site, IisPortSafety.Binding Binding)
+    {
+        public override string ToString() => Binding.Port == 0 ? $"{Site.Name} — add HTTP binding" : $"{Site.Name} — HTTP {Binding.Ip}:{Binding.Port}:{Binding.Host}";
+    }
+
     private void BuildIisPage()
     {
         _pageTitle.Text = "IIS Web Server";
@@ -16,6 +21,17 @@ public sealed partial class WizardForm
             :"Detect/enable IIS and manage dedicated sites. Full IIS Deploy can create a new dedicated target after verified build and explicit confirmation; existing sites and pools remain unchanged.";
         var view = new IisManagementView(_iisState.Installed, _iisState.Detail, _profile.UseDefaultIisWebsite,
             _profile.HttpPort, _profile.HostHeader, _profile.HealthPath, _profile.HostingRoot, _profile.SiteName, _profile.AppPoolName);
+        const string manualTarget = "Enter site name / create if missing";
+        const string newTarget = "Create a new dedicated site";
+        const string existingTarget = "Existing site in profile";
+        view.TargetIp.Text = _profile.IisBindingIp;
+        view.Authentication.SelectedItem = _profile.IisAuthenticationMode;
+        view.SiteChoices.Items.Add(manualTarget);
+        view.SiteChoices.Items.Add(newTarget);
+        if (_profile.IisSiteSelection == "Existing") view.SiteChoices.Items.Add(existingTarget);
+        view.SiteChoices.SelectedItem = _profile.IisSiteSelection switch { "New" => newTarget, "Existing" => existingTarget, _ => manualTarget };
+        view.SiteChoices.Enabled = !IsRemoteTarget;
+        view.ApplySettings.Visible = false;
         var install = view.Install;
         var refresh = view.RefreshButton;
         var advanced = view.Advanced;
@@ -56,8 +72,9 @@ public sealed partial class WizardForm
             var snapshot=_profile.SnapshotForHealth();
             snapshot.BuildMode="Full IIS Deploy";
             var target=await Task.Run(()=>_deployment.PlanInitialIisTargetAsync(snapshot,prepareClassicOnly:true));
-            if(MessageBox.Show(this,$"Create an empty stopped CLR v4 website '{target.Site}' and app pool '{target.Pool}' at {target.Root}, HTTP {target.Port}? No application is deployed or autostart enabled. Existing IIS objects are not changed.","Confirm empty classic IIS target",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            if(MessageBox.Show(this,$"Create an empty stopped CLR v4 website '{target.Site}' and app pool '{target.Pool}' at {target.Root}, HTTP {target.Ip}:{target.Port}:{target.Host}, authentication {target.Authentication}? No application is deployed or autostart enabled. Existing IIS objects are not changed.","Confirm empty classic IIS target",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             await Task.Run(()=>_deployment.PrepareClassicEmptyTargetAsync(snapshot,target));
+            _profile.IisSiteSelection = "Existing";
             AppendLog("[IIS] Classic empty target prepared (NOT DEPLOYED).");
             await RefreshIisStatus();
             if(advanced.Checked)await LoadSites();
@@ -115,7 +132,7 @@ public sealed partial class WizardForm
             {
                 var evidence=await Task.Run(()=>new IisPortSafety(_runner).InspectAsync(profile,request.Token),request.Token);
                 if(!ReferenceEquals(request,portRequest)||request.IsCancellationRequested||view.IsDisposed||_pageIndex!=3||
-                    profile.HttpPort!=_profile.HttpPort||profile.HostHeader!=_profile.HostHeader||profile.SiteName!=_profile.SiteName||profile.AppPoolName!=_profile.AppPoolName)return;
+                    profile.IisBindingIp!=_profile.IisBindingIp||profile.HttpPort!=_profile.HttpPort||profile.HostHeader!=_profile.HostHeader||profile.SiteName!=_profile.SiteName||profile.AppPoolName!=_profile.AppPoolName)return;
                 portEvidence=evidence;RenderPort();
             }
             catch(OperationCanceledException)when(request.IsCancellationRequested){}
@@ -139,6 +156,57 @@ public sealed partial class WizardForm
         view.TargetPool.TextChanged+=async(_,_)=>await EditIisIdentityAsync();
         targetPort.ValueChanged += async (_, _) => { _profile.HttpPort = _profile.UseDefaultIisWebsite ? 80 : (int)targetPort.Value; UpdateNavigationState();await CheckPortAsync(); };
         targetHost.TextChanged += async (_, _) => { _profile.HostHeader = _profile.UseDefaultIisWebsite ? string.Empty : targetHost.Text.Trim();await CheckPortAsync(); };
+        view.TargetRoot.TextChanged += (_, _) => { _profile.HostingRoot = view.TargetRoot.Text.Trim(); UpdateNavigationState(); };
+        view.TargetIp.TextChanged += async (_, _) => { _profile.IisBindingIp = view.TargetIp.Text.Trim(); await CheckPortAsync(); };
+        view.Authentication.SelectedIndexChanged += (_, _) => { _profile.IisAuthenticationMode = (string)view.Authentication.SelectedItem!; _healthMonitor.SubmitProfile(_profile); };
+        view.SiteChoices.SelectionChangeCommitted += (_, _) =>
+        {
+            if (view.SiteChoices.SelectedItem is not IisSiteChoice choice)
+            {
+                _profile.IisSiteSelection = Equals(view.SiteChoices.SelectedItem, existingTarget) ? "Existing" : Equals(view.SiteChoices.SelectedItem, newTarget) ? "New" : "By name";
+                if (_profile.IisSiteSelection == "New")
+                {
+                    _profile.UseDefaultIisWebsite = false;
+                    targetPort.Enabled = targetHost.Enabled = view.TargetIp.Enabled = true;
+                    view.TargetRoot.ReadOnly = false;
+                }
+                UpdateNavigationState();
+                view.ApplySettings.Visible = false;
+                return;
+            }
+            _profile.IisSiteSelection = "Existing";
+            _profile.UseDefaultIisWebsite = false;
+            targetPort.Enabled = targetHost.Enabled = view.TargetIp.Enabled = true;
+            view.TargetRoot.ReadOnly = false;
+            view.TargetSite.Text = choice.Site.Name;
+            view.TargetPool.Text = choice.Site.AppPool;
+            view.TargetRoot.Text = Environment.ExpandEnvironmentVariables(choice.Site.PhysicalPath);
+            if (choice.Binding.Port > 0)
+            {
+                targetHost.Text = choice.Binding.Host;
+                targetPort.Value = choice.Binding.Port;
+                view.TargetIp.Text = choice.Binding.Ip;
+            }
+            else view.TargetIp.Text = "*";
+            view.Authentication.SelectedItem = "Preserve";
+            view.ApplySettings.Visible = true;
+            UpdateNavigationState();
+        };
+        view.ApplySettings.Click += async (_, _) => await BusyAsync(view.ApplySettings, async () =>
+        {
+            if (IsRemoteTarget || inventoryRequest is not null || view.SiteChoices.SelectedItem is not IisSiteChoice choice) return;
+            var target = _profile.SnapshotForHealth();
+            var previousBinding = choice.Binding.Port == 0 ? "(none)" : $"{choice.Binding.Ip}:{choice.Binding.Port}:{choice.Binding.Host}";
+            var summary = $"Site: {choice.Site.Name}\r\nPhysical path: {choice.Site.PhysicalPath} → {target.HostingRoot}" +
+                $"\r\nHTTP binding: {previousBinding} → {IisEndpoint.BindingIp(target)}:{target.HttpPort}:{target.HostHeader}" +
+                $"\r\nApp pool: {choice.Site.AppPool} → {target.AppPoolName}\r\nAuthentication: {target.IisAuthenticationMode}";
+            if (MessageBox.Show(this, summary, "Confirm live IIS configuration", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            await _deployment.ApplyExistingIisSettingsAsync(target, choice.Site, choice.Binding);
+            InvalidateEnvironmentEvidence();
+            await LoadSites();
+            await CheckPortAsync();
+        });
         portTimer.Start();portPoll.Start();
         targetHealth.TextChanged += (_, _) => { _profile.HealthPath = targetHealth.Text.Trim(); _healthMonitor.SubmitProfile(_profile); };
         _content.Controls.Add(view);
@@ -182,11 +250,32 @@ public sealed partial class WizardForm
                 poolGrid.SuspendLayout();
                 try
                 {
+                    view.SiteChoices.Items.Clear();
+                    view.SiteChoices.Items.Add(manualTarget);
+                    view.SiteChoices.Items.Add(newTarget);
+                    if (_profile.IisSiteSelection == "Existing") view.SiteChoices.Items.Add(existingTarget);
+                    view.SiteChoices.SelectedItem = _profile.IisSiteSelection switch { "New" => newTarget, "Existing" => existingTarget, _ => manualTarget };
+                    view.ApplySettings.Visible = false;
                     grid.Rows.Clear();
                     foreach (var x in inventory.sites)
                     {
                         var i = grid.Rows.Add(false, x.Name, x.State, x.Bindings, x.PhysicalPath, x.AppPool);
                         grid.Rows[i].Tag = x;
+                        var bindings = IisPortSafety.ParseBindings(new[] { x }).Where(b => b.Protocol == "http").ToArray();
+                        if (bindings.Length == 0)
+                            bindings = new[] { new IisPortSafety.Binding(x.Name, x.State, "http", "*", 0, "") };
+                        foreach (var binding in bindings)
+                        {
+                            var choice = new IisSiteChoice(x, binding);
+                            view.SiteChoices.Items.Add(choice);
+                            if (_profile.IisSiteSelection == "Existing" && x.Name.Equals(_profile.SiteName, StringComparison.OrdinalIgnoreCase) &&
+                                (bindings.Length == 1 || (binding.Port == _profile.HttpPort && binding.Ip == _profile.IisBindingIp &&
+                                    binding.Host.Equals(_profile.HostHeader, StringComparison.OrdinalIgnoreCase))))
+                            {
+                                view.SiteChoices.SelectedItem = choice;
+                                view.ApplySettings.Visible = !IsRemoteTarget;
+                            }
+                        }
                     }
                     poolGrid.Rows.Clear();
                     foreach (var ap in inventory.pools)

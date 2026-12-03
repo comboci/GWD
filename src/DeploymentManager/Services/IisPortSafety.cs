@@ -34,15 +34,14 @@ public sealed class IisPortSafety(CommandRunner runner)
         }
         return result.ToArray();
     }
-    public static Result Evaluate(int port,string site,string host,IEnumerable<Binding> bindings,bool tcpListening,bool urlReserved)
+    public static Result Evaluate(int port,string site,string host,IEnumerable<Binding> bindings,bool tcpListening,bool urlReserved,string ip = "*")
     {
         var selected=bindings.Where(x=>x.Port==port).ToArray();
-        // Generic GWD targets an all-address HTTP binding; specific IP is
-        // displayed but not silently assumed to be a disjoint target.
-        var conflicts=selected.Where(x=>!x.Site.Equals(site,StringComparison.OrdinalIgnoreCase)&&
+        bool Overlaps(string other) => ip == "*" || other == "*" || other.Equals(ip,StringComparison.OrdinalIgnoreCase);
+        var conflicts=selected.Where(x=>Overlaps(x.Ip)&&!x.Site.Equals(site,StringComparison.OrdinalIgnoreCase)&&
             (x.Protocol=="https"||x.Host.Equals(host,StringComparison.OrdinalIgnoreCase))).ToArray();
         if(conflicts.Length>0)return new(true,true,false,$"Port {port} conflicts with "+string.Join("; ",conflicts.Select(x=>$"{x.Site} ({x.Protocol} {x.Ip}:{x.Port}:{x.Host})")));
-        var own=selected.Any(x=>x.Protocol=="http"&&x.Site.Equals(site,StringComparison.OrdinalIgnoreCase)&&x.Host.Equals(host,StringComparison.OrdinalIgnoreCase));
+        var own=selected.Any(x=>Overlaps(x.Ip)&&x.Protocol=="http"&&x.Site.Equals(site,StringComparison.OrdinalIgnoreCase)&&x.Host.Equals(host,StringComparison.OrdinalIgnoreCase));
         var activeKnown=selected.Any(x=>x.Protocol=="http"&&x.State=="Started");
         if(tcpListening&&!activeKnown)return new(true,true,false,$"Port {port} has an active TCP listener not explained by a running IIS HTTP binding. Verify the process/service owner.");
         var warnings=new List<string>();
@@ -66,8 +65,10 @@ public sealed class IisPortSafety(CommandRunner runner)
         var sites=IisInventoryParser.ParseSites(await Read(appcmd,"list site /xml"),await Read(appcmd,"list app /xml"),await Read(appcmd,"list vdir /xml"));
         var reserved=await Read("netsh.exe","http show urlacl");
         var hasReservation=Regex.IsMatch(reserved,$@"https?://[^\s/]+:{profile.HttpPort}/",RegexOptions.IgnoreCase);
-        var listening=IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x=>x.Port==profile.HttpPort);
-        var decision=Evaluate(profile.HttpPort,profile.SiteName,profile.HostHeader,ParseBindings(sites),listening,hasReservation);
+        var ip=IisEndpoint.BindingIp(profile);
+        var listening=IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x=>x.Port==profile.HttpPort &&
+            (ip=="*" || x.Address.Equals(IPAddress.Any) || x.Address.Equals(IPAddress.IPv6Any) || x.Address.Equals(IPAddress.Parse(ip.Trim('[',']')))));
+        var decision=Evaluate(profile.HttpPort,profile.SiteName,profile.HostHeader,ParseBindings(sites),listening,hasReservation,ip);
         if(decision.Conflict&&listening)
         {
             // netstat ownership is supplementary; failure never converts a

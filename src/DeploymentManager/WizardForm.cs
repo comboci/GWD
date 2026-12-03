@@ -2473,6 +2473,7 @@ public sealed partial class WizardForm : Form
             // Await each stage; deployment mutations and rollback stay serialized.
             stagedPublish = await Task.Run(() => _deployment.PublishAsync(_profile, ct));
             _deployment.IisStage("BUILD", "PASS");
+            if (!isFastLocalTest) AppendLog("[PUBLISH] Output produced successfully. IIS file activation is a separate stage.");
             if (isFastLocalTest)
             {
                 publish = stagedPublish;
@@ -2491,10 +2492,19 @@ public sealed partial class WizardForm : Form
                 }
                 SetDeploymentWork("Activation / staging validation");
                 AppendLog("Activating selected hosted site folder...");
-                publish = await Task.Run(() => _deployment.ActivateStagingAsync(_profile, stagedPublish, ct));
+                publish = await Task.Run(() => _deployment.ActivateStagingAsync(_profile, stagedPublish, ct,
+                    approveExistingOverlay: files => (bool)Invoke(new Func<bool>(() =>
+                    {
+                        var preview = string.Join("\r\n", files.Take(12));
+                        if (files.Count > 12) preview += $"\r\n... and {files.Count - 12} more";
+                        return MessageBox.Show(this,
+                            $"The existing dedicated IIS application matches the published startup entry.\r\n\r\nSite: {_profile.SiteName}\r\nFolder: {_profile.HostingRoot}\r\n\r\n{files.Count} existing file(s) have the same relative path as the new publish but lack prior GWD ownership evidence.\r\n{preview}\r\n\r\nReplace these conflicting files with this publish? Unknown files outside the publish and protected persistent data will not be deleted. Backup and rollback remain as selected in Settings.",
+                            "Confirm existing application update", MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+                    }))));
                 stagedPublish = null;
-                SetDeploymentWork("Configuring IIS");
-                AppendLog("Configuring IIS site and application pool...");
+                SetDeploymentWork(reuseIisTarget ? "Verifying existing IIS target" : "Configuring IIS");
+                AppendLog(reuseIisTarget ? "Retaining the existing IIS site, pool and physical path..." : "Configuring IIS site and application pool...");
                 _deployment.IisStage("CONFIGURE", "RUNNING");
                 var currentPath = await _deployment.GetSitePhysicalPathAsync(_profile, ct);
                 if (reuseIisTarget && (string.IsNullOrWhiteSpace(currentPath) ||

@@ -193,6 +193,15 @@ internal static class CliApplication
         var mode = (args.Get("mode") ?? "full").ToLowerInvariant();
         if (mode is not ("full" or "fast")) throw new CliFailure(2, "--mode must be full or fast.");
         var dryRun = args.Has("dry-run");
+        var overlayTarget = args.Get("confirm-overlay-target");
+        if (args.Has("confirm-overlay-target") && (string.IsNullOrWhiteSpace(overlayTarget) ||
+            !Path.IsPathFullyQualified(overlayTarget) ||
+            !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(overlayTarget)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(profile.HostingRoot)), StringComparison.OrdinalIgnoreCase)))
+            throw new CliFailure(2, "--confirm-overlay-target must identify the exact saved dedicated hosting folder.");
+        var overlayTargetConfirmed = args.Has("confirm-overlay-target");
+        var requireExistingSql = profile.TargetMode == "Local Server" &&
+            profile.DeploymentLayout == "Single Folder" && DatabaseContract.NeedsSql(profile);
         profile.BuildMode = mode == "fast" ? "Fast IIS Update" : "Full IIS Deploy";
         var validation = await ValidateAsync(profile, !dryRun, true);
         if (!validation.Success) throw new CliFailure(validation.ExitCode, string.Join("; ", validation.Errors));
@@ -203,6 +212,8 @@ internal static class CliApplication
         {
             ["mode"] = mode,
             ["dryRun"] = dryRun,
+            ["existingOverlayExplicitlyConfirmed"] = overlayTargetConfirmed,
+            ["requireExistingSqlDatabase"] = requireExistingSql,
             ["protection"] = new { settings.RemoteVersionCheck, settings.StableWorkspaceSync,
                 settings.SourceSnapshot, settings.ExtendedSourceVerification, settings.FullSha256Verification,
                 settings.ExtendedReleaseVerification, settings.AdvancedHealthCheck, settings.AutomaticRecoveryBackup,
@@ -222,19 +233,23 @@ internal static class CliApplication
 
         var (runner, deployment, sql) = CreateEngine();
         runner.Output += line => Console.Error.WriteLine(Redact(line));
-        try{await DatabaseLifecycle.RequirePlacementAsync(profile,sql);}
+        try
+        {
+            if (requireExistingSql) DatabaseContract.RequireSelection(profile);
+            else await DatabaseLifecycle.RequirePlacementAsync(profile,sql);
+        }
         catch(Exception ex) when(ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
         {throw new CliFailure(2,"Database placement is incomplete: "+Redact(ex.Message));}
         using var iisAttempt = deployment.BeginIisAttempt(profile, allowFullRedeployRecovery: true,
             disableAutomaticRollback: args.Has("no-auto-rollback"));
-        try { await deployment.ValidateIisPreflightAsync(profile); }
+        try { await deployment.ValidateIisPreflightAsync(profile, requireExistingTarget: true); }
         catch { deployment.TryFinalizeRejectedIisPreflight(); throw; }
         deployment.IisStage("BUILD", "RUNNING");
         string stage;
         try
         {
             stage = await PublishWithQualityAsync(runner, deployment, profile);
-            deployment.ValidateStagedApplication(profile, stage);
+            runner.Report("[PUBLISH] Output produced successfully. IIS file activation is a separate stage.");
         }
         catch (Exception ex)
         {
@@ -245,9 +260,11 @@ internal static class CliApplication
 
         string backup = string.Empty;
         string? previousSitePath = null;
-        var preparationPhase = "IIS STOP";
+        var preparationPhase = "activation validation";
         try
         {
+            if (requireExistingSql && !(await sql.InspectDatabasePlacementAsync(profile)).Exists)
+                throw new IOException("Selected SQL database is missing. Create it explicitly in SQL Database Utility; build output was produced, no hosted files were changed.");
             previousSitePath = await deployment.GetSitePhysicalPathAsync(profile);
             deployment.ValidatePreviousPayloadBackupPolicy(profile, previousSitePath);
             // ActivateStagingAsync owns STOP and the application backup for both
@@ -257,8 +274,10 @@ internal static class CliApplication
         }
         catch (Exception ex)
         {
-            // A partial IIS STOP may already have changed service state.
-            // Recover with an uncancelled token; never leave IIS offline just
+            if (deployment.TryFinalizeRejectedIisPreflight())
+                throw new CliFailure(5, "Activation validation failed before IIS or hosted-file mutation; no rollback required: " + ex.Message);
+            // Recover with an uncancelled token if mutation was not conclusively excluded;
+            // never leave IIS offline just
             // because backup/copy failed before the hosted files were replaced.
             try { await deployment.CleanupFailedDeploymentAsync(profile, null, previousSitePath, CancellationToken.None); }
             catch (Exception recoveryEx)
@@ -273,12 +292,13 @@ internal static class CliApplication
         string target = "";
         try
         {
-            target = await deployment.ActivateStagingAsync(profile, stage);
+            Func<IReadOnlyList<string>, bool>? overlayApproval = overlayTargetConfirmed ? _ => true : null;
+            target = await deployment.ActivateStagingAsync(profile, stage, CancellationToken.None, approveExistingOverlay: overlayApproval);
             backup = deployment.CurrentVerifiedBackup ?? backup;
             deployment.IisStage("CONFIGURE", "RUNNING");
             await deployment.ConfigureIisAsync(profile, target, approvedPreviousPath: args.Get("confirm-path-from"), approvedNextPath: args.Get("confirm-path-to"));
             deployment.IisStage("CONFIGURE", "PASS");
-            await deployment.PrepareDatabaseForActivationAsync(profile,target);
+            await deployment.PrepareDatabaseForActivationAsync(profile,target,requireExistingSqlDatabase: requireExistingSql);
             deployment.IisStage("START", "RUNNING");
             await deployment.RestartAppAsync(profile);
             deployment.IisStage("START", "PASS");
@@ -541,7 +561,8 @@ DeploymentManager.exe project import-source --project "My Web App" --zip "D:\Sou
 DeploymentManager.exe project show --project "My Web App" --output json
 DeploymentManager.exe validate --project "My Web App" --output json
 DeploymentManager.exe publish --project "My Web App" --output json
-DeploymentManager.exe deploy --project "My Web App" --mode full|fast --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] --output json
+DeploymentManager.exe deploy --project "My Web App" --mode full|fast --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] [--confirm-overlay-target EXACT_HOSTING_FOLDER] --output json
+  The overlay option explicitly allows replacement of conflicting publish paths in the matching dedicated application; protected and unmatched files remain untouched.
 DeploymentManager.exe status --project "My Web App" --output json
 DeploymentManager.exe health-check --project "My Web App" --output json
 DeploymentManager.exe rollback --project "My Web App" --to latest --non-interactive --output json

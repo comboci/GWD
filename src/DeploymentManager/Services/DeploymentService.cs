@@ -2355,7 +2355,11 @@ public sealed partial class DeploymentService
         }
     }
 
-    public async Task<string> ActivateStagingAsync(DeploymentProfile profile, string stagingFolder, CancellationToken ct = default)
+    public Task<string> ActivateStagingAsync(DeploymentProfile profile, string stagingFolder, CancellationToken ct = default)
+        => ActivateStagingAsync(profile, stagingFolder, ct, approveExistingOverlay: null);
+
+    public async Task<string> ActivateStagingAsync(DeploymentProfile profile, string stagingFolder, CancellationToken ct,
+        Func<IReadOnlyList<string>, bool>? approveExistingOverlay)
     {
         if (!Directory.Exists(stagingFolder)) throw new DirectoryNotFoundException("Staging folder was not found: " + stagingFolder);
         if(File.Exists(Path.Combine(stagingFolder,TechnologyPackageOnlyMarker)))
@@ -2424,7 +2428,7 @@ public sealed partial class DeploymentService
             if (!string.IsNullOrWhiteSpace(relative)) DeploymentPathSafety.RelativeFile(target, relative);
         CaptureApplicationPublishProof(profile, stagingFolder, ct);
         var minimal = UsesMinimalTransfer(profile) && (!_iisAttempt!.RequiresFullRedeploy || CanResumeMinimalTransfer(profile));
-        var minimalPlan = minimal ? PlanMinimalTransfer(profile, stagingFolder, ct) : null;
+        var minimalPlan = minimal ? await PlanMinimalTransfer(profile, stagingFolder, ct, approveExistingOverlay) : null;
         // A browser release has a complete immutable asset inventory; no server
         // data or application configuration may be overlaid into that inventory.
         var persistentDirectories = browser||classic||minimal ? Array.Empty<string>() : GetPersistentDirectories(profile, previousPayload);
@@ -2439,6 +2443,8 @@ public sealed partial class DeploymentService
             DeploymentPathSafety.RequireSeparate(rollback, stagingFolder);
         }
         ValidatePersistentKeyring(profile, previousPayload, stagingFolder);
+        if (!browser && !classic && PreserveExistingIisConfiguration(profile))
+            await RequireExistingKeyringPoolProfileAsync(profile, ct);
         // Only reserve space for actual copies. With application backup OFF,
         // do not inspect an unused backup volume or size the entire old release.
         var stagedBytes = minimalPlan is null ? DeploymentCapacityGuard.EstimateCopyBytes(stagingFolder, ct)
@@ -3247,6 +3253,8 @@ public sealed partial class DeploymentService
             throw new IOException("IIS physical path is unavailable; configuration was not changed.");
         if (!PathsEqual(existingPath, folder))
         {
+            if (PreserveExistingIisConfiguration(profile))
+                throw new IOException("Repeat deployment cannot rewrite an existing IIS path; review IIS Utility.");
             if (approvedPreviousPath is null || approvedNextPath is null || !PathsEqual(existingPath, approvedPreviousPath) || !PathsEqual(folder, approvedNextPath))
                 throw new IOException("Changing the IIS physical path requires confirmation of both paths.");
             await iis.CheckedAsync($"set vdir /vdir.name:\"{profile.SiteName}/\" /physicalPath:\"{publishFolder}\"", ct);
@@ -3254,7 +3262,7 @@ public sealed partial class DeploymentService
         else
             _runner.Report("[IIS] Existing physical path matches the selected release; no IIS path rewrite.");
         await GrantPersistentDataAccessAsync(profile, ct);
-        await ProvisionPersistentKeyringAsync(profile, publishFolder, ct);
+        await ProvisionPersistentKeyringAsync(profile, publishFolder, ct, preservePoolConfiguration: PreserveExistingIisConfiguration(profile));
         await RequireObservedSiteIdentityAsync(profile,ct);
         var configuredPath=await GetSitePhysicalPathAsync(profile,ct);
         if(string.IsNullOrWhiteSpace(configuredPath)||!PathsEqual(configuredPath,folder))

@@ -11,7 +11,8 @@ public sealed partial class DeploymentService
     // It lives independently of optional application/recovery backup storage.
     private sealed record MinimalTransfer(string AttemptId, string RecoveryOwner, string Project,
         string Site, string Pool, string Target, Dictionary<string, string> Incoming,
-        Dictionary<string, string> Existing, Dictionary<string, string> Retired, string? Writing = null, string[]? Unowned = null);
+        Dictionary<string, string> Existing, Dictionary<string, string> Retired, string? Writing = null, string[]? Unowned = null,
+        string[]? ApprovedOverlay = null);
     private MinimalTransfer? _minimalTransfer;
     private string? _minimalStaging;
     private sealed record MinimalTransferCursor(string AttemptId, string? Writing);
@@ -52,6 +53,11 @@ public sealed partial class DeploymentService
         }
         if (plan.Unowned is not null && plan.Unowned.Any(name => !plan.Incoming.ContainsKey(name)))
             throw new IOException("Unowned file is outside the transfer inventory.");
+        if (plan.ApprovedOverlay is not null && plan.ApprovedOverlay.Any(name =>
+            !plan.Incoming.ContainsKey(name) || !plan.Existing.ContainsKey(name) ||
+            plan.Incoming[name] == plan.Existing[name] ||
+            (plan.Unowned ?? []).Contains(name, StringComparer.OrdinalIgnoreCase)))
+            throw new IOException("Approved overlay is outside the recorded changed application files.");
         if (plan.Writing is not null && !plan.Incoming.ContainsKey(plan.Writing))
             throw new IOException("Interrupted transfer does not identify a planned application file.");
     }
@@ -187,7 +193,8 @@ public sealed partial class DeploymentService
         }
     }
 
-    private MinimalTransfer PlanMinimalTransfer(DeploymentProfile profile, string staging, CancellationToken ct)
+    private async Task<MinimalTransfer> PlanMinimalTransfer(DeploymentProfile profile, string staging, CancellationToken ct,
+        Func<IReadOnlyList<string>, bool>? approveExistingOverlay)
     {
         var known = ReadMinimalPublishedFiles(profile);
         var retry = _iisAttempt is { RequiresFullRedeploy: true } && CanResumeMinimalTransfer(profile)
@@ -196,6 +203,8 @@ public sealed partial class DeploymentService
         var existing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var unowned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var retryUnowned = new HashSet<string>(retry?.Unowned ?? [], StringComparer.OrdinalIgnoreCase);
+        var approvedOverlay = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var collisions = new List<string>();
         foreach (var file in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
         {
             ct.ThrowIfCancellationRequested();
@@ -211,16 +220,48 @@ public sealed partial class DeploymentService
             if (!ExistsRegularFile(destination)) continue;
             var actual = WorkspaceSynchronizer.Hash(destination);
             var preserved = (profile.PreserveProductionFiles ?? []).Contains(relative, StringComparer.OrdinalIgnoreCase);
+            // An inherited explicit approval may complete only the same old-to-new
+            // byte transition. It never grants permission to replace unrelated bytes.
+            var inheritedApproval = !preserved && retry is not null &&
+                (retry.ApprovedOverlay ?? []).Contains(relative, StringComparer.OrdinalIgnoreCase) &&
+                retry.Existing.TryGetValue(relative, out var approvedBefore) && actual == approvedBefore &&
+                retry.Incoming.TryGetValue(relative, out var approvedAfter) && producedHash == approvedAfter;
+            if (inheritedApproval) approvedOverlay.Add(relative);
             var verifiedOwner = known.TryGetValue(relative, out var previousHash) && actual == previousHash ||
                 retry is not null && !retryUnowned.Contains(relative) &&
-                retry.Incoming.TryGetValue(relative, out var retryHash) && actual == retryHash;
+                retry.Incoming.TryGetValue(relative, out var retryHash) && actual == retryHash ||
+                inheritedApproval;
             if (!verifiedOwner)
             {
-                if (!preserved && actual != producedHash)
-                    throw new IOException("Application file ownership is not proven; existing file retained: " + relative);
-                unowned.Add(relative);
+                if (!preserved && actual != producedHash) collisions.Add(relative);
+                else unowned.Add(relative);
             }
             existing.Add(relative, actual);
+        }
+        // A saved dedicated IIS application can be updated without an old GWD
+        // ownership catalog. Only a genuine, explicitly approved overlap may be
+        // replaced. No unmatched file is adopted or authorized for retirement.
+        if (collisions.Count > 0)
+        {
+            if (approveExistingOverlay is null || profile.IisSiteSelection != "Existing" ||
+                _authorizedInitialTarget is not null || _browserActivation is not null || _classicActivation is not null ||
+                _iisAttempt is not { IsDisposed: false, Resolved: false, MutationStarted: false, RequiresFullRedeploy: false } ||
+                Protection.ExtendedSourceVerification || FullSha256Enabled || ExtendedReleaseEnabled ||
+                _v345CreatedStage is null || !PathsEqual(_v345CreatedStage, staging) || !HasIncompletePayload(staging))
+                throw new IOException("Application file ownership is not proven; existing file retained: " + collisions[0]);
+            await RequireExclusivePhysicalTargetAsync(profile, ct);
+            var previousApplication = PublishedWebApplication.Inspect(profile.HostingRoot);
+            var nextApplication = PublishedWebApplication.Inspect(staging);
+            if (!string.Equals(previousApplication.ApplicationBinary, nextApplication.ApplicationBinary, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Existing IIS application startup entry differs from the current publish; no overlapping files were replaced.");
+            collisions.Sort(StringComparer.OrdinalIgnoreCase);
+            ct.ThrowIfCancellationRequested();
+            if (!approveExistingOverlay(collisions.AsReadOnly()))
+                throw new IOException("Application overlay not approved; existing hosted files were not changed.");
+            ct.ThrowIfCancellationRequested();
+            await RequireExclusivePhysicalTargetAsync(profile, ct);
+            _iisAttempt.Observe("EXPLICIT_EXISTING_APPLICATION_OVERLAY_APPROVED count=" + collisions.Count);
+            approvedOverlay.UnionWith(collisions);
         }
         var retired = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         // A legacy cursor identifies an interrupted write, not the contents of
@@ -240,7 +281,8 @@ public sealed partial class DeploymentService
             if (candidate.Any(x => x.Value == actual)) retired.Add(relative, actual);
         }
         return new(_iisAttempt!.Id, retry?.RecoveryOwner ?? _iisAttempt.Id, profile.ApplicationName,
-            profile.SiteName, profile.AppPoolName, DeploymentPathSafety.Normalize(profile.HostingRoot), incoming, existing, retired, Unowned: unowned.ToArray());
+            profile.SiteName, profile.AppPoolName, DeploymentPathSafety.Normalize(profile.HostingRoot), incoming, existing, retired,
+            Unowned: unowned.ToArray(), ApprovedOverlay: approvedOverlay.ToArray());
     }
 
     private static long EstimateMinimalTransferBytes(DeploymentProfile profile, string staging, MinimalTransfer plan, CancellationToken ct)
@@ -310,6 +352,9 @@ public sealed partial class DeploymentService
             RecordMinimalWrite(file, null);
         }
         var copied = 0;
+        var written = 0;
+        var unchanged = 0;
+        var preservedCount = 0;
         foreach (var pair in plan.Incoming)
         {
             ct.ThrowIfCancellationRequested();
@@ -317,19 +362,27 @@ public sealed partial class DeploymentService
             if ((copied++ & 63) == 0) await WaitForAppPoolStoppedAsync(profile, ct);
             var source = DeploymentPathSafety.RelativeFile(staging, pair.Key);
             var destination = DeploymentPathSafety.RelativeFile(profile.HostingRoot, pair.Key);
-            if (WorkspaceSynchronizer.Hash(source) != pair.Value) throw new IOException("Publish output changed during transfer: " + pair.Key);
             if (entries is not null) entries.Add(PostSuccessArtifactCleanup.Describe(staging, source, false));
             if (plan.Existing.TryGetValue(pair.Key, out var before))
             {
                 if (!ExistsRegularFile(destination) || WorkspaceSynchronizer.Hash(destination) != before)
                     throw new IOException("Hosted file changed after transfer approval: " + pair.Key);
-                if ((profile.PreserveProductionFiles ?? []).Contains(pair.Key, StringComparer.OrdinalIgnoreCase)) continue;
-                if (before == pair.Value) continue;
+                var preserve = (profile.PreserveProductionFiles ?? []).Contains(pair.Key, StringComparer.OrdinalIgnoreCase);
+                if (preserve || before == pair.Value)
+                {
+                    if (WorkspaceSynchronizer.Hash(source) != pair.Value)
+                        throw new IOException("Publish output changed during transfer: " + pair.Key);
+                    if (preserve) preservedCount++; else unchanged++;
+                    continue;
+                }
             }
             else if (ExistsRegularFile(destination)) throw new IOException("Unapproved file appeared in hosting: " + pair.Key);
+            // ReplaceMinimalFileAsync verifies the temporary copy against the
+            // planned hash before the live rename, avoiding an extra source read.
             using var input = File.OpenRead(source);
             await ReplaceMinimalFileAsync(profile, input, destination, pair.Value,
                 plan.Existing.TryGetValue(pair.Key, out var previous) ? previous : null, ct, recordWrite: true);
+            written++;
         }
         // Each live file is either its approved old version or the complete
         // new version. The durable pending plan suffices for retry; no
@@ -352,6 +405,7 @@ public sealed partial class DeploymentService
         }
         IisStage("FILE_DEPLOY", "PASS");
         _runner.Report("[DEPLOY] Direct transfer completed; no intermediate release copy or displaced previous folder was created. Unknown and persistent files were retained.");
+        _runner.Report($"[DEPLOY] Transferred={written}; unchanged={unchanged}; explicitly preserved={preservedCount}; retired candidates={plan.Retired.Count}.");
     }
 
     private async Task ReplaceMinimalFileAsync(DeploymentProfile profile, Stream input, string destination,
@@ -375,21 +429,33 @@ public sealed partial class DeploymentService
             }
             if (WorkspaceSynchronizer.Hash(temporary) != expected)
                 throw new IOException("Temporary file differs from approved publish bytes: " + destination);
-            ct.ThrowIfCancellationRequested();
-            RequireOwnedIisTarget(profile, requireMutation: true);
-            DeploymentPathSafety.Normalize(destination);
-            if (previous is null)
+            for (var retry = 0; ; retry++)
             {
-                // Non-overwriting rename rejects a concurrently appearing file.
-                File.Move(temporary, destination, overwrite: false);
-            }
-            else
-            {
-                if (!ExistsRegularFile(destination) || WorkspaceSynchronizer.Hash(destination) != previous)
-                    throw new IOException("Hosted file changed before replacement: " + destination);
-                // Replace preserves the original destination's security metadata
-                // where supported. No second application backup is created.
-                File.Replace(temporary, destination, null, ignoreMetadataErrors: false);
+                ct.ThrowIfCancellationRequested();
+                RequireOwnedIisTarget(profile, requireMutation: true);
+                DeploymentPathSafety.Normalize(destination);
+                try
+                {
+                    if (previous is null)
+                    {
+                        // Non-overwriting rename rejects a concurrently appearing file.
+                        File.Move(temporary, destination, overwrite: false);
+                    }
+                    else
+                    {
+                        if (!ExistsRegularFile(destination) || WorkspaceSynchronizer.Hash(destination) != previous)
+                            throw new IOException("Hosted file changed before replacement: " + destination);
+                        // Preserve the original security metadata, without a second backup.
+                        File.Replace(temporary, destination, null, ignoreMetadataErrors: false);
+                    }
+                    break;
+                }
+                catch (IOException ex) when (retry < 4 && ((ex.HResult & 0xFFFF) is 32 or 33) && File.Exists(temporary))
+                {
+                    // A stopped IIS worker or scanner may briefly retain a file handle.
+                    // Retry only sharing/lock violations, rechecking ownership and old bytes.
+                    await Task.Delay(TimeSpan.FromMilliseconds(250 * (retry + 1)), ct);
+                }
             }
             created = false;
             if (recordWrite) RecordMinimalWrite(destination, expected);
@@ -448,7 +514,8 @@ public sealed partial class DeploymentService
             var file = DeploymentPathSafety.RelativeFile(profile.HostingRoot, relative);
             if (ExistsRegularFile(file)) files[relative] = WorkspaceSynchronizer.Hash(file);
         }
-        plan = plan with { Incoming = files };
+        // Approval is only pending-attempt authority, not a future ownership exemption.
+        plan = plan with { Incoming = files, ApprovedOverlay = null };
         SaveMinimalTransfer(MinimalTransferPath(profile, "current.json"), plan);
         File.Delete(MinimalTransferPath(profile, "pending.json"));
         File.Delete(MinimalTransferPath(profile, "cursor.json"));

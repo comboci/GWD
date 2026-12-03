@@ -499,7 +499,22 @@ public sealed partial class DeploymentService
         await _runner.RunCheckedAsync("icacls.exe", $"\"{data}\" /grant \"*{sid.Value}:(OI)(CI)M\"", ct: ct);
     }
 
-    private async Task ProvisionPersistentKeyringAsync(DeploymentProfile profile, string publishFolder, CancellationToken ct)
+    private bool PreserveExistingIisConfiguration(DeploymentProfile profile) =>
+        profile.TargetMode == "Local Server" && profile.DeploymentLayout == "Single Folder" &&
+        profile.IisSiteSelection == "Existing" && _authorizedInitialTarget is null;
+
+    // Existing IIS configuration is owned by the independent utility. Detect a
+    // missing keyring-related pool setting before STOP or hosted-file mutation.
+    private async Task RequireExistingKeyringPoolProfileAsync(DeploymentProfile profile, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(_effectiveKeyringPath) || !_effectiveKeyringRequiresUserProfile) return;
+        var current = await Iis().CheckedAsync($"list apppool /name:\"{profile.AppPoolName}\" /text:processModel.loadUserProfile", ct);
+        if (!current.Output.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Existing IIS pool requires Load User Profile for DataProtection. Configure the pool explicitly before deployment; hosted files were not changed.");
+    }
+
+    private async Task ProvisionPersistentKeyringAsync(DeploymentProfile profile, string publishFolder, CancellationToken ct,
+        bool preservePoolConfiguration = false)
     {
         var settings = ReadKeyringSettings(publishFolder);
         var configured = _effectiveKeyringPath ?? profile.DataProtectionKeyRingPath;
@@ -563,6 +578,8 @@ public sealed partial class DeploymentService
             var current = await iis.CheckedAsync($"list apppool /name:\"{profile.AppPoolName}\" /text:processModel.loadUserProfile", ct);
             if (!current.Output.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
             {
+                if (preservePoolConfiguration)
+                    throw new IOException("Existing IIS pool setting changed or is incomplete; no automatic pool reconfiguration is permitted.");
                 await iis.CheckedAsync($"set apppool /apppool.name:\"{profile.AppPoolName}\" /processModel.loadUserProfile:true", ct);
                 var actual = await iis.CheckedAsync($"list apppool /name:\"{profile.AppPoolName}\" /text:processModel.loadUserProfile", ct);
                 if (!actual.Output.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))

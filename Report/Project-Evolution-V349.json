@@ -347,6 +347,78 @@
       "runtime": "PENDING_USER",
       "implementationNotes": " Stage 4: repeat saved Single Folder GUI deployment no longer traverses IIS/location setup or authorizes IIS path rewrite; retained existing activation and database/ACL/recovery behavior. Minimal transfer pipeline redesign remains pending. Stage 8 (2f0a58602b2a19ea76677837398218c2deb6018d): existing local Single Folder Core application activation retains one fresh publish/staging, direct in-place transfer, and skips unchanged or explicitly preserved files. A prior ownership catalog is not required for a changed overlapping file only when an existing exclusive IIS target and matching published startup entry are established, the optional extended verification policies are OFF, and the operator explicitly approves the actual collision scope (GUI default-No prompt; CLI exact --confirm-overlay-target). First install, recovery, specialized technology contracts and stronger verification modes retain their existing fail-closed paths. The current attempt records approved old/new hashes; interrupted retries inherit approval only for the exact approved transition; committed authority is cleared after successful transfer. Unmatched and protected data are never authorized for deletion; previously verified retirement rules remain. Mandatory per-file transfer/recovery checks remain, but copied files no longer get a redundant staging hash read before the verified temporary-file replacement. Bounded sharing/lock violation retry rechecks target and original bytes; logs distinguish produced publish from activation and count actual transfers/skips. Existing physical path and pool profile setting cannot be rewritten by repeat deployment; an unmet DataProtection Load User Profile requirement is rejected before STOP. Existing keyring/data ACL and database binding safeguards remain. Local Single Folder CLI SQL deploy now verifies the existing catalog after publish and refuses implicit creation; duplicate CLI staging qualification removed in favor of the activation boundary. Prepared publish retains its no-build path. No Windows build, tests, IIS, SQL, performance or deployment executed. Final integration audit (56c3465dd69df7b7a639fef438fb65959653acc9): existing local Single Folder By name profiles use the same existing-target guard as Existing, while explicitly authorized first installation remains excluded. Overlay approval still requires current owned staging, exclusive target, matching published startup entry, exact collision approval and permitted verification policy. Direct-transfer incomplete marker now supports the actual attempt GUID as well as legacy timestamp; GUID alone never grants recovery authority. Interrupted direct transfer requires matching pending receipt and inherited journal ownership; current completion verifies its exact marker before clearing it.",
       "previousImplementationCommit": "76c3a42aba63619565e8dedd3eed36f34337d2f6"
+    },
+    {
+      "id": "GWD-AUD-10",
+      "title": "Establish operation performance baseline",
+      "request": "Record matched baseline before changing execution routes; separate monotonic wall phases, command invocation versus process start, requested parameters, transfer and IIS observations; opt-in diagnostics and secure handling.",
+      "acceptance": "Measured matched Windows baseline; effective properties and child attribution from separately authorized Binlog/process timing; no extra diagnostic process; explicit actual command counts and no overlapping-duration double count.",
+      "status": "OPEN",
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "GWD-AUD-20",
+      "title": "Shared standard Compile / Publish contract",
+      "request": "One standard build or publish per operation, native SDK restore path available, separate artifact production from hosting and SQL; GUI and CLI modern .NET entrypoints.",
+      "acceptance": "Compile only one build; Direct one publish, no GWD forced frontend/cache/restore properties in Native, compiler error without silent retry; evaluated profile/SDK parity verified.",
+      "status": "OPEN",
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "GWD-AUD-30",
+      "title": "Native incremental cache and owned publish output",
+      "request": "Preserve bin/obj, NuGet and build server cache; isolate output by effective project/profile configuration and TFM/RID, track exact complete artifact generation.",
+      "acceptance": "No stale files, partial publication or concurrent output mixing; preserve last successful artifact for retry; no output under source or hosting; fallback to owned fresh stage when inventory cannot be proven.",
+      "status": "OPEN",
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "GWD-AUD-40",
+      "title": "Independent Direct and Prepared file transfer",
+      "request": "Transfer authorized application output to dedicated saved hosting folder; no forced IIS/SQL management; retry same artifact without build; no unknown-file deletion.",
+      "acceptance": "Direct one publish, Prepared zero; transfer separate, protected data intact; locks/partial transfer accurately reported; explicit collision/retirement policy, no new mandatory hosted manifest.",
+      "status": "OPEN",
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "GWD-AUD-50",
+      "title": "Separate Full deployment coordinator and utilities",
+      "request": "Preserve full setup, runtime, recovery and manual utilities; keep ordinary modes independent from Full gates and intrusive background work.",
+      "acceptance": "Existing full and initial install protection preserved; ordinary modes do not invoke Full-only SQL/IIS/backup/recovery; settings remain explicit.",
+      "status": "OPEN",
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "GWD-AUD-60",
+      "title": "Fast differential transfer and evidence-based reuse",
+      "request": "Use shared native publish and transfer, first delta transfer then safe artifact reuse/no-op only with complete supported input/target evidence.",
+      "acceptance": "No automatic promotion to Full; unknown inputs or destination drift use conservative standard publish and controlled transfer; ZIP/timestamp, delete/rename, static asset and failure scenarios pass.",
+      "status": "OPEN",
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "GWD-AUD-70",
+      "title": "Independent integration audit and acceptance plan",
+      "request": "Review source integration, preserve historical obligations and prepare owner verification for supported technology and three products.",
+      "acceptance": "Independent owner-approved Windows build, regression, fixture IIS/SQL, matched benchmark and status matrix; no acceptance from source guards alone.",
+      "status": "OPEN",
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "NSP-BUILD-01",
+      "title": "Separate NSPOffice frontend build optimization",
+      "request": "Independent product mission only; inspect npm ci, tsc --force, version inputs, Vite output and Static Web Assets evaluation/target order. Not authorized for implementation in this GWD mission.",
+      "acceptance": "Explicit separate owner approval; product-specific dependency and artifact evidence; matched cold/warm publish, frontend correctness and preserved Release/CI contract.",
+      "status": "OPEN_SEPARATE_AUTHORIZATION",
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
     }
   ],
   "validation": {
@@ -497,7 +569,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "FINAL_INTEGRATION_AUDIT_PENDING_VALIDATION",
+    "status": "APPROVED_AUDIT_ROADMAP_SOURCE_ONLY",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -651,5 +723,39 @@
     ],
     "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; TESTS_NOT_RUN; PERFORMANCE_NOT_RUN",
     "handoff": "docs/V349-DOT-ACCEPTANCE.md"
+  },
+  "approvedArchitectureRoadmap": {
+    "mission": "GWD-INDEPENDENT-ARCHITECTURE-AUDIT-01",
+    "approvalDate": "2026-12-03",
+    "baselineHead": "f5761e267ca483198af0f1bb0bfda6e81f339896",
+    "approvedBy": "Owner",
+    "status": "APPROVED_SOURCE_ONLY",
+    "version": "V349.0.0",
+    "implementationScope": "Modern .NET / local dedicated IIS first; preserve established other technology routes until supported adapters are accepted. Five user choices composed of shared Build/Publish, file transfer and Full coordinator, not five duplicate engines.",
+    "modes": [
+      "Compile Only",
+      "Direct IIS Publish",
+      "Fast IIS Update",
+      "Full IIS Deploy",
+      "Prepared IIS Publish"
+    ],
+    "policies": [
+      "No new default mode until actual acceptance; Native/Neutral proposed normal restore and Hybrid/Offline remain explicit",
+      "Direct uses standard publish then scoped copy; Fast initially delta transfer, only proven reusable artifacts may skip publish; Full remains controlled",
+      "No mandatory routine cache clear, Git/PR, heavy full verification, forced IIS stop/start or SQL in Direct/Fast",
+      "No deletion of unknown hosted files or protected data; retry exact successful artifact without rebuilding",
+      "NSPOffice source edits require separate mission"
+    ],
+    "sequence": [
+      "GWD-AUD-10",
+      "GWD-AUD-20",
+      "GWD-AUD-30",
+      "GWD-AUD-40",
+      "GWD-AUD-50",
+      "GWD-AUD-60",
+      "GWD-AUD-70"
+    ],
+    "separateProductTask": "NSP-BUILD-01",
+    "auditEvidence": "Owner-supplied Work Report.html; approved architecture, section 9 roadmap and section 10 benchmark plan. No runtime evidence."
   }
 }

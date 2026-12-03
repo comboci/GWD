@@ -1,6 +1,6 @@
 {
-  "version": "346.0.0",
+  "version": "347.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V346 partial candidate: direct generic ASP.NET Core build/publish and local verification opt-ins. Windows acceptance and remaining minimal deployment work pending — NOT ACCEPTED"
+  "commitNote": "V347 candidate: seven source-development stages and subsequent build/backup fixes committed. Runtime validation and final Windows acceptance pending — NOT ACCEPTED"
 }

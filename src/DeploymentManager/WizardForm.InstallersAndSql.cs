@@ -15,10 +15,12 @@ public sealed partial class WizardForm
 {
     private void BuildInstallersPage()
     {
-        _pageTitle.Text = "Installers and runtimes";
+        _pageTitle.Text = PrerequisiteUtilityOpen ? "Prerequisite Utility" : "Installers and runtimes";
         _pageDescription.Text = "Reuse local/cached installers whenever possible. If a download fails, open the official download page, download the file manually, then choose it here.";
 
-        // Cache paths are located by the read-only background worker.
+        if (PrerequisiteUtilityOpen)
+            _pageDescription.Text = "Check, download or install local SDK, Node/npm and hosting runtime on demand. No build or deployment starts here.";
+        // Cache paths are located by the read-only background worker or an explicit selection.
         var sqlInstalled = _sqlInstances.Count > 0;
         var view = new UI.Pages.InstallerStageView(_profile.InstallerCacheFolder, CompatibleSqlVersions().Cast<object>().ToArray(),
             _profile.SqlExpressVersion, sqlInstalled, sqlInstalled ? InstalledSqlSummary() : string.Empty, showSqlPackage: !IndependentSqlWorkflow);
@@ -48,18 +50,16 @@ public sealed partial class WizardForm
             if(UsesModernDotNet)
             {
             list.Controls.Add(InstallerCard(hostingPackage, () => _profile.HostingBundleInstallerPath, x => _profile.HostingBundleInstallerPath = x,
-                _hostingState, required: true, installAction: async path =>
+                _hostingState, required: _profile.BuildMode != "Fast Local Test", installAction: async path =>
                 {
                     if (!(await _environment.CheckIisAsync()).Installed) throw new InvalidOperationException("IIS must be installed first.");
                     await _prereq.InstallHostingBundleAsync(path);
-                    _hostingState = await _environment.CheckHostingBundleAsync(_profile.TargetFrameworkMajor);
                 }));
 
             list.Controls.Add(InstallerCard(sdkPackage, () => _profile.DotNetSdkInstallerPath, x => _profile.DotNetSdkInstallerPath = x,
                 _sdkState, required: _profile.BuildMode != "Prepared IIS Publish", installAction: async path =>
                 {
                     await _prereq.InstallDotNetSdkAsync(path);
-                    _sdkState = await _environment.CheckDotNetSdkAsync(_profile.TargetFrameworkMajor);
                 }));
 
             }
@@ -75,8 +75,6 @@ public sealed partial class WizardForm
                 _nodeState, required: _profile.BuildMode != "Prepared IIS Publish" && _profile.RequiresNode, installAction: async path =>
                 {
                     await _prereq.InstallNodeAsync(path);
-                    _nodeState = _standardBuildStrategy==TechnologyBuildStrategy.NpmBrowserBuild
-                        ?await _deployment.CheckBrowserNodeToolchainAsync(_profile.SourceFolder):await _environment.CheckNodeAsync(_profile.RequiresNode);
                 }));
 
             var sqlState = _sqlAdminConnectionVerified
@@ -113,11 +111,17 @@ public sealed partial class WizardForm
             _profile.SqlInstallerPath = _prereq.FindCached(_profile.InstallerCacheFolder, _prereq.Sql(_profile.SqlExpressVersion)) ?? string.Empty;
             RebuildCards();
         };
-        downloadAll.Click += async (_, _) => await BusyAsync(downloadAll, async () =>
+        view.RefreshTools.Click += async (_, _) => await BusyAsync(view.RefreshTools, async () =>
         {
             await RefreshRuntimeStatesAsync();
+            RebuildCards();
+        });
+        downloadAll.Click += async (_, _) => await BusyAsync(downloadAll, async () =>
+        {
+            if (PrerequisiteUtilityOpen) await RefreshPrerequisiteUtilityAsync(force: false);
+            else await RefreshRuntimeStatesAsync();
             var packages = new List<(InstallerDescriptor pkg, Func<string> get, Action<string> set, bool needed)> {
-                (_prereq.HostingBundle(_profile.TargetFrameworkMajor), () => _profile.HostingBundleInstallerPath, x => _profile.HostingBundleInstallerPath=x, UsesModernDotNet&&!_hostingState.Installed),
+                (_prereq.HostingBundle(_profile.TargetFrameworkMajor), () => _profile.HostingBundleInstallerPath, x => _profile.HostingBundleInstallerPath=x, UsesModernDotNet&&_profile.BuildMode!="Fast Local Test"&&!_hostingState.Installed),
                 (_prereq.DotNetSdk(_profile.TargetFrameworkMajor), () => _profile.DotNetSdkInstallerPath, x => _profile.DotNetSdkInstallerPath=x, UsesModernDotNet&&_profile.BuildMode != "Prepared IIS Publish" && !_sdkState.Installed),
                 (_prereq.Node(), () => _profile.NodeInstallerPath, x => _profile.NodeInstallerPath=x, _profile.BuildMode != "Prepared IIS Publish" && _profile.RequiresNode && !_nodeState.Installed),
                 (_prereq.Sql(_profile.SqlExpressVersion), () => _profile.SqlInstallerPath, x => _profile.SqlInstallerPath=x, !IndependentSqlWorkflow && DatabaseContract.NeedsSql(_profile) && !_sqlAdminConnectionVerified && _sqlInstances.Count==0)
@@ -131,7 +135,19 @@ public sealed partial class WizardForm
         });
 
         RebuildCards();
-        if (_backgroundVerifyTask is null && CanNavigateInteractively() && !_autoDeployRunning)
+        if (PrerequisiteUtilityOpen)
+        {
+            BeginInvoke(new Action(async () =>
+            {
+                if (view.IsDisposed || !PrerequisiteUtilityOpen || !CanNavigateInteractively()) return;
+                await BusyAsync(view.RefreshTools, async () =>
+                {
+                    await RefreshPrerequisiteUtilityAsync(force: false);
+                    RebuildCards();
+                });
+            }));
+        }
+        else if (_backgroundVerifyTask is null && CanNavigateInteractively() && !_autoDeployRunning)
             BeginInvoke(new Action(() => StartBackgroundVerificationIfReady()));
     }
 
@@ -179,6 +195,8 @@ public sealed partial class WizardForm
         {
             install.Click += async (_, _) => await BusyAsync(install, async () =>
             {
+                // Discard readiness even if the installer fails after partially changing tools.
+                _environment.InvalidateToolchainReadiness();
                 await installAction!(getPath());
                 MessageBox.Show(this, $"{package.DisplayName} installation completed. The wizard will re-check it.", "Installer", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 await RefreshRuntimeStatesAsync();
@@ -221,7 +239,8 @@ public sealed partial class WizardForm
             _profile.DotNetSdkInstallerPath = ExistingOrCached(_profile.DotNetSdkInstallerPath, _prereq.DotNetSdk(_profile.TargetFrameworkMajor));
         }
         _profile.NodeInstallerPath = ExistingOrCached(_profile.NodeInstallerPath, _prereq.Node());
-        _profile.SqlInstallerPath = ExistingOrCached(_profile.SqlInstallerPath, _prereq.Sql(_profile.SqlExpressVersion));
+        if (!IndependentSqlWorkflow)
+            _profile.SqlInstallerPath = ExistingOrCached(_profile.SqlInstallerPath, _prereq.Sql(_profile.SqlExpressVersion));
     }
 
     private string ExistingOrCached(string current, InstallerDescriptor package)
@@ -232,6 +251,12 @@ public sealed partial class WizardForm
 
     private async Task RefreshRuntimeStatesAsync()
     {
+        if (PrerequisiteUtilityOpen)
+        {
+            await RefreshPrerequisiteUtilityAsync(force: true);
+            return;
+        }
+        _environment.InvalidateToolchainReadiness();
         InvalidateEnvironmentEvidence();
         await ScanEnvironmentAsync();
     }

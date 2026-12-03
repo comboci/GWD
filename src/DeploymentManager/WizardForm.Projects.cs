@@ -218,6 +218,7 @@ public sealed partial class WizardForm
         _selectedProjectPath = null;
         _loadedProjectProfile = false;
         _iisUtilityReturnPage = null;
+        _prerequisiteUtilityReturnPage = null;
         _savedProfileFingerprint = null;
         _savedProfileFileHash = null;
         _autoDeployAllowed = false;

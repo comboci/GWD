@@ -9,6 +9,7 @@ internal sealed class InstallerStageView : UserControl
     internal Button OpenCache { get; }
     internal ComboBox SqlVersion { get; }
     internal Button DownloadAll { get; }
+    internal Button RefreshTools { get; }
     internal FlowLayoutPanel List { get; }
 
     internal InstallerStageView(string installerCache, object[] compatibleSqlVersions, string selectedSqlVersion,
@@ -55,6 +56,8 @@ internal sealed class InstallerStageView : UserControl
         }
         DownloadAll = new Button { Text = "Download all missing installers", AutoSize = true, Margin = new Padding(18, 3, 3, 3) };
         versionRow.Controls.Add(DownloadAll);
+        RefreshTools = new Button { Text = "Re-check installed tools", AutoSize = true };
+        versionRow.Controls.Add(RefreshTools);
         root.Controls.Add(versionRow, 0, 1);
 
         List = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = true, AutoScroll = true };

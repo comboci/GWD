@@ -18,6 +18,6 @@ check(invalidator.includes('_verifiedIisTarget = null') && !invalidator.includes
     !invalidator.includes('_runtimesAutoVerified') && loc.includes('if (changed) InvalidateIisSelectionEvidence()'),
     'IIS/location edits invalidate only target evidence, not prerequisite inventory');
 check(wizard.includes('if (_pageIndex == 7 && FreshIisTarget)') &&
-    wizard.includes('await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct))') &&
+    wizard.includes('await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct, requireExistingTarget: requireExistingIisTarget))') &&
     engine.includes('ValidateIisPreflightAsync'), 'fresh Review navigation evidence does not remove deployment preflight');
 console.log('Static source guards only; no IIS or deployment operations.');

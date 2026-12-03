@@ -615,6 +615,7 @@ public sealed partial class WizardForm : Form
         menu.Items.Add(actionsMenu);
         var utilitiesMenu = new ToolStripMenuItem("&Utilities");
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("IIS Utility...", null, (_, _) => OpenIisUtility()));
+        utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("Prerequisite Utility...", null, (_, _) => OpenPrerequisiteUtility()));
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("SQL Database Utility...", null, (_, _) => OpenSqlDatabaseUtility()));
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("Advanced database setup...", null, (_, _) => OpenAdvancedDatabaseStage()));
         menu.Items.Add(utilitiesMenu);
@@ -700,7 +701,7 @@ public sealed partial class WizardForm : Form
         UpdateDeploymentIndicator();
 
 
-        _back.Click += (_, _) => { if (CanNavigateInteractively() && _pageIndex > 0) { if (IisUtilityOpen) ReturnFromIisUtility(); else ShowPage(AdjacentStage(_pageIndex, -1)); } };
+        _back.Click += (_, _) => { if (CanNavigateInteractively() && _pageIndex > 0) { if (PrerequisiteUtilityOpen) ReturnFromPrerequisiteUtility(); else if (IisUtilityOpen) ReturnFromIisUtility(); else ShowPage(AdjacentStage(_pageIndex, -1)); } };
         _next.Click += async (_, _) => await NextAsync();
         _autoDeploy.Click += async (_, _) =>
         {
@@ -1072,7 +1073,7 @@ public sealed partial class WizardForm : Form
         if (IndependentSqlWorkflow) RenderSqlAdvisoryHeader();
         _back.Enabled = _pageIndex > 0;
         // Review of a direct compile never starts a second source inventory.
-        var navigationSourceReady = !IisUtilityOpen && (DirectDotNetCompile && _pageIndex == 7
+        var navigationSourceReady = !IndependentUtilityOpen && (DirectDotNetCompile && _pageIndex == 7
             ? !string.IsNullOrWhiteSpace(_profile.ApiProjectPath) : EnsureNavigationSourceReadiness());
         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         bool canNext = _pageIndex switch
@@ -1104,11 +1105,11 @@ public sealed partial class WizardForm : Form
                 _deploymentCts?.IsCancellationRequested != true && !_deploymentCancelConfirmationOpen;
         else
         {
-            _autoDeploy.Enabled = !DirectDotNetCompile && !IisUtilityOpen && CanNavigateInteractively() && CanAutoDeployStart() && _autoDeployAllowed;
+            _autoDeploy.Enabled = !DirectDotNetCompile && !IndependentUtilityOpen && CanNavigateInteractively() && CanAutoDeployStart() && _autoDeployAllowed;
             _autoDeploy.Text = _autoDeployAllowed ? "Auto Deploy" : "Auto Deploy: OFF";
         }
-        _autoDeploy.Visible = !DirectDotNetCompile && !IisUtilityOpen && !(_pageIndex == 5 && _databaseStageRequested);
-        if (IisUtilityOpen)
+        _autoDeploy.Visible = !DirectDotNetCompile && !IndependentUtilityOpen && !(_pageIndex == 5 && _databaseStageRequested);
+        if (IndependentUtilityOpen)
         {
             _next.Enabled = CanNavigateInteractively();
             _next.Text = "Return to workflow";
@@ -1128,7 +1129,7 @@ public sealed partial class WizardForm : Form
         // while keeping the shell's cancellation and log commands available.
         _content.Enabled = canNavigate;
         for (var index = 0; index < _stepLabels.Count; index++)
-            _stepLabels[index].Enabled = canNavigate && !IisUtilityOpen && StageApplicable(index);
+            _stepLabels[index].Enabled = canNavigate && !IndependentUtilityOpen && StageApplicable(index);
         UpdateStepIndicator();
         _stepIndicator.Text = WorkflowPositionCaption;
         if (_lockSourceAction is { IsDisposed: false } sourceLock) sourceLock.Enabled = canNavigate;
@@ -1210,7 +1211,7 @@ public sealed partial class WizardForm : Form
 
     private async Task AutoDeployAsync()
     {
-        if (!CanNavigateInteractively() || !_autoDeployAllowed || IisUtilityOpen) return;
+        if (!CanNavigateInteractively() || !_autoDeployAllowed || IndependentUtilityOpen) return;
         if (DirectDotNetCompile) { await RunDirectDotNetCompileAsync(); return; }
         // Auto Deploy joins the existing read-only worker instead of cancelling it.
         _autoDeployCts?.Dispose();
@@ -1415,6 +1416,7 @@ public sealed partial class WizardForm : Form
             return;
         }
         if (!CanNavigateInteractively()) return;
+        if (PrerequisiteUtilityOpen) { ReturnFromPrerequisiteUtility(); return; }
         if (IisUtilityOpen) { ReturnFromIisUtility(); return; }
         if (_pageIndex == 5 && _databaseStageRequested) { ShowPage(0); return; }
         if (DirectDotNetCompile && _pageIndex is (0 or 7))
@@ -1673,7 +1675,15 @@ public sealed partial class WizardForm : Form
     {
         // The IIS page owns its explicit inventory/port queries. Do not start
         // another full background target check for each field edit.
-        if (DirectDotNetCompile || _pageIndex == 3) return;
+        if (DirectDotNetCompile || IndependentUtilityOpen || _pageIndex == 3) return;
+        if (SkipRoutinePrerequisites)
+        {
+            // No cached-installer search, SDK/Node process or environment gate
+            // on repeat deployment. Actual build and leased IIS checks still run.
+            if (_backgroundVerifyCts is not null) CancelBackgroundVerification();
+            if (_environmentScanCts is not null) CancelEnvironmentScan();
+            return;
+        }
         if (!IsHandleCreated || IsDisposed || Disposing || _operationRunning || _dependencySyncRunning || _pageActionRunning ||
             (!allowNavigation && !CanNavigateInteractively()) ||
             !_navigationSourceReady || _navigationSourceKey != NavigationSourceKey() ||
@@ -1901,6 +1911,7 @@ public sealed partial class WizardForm : Form
         // matching operation. Entry to the page never starts a duplicate.
         if (_environmentScanTask is not { IsCompleted: false } || _environmentScanKey != CurrentEnvironmentKey())
         {
+            _environment.InvalidateToolchainReadiness();
             InvalidateEnvironmentEvidence();
             await ValidateTargetPage();
         }

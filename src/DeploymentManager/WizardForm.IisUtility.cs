@@ -23,11 +23,12 @@ public sealed partial class WizardForm
             string.Equals(Path.TrimEndingDirectorySeparator(_profile.HostingRoot), @"C:\inetpub\wwwroot", StringComparison.OrdinalIgnoreCase)));
 
     private string WorkflowPositionCaption => IisUtilityOpen ? "IIS Utility — independent of deployment workflow" :
+        PrerequisiteUtilityOpen ? "Prerequisite Utility — independent of deployment workflow" :
         $"Step {VisibleStageNumber(_pageIndex)} of {VisibleStageCount}";
 
     private void OpenIisUtility()
     {
-        if (!CanNavigateInteractively() || IisUtilityOpen) return;
+        if (!CanNavigateInteractively() || IndependentUtilityOpen) return;
         if (IsRemoteTarget)
         {
             MessageBox.Show(this, "IIS Utility manages this computer only. Remote IIS management is not supported.",

@@ -13,6 +13,8 @@ public sealed record IisAppPoolInfo(string Name, string State);
 public sealed class EnvironmentService
 {
     private readonly CommandRunner _runner;
+    private readonly MachineToolchainReadiness _toolchain = new();
+    internal void InvalidateToolchainReadiness() => _toolchain.Clear();
     public EnvironmentService(CommandRunner runner) => _runner = runner;
 
     public string GetWindowsDescription()
@@ -64,11 +66,19 @@ public sealed class EnvironmentService
     public Task<PrerequisiteState> CheckHostingBundleAsync(int major, CancellationToken ct = default)
         => Task.Run(() => CheckHostingBundle(major), ct);
 
-    public async Task<PrerequisiteState> CheckDotNetSdkAsync(int major)
+    public Task<PrerequisiteState> CheckDotNetSdkAsync(int major)
+    {
+        var executable = ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
+        var key = MachineToolchainReadiness.SdkKey(executable, major);
+        return _toolchain.ReadAsync(key, () => ProbeDotNetSdkAsync(executable, major));
+    }
+
+    private async Task<PrerequisiteState> ProbeDotNetSdkAsync(string executable, int major)
     {
         try
         {
-            var result = await _runner.RunAsync(ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe"), "--list-sdks");
+            var result = await _runner.RunAsync(executable, "--list-sdks");
+            if (result.ExitCode != 0) return new(false, "Missing/broken — dotnet SDK inventory failed.");
             var line = result.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .FirstOrDefault(x => x.TrimStart().StartsWith(major + ".", StringComparison.OrdinalIgnoreCase));
             return line is null
@@ -78,13 +88,20 @@ public sealed class EnvironmentService
         catch (Exception ex) { InternalDiagnostics.Record(ex, "Check .NET SDK"); return new(false, $"Missing — dotnet.exe / .NET {major} SDK was not found."); }
     }
 
-    public async Task<PrerequisiteState> CheckNodeAsync(bool required)
+    public Task<PrerequisiteState> CheckNodeAsync(bool required)
     {
-        if (!required) return new(true, "Not required — no package.json was detected in this source.");
+        if (!required) return Task.FromResult(new PrerequisiteState(true, "Not required — no package.json was detected in this source."));
+        var node = ResolveExecutable("node.exe", @"C:\Program Files\nodejs\node.exe");
+        var npm = ResolveExecutable("npm.cmd", @"C:\Program Files\nodejs\npm.cmd");
+        return _toolchain.ReadAsync(MachineToolchainReadiness.NodeKey(node, npm), () => ProbeNodeAsync(node, npm));
+    }
+
+    private async Task<PrerequisiteState> ProbeNodeAsync(string nodeExecutable, string npmExecutable)
+    {
         try
         {
-            var node = await _runner.RunAsync(ResolveExecutable("node.exe", @"C:\Program Files\nodejs\node.exe"), "--version");
-            var npm = await _runner.RunAsync(ResolveExecutable("npm.cmd", @"C:\Program Files\nodejs\npm.cmd"), "--version");
+            var node = await _runner.RunAsync(nodeExecutable, "--version");
+            var npm = await _runner.RunAsync(npmExecutable, "--version");
             if (node.ExitCode == 0 && npm.ExitCode == 0)
                 return new(true, $"Installed — Node {node.Output.Trim()}, npm {npm.Output.Trim()}.");
             return new(false, "Missing/broken — Node.js or npm is not working.");

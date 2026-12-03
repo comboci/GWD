@@ -84,6 +84,11 @@ public static partial class GenericSourceDiscovery
         ((xml.Attribute("Sdk")?.Value??"").Split(';').Any(v=>Paths.Equals(v.Trim(),sdk))||
         xml.Elements().Any(e=>e.Name.LocalName=="Sdk"&&Paths.Equals((string?)e.Attribute("Name"),sdk)));
 
+    // A selected literal SDK web project is sufficient for the standard engine.
+    // Do not re-enumerate the source tree or run a technology/package preflight.
+    internal static bool IsExplicitAspNetCoreProject(string project)
+        => HasSdk(ProjectXml(project), "Microsoft.NET.Sdk.Web");
+
     private static bool HasModernFrameworkDeclaration(XElement project)=>
         project.Descendants().Any(e=>e.Name.LocalName is "TargetFramework" or "TargetFrameworks");
 

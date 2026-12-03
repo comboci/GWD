@@ -597,6 +597,7 @@ public sealed partial class WizardForm : Form
         projectMenu.DropDownItems.Add(new ToolStripMenuItem("Manage Projects...", null, async (_, _) => await ManageProjectsAsync()));
         projectMenu.DropDownItems.Add(new ToolStripMenuItem("Export Profile Copy...", null, (_, _) => ExportProfileCopy()));
         projectMenu.DropDownItems.Add(new ToolStripMenuItem("Project Settings...", null, (_, _) => OpenProjectSettings()));
+        AddStandardFolderPublishMenu(projectMenu);
         var autoPolicy = new ToolStripMenuItem("Auto Deploy enabled") { CheckOnClick = false };
         autoPolicy.Click += (_, _) => { if (CanNavigateInteractively()) { _autoDeployAllowed = !_autoDeployAllowed; UpdateNavigationState(); } };
         projectMenu.DropDownOpening += (_, _) => { autoPolicy.Checked = _autoDeployAllowed; autoPolicy.Enabled = CanNavigateInteractively(); };

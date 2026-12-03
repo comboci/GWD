@@ -20,6 +20,7 @@ assert(settings.includes('k.Equals("GitVerification", StringComparison.OrdinalIg
 assert(service.includes('VerifyBuildSourceIdentity(profile)') && service.includes('RequireUnchangedLocalInputs(profile.SourceFolder, directInputs, finalDirectInputs)'));
 assert(local.includes('Authored or unqualified local input changed during compilation:'));
 assert(app('Services/WorkspaceSynchronizer.cs').includes('".git"'), 'Repository metadata must remain excluded from copy/fingerprint');
-assert(app('Services/DeploymentService.CompileOnly.cs').includes('BuildRestoreProperties(profile)'));
+assert(app('Services/DeploymentService.CompileOnly.cs').includes('CompileStandardDotNetAsync(selected,') &&
+    app('Services/DeploymentService.StandardDotNet.cs').includes('BuildRestoreProperties(profile)'));
 assert(!read('DeploymentManager.Cli/Program.cs').includes('settings.GitVerification'));
 console.log('Source guards only; no compiler or Git process executed.');

@@ -37,7 +37,7 @@ internal static class CliApplication
                 return 0;
             }
             AppContext.SetSwitch("Switch.Microsoft.Data.SqlClient.UseManagedNetworkingOnWindows", true);
-            if (parsed.Has("performance-baseline") && parsed.Command is ("publish" or "deploy") && !parsed.Has("dry-run"))
+            if (parsed.Has("performance-baseline") && parsed.Command is ("compile" or "publish-folder" or "publish" or "deploy") && !parsed.Has("dry-run"))
             {
                 baseline = OperationPerformanceBaseline.Begin("CLI " + parsed.Command);
                 baseline.MarkPhase("Profile loading / validation");
@@ -114,6 +114,10 @@ internal static class CliApplication
             return CliResult.Ok("projects list", null, new() { ["projects"] = projects });
         }
 
+        if (args.Command is "compile" or "publish-folder" ||
+            (args.Command == "publish" && args.Has("artifact-only")))
+            return await RunStandardArtifactCommandAsync(appData, args);
+
         var projectName = RequireProject(args);
         if (args.Command == "project" && args.Subcommand == "import-source")
         {
@@ -151,6 +155,73 @@ internal static class CliApplication
             return await RollbackAsync(profile, args);
         }
         throw new CliFailure(2, "Unknown command. Use --help for supported commands.");
+    }
+
+    // The explicit standard commands bypass deployment validation, the
+    // cleanup-operation lease, IIS/SQL placement and the legacy publish route.
+    private static async Task<CliResult> RunStandardArtifactCommandAsync(AppDataService appData, Arguments args)
+    {
+        if (args.Has("dry-run")) throw new CliFailure(2, "Standard artifact commands do not support --dry-run.");
+        args.RequireOnlyOptions("project", "source", "startup-project", "dependency-mode", "configuration",
+            "framework", "runtime", "self-contained", "output", "result-file", "performance-baseline", "artifact-only");
+        if (args.Has("artifact-only") && args.Command != "publish")
+            throw new CliFailure(2, "--artifact-only is an alias option for publish only.");
+        bool explicitSource = args.Has("source") || args.Has("startup-project");
+        DeploymentProfile profile;
+        if (explicitSource)
+        {
+            if (args.Has("project") || string.IsNullOrWhiteSpace(args.Get("source")) || string.IsNullOrWhiteSpace(args.Get("startup-project")))
+                throw new CliFailure(2, "Supply both --source and --startup-project as absolute paths, without --project.");
+            profile = new DeploymentProfile
+            {
+                SourceFolder = args.Get("source")!,
+                ApiProjectPath = args.Get("startup-project")!,
+                ApplicationName = Path.GetFileNameWithoutExtension(args.Get("startup-project")!) ?? "Selected project"
+            };
+        }
+        else
+        {
+            var name = RequireProject(args);
+            profile = appData.LoadProjectProfile(name) ?? throw new CliFailure(9, "Managed project was not found: " + name);
+        }
+        string? Value(string option)
+        {
+            if (!args.Has(option)) return null;
+            return !string.IsNullOrWhiteSpace(args.Get(option)) ? args.Get(option) :
+                throw new CliFailure(2, "--" + option + " requires a value.");
+        }
+        bool? selfContained = null;
+        if (Value("self-contained") is { } value)
+        {
+            if (!bool.TryParse(value, out var parsed)) throw new CliFailure(2, "--self-contained must be true or false.");
+            selfContained = parsed;
+        }
+        var options = new StandardDotNetOptions(Value("dependency-mode") ?? "Neutral", Value("configuration"),
+            Value("framework"), Value("runtime"), selfContained);
+        var (runner, deployment, _) = CreateEngine();
+        runner.Output += line => Console.Error.WriteLine(Redact(line));
+        OperationPerformanceBaseline.Current?.MarkPhase("Standard artifact production");
+        var publish = args.Command != "compile";
+        try
+        {
+            var result = publish
+                ? await deployment.PublishStandardDotNetAsync(profile, options)
+                : await deployment.CompileStandardDotNetAsync(profile, options);
+            return CliResult.Ok(args.Command, profile.ApplicationName, new()
+            {
+                ["configuration"] = result.Configuration, ["dependencyMode"] = result.DependencyMode,
+                ["sourcePath"] = result.SourceRoot, ["projectPath"] = result.ProjectPath,
+                ["publishPath"] = result.PublishPath, ["compilerExitCode"] = result.ExitCode,
+                ["requestedFramework"] = result.RequestedFramework, ["requestedRuntime"] = result.RequestedRuntime,
+                ["requestedSelfContained"] = result.RequestedSelfContained,
+                ["deploymentPerformed"] = false
+            });
+        }
+        catch (StandardDotNetCommandException ex)
+        {
+            // Preserve the actual compiler exit code; no hidden retry or Full promotion.
+            return CliResult.Fail(args.Command, profile.ApplicationName, Redact(ex.Message), ex.ExitCode);
+        }
     }
 
     private static async Task<CliResult> ValidateResultAsync(DeploymentProfile profile, bool requireAdministrator, bool requireIisSite, string operation)
@@ -586,6 +657,13 @@ DeploymentManager.exe project import-source --project "My Web App" --zip "D:\Sou
 DeploymentManager.exe project show --project "My Web App" --output json
 DeploymentManager.exe validate --project "My Web App" --output json
 DeploymentManager.exe publish --project "My Web App" --output json
+DeploymentManager.exe compile --project "My Web App" --output json
+DeploymentManager.exe publish-folder --project "My Web App" --output json
+  Standard compile/publish-folder: use --project or both --source ABS_ROOT --startup-project ABS_CSPROJ.
+  Options: --dependency-mode Neutral|Hybrid|Online|"Offline Only" (default Neutral),
+  --configuration Debug|Release, --framework TFM, --runtime RID, --self-contained true|false.
+  publish-folder produces a separate fresh GWD artifact; does not transfer files or activate IIS.
+  publish --artifact-only is equivalent to publish-folder; ordinary publish is unchanged.
 DeploymentManager.exe deploy --project "My Web App" --mode full|fast --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] [--confirm-overlay-target EXACT_HOSTING_FOLDER] --output json
   The overlay option explicitly allows replacement of conflicting publish paths in the matching dedicated application; protected and unmatched files remain untouched.
 DeploymentManager.exe status --project "My Web App" --output json
@@ -598,7 +676,7 @@ DeploymentManager.exe backups plan --root "C:\Deploy" [--keep 5] [--min-age-days
   Read-only stdout report; --result-file is ignored for backups plan.
 
 Optional: --result-file "C:\Temp\deploy-result.json"
-For publish or deploy (not dry-run), add --performance-baseline --output json
+For compile, publish-folder, publish or deploy (not dry-run), add --performance-baseline --output json
 to include observed operation phases, runner invocations and IIS journal timings. No extra process is launched.
 """.Replace("{VERSION}", Version.Split('.')[0]);
 }
@@ -611,6 +689,12 @@ internal sealed class Arguments
     public string? Project => Get("project");
     public string? Get(string name) => _options.TryGetValue(name, out var value) ? value : null;
     public bool Has(string name) => _options.ContainsKey(name);
+    public void RequireOnlyOptions(params string[] allowed)
+    {
+        foreach (var name in _options.Keys)
+            if (!allowed.Contains(name, StringComparer.OrdinalIgnoreCase))
+                throw new CliFailure(2, "Unsupported option for standard artifact production: --" + name);
+    }
     public static Arguments Parse(string[] args)
     {
         var result = new Arguments { Command = args.FirstOrDefault()?.ToLowerInvariant() ?? "" };

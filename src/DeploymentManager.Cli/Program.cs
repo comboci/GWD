@@ -212,21 +212,8 @@ internal static class CliApplication
         {
             previousSitePath = await deployment.GetSitePhysicalPathAsync(profile);
             deployment.ValidatePreviousPayloadBackupPolicy(profile, previousSitePath);
-            if (profile.CreateBackupBeforeDeployment && !deployment.IsFullRedeployRecovery)
-            {
-                // Validate legacy backup storage before stopping IIS.
-                await deployment.PrepareLegacyFileBackupRootAsync(profile,ProjectBackupRoot(profile));
-                deployment.IisStage("STOP", "RUNNING");
-                await deployment.StopSiteForDeploymentAsync(profile);
-                deployment.IisStage("STOP", "PASS");
-
-                preparationPhase = "backup";
-                deployment.IisStage("BACKUP", "RUNNING");
-                backup = CreateBackup(profile);
-                // Shared activation preserves literal production settings and
-                // validates release integrity; CLI must not apply wildcard overlays.
-                deployment.IisStage("BACKUP", "PASS");
-            }
+            // ActivateStagingAsync owns STOP and the application backup for both
+            // GUI and CLI. Never create an additional CLI snapshot here.
             // Recovery uses the shared engine's prevalidated staging and owned,
             // SHA256-verified backup before any STOP or payload replacement.
         }
@@ -249,7 +236,7 @@ internal static class CliApplication
         try
         {
             target = await deployment.ActivateStagingAsync(profile, stage);
-            if (deployment.IsFullRedeployRecovery) backup = deployment.CurrentVerifiedBackup ?? backup;
+            backup = deployment.CurrentVerifiedBackup ?? backup;
             deployment.IisStage("CONFIGURE", "RUNNING");
             await deployment.ConfigureIisAsync(profile, target);
             deployment.IisStage("CONFIGURE", "PASS");
@@ -503,7 +490,19 @@ internal static class CliApplication
     }
 
     private static CliResult ListBackups(DeploymentProfile profile) => CliResult.Ok("backups list", profile.ApplicationName, new() { ["backups"] = GetBackups(profile).Select(x => new { path = x, version = DetectVersion(x), createdUtc = Directory.GetCreationTimeUtc(x) }).ToArray() });
-    private static IEnumerable<string> GetBackups(DeploymentProfile profile) => Directory.Exists(ProjectBackupRoot(profile)) ? Directory.EnumerateDirectories(ProjectBackupRoot(profile)).Where(path => !Path.GetFileName(path).StartsWith(".incomplete-", StringComparison.OrdinalIgnoreCase) && File.Exists(path + ".complete.json")).OrderByDescending(Directory.GetCreationTimeUtc) : [];
+    private static IEnumerable<string> GetBackups(DeploymentProfile profile)
+    {
+        // Include valid historical CLI backups alongside shared-engine backups.
+        // Neither recovery points nor database backups are application releases.
+        var root = ProjectBackupRoot(profile);
+        var previousEngineRoot = Path.Combine(profile.DeploymentRoot, "Backups", SafeName(profile.ApplicationName));
+        return new[] { root, DeploymentService.GetApplicationBackupRoot(profile), previousEngineRoot }
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(Directory.Exists).SelectMany(path => Directory.EnumerateDirectories(path))
+            .Where(path => !Path.GetFileName(path).StartsWith(".incomplete-", StringComparison.OrdinalIgnoreCase)
+                && File.Exists(path + ".complete.json"))
+            .OrderByDescending(Directory.GetCreationTimeUtc);
+    }
     private static string ProjectBackupRoot(DeploymentProfile p)
     {
         var name = SafeName(p.ApplicationName);
@@ -513,40 +512,6 @@ internal static class CliApplication
         if (!DeploymentPathSafety.Contains(root, project) || root.Equals(project, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Backup project folder escapes its root.");
         return project;
-    }
-
-    private static string CreateBackup(DeploymentProfile profile)
-    {
-        if (!profile.CreateBackupBeforeDeployment)
-            throw new InvalidOperationException("Backup disabled by project policy.");
-        if (!Directory.Exists(profile.HostingRoot)) throw new DirectoryNotFoundException("Hosted site folder was not found: " + profile.HostingRoot);
-        var root = ProjectBackupRoot(profile);
-        Directory.CreateDirectory(root);
-        var path = Path.Combine(root, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + SafeName(DetectVersion(profile.HostingRoot) ?? "unknown") + "-" + Guid.NewGuid().ToString("N"));
-        var staging = Path.Combine(root, ".incomplete-" + Path.GetFileName(path));
-        var inventory = BackupIntegrity.Capture(profile.HostingRoot);
-        BackupIntegrity.CopyNewTree(profile.HostingRoot, staging,validateDestinationDirectory:DeploymentService.RequirePrivateBackupDirectory);
-        // Equal file counts and aggregate sizes cannot establish a recoverable backup.
-        // Compare each relative path and its SHA256 before permitting deployment.
-        var sourceFiles = Directory.EnumerateFiles(profile.HostingRoot, "*", SearchOption.AllDirectories)
-            .ToDictionary(file => Path.GetRelativePath(profile.HostingRoot, file), StringComparer.OrdinalIgnoreCase);
-        var backupFiles = Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories)
-            .ToDictionary(file => Path.GetRelativePath(staging, file), StringComparer.OrdinalIgnoreCase);
-        if (sourceFiles.Count == 0 || sourceFiles.Count != backupFiles.Count)
-            throw new IOException("Backup verification failed: file count does not match the hosted site.");
-        foreach (var (relative, sourceFile) in sourceFiles)
-        {
-            if (!backupFiles.TryGetValue(relative, out var backupFile)
-                || new FileInfo(sourceFile).Length != new FileInfo(backupFile).Length
-                || !string.Equals(WorkspaceSynchronizer.Hash(sourceFile), WorkspaceSynchronizer.Hash(backupFile), StringComparison.Ordinal))
-                throw new IOException("Backup verification failed: missing or mismatched file: " + relative);
-        }
-        BackupIntegrity.Verify(staging, inventory);
-        BackupIntegrity.Verify(profile.HostingRoot, inventory);
-        Directory.Move(staging, path);
-        BackupIntegrity.Verify(path,inventory);
-        BackupIntegrity.Complete(path, profile.ApplicationName, profile.HostingRoot, inventory);
-        return path;
     }
 
     private static void ValidatePublishedOutput(DeploymentProfile profile, string stage)

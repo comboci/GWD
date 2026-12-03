@@ -7,6 +7,22 @@ public static class BackupIntegrity
 {
     public sealed record Manifest(string Id, string Project, string Target, Dictionary<string, string> Inventory);
 
+    // Older shared-engine backups predate the CLI's project/id fields. Their
+    // real attempt id and exact target are still mandatory; this compatibility
+    // reader grants manual restore authority only, never automatic deletion.
+    private sealed record StoredManifest(string? Id, string? Project, string Target,
+        Dictionary<string, string> Inventory, string? AttemptId = null);
+
+    private static Manifest ReadCompatibleManifest(StoredManifest stored, string project, string target)
+    {
+        var legacy = stored.Id is null && stored.Project is null;
+        var manifest = legacy
+            ? new Manifest(stored.AttemptId ?? "", project, stored.Target, stored.Inventory)
+            : new Manifest(stored.Id ?? "", stored.Project ?? "", stored.Target, stored.Inventory);
+        RequireIdentity(manifest, project, target);
+        return manifest;
+    }
+
     public static Dictionary<string, string> Capture(string root)
     {
         DeploymentPathSafety.RequirePlainTree(root);
@@ -93,9 +109,8 @@ public static class BackupIntegrity
     public static Manifest Require(string backup, string project, string target)
     {
         DeploymentPathSafety.RequireSeparate(backup, target);
-        using var receipt=RecoveryReceiptLease<Manifest>.Open(backup+".complete.json");
-        var manifest=receipt.Value;
-        RequireIdentity(manifest,project,target);
+        using var receipt=RecoveryReceiptLease<StoredManifest>.Open(backup+".complete.json");
+        var manifest=ReadCompatibleManifest(receipt.Value,project,target);
         Verify(backup, manifest.Inventory);
         return manifest;
     }
@@ -107,9 +122,8 @@ public static class BackupIntegrity
         DeploymentPathSafety.RequireSeparate(backup,target);
         DeploymentPathSafety.RequireSeparate(prepared,target);
         DeploymentPathSafety.RequireSeparate(prepared,backup);
-        using var receipt=RecoveryReceiptLease<Manifest>.Open(backup+".complete.json");
-        var manifest=receipt.Value;
-        RequireIdentity(manifest,project,target);
+        using var receipt=RecoveryReceiptLease<StoredManifest>.Open(backup+".complete.json");
+        var manifest=ReadCompatibleManifest(receipt.Value,project,target);
         Verify(backup,manifest.Inventory);
         CopyNewTree(backup,prepared,ct);
         Verify(prepared,manifest.Inventory);

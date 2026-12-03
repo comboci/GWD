@@ -21,7 +21,7 @@ public sealed partial class DeploymentService
         var profile=selection.SnapshotForHealth();
         profile.SqlPassword="";profile.SqlCredentialConfigured=false;
         profile.BuildMode="Full IIS Deploy";
-        PortfolioDeployment.RequireGenericTarget(profile);
+        ProjectDeploymentRouter.RequireGenericSource(profile);
         if(string.Equals(profile.GitSourceVerificationMode,"Strict",StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Strict Git provenance remains supported by the established deployment pipeline; this new package-only path requires equivalent provenance integration before it can run in Strict mode.");
         var root=DeploymentPathSafety.Normalize(Path.GetFullPath(profile.SourceFolder));

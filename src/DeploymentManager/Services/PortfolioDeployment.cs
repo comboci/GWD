@@ -2,16 +2,16 @@ using GenericWeb.DeploymentManager.Models;
 
 namespace GenericWeb.DeploymentManager.Services;
 
-// Separate adapter for the Portfolio HTTP-only, pre-provisioned/least-privilege
-// deployment contract. Never route it through the generic SQL db_owner path.
+// Legacy request DTO retained for callers loading old operation descriptions.
+// Execution is retired; technology-based deployment owns the runtime path.
 public sealed record PortfolioDeploymentRequest
 {
     public string Operation { get; init; } = "Validate";
     public bool Apply { get; init; }
     public string PackageFolder { get; init; } = "";
-    public string HostingRoot { get; init; } = @"D:\NSPPortfolio";
-    public string DataRoot { get; init; } = @"D:\NSPPortfolioData";
-    public string BackupRoot { get; init; } = @"D:\NSPPortfolioBackups";
+    public string HostingRoot { get; init; } = "";
+    public string DataRoot { get; init; } = "";
+    public string BackupRoot { get; init; } = "";
     public string DatabaseProvider { get; init; } = "SqlServer";
     public string SqlInstance { get; init; } = "localhost";
     public string DatabaseCreationPolicy { get; init; } = "SQL Server default";
@@ -41,23 +41,11 @@ public static class PortfolioDeployment
     public const int Port = 5088;
     public const string ResourcePrefix = "Gwd.Portfolio.";
     public static readonly string[] Operations = ["Validate","Install","InitializeSql","Activate","Update","FastUpdate","Health","Rollback","Backup","RestoreDrill"];
-    private static readonly string[] ScriptFiles = [
-        "Invoke-PortfolioOperation.ps1","NSPPortfolio.Common.ps1","NSPPortfolio.Sql.ps1",
-        "Install-NSPPortfolioIis.ps1","Initialize-NSPPortfolioSql.ps1","Activate-NSPPortfolioRelease.ps1",
-        "Backup-NSPPortfolio.ps1","Test-NSPPortfolioRestore.ps1",
-        "NSPPortfolio.SQLite.ps1","Gwd.SQLiteBackup.ps1","Invoke-NSPPortfolioSqliteRecovery.ps1",
-        "Sql/001_baseline.sql","Sql/002_workspace_receipts.sql","Sql/003_page_assets.sql"];
-    public static bool IsReservedTarget(DeploymentProfile profile) =>
-        string.Equals(profile.ApplicationName,Site,StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(profile.SiteName,Site,StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(profile.AppPoolName,Pool,StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(profile.DatabaseName,Site,StringComparison.OrdinalIgnoreCase);
-    public static void RequireGenericTarget(DeploymentProfile profile)
-    {
-        if(IsReservedTarget(profile))
-            throw new InvalidOperationException("Reserved HTTP Schema 3 target requires its detected contract adapter in the standard deployment stages. Generic deploy/SQL preparation is blocked.");
+    // Kept as a compatibility entry point for older callers. Project names
+    // never reserve IIS targets or select a product-specific engine.
+    public static bool IsReservedTarget(DeploymentProfile profile) => false;
+    public static void RequireGenericTarget(DeploymentProfile profile) =>
         ProjectDeploymentRouter.RequireGenericSource(profile);
-    }
     public static bool ValidActiveProof(string? value)=>value is not null&&
         System.Text.RegularExpressions.Regex.IsMatch(value,@"\A[1-9][0-9]*\|0\.4\.[0-9]+-[a-f0-9]{12}\|(Started|Stopped)\|(Started|Stopped)\z",
             System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -120,30 +108,8 @@ public static class PortfolioDeployment
     }
 
     public static string WriteEmbeddedScripts(string directory) =>
-        TrustedContractScriptRunner.WriteResources(directory,typeof(PortfolioDeployment).Assembly,ResourcePrefix,ScriptFiles,ScriptFiles[0]);
+        throw new NotSupportedException("Product deployment scripts are no longer part of GWD. Select the project's standard technology workflow.");
 
-    public static Task RunAsync(PortfolioDeploymentRequest request,IProgress<string> progress)
-    {
-        ValidateRequest(request);
-        // Enforce the same exclusive local path safety used by the generic
-        // engine at the actual script boundary, including direct API callers.
-        if(request.Operation!="Validate")
-        {
-            var roots=new[]{request.HostingRoot,request.DataRoot,request.BackupRoot};
-            foreach(var root in roots)_=DeploymentPathSafety.RequireExclusiveLocalTarget(root);
-            for(int i=0;i<roots.Length;i++)for(int j=i+1;j<roots.Length;j++)
-                DeploymentPathSafety.RequireSeparate(roots[i],roots[j]);
-        }
-        if(request.Operation is "Validate" or "Install" or "Update" or "FastUpdate")
-            _=DeploymentPathSafety.RequireExclusiveLocalTarget(request.PackageFolder);
-        if(request.Operation=="RestoreDrill")
-        {
-            _=DeploymentPathSafety.RequireExclusiveLocalTarget(request.BackupFolder);
-            _=DeploymentPathSafety.RequireExclusiveLocalTarget(request.RestoreRoot);
-            foreach(var path in new[]{request.HostingRoot,request.DataRoot,request.BackupRoot,request.BackupFolder})
-                DeploymentPathSafety.RequireSeparate(request.RestoreRoot,path);
-        }
-        return TrustedContractScriptRunner.RunAsync(request,request.Apply,progress,typeof(PortfolioDeployment).Assembly,
-            ResourcePrefix,ScriptFiles,ScriptFiles[0],"PORTFOLIO_OPERATION_OK "+request.Operation+" apply="+request.Apply);
-    }
+    public static Task RunAsync(PortfolioDeploymentRequest request,IProgress<string> progress) =>
+        Task.FromException(new NotSupportedException("Product deployment operations are no longer supported. Use standard build, publish and IIS deployment; application-specific release requirements must be resolved by the application."));
 }

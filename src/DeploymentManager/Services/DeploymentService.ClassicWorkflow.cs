@@ -43,14 +43,13 @@ public sealed partial class DeploymentService
         _=ValidateClassicHealthPath(profile.HealthPath);
         if(profile.TargetMode!="Local Server"||!new EnvironmentService(new CommandRunner()).IsLocalTarget(profile.TargetHost)||
             profile.DeploymentLayout!="Single Folder"||profile.UseDefaultIisWebsite||
-            !profile.CreateBackupBeforeDeployment||!profile.KeepPreviousDeploymentForRollback||
             !string.Equals(profile.ApiVersionContractMode,"Compatible",StringComparison.OrdinalIgnoreCase)||
             !string.Equals(profile.UiVersionContractMode,"Compatible",StringComparison.OrdinalIgnoreCase)||
             !string.IsNullOrWhiteSpace(profile.DataProtectionKeyRingPath)||profile.DataProtectionRequiresUserProfile||
             (profile.PreserveProductionDirectories??[]).Any(x=>!string.IsNullOrWhiteSpace(x))||
             (profile.PreserveProductionFiles??[]).Any(x=>!string.IsNullOrWhiteSpace(x)&&
                 !new[]{"appsettings.json","appsettings.Production.json"}.Contains(x,StringComparer.OrdinalIgnoreCase)))
-            throw new IOException("Classic deployment requires dedicated local Single Folder site, backup/rollback, Compatible version modes and external mutable data; custom configuration preservation is not qualified.");
+            throw new IOException("Classic deployment requires dedicated local Single Folder site, Compatible version modes and external mutable data; custom configuration preservation is not qualified.");
         if(DatabaseContract.NeedsSql(profile)&&(!profile.UseWindowsAuthentication||
             SqlServerService.LocalSaRecoveryInstance(profile.SqlInstance) is null||string.IsNullOrWhiteSpace(profile.ConnectionStringName)))
             throw new IOException("Classic SQL requires existing local SQL Server, named connection and Windows Authentication; runtime pool identity must be provisioned independently.");

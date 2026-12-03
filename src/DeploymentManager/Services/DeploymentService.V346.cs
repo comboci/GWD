@@ -32,9 +32,9 @@ public sealed partial class DeploymentService
         var dotnet = EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
         var client = profile.RequiresNode ? FindClientFolder(profile)
             ?? throw new IOException("Node.js is required but no associated frontend was found.") : null;
-        // Offline Only keeps the explicit local-only dependency owner instead
-        // of invoking a project npm target that might download packages.
-        var projectOwnsFrontend = client is not null && !profile.OfflineBuild && HasProjectOwnedLocalFrontend(profile);
+        // Dependency policy must not change who owns the frontend build.
+        // Commands inside the project target remain project-owned commands.
+        var projectOwnsFrontend = client is not null && HasProjectOwnedLocalFrontend(profile);
         var gwdOwnsFrontend = client is not null && !projectOwnsFrontend;
         if (gwdOwnsFrontend)
         {

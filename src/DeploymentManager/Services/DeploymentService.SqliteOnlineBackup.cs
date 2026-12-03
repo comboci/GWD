@@ -9,7 +9,7 @@ public sealed partial class DeploymentService
     private IisDeploymentAttempt BeginSqliteDatabaseOnlyLease(DeploymentProfile profile)
     {
         if(_iisAttempt is {IsDisposed:false})throw new IOException("Another deployment attempt is active.");
-        PortfolioDeployment.RequireGenericTarget(profile);
+        ProjectDeploymentRouter.RequireGenericSource(profile);
         if(profile.TargetMode!="Local Server"||!new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost)||profile.UseDefaultIisWebsite)
             throw new IOException("SQLite online backup requires a dedicated local IIS project.");
         ValidateDeploymentPaths(profile);
@@ -84,10 +84,10 @@ public sealed partial class DeploymentService
         var folder=NewPrivateOnlineFolder(root);
         var snapshot=DeploymentPathSafety.RelativeFile(folder,SqliteOnlineBackupContract.SnapshotName);
         lease.Observe("SQLITE_DATABASE_ONLY_ONLINE_INTENT "+folder);
-        // Same trusted, product-independent native Backup API used by Portfolio.
+        // Product-independent native SQLite Backup API.
         // The script receives only paths; no arbitrary script, SQL or user command.
         await TrustedContractScriptRunner.RunAsync(new OnlineSnapshotRequest(source,snapshot),true,
-            new InlineOnlineProgress(_runner.Report),typeof(DeploymentService).Assembly,"Gwd.Portfolio.",
+            new InlineOnlineProgress(_runner.Report),typeof(DeploymentService).Assembly,"Gwd.DatabaseTools.",
             new[]{"Invoke-GwdSqliteOnlineBackup.ps1","Gwd.SQLiteBackup.ps1"},"Invoke-GwdSqliteOnlineBackup.ps1",
             "GWD_SQLITE_ONLINE_SNAPSHOT_OK");
         ct.ThrowIfCancellationRequested();
@@ -117,7 +117,7 @@ public sealed partial class DeploymentService
     public SqliteOnlineBackupInspection InspectSqliteOnlineBackup(DeploymentProfile selection,string folder,CancellationToken ct=default)
     {
         var profile=selection.SnapshotForHealth();
-        PortfolioDeployment.RequireGenericTarget(profile);
+        ProjectDeploymentRouter.RequireGenericSource(profile);
         folder=SqliteOnlineBackupContract.RequireFolder(profile,folder);
         RequirePrivateRecoveryDirectory(folder);
         using var receipt=RecoveryReceiptLease<SqliteOnlineBackupManifest>.Open(

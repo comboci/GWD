@@ -1072,7 +1072,7 @@ public sealed partial class DeploymentService
 
     public async Task<string> PublishAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
-        PortfolioDeployment.RequireGenericTarget(profile);
+        ProjectDeploymentRouter.RequireGenericSource(profile);
         _v345CreatedStage = null;
         _v345DisposableStage = null;
         _v345StageEntries = null;
@@ -1407,7 +1407,7 @@ public sealed partial class DeploymentService
             throw new FileNotFoundException("ASP.NET Core project was not found.", profile.ApiProjectPath);
 
         // A literal project-owned Build target is the sole frontend owner on direct publish.
-        var projectOwnsFrontend = directCheckout && profile.RequiresNode && !profile.OfflineBuild && HasProjectOwnedLocalFrontend(profile);
+        var projectOwnsFrontend = profile.RequiresNode && HasProjectOwnedLocalFrontend(profile);
         if (projectOwnsFrontend) trace.AddSkipped("GWD frontend build", "MSBuild owns the explicitly declared frontend target.");
         // Otherwise preserve the existing explicit GWD frontend-owner contract.
         if (profile.RequiresNode && !projectOwnsFrontend)
@@ -2388,7 +2388,7 @@ public sealed partial class DeploymentService
 
     public async Task<OfflinePackageValidation> PrepareOfflinePackageAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
-        PortfolioDeployment.RequireGenericTarget(profile);
+        ProjectDeploymentRouter.RequireGenericSource(profile);
         if (NormalizeDependencyMode(profile.DependencyResolutionMode) == "Online")
             return new(true, "Online mode: offline repository preparation skipped.");
         if (NormalizeDependencyMode(profile.DependencyResolutionMode) == "Neutral")
@@ -2436,7 +2436,7 @@ public sealed partial class DeploymentService
 
     public async Task<OfflinePackageValidation> ValidateOfflinePackageAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
-        PortfolioDeployment.RequireGenericTarget(profile);
+        ProjectDeploymentRouter.RequireGenericSource(profile);
         if (!IsOfflineOnly(profile))
             return new(false, $"Offline readiness validation was skipped because Dependency Mode is {NormalizeDependencyMode(profile.DependencyResolutionMode)}.");
         return await ValidateOfflinePackageCoreAsync(profile, ct);
@@ -2744,13 +2744,15 @@ public sealed partial class DeploymentService
         Directory.CreateDirectory(Path.GetDirectoryName(target) ?? profile.HostingRoot);
         if (profile.CreateBackupBeforeDeployment && string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) && Directory.Exists(target))
         {
+            await PrepareLegacyFileBackupRootAsync(profile, GetRollbackRoot(profile), ct);
             var inventory = CaptureRecoveryInventory(target, ct);
-            BackupIntegrity.CopyNewTree(target, rollback, ct);
+            BackupIntegrity.CopyNewTree(target, rollback, ct, RequirePrivateBackupDirectory);
             VerifyRecoveryInventory(rollback, inventory, ct);
             VerifyRecoveryInventory(target, inventory, ct);
             // The sidecar is outside the payload. Incomplete copies never become active
             // rollback sources, even when their directory already exists.
-            var manifest = new RecoveryBackup(_iisAttempt!.Id, Path.GetFullPath(target), inventory);
+            var manifest = new RecoveryBackup(_iisAttempt!.Id, Path.GetFullPath(target), inventory,
+                Guid.NewGuid().ToString("N"), profile.ApplicationName);
             _activeRollbackManifestSha = RecoveryPointContract.WriteComplete(rollback + ".complete.json", manifest);
             _activeRollbackFolder = rollback;
             _iisAttempt.Observe($"BACKUP_COMPLETE path={rollback}; manifest={rollback}.complete.json");
@@ -3510,12 +3512,16 @@ public sealed partial class DeploymentService
         => _activeRollbackFolder ?? string.Empty; // Never adopt an unrelated or historical backup.
 
     private static string GetRollbackRoot(DeploymentProfile profile)
-        => Path.Combine(profile.DeploymentRoot, "Backups", SanitizeFolderName(profile.ApplicationName));
+        => GetApplicationBackupRoot(profile);
+
+    public static string GetApplicationBackupRoot(DeploymentProfile profile)
+        => DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(
+            DeploymentPathSafety.RequireExclusiveLocalTarget(profile.BackupRoot),
+            SanitizeFolderName(profile.ApplicationName), "ApplicationBackups"));
 
     private static string CreateUniqueRollbackFolder(DeploymentProfile profile)
     {
         var root = GetRollbackRoot(profile);
-        Directory.CreateDirectory(root);
         var id = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "-" + Guid.NewGuid().ToString("N")[..8];
         return Path.Combine(root, id);
     }
@@ -4408,7 +4414,8 @@ public sealed partial class DeploymentService
         }
     }
 
-    private sealed record RecoveryBackup(string AttemptId, string Target, Dictionary<string, string> Inventory);
+    private sealed record RecoveryBackup(string AttemptId, string Target, Dictionary<string, string> Inventory,
+        string? Id = null, string? Project = null);
 
     private RecoveryBackup RequireCompleteRollback(string rollback, string target)
     {
@@ -4506,7 +4513,7 @@ public sealed partial class DeploymentService
 
     private static void ValidateDeploymentPaths(DeploymentProfile profile)
     {
-        PortfolioDeployment.RequireGenericTarget(profile);
+        ProjectDeploymentRouter.RequireGenericSource(profile);
         DeploymentPathSafety.RequireApplicationDirectory(profile.HostingRoot);
         var staging = Path.Combine(DeploymentPathSafety.RequireApplicationDirectory(profile.DeploymentRoot), "Staging");
         var backup = GetRollbackRoot(profile);
@@ -4623,7 +4630,7 @@ public sealed partial class DeploymentService
     {
         // Reserved contract release/data recovery must use its validated
         // operation adapter; never adopt its files into generic cleanup.
-        PortfolioDeployment.RequireGenericTarget(profile);
+        ProjectDeploymentRouter.RequireGenericSource(profile);
         if (_iisAttempt is { IsDisposed: false }) throw new IOException("Cleanup blocked during an active deployment attempt.");
         var activeIisPath = await GetSitePhysicalPathAsync(profile, ct);
         if (string.IsNullOrWhiteSpace(activeIisPath))

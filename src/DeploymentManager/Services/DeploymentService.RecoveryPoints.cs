@@ -113,12 +113,12 @@ public sealed partial class DeploymentService
         return new("File",profile.DatabaseProvider,relative,"","","","");
     }
 
-    private async Task CaptureDeploymentRecoveryPointAsync(DeploymentProfile profile,CancellationToken ct)
+    private async Task CaptureDeploymentRecoveryPointAsync(DeploymentProfile profile,CancellationToken ct,bool explicitlyRequested=false)
     {
-        _recoveryPointRequired=profile.CreateBackupBeforeDeployment;
+        _recoveryPointRequired=explicitlyRequested||_appData.GetSettings().AutomaticRecoveryBackup;
         if(!_recoveryPointRequired)
         {
-            _runner.Report("[RECOVERY POINT] SKIPPED by backup policy. File rollback, if enabled, does not restore database data.");
+            _runner.Report("[RECOVERY POINT] SKIPPED: Automatic Recovery Backup is OFF. Application backup does not enable database recovery.");
             return;
         }
         if(_currentRecoveryPoint is not null)throw new IOException("Current attempt already has a recovery point.");
@@ -255,8 +255,7 @@ public sealed partial class DeploymentService
         if(_iisAttempt is {IsDisposed:false})throw new IOException("Recovery point cannot run during another deployment.");
         var profile=selection.SnapshotForHealth();
         profile.BuildMode="Full IIS Deploy";
-        profile.CreateBackupBeforeDeployment=true;
-        PortfolioDeployment.RequireGenericTarget(profile);
+        ProjectDeploymentRouter.RequireGenericSource(profile);
         DatabaseContract.RequireSelection(profile);
         if(profile.TargetMode!="Local Server"||!new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost)||profile.UseDefaultIisWebsite)
             throw new IOException("Standalone backup requires a dedicated local IIS target.");
@@ -272,7 +271,7 @@ public sealed partial class DeploymentService
         try
         {
             await StopSiteForDeploymentAsync(profile,ct);
-            await CaptureDeploymentRecoveryPointAsync(profile,ct);
+            await CaptureDeploymentRecoveryPointAsync(profile,ct, explicitlyRequested:true);
         }
         catch(Exception backupError)
         {
@@ -299,7 +298,7 @@ public sealed partial class DeploymentService
     {
         if(_iisAttempt is {IsDisposed:false})throw new IOException("Restore drill cannot run during IIS deployment.");
         var profile=selection.SnapshotForHealth();
-        PortfolioDeployment.RequireGenericTarget(profile);
+        ProjectDeploymentRouter.RequireGenericSource(profile);
         if(profile.TargetMode!="Local Server"||!new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost))
             throw new IOException("Recovery drill requires a local project target.");
         folder=RecoveryPointContract.RequirePointFolder(profile,folder);

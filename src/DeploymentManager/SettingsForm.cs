@@ -13,6 +13,7 @@ public sealed class SettingsForm : Form
     private readonly CheckBox _gitVerification = new() { Text = "Git Verification (generic local ASP.NET Core)", AutoSize = true };
     private readonly CheckBox _stableWorkspaceSync = new() { Text = "Stable Workspace Sync (includes workspace SHA256 verification)", AutoSize = true };
     private readonly CheckBox _extendedSourceVerification = new() { Text = "Extended Source Verification (Fast Local Test only)", AutoSize = true };
+    private readonly CheckBox _automaticRecoveryBackup = new() { Text = "Automatic Recovery Backup (application and database)", AutoSize = true };
 
     public SettingsForm(AppDataService appData)
     {
@@ -35,6 +36,7 @@ public sealed class SettingsForm : Form
         _gitVerification.Checked = _settings.GitVerification;
         _stableWorkspaceSync.Checked = _settings.StableWorkspaceSync;
         _extendedSourceVerification.Checked = _settings.ExtendedSourceVerification;
+        _automaticRecoveryBackup.Checked = _settings.AutomaticRecoveryBackup;
 
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(18), ColumnCount = 1, RowCount = 3 };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -59,6 +61,7 @@ public sealed class SettingsForm : Form
         AddFullRow(grid, _gitVerification);
         AddFullRow(grid, _stableWorkspaceSync);
         AddFullRow(grid, _extendedSourceVerification);
+        AddFullRow(grid, _automaticRecoveryBackup);
         root.Controls.Add(grid, 0, 1);
         grid.Enabled = status.Warning is null && !_settings.IsReadOnlyFallback;
 
@@ -133,8 +136,9 @@ public sealed class SettingsForm : Form
             bool? git = _gitVerification.Checked != _settings.GitVerification ? _gitVerification.Checked : null;
             bool? sync = _stableWorkspaceSync.Checked != _settings.StableWorkspaceSync ? _stableWorkspaceSync.Checked : null;
             bool? extended = _extendedSourceVerification.Checked != _settings.ExtendedSourceVerification ? _extendedSourceVerification.Checked : null;
-            if (release is not null || repository is not null || workspace is not null || git is not null || sync is not null || extended is not null)
-                _appData.SaveManagerPaths(_settings.Revision, release, repository, workspace, git, sync, extended);
+            bool? recovery = _automaticRecoveryBackup.Checked != _settings.AutomaticRecoveryBackup ? _automaticRecoveryBackup.Checked : null;
+            if (release is not null || repository is not null || workspace is not null || git is not null || sync is not null || extended is not null || recovery is not null)
+                _appData.SaveManagerPaths(_settings.Revision, release, repository, workspace, git, sync, extended, recovery);
             DialogResult = DialogResult.OK;
             Close();
         }

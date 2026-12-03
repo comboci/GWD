@@ -15,11 +15,8 @@
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="PortfolioDeployment/*.ps1">
-      <LogicalName>Gwd.Portfolio.%(Filename)%(Extension)</LogicalName>
-    </EmbeddedResource>
-    <EmbeddedResource Include="PortfolioDeployment/Sql/*.sql">
-      <LogicalName>Gwd.Portfolio.Sql/%(Filename)%(Extension)</LogicalName>
+    <EmbeddedResource Include="DatabaseTools/*.ps1">
+      <LogicalName>Gwd.DatabaseTools.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

@@ -2125,7 +2125,7 @@ public sealed partial class WizardForm : Form
     {
         if (BlocksGenericWorkflow) throw new InvalidOperationException("Use the detected contract's standard Review operation instead of generic Deploy.");
         RequireSavedProjectProfile();
-        await Task.Run(() => PortfolioDeployment.RequireGenericTarget(_profile));
+        await Task.Run(() => ProjectDeploymentRouter.RequireGenericSource(_profile));
         if(!StandardModeAllowed||!TechnologyDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible. Classic SQL requires existing local Windows Authentication.");
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);

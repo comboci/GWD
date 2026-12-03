@@ -265,12 +265,13 @@
       "id": "V349-DEP-01",
       "title": "Resolve release-integrity metadata ownership collision before expensive deploy",
       "request": "Investigate the deployment failure after the successful retry publish.",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "acceptance": "Validate prior/current release ownership contract and handle genuinely GWD-owned release metadata safely; never overwrite unknown or foreign files based on filename alone. Where feasible detect existing ownership blockers before building. Verify no-mutation classification and preserve earlier recovery evidence; runtime acceptance remains pending.",
       "evidence": "Owner-provided 2026-12-03 runtime log; GWD 349.0.0; attempt 62cdee7160e24d7cb8a82094ab44cda6. PlanMinimalTransfer rejected gwd-release-integrity.json at 16:00:25. Rollback explicitly skipped because hosted files were not changed. The actual prior ownership receipt and destination file contents were not supplied.",
-      "implementationCommit": null,
+      "implementationCommit": "f4ac975727df6070144f766e59367c52fa65fb20",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "implementationNotes": "Stage 7 generalized the safe no-IIS/hosted-mutation classification beyond the initial preflight flag, so build and activation-plan rejections can finalize only when the current journal proves no mutation and no inherited unresolved markers. Earlier recovery evidence is retained. GUI and CLI skip unnecessary live IIS diagnostics and rollback for proven read-only rejection. Release-integrity metadata collision and its earlier ownership validation remain to be implemented; no runtime validation."
     },
     {
       "id": "V349-UX-02",
@@ -324,12 +325,13 @@
       "id": "V349-PROTECT-01",
       "title": "All backup and recovery protections are opt-in only",
       "request": "Global software settings own backup, automatic recovery, rollback, previous versions, integrity/source snapshots etc. Defaults disabled; retain existing explicit utilities where applicable. Normal deploy with protections disabled neither prepares optional backups nor performs optional recovery/rollback. Do not erase existing unresolved evidence or permit data loss outside the selected hosting target. Clean IIS is a separate explicit test-server operation.",
-      "status": "OPEN",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
       "acceptance": "Global software settings own backup, automatic recovery, rollback, previous versions, integrity/source snapshots etc. Defaults disabled; retain existing explicit utilities where applicable. Normal deploy with protections disabled neither prepares optional backups nor performs optional recovery/rollback. Do not erase existing unresolved evidence or permit data loss outside the selected hosting target. Clean IIS is a separate explicit test-server operation.",
       "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
-      "implementationCommit": null,
+      "implementationCommit": "f4ac975727df6070144f766e59367c52fa65fb20",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "implementationNotes": "Stage 7: all optional build/deploy protection flags were already OFF by default; new BuildCleanupPolicy and profile defaults also disable automatic background cleanup, test artifact cleanup, application backup expiration cleanup and previous version cleanup. Explicit persisted user choices are preserved, and Software Settings provides one-click 'Turn off all optional protection and cleanup' with ordinary Save required. Automatic Rollback no longer silently enables Keep Previous Deployment; effective rollback requires both explicit settings, including CLI dry-run and the immutable attempt policy. Activation skips optional application/recovery backup and minimal undo preparation when no relevant opt-in applies; optional post-success cleanup registration is bypassed when disabled. GUI and CLI use the existing journal-based no-IIS/hosted-mutation proof after preflight, build or activation-plan rejection; skip unnecessary IIS failure diagnostics and rollback on proven no-mutation rejection. Incomplete transfer evidence, inherited recovery requirements, ownership/overlap protections, mandatory target safety handling and manually requested backup/restore remain intact. Non-minimal folder swap may retain unqualified displaced folders rather than delete unknown persistent data. Existing legacy unresolved recovery can still require explicit backup opt-in or manual resolution; no settings auto-enable. New source guard added, not executed. No build, test execution, actual backup, SQL or IIS operation performed."
     },
     {
       "id": "V349-DEP-02",
@@ -350,7 +352,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "Inspected the changed runtime source, Git verification removal, optional file integrity preservation, settings/CLI integration and archive/workspace exclusions. Added full runtime-source regression guard but did not execute it. Windows build, tests and runtime acceptance pending.",
+    "staticReview": "Inspected the optional defaults, explicit setting controls, effective rollback predicate, backup stage gate, journal-based rejection and GUI/CLI paths. Source guards added but not executed; no Windows build, IIS, SQL, backup or deployment operations performed.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -362,7 +364,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "d3f2699fb3bdce5e64fbfab507a1d4d545bbf7df",
+  "latestSourceCommit": "f4ac975727df6070144f766e59367c52fa65fb20",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -487,7 +489,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "SIXTH_STAGE_PENDING_VALIDATION",
+    "status": "SEVENTH_STAGE_PENDING_VALIDATION",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -502,6 +504,6 @@
       "V349-PERF-01",
       "V349-DEP-01"
     ],
-    "currentSourceCommit": "d3f2699fb3bdce5e64fbfab507a1d4d545bbf7df"
+    "currentSourceCommit": "f4ac975727df6070144f766e59367c52fa65fb20"
   }
 }

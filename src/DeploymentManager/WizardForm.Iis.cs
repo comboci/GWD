@@ -119,15 +119,16 @@ public sealed partial class WizardForm
         void RenderPort()
         {
             if(view.IsDisposed||status.IsDisposed||portEvidence is null)return;
-            UpdateStatusCard(status,"IIS / HTTP port "+_profile.HttpPort,portEvidence.Detail,!portEvidence.BlocksDeployment);
+            UpdateStatusCard(status,"IIS / HTTP port "+_profile.HttpPort,portEvidence.Detail,!portEvidence.BlocksDeployment && FreshIisTarget);
             if(status.Controls["StatusText"] is Label label)
             {
-                label.Text=portEvidence.BlocksDeployment?(portEvidence.Conflict?"PORT CONFLICT":"PORT CHECK BLOCKED"):portEvidence.Potential?"PORT WARNING":"● Ready";
-                label.ForeColor=portEvidence.BlocksDeployment?(blink?Color.Firebrick:Color.DarkRed):portEvidence.Potential?Color.DarkOrange:Color.ForestGreen;
+                label.Text=portEvidence.BlocksDeployment?(portEvidence.Conflict?"PORT CONFLICT":"PORT CHECK BLOCKED"):portEvidence.Potential?"PORT WARNING":FreshIisTarget?"● Target verified":"PORT CHECKED — target not verified";
+                label.ForeColor=portEvidence.BlocksDeployment?(blink?Color.Firebrick:Color.DarkRed):portEvidence.Potential||!FreshIisTarget?Color.DarkOrange:Color.ForestGreen;
             }
         }
         async Task CheckPortAsync()
         {
+            UpdateStepIndicator();
             portRequest?.Cancel();
             var request=new CancellationTokenSource();portRequest=request;
             var profile=_profile.SnapshotForHealth();
@@ -146,7 +147,7 @@ public sealed partial class WizardForm
             finally{if(ReferenceEquals(request,portRequest))portRequest=null;request.Dispose();}
         }
         portTimer.Tick+=(_,_)=>{blink=!blink;if(portEvidence?.BlocksDeployment==true)RenderPort();};
-        portPoll.Tick+=async(_,_)=>{if(portRequest is null&&!view.IsDisposed&&_pageIndex==3&&(portEvidence is null||portEvidence.BlocksDeployment||portEvidence.Potential))await CheckPortAsync();};
+        portPoll.Tick+=async(_,_)=>{if(portRequest is null&&!view.IsDisposed&&_pageIndex==3&&(portEvidence is null||portEvidence.BlocksDeployment||portEvidence.Potential))await CheckPortAsync();else if(!view.IsDisposed&&_pageIndex==3)RenderPort();};
         view.Disposed+=(_,_)=>{portRequest?.Cancel();portTimer.Stop();portTimer.Dispose();portPoll.Stop();portPoll.Dispose();};
         async Task EditIisIdentityAsync()
         {
@@ -262,7 +263,14 @@ public sealed partial class WizardForm
 
         grid.Disposed += (_, _) => inventoryRequest?.Cancel();
 
-        async Task LoadSites()
+        Task LoadSites()
+        {
+            var task = LoadSitesCore();
+            _iisPageInventoryTask = task;
+            return task;
+        }
+
+        async Task LoadSitesCore()
         {
             if (!_iisState.Installed || grid.IsDisposed || poolGrid.IsDisposed) return;
             inventoryRequest?.Cancel();
@@ -381,7 +389,9 @@ public sealed partial class WizardForm
         refresh.Click += async (_, _) => { await RefreshIisStatus(); if (advanced.Checked) await LoadSites(); };
         advanced.Checked = _iisState.Installed;
         advanced.CheckedChanged += async (_, _) => { if (_iisState.Installed && advanced.Checked) { management.Visible = true; await LoadSites(); } else management.Visible = false; };
-        if (_iisState.Installed) BeginInvoke(new Action(async () => { if (!grid.IsDisposed && grid.Parent is not null) await LoadSites(); }));
+        view.Disposed += (_, _) => { _iisPageInventoryTask = null; };
+        // Start and retain the task synchronously so Next/Auto Deploy can join it.
+        if (_iisState.Installed) _ = LoadSites();
         refreshSites.Click += async (_, _) => await LoadSites();
         IisAppPoolInfo? SelectedPool() => inventoryRequest is not null ? null : poolGrid.CurrentRow?.Tag as IisAppPoolInfo;
         startPool.Click += async (_, _) => { var x=SelectedPool(); if(x is null)return; await BusyAsync(startPool, async () => { await _environment.StartIisAppPoolAsync(x.Name); await LoadSites(); }); };

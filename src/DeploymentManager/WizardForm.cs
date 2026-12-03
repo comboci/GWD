@@ -102,6 +102,13 @@ public sealed partial class WizardForm : Form
     private bool _sqlAdminConnectionVerified => _sql.Connections.State(_profile).Verified;
     private bool _databaseConnectionVerified => _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName);
     private bool _iisAutoVerified;
+    private IisCheckKey? _verifiedIisTarget;
+    private long _iisTargetCheckedAt;
+    private Task? _iisPageInventoryTask;
+    private sealed record IisCheckKey(EnvironmentCheckKey Environment, LocationCheckKey Location, string HealthPath);
+    private IisCheckKey CurrentIisKey() => new(CurrentEnvironmentKey(), CurrentLocationKey(), _profile.HealthPath);
+    private bool FreshIisTarget => _iisAutoVerified && _verifiedIisTarget == CurrentIisKey() &&
+        Environment.TickCount64 - _iisTargetCheckedAt < 120000;
     private bool _runtimesAutoVerified;
     private bool _sqlDatabaseAutoVerified => _databaseConnectionVerified;
     private bool _deploymentLocationAutoVerified;
@@ -890,7 +897,7 @@ public sealed partial class WizardForm : Form
             var current = i == _pageIndex;
             var localOnly = _profile.BuildMode == "Fast Local Test";
             var checkedState = (i == 0 && _navigationSourceReady && _navigationSourceKey == NavigationSourceKey()) ||
-                (i == 2 && FreshEnvironment) || (i == 3 && FreshEnvironment && _iisAutoVerified && !localOnly) ||
+                (i == 2 && FreshEnvironment) || (i == 3 && FreshEnvironment && FreshIisTarget && !localOnly) ||
                 (i == 4 && FreshEnvironment && _runtimesAutoVerified && (localOnly || !DatabaseContract.NeedsSql(_profile) || _sqlAdminConnectionVerified || _sqlInstances.Count > 0)) ||
                 (i == 5 && DatabaseContract.NeedsSql(_profile) && FreshSql && !localOnly) || (i == 6 && FreshLocation && !localOnly);
             var notRequired = localOnly && (i is 3 or 6);
@@ -1206,6 +1213,7 @@ public sealed partial class WizardForm : Form
                         await ScanEnvironmentAsync(ct);
                         if (!_iisState.Installed)
                             throw new InvalidOperationException("IIS is not installed. Automatic deployment stopped on the IIS step. Install/enable IIS here, then run Auto Deploy again.");
+                        await ValidateIisSitePageAsync(ct);
                         // Authoritative IIS preflight still runs under the actual deployment lease.
                         break;
 
@@ -1370,6 +1378,7 @@ public sealed partial class WizardForm : Form
                     if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
                     await ScanEnvironmentAsync();
                     if (!_iisState.Installed) throw new InvalidOperationException("IIS must be installed before continuing.");
+                    await ValidateIisSitePageAsync();
                     break;
                 case 4:
                     await ScanEnvironmentAsync();
@@ -1574,7 +1583,7 @@ public sealed partial class WizardForm : Form
         return stage switch
         {
             2 => FreshEnvironment,
-            3 => localOnly || (FreshEnvironment && _iisAutoVerified),
+            3 => localOnly || (FreshEnvironment && FreshIisTarget),
             4 => FreshEnvironment && _runtimesAutoVerified && (localOnly || !DatabaseContract.NeedsSql(_profile) || _sqlAdminConnectionVerified || _sqlInstances.Count > 0),
             // Connectivity alone does not establish database placement.
             5 => false,
@@ -1627,6 +1636,7 @@ public sealed partial class WizardForm : Form
         var ct = request.Token;
         var owner = _profile;
         var captured = CurrentLaterKey();
+        var capturedIis = CurrentIisKey();
         bool Current() => !ct.IsCancellationRequested && !IsDisposed && !Disposing && ReferenceEquals(_backgroundVerifyCts, request) &&
             ReferenceEquals(owner, _profile) && !_operationRunning && !_dependencySyncRunning && !_pageActionRunning;
         try
@@ -1637,10 +1647,11 @@ public sealed partial class WizardForm : Form
             var snapshot = owner.SnapshotForHealth();
             var environmentTask = ScanEnvironmentAsync(ct);
             var locationTask = ProbeLocationAsync(snapshot);
+            var iisTask = ProbeIisTargetAsync(snapshot, environmentTask);
             var installerTask = ProbeInstallersAsync(snapshot);
             var sqlTask = ProbeSqlWhenReadyAsync(environmentTask);
             _backgroundSqlTask = sqlTask;
-            await Task.WhenAll(environmentTask, sqlTask, locationTask, installerTask);
+            await Task.WhenAll(environmentTask, sqlTask, locationTask, installerTask, iisTask);
             if (!Current()) return;
             _laterChecksCompletedAt = Environment.TickCount64;
             AppendLog("[AUTO-VERIFY] Background checks completed. Only unchecked/failed settings require attention.");
@@ -1698,6 +1709,34 @@ public sealed partial class WizardForm : Form
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             catch (Exception ex) { if (Current()) AppendLog("[AUTO-VERIFY] SQL needs attention: " + SecretRedactor.Redact(ex.Message)); }
+        }
+
+        async Task ProbeIisTargetAsync(DeploymentProfile probe, Task inventory)
+        {
+            if (probe.BuildMode == "Fast Local Test" || probe.TargetMode != "Local Server") return;
+            try
+            {
+                await inventory;
+                if (!Current() || capturedIis != CurrentIisKey() || !_iisState.Installed) return;
+                await Task.Run(() => ValidateIisNavigationSnapshotAsync(probe, capturedIis.Environment.Strategy, false, ct), ct);
+                if (!Current() || capturedIis != CurrentIisKey()) return;
+                _verifiedIisTarget = capturedIis;
+                _iisTargetCheckedAt = Environment.TickCount64;
+                _iisAutoVerified = true;
+                AppendLog("[AUTO-VERIFY] Existing IIS site, root pool, physical path and HTTP binding verified.");
+                UpdateStepIndicator();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (Current() && capturedIis == CurrentIisKey())
+                {
+                    _iisAutoVerified = false;
+                    _verifiedIisTarget = null;
+                    AppendLog("[AUTO-VERIFY] IIS target needs attention: " + SecretRedactor.Redact(ex.Message));
+                    UpdateStepIndicator();
+                }
+            }
         }
 
         async Task ProbeLocationAsync(DeploymentProfile probe)
@@ -1856,8 +1895,9 @@ public sealed partial class WizardForm : Form
                 throw new OperationCanceledException("Environment selection changed during scan.");
 
             _iisState = iisState; _hostingState = hostingState; _sdkState = sdkState; _nodeState = nodeState; _sqlInstances = sqlInstances;
-            // Local observations must not be used to certify a remote target.
-            _iisAutoVerified = key.TargetMode != "Remote IIS Server" && _iisState.Installed;
+            // Installation is a prerequisite, never proof of the selected site's identity.
+            _iisAutoVerified = false;
+            _verifiedIisTarget = null;
             var needsSdk = !readyPublish&&!browser;
             var needsNode = !readyPublish&&requiresNode;
             _runtimesAutoVerified = key.TargetMode != "Remote IIS Server" && _hostingState.Installed &&
@@ -1958,25 +1998,68 @@ public sealed partial class WizardForm : Form
 
     private async Task ValidateIisSitePageAsync(CancellationToken ct=default)
     {
-        if (string.IsNullOrWhiteSpace(_profile.SiteName)) throw new InvalidOperationException("IIS site name is required.");
-        if (string.IsNullOrWhiteSpace(_profile.AppPoolName)) throw new InvalidOperationException("Application pool name is required.");
-        if (_profile.UseDefaultIisWebsite) { _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
-        // Authoritative fresh inventory, including HTTP.sys reservations. No binding mutation.
-        var profile = _profile.SnapshotForHealth();
-        var port = await Task.Run(() => new IisPortSafety(_runner).InspectAsync(profile,ct),ct);
-        if(port.BlocksDeployment)throw new InvalidOperationException(port.Detail);
-        var present=await Task.Run(()=>_deployment.GetSitePhysicalPathAsync(profile,ct),ct);
-        if(present is null)
+        // The initial page inventory can reconcile a saved profile; do not leave
+        // the page while that task (or its replacement refresh) is still running.
+        while (_pageIndex == 3 && _iisPageInventoryTask is { } inventory)
         {
-            if(profile.BuildMode!="Full IIS Deploy")throw new IOException("A missing IIS target requires Full IIS Deploy for first installation.");
-            _=await Task.Run(()=>_deployment.PlanInitialIisTargetAsync(profile,ct),ct);
+            await inventory.WaitAsync(ct);
+            if (ReferenceEquals(inventory, _iisPageInventoryTask)) break;
         }
-        else if(profile.IisSiteSelection == "New")throw new IOException("New site name is already in use.");
-        else if(BrowserWorkflow)
-            await Task.Run(()=>_deployment.RequireBrowserPoolAsync(profile,ct),ct);
-        else if(ClassicWorkflow)
-            await Task.Run(()=>_deployment.RequireClassicPoolAsync(profile,ct),ct);
-        if(ClassicWorkflow)DeploymentService.ValidateClassicHealthPath(profile.HealthPath);
+        if (_profile.UseDefaultIisWebsite) { _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
+        var owner = _profile;
+        var profile = owner.SnapshotForHealth();
+        var key = CurrentIisKey();
+        _iisAutoVerified = false;
+        _verifiedIisTarget = null;
+        UpdateStepIndicator();
+        try
+        {
+            var existing = await Task.Run(() => ValidateIisNavigationSnapshotAsync(profile, key.Environment.Strategy, true, ct), ct);
+            ct.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(owner, _profile) || key != CurrentIisKey())
+                throw new IOException("IIS target changed during validation. Check the selected site again.");
+            // A planned first installation is not a verified existing site.
+            if (existing)
+            {
+                _verifiedIisTarget = key;
+                _iisTargetCheckedAt = Environment.TickCount64;
+                _iisAutoVerified = true;
+            }
+        }
+        catch (IOException)
+        {
+            // If Review was reached directly, return to the settings that need correction.
+            if (_pageIndex == 7 && !IsRemoteTarget) ShowPage(3);
+            throw;
+        }
+        finally { UpdateStepIndicator(); }
+    }
+
+    private async Task<bool> ValidateIisNavigationSnapshotAsync(DeploymentProfile profile,
+        TechnologyBuildStrategy strategy, bool allowInitialPlan, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(profile.SiteName)) throw new IOException("IIS site name is required.");
+        if (string.IsNullOrWhiteSpace(profile.AppPoolName)) throw new IOException("Application pool name is required.");
+        if (profile.TargetMode != "Local Server") throw new IOException("Remote IIS target verification is not supported.");
+        IisEndpoint.Validate(profile);
+        var port = await new IisPortSafety(_runner).InspectAsync(profile, ct);
+        if (port.BlocksDeployment) throw new IOException(port.Detail);
+        var present = await _deployment.GetSitePhysicalPathAsync(profile, ct);
+        var browser = strategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild;
+        var classic = strategy is TechnologyBuildStrategy.ClassicMsBuild or TechnologyBuildStrategy.ClassicWebSiteCompiler;
+        if (classic) DeploymentService.ValidateClassicHealthPath(profile.HealthPath);
+        if (present is null)
+        {
+            if (!allowInitialPlan || profile.BuildMode != "Full IIS Deploy")
+                throw new IOException("IIS site is not present; a confirmed Full IIS Deploy is required for first installation.");
+            _ = await _deployment.PlanInitialIisTargetAsync(profile, ct);
+            return false;
+        }
+        if (profile.IisSiteSelection == "New") throw new IOException("New site name is already in use.");
+        await _deployment.ValidateExistingIisTargetReadOnlyAsync(profile, present, ct);
+        if (browser) await _deployment.RequireBrowserPoolAsync(profile, ct);
+        else if (classic) await _deployment.RequireClassicPoolAsync(profile, ct);
+        return true;
     }
 
     private async Task ShowDeploymentCleanupAsync()

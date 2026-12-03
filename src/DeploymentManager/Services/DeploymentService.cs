@@ -210,19 +210,8 @@ public sealed partial class DeploymentService
         }
         if((profile.IisSiteSelection == "New" || _authorizedInitialTarget is not null) && !_initialProvisionVerified)
             throw new IOException("A previously absent IIS target appeared after confirmation; no existing resource will be adopted.");
-        var state = await Iis().ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
+        var state = await ValidateExistingIisTargetReadOnlyAsync(profile, present, ct);
         ReportIis($"[PREFLIGHT] IIS observation; initial_site={state.Site}; initial_pool={state.Pool}; stopped_policy=allow_verified_stop_then_start");
-
-        await Iis().CheckedAsync($"list site /name:\"{profile.SiteName}\"", ct);
-        var actualPath = present; // Already established from the strict inventory above.
-        if (string.IsNullOrWhiteSpace(actualPath)) throw new IOException("IIS physical path is unknown; deployment blocked.");
-        if (string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) && !PathsEqual(actualPath, profile.HostingRoot))
-            throw new IOException($"IIS_PROFILE_PATH_MISMATCH: site='{profile.SiteName}'; configured_path='{profile.HostingRoot}'; actual_path='{actualPath}'. Refresh the IIS page and select the existing hosting folder; deployment blocked before backup.");
-        // Recheck root identity after path validation, before exclusive-pool proof.
-        await Iis().RequireRootPoolAsync(profile.SiteName, profile.AppPoolName, ct);
-        await Iis().RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
-        await RequireSelectedHttpBindingAsync(profile, ct);
-        await VerifyAuthenticationAsync(profile, ct);
         if (_iisAttempt is { IsDisposed: false })
         {
             if (HasIncompletePayload(profile.HostingRoot) && !_iisAttempt.RequiresFullRedeploy)
@@ -231,6 +220,25 @@ public sealed partial class DeploymentService
                 await RequireExclusivePhysicalTargetAsync(profile, ct);
         }
         IisStage("PREFLIGHT", "PASS");
+    }
+
+    // Shared read-only identity proof for navigation and the leased deployment preflight.
+    // It never adopts or mutates another target, and cannot authorize first installation.
+    internal async Task<(string Site, string Pool)> ValidateExistingIisTargetReadOnlyAsync(
+        DeploymentProfile profile, string actualPath, CancellationToken ct)
+    {
+        var iis = Iis();
+        var state = await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
+        await iis.CheckedAsync($"list site /name:\"{profile.SiteName}\"", ct);
+        if (string.IsNullOrWhiteSpace(actualPath)) throw new IOException("IIS physical path is unknown; deployment blocked.");
+        if (string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) &&
+            !PathsEqual(Environment.ExpandEnvironmentVariables(actualPath), profile.HostingRoot))
+            throw new IOException($"IIS_PROFILE_PATH_MISMATCH: site='{profile.SiteName}'; configured_path='{profile.HostingRoot}'; actual_path='{actualPath}'. Refresh the IIS page and select the existing hosting folder; deployment blocked before backup.");
+        await iis.RequireRootPoolAsync(profile.SiteName, profile.AppPoolName, ct);
+        await iis.RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
+        await RequireSelectedHttpBindingAsync(profile, ct);
+        await VerifyAuthenticationAsync(profile, ct);
+        return state;
     }
 
     public BuildPerformanceTrace? LastPerformanceSnapshot { get; private set; }

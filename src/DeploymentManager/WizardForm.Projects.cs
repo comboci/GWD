@@ -216,6 +216,8 @@ public sealed partial class WizardForm
         _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
         _sourceLocked = locked;
         _selectedProjectPath = null;
+        _loadedProjectProfile = false;
+        _iisUtilityReturnPage = null;
         _savedProfileFingerprint = null;
         _savedProfileFileHash = null;
         _autoDeployAllowed = false;

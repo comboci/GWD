@@ -105,7 +105,7 @@ public sealed class IisSafety
             actual.Contains("[... earlier process output omitted", StringComparison.Ordinal))
             throw new IOException($"IIS_ROOT_POOL_UNVERIFIED: cannot establish root application pool for site='{site}'. Refresh IIS inventory.");
         if (!actual.Equals(pool, StringComparison.OrdinalIgnoreCase))
-            throw new IOException($"IIS_PROFILE_POOL_MISMATCH: site='{site}'; configured_pool='{pool}'; actual_pool='{actual}'. Refresh the IIS page and select the existing site and its actual pool. No IIS configuration was changed.");
+            throw new IOException($"IIS_PROFILE_POOL_MISMATCH: site='{site}'; configured_pool='{pool}'; actual_pool='{actual}'. Use Utilities / IIS Utility to select the existing site and its actual pool. No IIS configuration was changed.");
     }
 
     public async Task<(string Site, string Pool)> ValidateAsync(string site, string pool, CancellationToken ct)

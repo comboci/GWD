@@ -194,7 +194,7 @@ public sealed partial class DeploymentService
         catch (Exception ex) { _runner.Report("[DIAGNOSTICS] Could not persist IIS observation: " + ex.Message); try { InternalDiagnostics.Record(ex, "Persist IIS observation"); } catch { } }
     }
 
-    public async Task ValidateIisPreflightAsync(DeploymentProfile profile, CancellationToken ct = default)
+    public async Task ValidateIisPreflightAsync(DeploymentProfile profile, CancellationToken ct = default, bool requireExistingTarget = false)
     {
         ValidateDeploymentPaths(profile);
         if (profile.DatabaseMode == DatabaseContract.External && _automaticRecoveryBackupForAttempt)
@@ -208,6 +208,8 @@ public sealed partial class DeploymentService
         var present=await GetSitePhysicalPathAsync(profile,ct);
         if(present is null)
         {
+            if(requireExistingTarget || profile.IisSiteSelection == "Existing")
+                throw new IOException("IIS_SAVED_TARGET_MISSING: selected existing site is absent. Use Utilities / IIS Utility to select or explicitly set up a target. No site is created.");
             if(profile.BuildMode=="Fast IIS Update")throw new IOException("FAST_BASELINE_MISSING: site Not Present. No update without a verified baseline.");
             await RequireAuthorizedAbsentTargetAsync(profile,ct);
             IisStage("PREFLIGHT","PASS");
@@ -248,7 +250,7 @@ public sealed partial class DeploymentService
         if (string.IsNullOrWhiteSpace(actualPath)) throw new IOException("IIS physical path is unknown; deployment blocked.");
         if (string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) &&
             !PathsEqual(Environment.ExpandEnvironmentVariables(actualPath), profile.HostingRoot))
-            throw new IOException($"IIS_PROFILE_PATH_MISMATCH: site='{profile.SiteName}'; configured_path='{profile.HostingRoot}'; actual_path='{actualPath}'. Refresh the IIS page and select the existing hosting folder; deployment blocked before backup.");
+            throw new IOException($"IIS_PROFILE_PATH_MISMATCH: site='{profile.SiteName}'; configured_path='{profile.HostingRoot}'; actual_path='{actualPath}'. Use Utilities / IIS Utility to select the existing hosting folder; deployment blocked before backup.");
         await iis.RequireRootPoolAsync(profile.SiteName, profile.AppPoolName, ct);
         await iis.RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
         await RequireSelectedHttpBindingAsync(profile, ct);

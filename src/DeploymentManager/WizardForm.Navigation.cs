@@ -22,6 +22,9 @@ public sealed partial class WizardForm
     // Stable stage IDs are independent of their presentation and traversal order.
     private static readonly int[] StageOrder = [0, 5, 1, 2, 3, 4, 6, 7];
     private bool _databaseStageRequested;
+    private bool _loadedProjectProfile;
+    private int? _iisUtilityReturnPage;
+    private bool IisUtilityOpen => _iisUtilityReturnPage.HasValue && _pageIndex == 3;
     private static int StagePosition(int index) => Array.IndexOf(StageOrder, index);
 
     private bool CanNavigateInteractively() =>
@@ -33,6 +36,7 @@ public sealed partial class WizardForm
         (!DirectDotNetCompile || index is (0 or 7)) &&
         (_profile.BuildMode != "Fast Local Test" || index is not (1 or 3 or 5 or 6)) &&
         (index != 1 || IsRemoteTarget) &&
+        (!(index is 3 or 6) || !ReuseSavedIisTarget) &&
         (index != 5 || _databaseStageRequested || _pageIndex == 5 || (!IndependentSqlWorkflow && _profile.DatabaseMode != Services.DatabaseContract.None));
     private int VisibleStageCount => StageOrder.Count(StageApplicable);
     private int VisibleStageNumber(int index) => StageOrder.Take(StagePosition(index)+1).Count(StageApplicable);
@@ -58,7 +62,8 @@ public sealed partial class WizardForm
     {
         if (IsDisposed || Disposing) return;
         var requested = Math.Clamp(index, 0, _steps.Length - 1);
-        if (!StageApplicable(requested)) requested = AdjacentStage(requested, 1);
+        if (requested != 3) _iisUtilityReturnPage = null;
+        if (!(requested == 3 && _iisUtilityReturnPage.HasValue) && !StageApplicable(requested)) requested = AdjacentStage(requested, 1);
         if (!forceRebuild && _renderedPageIndex == requested && _pageIndex == requested &&
             _content.Controls.Count > 0)
         {
@@ -80,16 +85,17 @@ public sealed partial class WizardForm
                 if (_lastLoggedPageIndex >= 0)
                     AppendLog($"[STAGE-END] {_steps[_lastLoggedPageIndex]}");
                 AppendLog("[STAGE-SEPARATOR] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-                AppendLog($"[STAGE-START] Step {VisibleStageNumber(_pageIndex)}/{VisibleStageCount} — {_steps[_pageIndex]}");
+                AppendLog(IisUtilityOpen ? "[UTILITY] IIS Utility opened; not a deployment stage." : $"[STAGE-START] Step {VisibleStageNumber(_pageIndex)}/{VisibleStageCount} — {_steps[_pageIndex]}");
                 _lastLoggedPageIndex = _pageIndex;
             }
             _activity.Visible = _pageIndex != _steps.Length - 1;
             UpdateDeploymentIndicator();
             UpdateStepIndicator();
-            _stepIndicator.Text = $"Step {VisibleStageNumber(_pageIndex)} of {VisibleStageCount}";
+            _stepIndicator.Text = WorkflowPositionCaption;
             _back.Enabled = _pageIndex > 0;
             _next.Text = _pageIndex == _steps.Length - 1 ? ((CurrentProjectResult == "Failed" || CurrentProjectResult == "RecoveryFailed") ? "Retry Deploy" : (CurrentProjectResult == "Successful" ? "Deploy Again" : "Deploy")) : "Next >";
-            _progress.Value = (int)Math.Round(((VisibleStageNumber(_pageIndex) - 1) / (double)(VisibleStageCount - 1)) * 100);
+            if (!IisUtilityOpen)
+                _progress.Value = (int)Math.Round(((VisibleStageNumber(_pageIndex) - 1) / (double)(VisibleStageCount - 1)) * 100);
 
             Stages[_pageIndex].Render(this);
             _renderedPageIndex = _pageIndex;

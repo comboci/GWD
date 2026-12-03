@@ -44,6 +44,7 @@ public sealed partial class WizardForm
         if (!_operationRunning && !_autoDeployRunning) RefreshSoftwareOperationPolicy();
         _pageTitle.Text = DirectDotNetCompile ? "Compile Only" : "Review and deploy";
         _pageDescription.Text = DirectDotNetCompile ? "Build the selected .NET project directly. No IIS, SQL or deployment operation is required." :
+            ReuseSavedIisTarget ? "Use the saved IIS target. Deployment builds or uses prepared files, verifies the existing target, and activates the release without changing the saved binding, pool or path. Manage changes in Utilities / IIS Utility." :
             "Review the plan. Depending on Build mode, Deploy either builds the source or uses prepared publish files, then prepares the database, configures IIS, and performs runtime verification when required by the selected protection policy.";
         var summary = DirectDotNetCompile ? $"Source: {_profile.SourceFolder}\r\nProject: {_profile.ApiProjectPath}\r\nConfiguration: {_profile.LocalBuildConfiguration}\r\nOperation: dotnet build (project-owned targets remain active)" : DescribeReview();
         var state = new ReviewStageState(_profile.BuildMode, summary, DirectDotNetCompile ? DirectCompileStatus : _deploymentStatus,

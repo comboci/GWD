@@ -34,6 +34,7 @@ internal sealed class IisManagementView : UserControl
     internal TextBox TargetRoot { get; } = new() { Dock = DockStyle.Fill };
     internal ComboBox Authentication { get; } = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     internal Button ApplySettings { get; } = new() { AutoSize = true, Text = "Review and apply to existing site" };
+    internal Button UseObservedTarget { get; } = new() { AutoSize = true, Text = "Use observed target in profile", Visible = false };
     internal GroupBox Status { get; }
 
     internal IisManagementView(bool installed, string detail, bool defaultSite, int httpPort,
@@ -114,7 +115,7 @@ internal sealed class IisManagementView : UserControl
         AddRow(targetForm, "HTTP port", TargetPort); AddRow(targetForm, "Host header", TargetHost); AddRow(targetForm, "Health-check path", TargetHealth);
         AddRow(targetForm, "IP binding", TargetIp);
         AddRow(targetForm, "Authentication mode", Authentication);
-        AddRow(targetForm, "", ApplySettings);
+        AddRow(targetForm, "", Wrap(UseObservedTarget, ApplySettings));
         targetSettings.Controls.Add(targetForm);
         root.Controls.Add(targetSettings,0,2); // standard settings never hidden by Advanced management
         root.Controls.Add(Management, 0, 3);

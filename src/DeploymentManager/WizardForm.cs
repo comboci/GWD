@@ -614,6 +614,7 @@ public sealed partial class WizardForm : Form
         actionsMenu.DropDownItems.Add(deploymentCleanupMenu);
         menu.Items.Add(actionsMenu);
         var utilitiesMenu = new ToolStripMenuItem("&Utilities");
+        utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("IIS Utility...", null, (_, _) => OpenIisUtility()));
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("SQL Database Utility...", null, (_, _) => OpenSqlDatabaseUtility()));
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("Advanced database setup...", null, (_, _) => OpenAdvancedDatabaseStage()));
         menu.Items.Add(utilitiesMenu);
@@ -699,7 +700,7 @@ public sealed partial class WizardForm : Form
         UpdateDeploymentIndicator();
 
 
-        _back.Click += (_, _) => { if (CanNavigateInteractively() && _pageIndex > 0) ShowPage(AdjacentStage(_pageIndex, -1)); };
+        _back.Click += (_, _) => { if (CanNavigateInteractively() && _pageIndex > 0) { if (IisUtilityOpen) ReturnFromIisUtility(); else ShowPage(AdjacentStage(_pageIndex, -1)); } };
         _next.Click += async (_, _) => await NextAsync();
         _autoDeploy.Click += async (_, _) =>
         {
@@ -1071,8 +1072,8 @@ public sealed partial class WizardForm : Form
         if (IndependentSqlWorkflow) RenderSqlAdvisoryHeader();
         _back.Enabled = _pageIndex > 0;
         // Review of a direct compile never starts a second source inventory.
-        var navigationSourceReady = DirectDotNetCompile && _pageIndex == 7
-            ? !string.IsNullOrWhiteSpace(_profile.ApiProjectPath) : EnsureNavigationSourceReadiness();
+        var navigationSourceReady = !IisUtilityOpen && (DirectDotNetCompile && _pageIndex == 7
+            ? !string.IsNullOrWhiteSpace(_profile.ApiProjectPath) : EnsureNavigationSourceReadiness());
         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         bool canNext = _pageIndex switch
         {
@@ -1103,10 +1104,15 @@ public sealed partial class WizardForm : Form
                 _deploymentCts?.IsCancellationRequested != true && !_deploymentCancelConfirmationOpen;
         else
         {
-            _autoDeploy.Enabled = !DirectDotNetCompile && CanNavigateInteractively() && CanAutoDeployStart() && _autoDeployAllowed;
+            _autoDeploy.Enabled = !DirectDotNetCompile && !IisUtilityOpen && CanNavigateInteractively() && CanAutoDeployStart() && _autoDeployAllowed;
             _autoDeploy.Text = _autoDeployAllowed ? "Auto Deploy" : "Auto Deploy: OFF";
         }
-        _autoDeploy.Visible = !DirectDotNetCompile && !(_pageIndex == 5 && _databaseStageRequested);
+        _autoDeploy.Visible = !DirectDotNetCompile && !IisUtilityOpen && !(_pageIndex == 5 && _databaseStageRequested);
+        if (IisUtilityOpen)
+        {
+            _next.Enabled = CanNavigateInteractively();
+            _next.Text = "Return to workflow";
+        }
         if (_pageIndex == 5 && _databaseStageRequested)
         {
             _next.Enabled = CanNavigateInteractively();
@@ -1122,9 +1128,9 @@ public sealed partial class WizardForm : Form
         // while keeping the shell's cancellation and log commands available.
         _content.Enabled = canNavigate;
         for (var index = 0; index < _stepLabels.Count; index++)
-            _stepLabels[index].Enabled = canNavigate && StageApplicable(index);
+            _stepLabels[index].Enabled = canNavigate && !IisUtilityOpen && StageApplicable(index);
         UpdateStepIndicator();
-        _stepIndicator.Text = $"Step {VisibleStageNumber(_pageIndex)} of {VisibleStageCount}";
+        _stepIndicator.Text = WorkflowPositionCaption;
         if (_lockSourceAction is { IsDisposed: false } sourceLock) sourceLock.Enabled = canNavigate;
         RefreshDependencySummary();
         UpdateDashboard();
@@ -1204,7 +1210,7 @@ public sealed partial class WizardForm : Form
 
     private async Task AutoDeployAsync()
     {
-        if (!CanNavigateInteractively() || !_autoDeployAllowed) return;
+        if (!CanNavigateInteractively() || !_autoDeployAllowed || IisUtilityOpen) return;
         if (DirectDotNetCompile) { await RunDirectDotNetCompileAsync(); return; }
         // Auto Deploy joins the existing read-only worker instead of cancelling it.
         _autoDeployCts?.Dispose();
@@ -1322,7 +1328,7 @@ public sealed partial class WizardForm : Form
                         // Direct navigation to Review is not validation evidence.
                         await ValidateTargetPage(ct);
                         ct.ThrowIfCancellationRequested();
-                        if (!string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) await ValidateIisSitePageAsync(ct);
+                        if (!ReuseSavedIisTarget && !string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) await ValidateIisSitePageAsync(ct);
                         if (!IndependentSqlWorkflow && !await EnsureDatabasePlacementAsync(ct)) return;
                         if (!ProjectProfileSaved)
                         {
@@ -1409,6 +1415,7 @@ public sealed partial class WizardForm : Form
             return;
         }
         if (!CanNavigateInteractively()) return;
+        if (IisUtilityOpen) { ReturnFromIisUtility(); return; }
         if (_pageIndex == 5 && _databaseStageRequested) { ShowPage(0); return; }
         if (DirectDotNetCompile && _pageIndex is (0 or 7))
         {
@@ -1473,7 +1480,7 @@ public sealed partial class WizardForm : Form
                     break;
                 case 7:
                     await ValidateTargetPage();
-                    if (!string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) await ValidateIisSitePageAsync();
+                    if (!ReuseSavedIisTarget && !string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) await ValidateIisSitePageAsync();
                     if (!IndependentSqlWorkflow && !await EnsureDatabasePlacementAsync()) return;
                     if (!ProjectProfileSaved)
                     {
@@ -1786,7 +1793,7 @@ public sealed partial class WizardForm : Form
 
         async Task ProbeIisTargetAsync(DeploymentProfile probe, Task inventory)
         {
-            if (probe.BuildMode == "Fast Local Test" || probe.TargetMode != "Local Server") return;
+            if (ReuseSavedIisTarget || probe.BuildMode == "Fast Local Test" || probe.TargetMode != "Local Server") return;
             try
             {
                 await inventory;
@@ -1814,7 +1821,7 @@ public sealed partial class WizardForm : Form
 
         async Task ProbeLocationAsync(DeploymentProfile probe)
         {
-            if (probe.BuildMode == "Fast Local Test") return;
+            if (ReuseSavedIisTarget || probe.BuildMode == "Fast Local Test") return;
             try
             {
                 await Task.Run(() => DeploymentService.ValidateLocationReadOnly(probe), ct);
@@ -2081,7 +2088,7 @@ public sealed partial class WizardForm : Form
             await inventory.WaitAsync(ct);
             if (ReferenceEquals(inventory, _iisPageInventoryTask)) break;
         }
-        if (_profile.UseDefaultIisWebsite) { _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
+        if (!ReuseSavedIisTarget && _profile.UseDefaultIisWebsite) { _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
         ct.ThrowIfCancellationRequested();
         // Review may reuse a fresh exact navigation result. The actual engine
         // still checks the live target under its lease before build/activation.
@@ -2098,7 +2105,8 @@ public sealed partial class WizardForm : Form
         UpdateStepIndicator();
         try
         {
-            var existing = await Task.Run(() => ValidateIisNavigationSnapshotAsync(profile, key.Environment.Strategy, true, ct), ct);
+            var allowInitialPlan = !RequiresExistingIisTarget;
+            var existing = await Task.Run(() => ValidateIisNavigationSnapshotAsync(profile, key.Environment.Strategy, allowInitialPlan, ct), ct);
             ct.ThrowIfCancellationRequested();
             if (!ReferenceEquals(owner, _profile) || key != CurrentIisKey())
                 throw new IOException("IIS target changed during validation. Check the selected site again.");
@@ -2113,7 +2121,7 @@ public sealed partial class WizardForm : Form
         catch (IOException)
         {
             // If Review was reached directly, return to the settings that need correction.
-            if (_pageIndex == 7 && !IsRemoteTarget) ShowPage(3);
+            if (_pageIndex == 7 && !IsRemoteTarget && !ReuseSavedIisTarget) ShowPage(3);
             throw;
         }
         finally { UpdateStepIndicator(); }
@@ -2135,7 +2143,7 @@ public sealed partial class WizardForm : Form
         if (present is null)
         {
             if (!allowInitialPlan || profile.BuildMode != "Full IIS Deploy")
-                throw new IOException("IIS site is not present; a confirmed Full IIS Deploy is required for first installation.");
+                throw new IOException("IIS site is not present. Open Utilities / IIS Utility to select an existing site or explicitly plan a new target for Full IIS Deploy.");
             _ = await _deployment.PlanInitialIisTargetAsync(profile, ct);
             return false;
         }
@@ -2315,6 +2323,8 @@ public sealed partial class WizardForm : Form
         if(!StandardModeAllowed||!TechnologyDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible. Classic SQL requires existing local Windows Authentication.");
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
+        var reuseIisTarget = ReuseSavedIisTarget;
+        var requireExistingIisTarget = RequiresExistingIisTarget;
         // Optional protections being OFF are an accepted project choice, not a reason to interrupt Deploy.
         // Validate storage before recording an attempted deployment or entering recovery handling.
         var storageProfile = _profile.SnapshotForHealth();
@@ -2332,7 +2342,7 @@ public sealed partial class WizardForm : Form
                 "Confirm existing database protection",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         }
         DeploymentService.InitialIisTargetPlan? initialTarget=null;
-        if(!isFastLocalTest&&_profile.TargetMode=="Local Server"&&_profile.BuildMode=="Full IIS Deploy")
+        if(!isFastLocalTest&&!requireExistingIisTarget&&_profile.TargetMode=="Local Server"&&_profile.BuildMode=="Full IIS Deploy")
         {
             var snapshot=_profile.SnapshotForHealth();
             if(await Task.Run(()=>_deployment.GetSitePhysicalPathAsync(snapshot)) is null)
@@ -2425,7 +2435,7 @@ public sealed partial class WizardForm : Form
                 readOnlyIisPreflight = true;
                 if(initialTarget is not null)
                     await Task.Run(()=>_deployment.AuthorizeInitialIisProvisionAsync(_profile,initialTarget,ct));
-                await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct));
+                await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct, requireExistingTarget: requireExistingIisTarget));
                 if (_deployment.IsFullRedeployRecovery)
                 {
                     UpdateDashboard();
@@ -2482,10 +2492,14 @@ public sealed partial class WizardForm : Form
                 AppendLog("Configuring IIS site and application pool...");
                 _deployment.IisStage("CONFIGURE", "RUNNING");
                 var currentPath = await _deployment.GetSitePhysicalPathAsync(_profile, ct);
-                if (currentPath is not null && !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(currentPath)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(publish)), StringComparison.OrdinalIgnoreCase) &&
+                if (reuseIisTarget && (string.IsNullOrWhiteSpace(currentPath) ||
+                    !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(currentPath)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(publish)), StringComparison.OrdinalIgnoreCase)))
+                    throw new IOException("Saved IIS path changed. No path rewrite is permitted for repeat deployment. Review IIS Utility.");
+                if (!reuseIisTarget && currentPath is not null && !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(currentPath)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(publish)), StringComparison.OrdinalIgnoreCase) &&
                     MessageBox.Show(this, $"Change the physical path of {_profile.SiteName}?\r\n{currentPath} → {publish}", "Confirm IIS path change", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                     throw new OperationCanceledException("IIS physical path change declined.");
-                await Task.Run(() => _deployment.ConfigureIisAsync(_profile, publish, ct, currentPath, publish));
+                // No path change authorization for a repeat Single Folder deployment.
+                await Task.Run(() => _deployment.ConfigureIisAsync(_profile, publish, ct, reuseIisTarget ? null : currentPath, reuseIisTarget ? null : publish));
                 _deployment.IisStage("CONFIGURE", "PASS");
                 SetDeploymentWork("Database preparation");
                 await Task.Run(() => _deployment.PrepareDatabaseForActivationAsync(_profile, publish, ct, requireExistingSqlDatabase: IndependentSqlWorkflow));
@@ -2731,6 +2745,11 @@ public sealed partial class WizardForm : Form
         }
         if (v345SuccessMessage is not null && !IsDisposed && !Disposing)
         {
+            // Persist only the successful first-install transition after all
+            // deployment leases are released. A profile save failure cannot
+            // undo a successful deployment or trigger recovery.
+            if (initialTarget is not null && !await SaveSelectedProjectAsync(choosePath: false))
+                AppendLog("[PROFILE] First installation succeeded; save the Existing IIS selection explicitly before the next deployment.");
             // The outcome is durable and all operation leases have been released.
             // A modeless success window leaves the main UI and hosted runtime usable.
             var dialog = new Form { Text = v345SuccessTitle!, StartPosition = FormStartPosition.CenterParent,

@@ -14,14 +14,16 @@ public sealed partial class WizardForm
 
     private void BuildIisPage()
     {
-        _pageTitle.Text = "IIS Web Server";
+        _pageTitle.Text = IisUtilityOpen ? "IIS Utility" : "IIS Web Server";
         _pageDescription.Text = BrowserWorkflow
             ?"Browser hosting uses No Managed Code / Integrated. Full IIS Deploy can prepare a new dedicated target after verified build and confirmation; existing pools are never converted."
             :ClassicWorkflow?"Classic ASP.NET uses CLR v4.0 / Integrated / x64 / ApplicationPoolIdentity. Set an application-owned dynamic Health Path (e.g. /Default.aspx or /health). Use existing database and external persistent storage only. Prepare an empty target here if needed; Full IIS Deploy also supports confirmed first installation."
             :"Detect/enable IIS and manage dedicated sites. Full IIS Deploy can create a new dedicated target after verified build and explicit confirmation; existing sites and pools remain unchanged.";
+        if (IisUtilityOpen)
+            _pageDescription.Text = "Manage local IIS explicitly. Select a discovered target to adopt its actual settings in the profile, or confirm Apply to change live IIS. Save Profile records project settings; returning never deploys.";
         var view = new IisManagementView(_iisState.Installed, _iisState.Detail, _profile.UseDefaultIisWebsite,
             _profile.HttpPort, _profile.HostHeader, _profile.HealthPath, _profile.HostingRoot, _profile.SiteName, _profile.AppPoolName);
-        const string manualTarget = "Enter site name / create if missing";
+        var manualTarget = _loadedProjectProfile ? "Enter existing site name" : "Enter site name / create if missing";
         const string newTarget = "Create a new dedicated site";
         const string existingTarget = "Existing site in profile";
         view.TargetIp.Text = _profile.IisBindingIp;
@@ -32,6 +34,8 @@ public sealed partial class WizardForm
         view.SiteChoices.SelectedItem = _profile.IisSiteSelection switch { "New" => newTarget, "Existing" => existingTarget, _ => manualTarget };
         view.SiteChoices.Enabled = !IsRemoteTarget;
         view.ApplySettings.Visible = false;
+        view.UseObservedTarget.Visible = IisUtilityOpen;
+        view.UseObservedTarget.Enabled = false;
         var install = view.Install;
         var refresh = view.RefreshButton;
         var advanced = view.Advanced;
@@ -64,7 +68,7 @@ public sealed partial class WizardForm
         CancellationTokenSource? inventoryRequest = null;
         bool applyingSiteChoice = false;
         bool targetEdited = false;
-        bool initialInventoryPending = true;
+        bool initialInventoryPending = !IisUtilityOpen && !_loadedProjectProfile;
         view.EnableClassicFeatures.Visible=view.PrepareClassicTarget.Visible=ClassicWorkflow;
         view.EnableClassicFeatures.Enabled=view.PrepareClassicTarget.Enabled=ClassicWorkflow&&!IsRemoteTarget;
         view.EnableClassicFeatures.Click+=async(_,_)=>await BusyAsync(view.EnableClassicFeatures,async()=>
@@ -260,6 +264,7 @@ public sealed partial class WizardForm
         view.SiteChoices.SelectionChangeCommitted += (_, _) =>
         {
             targetEdited = true;
+            view.UseObservedTarget.Enabled = view.SiteChoices.SelectedItem is IisSiteChoice selected && selected.Binding.Port > 0;
             if (view.SiteChoices.SelectedItem is not IisSiteChoice choice)
             {
                 _profile.IisSiteSelection = Equals(view.SiteChoices.SelectedItem, existingTarget) ? "Existing" : Equals(view.SiteChoices.SelectedItem, newTarget) ? "New" : "By name";
@@ -276,6 +281,14 @@ public sealed partial class WizardForm
                 return;
             }
             ApplySiteChoice(choice, explicitSelection: true);
+        };
+        view.UseObservedTarget.Click += (_, _) =>
+        {
+            if (!CanNavigateInteractively() || inventoryRequest is not null ||
+                view.SiteChoices.SelectedItem is not IisSiteChoice choice || choice.Binding.Port == 0) return;
+            targetEdited = true;
+            ApplySiteChoice(choice, explicitSelection: true);
+            AppendLog("[IIS UTILITY] Observed site, binding, pool and path selected in profile; live IIS unchanged. Save Profile to retain them.");
         };
         view.ApplySettings.Click += async (_, _) => await BusyAsync(view.ApplySettings, async () =>
         {
@@ -357,6 +370,7 @@ public sealed partial class WizardForm
                     if (_profile.IisSiteSelection == "Existing") view.SiteChoices.Items.Add(existingTarget);
                     view.SiteChoices.SelectedItem = _profile.IisSiteSelection switch { "New" => newTarget, "Existing" => existingTarget, _ => manualTarget };
                     view.ApplySettings.Visible = false;
+                    view.UseObservedTarget.Enabled = false;
                     grid.Rows.Clear();
                     foreach (var x in inventory.sites)
                     {
@@ -370,7 +384,7 @@ public sealed partial class WizardForm
                             var choice = new IisSiteChoice(x, binding);
                             view.SiteChoices.Items.Add(choice);
                             if (_profile.IisSiteSelection == "Existing" && x.Name.Equals(_profile.SiteName, StringComparison.OrdinalIgnoreCase) &&
-                                (bindings.Length == 1 || (binding.Port == _profile.HttpPort && binding.Ip == _profile.IisBindingIp &&
+                                ((!IisUtilityOpen && bindings.Length == 1) || (binding.Port == _profile.HttpPort && binding.Ip.Equals(string.IsNullOrWhiteSpace(_profile.IisBindingIp) ? "*" : _profile.IisBindingIp, StringComparison.OrdinalIgnoreCase) &&
                                     binding.Host.Equals(_profile.HostHeader, StringComparison.OrdinalIgnoreCase))))
                             {
                                 view.SiteChoices.SelectedItem = choice;
@@ -403,6 +417,7 @@ public sealed partial class WizardForm
                         }
                     }
                     initialInventoryPending = false;
+                    view.UseObservedTarget.Enabled = view.SiteChoices.SelectedItem is IisSiteChoice selected && selected.Binding.Port > 0;
                     poolGrid.Rows.Clear();
                     foreach (var ap in inventory.pools)
                     {
@@ -446,6 +461,18 @@ public sealed partial class WizardForm
         view.Disposed += (_, _) => { _iisPageInventoryTask = null; };
         // Start and retain the task synchronously so Next/Auto Deploy can join it.
         if (_iisState.Installed) _ = LoadSites(refreshPort: false);
+        else if (IisUtilityOpen)
+            // Compile-only and newly loaded profiles need not have inventoried IIS.
+            // Opening the utility is explicit permission to read that inventory.
+            BeginInvoke(new Action(async () =>
+            {
+                if (view.IsDisposed || !IisUtilityOpen || !CanNavigateInteractively()) return;
+                await BusyAsync(refresh, async () =>
+                {
+                    await RefreshIisStatus();
+                    if (!view.IsDisposed && _iisState.Installed) advanced.Checked = true;
+                });
+            }));
         refreshSites.Click += async (_, _) => await LoadSites();
         IisAppPoolInfo? SelectedPool() => inventoryRequest is not null ? null : poolGrid.CurrentRow?.Tag as IisAppPoolInfo;
         startPool.Click += async (_, _) => { var x=SelectedPool(); if(x is null)return; await BusyAsync(startPool, async () => { await _environment.StartIisAppPoolAsync(x.Name); await LoadSites(); }); };

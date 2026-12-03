@@ -11,6 +11,7 @@ internal sealed class DeploymentSourceView : UserControl
     internal CheckBox LockSource { get; }
     private readonly Label _technologyMark;
     private readonly Label _technologyName;
+    private readonly ToolTip _databaseDetail = new();
     internal ComboBox StartupProject { get; }
     internal TextBox App { get; }
     internal TextBox Database { get; }
@@ -52,7 +53,7 @@ internal sealed class DeploymentSourceView : UserControl
         sourceRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         sourceRow.Controls.Add(Source, 0, 0); sourceRow.Controls.Add(Browse, 1, 0); sourceRow.Controls.Add(ImportZip, 2, 0); sourceRow.Controls.Add(LockSource, 3, 0);
 
-        StartupProject = new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill,Enabled=false };
+        StartupProject = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Enabled = false, FormattingEnabled = true };
         App = new TextBox { Text = applicationName, Width = 260 };
         _technologyMark = new Label { AutoSize = true, Text = "?", TextAlign = ContentAlignment.MiddleCenter,
             ForeColor = Color.White, BackColor = Color.DimGray, Padding = new Padding(6, 3, 6, 3), AccessibleName = "Technology icon" };
@@ -60,7 +61,8 @@ internal sealed class DeploymentSourceView : UserControl
             Margin = new Padding(5, 5, 3, 3), AccessibleName = "Detected technology" };
         Database = new TextBox { Text = databaseName, Width = 190, ReadOnly = true, TabStop = false, AccessibleName = "Database name or file" };
         DatabaseSettings = new Button { Text = "Review database settings", AutoSize = true, Visible = false };
-        DatabaseStatus = new Label { Text = databaseMode, AutoSize = true, MaximumSize = new Size(800, 0) };
+        DatabaseStatus = new Label { Text = databaseMode, AutoSize = true, MaximumSize = new Size(800, 0), Margin = new Padding(3, 7, 3, 3) };
+        Disposed += (_, _) => _databaseDetail.Dispose();
         BuildMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
         BuildMode.Items.AddRange(new object[] { "Fast Local Test", "Fast IIS Update", "Full IIS Deploy", "Visual Studio prepared", "Prepared IIS Publish" });
         BuildMode.SelectedItem = BuildMode.Items.Cast<object>().FirstOrDefault(x => string.Equals(x.ToString(), selectedBuildMode, StringComparison.OrdinalIgnoreCase)) ?? BuildMode.Items[0];
@@ -119,10 +121,19 @@ internal sealed class DeploymentSourceView : UserControl
             _ => ("?", Color.DimGray)
         };
         _technologyMark.Text = symbol;
-        _technologyMark.BackColor = color;
+        _technologyMark.BackColor = GwdUi.HighContrast ? SystemColors.Window : color;
+        _technologyMark.ForeColor = GwdUi.HighContrast ? SystemColors.WindowText : Color.White;
         _technologyName.Text = checking ? "Detecting technology..." :
-            evidence?.Name ?? (prepared ? "ASP.NET Core (prepared publish)" : "Technology not detected");
+            evidence is not null ? evidence.Name + (evidence.Frameworks.Length == 0 ? "" : " — " + string.Join(", ", evidence.Frameworks)) :
+            (prepared ? "ASP.NET Core (prepared publish)" : "Technology not detected");
         _technologyMark.AccessibleName = _technologyName.Text;
+    }
+
+    internal void SetDatabaseDetail(string detail)
+    {
+        DatabaseStatus.AccessibleDescription = detail;
+        _databaseDetail.SetToolTip(DatabaseStatus, detail);
+        _databaseDetail.SetToolTip(Database, detail);
     }
 
     internal void AddBuildCleanupSettings(GenericWeb.DeploymentManager.Models.DeploymentProfile profile, Action changed, Func<Task> showStatus)

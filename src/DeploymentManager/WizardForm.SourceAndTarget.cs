@@ -43,6 +43,13 @@ public sealed partial class WizardForm
         var browse = view.Browse;
         var lockSource = view.LockSource;
         var startupProject = view.StartupProject;
+        startupProject.Format += (_, e) =>
+        {
+            if (e.ListItem is not string project || !Path.IsPathFullyQualified(project) ||
+                !Path.IsPathFullyQualified(_profile.SourceFolder)) return;
+            // Display a source-relative path, retaining the actual absolute selected item for deployment.
+            e.Value = Path.GetRelativePath(_profile.SourceFolder, project);
+        };
         bool applyingStartupChoices = false;
         void SetStartupChoices(SourceDiscoveryResult? discovery)
         {
@@ -59,7 +66,7 @@ public sealed partial class WizardForm
         }
         var app = view.App;
         var database = view.Database;
-        void ShowDatabaseStatus(string detail = "")
+        void ShowDatabaseStatus(string detail = "", string? statusOverride = null)
         {
             database.Text = _profile.DatabaseMode switch
             {
@@ -71,14 +78,14 @@ public sealed partial class WizardForm
             var type = DatabaseTypeChoice();
             if (_profile.DatabaseMode == DatabaseContract.External && !string.IsNullOrWhiteSpace(_profile.DatabaseProvider))
                 type = _profile.DatabaseProvider;
-            var status = _profile.DatabaseMode switch
+            var status = statusOverride ?? (_profile.DatabaseMode switch
             {
                 DatabaseContract.None => "Not required",
                 DatabaseContract.Unknown => "Selection required",
                 _ => "Runtime not verified"
-            };
+            });
             view.DatabaseStatus.Text = type + " — " + status;
-            view.DatabaseStatus.AccessibleDescription = detail;
+            view.SetDatabaseDetail(detail);
             database.ReadOnly = true;
             // No-database projects skip the page normally; explicit review can reopen it.
             view.DatabaseSettings.Visible = _profile.DatabaseMode == DatabaseContract.None;
@@ -303,7 +310,7 @@ public sealed partial class WizardForm
             preparedValidation.Text = prepared ? "Checking prepared publish..." : "Not applicable for source-build mode.";
             preparedValidation.ForeColor = Color.DimGray;
             view.SetTechnology(null, prepared, checking: true);
-            ShowDatabaseStatus();
+            ShowDatabaseStatus(statusOverride: input.Length == 0 ? "Source not selected" : "Checking source…");
             // Disable readiness until the newest background result is accepted,
             // even for a recheck of the same path.
             UpdateNavigationState();
@@ -360,7 +367,8 @@ public sealed partial class WizardForm
                     app.ReadOnly = false;
                     if(result.Database is { } evidence)
                         DatabaseContract.AdoptDetection(_profile,evidence,input,preserveIdentity);
-                    ShowDatabaseStatus(result.Database?.Detail ?? "");
+                    ShowDatabaseStatus(result.Database?.Detail ?? "No new database evidence was established for this source.",
+                        result.Database is null ? "Profile selection — not verified for this source" : null);
                     if (result.SuggestedIdentity is { Length: > 0 } inferred)
                     {
                         var simple = new string(inferred.Where(char.IsLetterOrDigit).ToArray());
@@ -372,13 +380,15 @@ public sealed partial class WizardForm
                         if (_profile.AppPoolName == expected.Pool && string.IsNullOrWhiteSpace(_profile.AppPoolName)) _profile.AppPoolName = simple + "Pool";
                         // A database name must come from an actual connection/manifest or user selection, not the app name.
                     }
-                    // Keep source diagnostics, but do not repeat the detected root on this page.
+                    // Preserve preflight findings and readiness, but don't duplicate the source,
+                    // startup and technology fields. Database evidence remains available on its row.
                     var displayLines = result.Lines.Where(line =>
                         !line.StartsWith("Detected application root:", StringComparison.OrdinalIgnoreCase) &&
-                        !line.StartsWith("Detected source root:", StringComparison.OrdinalIgnoreCase));
+                        !line.StartsWith("Detected source root:", StringComparison.OrdinalIgnoreCase) &&
+                        !line.StartsWith("Detected web project:", StringComparison.OrdinalIgnoreCase) &&
+                        !line.StartsWith("Detected technology:", StringComparison.OrdinalIgnoreCase) &&
+                        !line.StartsWith("Technology:", StringComparison.OrdinalIgnoreCase));
                     sourceTestResult.Text = string.Join(Environment.NewLine, displayLines);
-                    if (!string.IsNullOrWhiteSpace(result.Database?.Detail))
-                        sourceTestResult.Text += Environment.NewLine + "Database: " + result.Database.Detail;
                     sourceTestResult.ForeColor = result.Failures == 0 ? Color.ForestGreen : Color.Firebrick;
                     acceptedStamp = scannedStamp;
                     RememberNavigationSourceReadiness(prepared, input, result.Ready);
@@ -396,6 +406,7 @@ public sealed partial class WizardForm
                     if (!Current()) return;
                     // A failed inspection cannot permit generic deployment.
                     view.SetTechnology(null);
+                    ShowDatabaseStatus("Source preflight failed; database selection is not verified.", "Detection failed — not verified");
                     sourceTestResult.Text = "FAIL — " + SecretRedactor.Redact(ex.Message);
                     sourceTestResult.ForeColor = Color.Firebrick;
                     RememberNavigationSourceReadiness(prepared, input, false);

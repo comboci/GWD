@@ -194,18 +194,19 @@
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
       "evidence": "Owner conversation and V349 screenshot 2026-12-03.",
-      "implementationNotes": "Added Clean IIS button on IIS management page and reused existing Actions menu. Explicit local test-server operation only; displays complete site/app/vdir/binding/pool inventory; two independent default-No confirmations; progress, shared GWD operation and site/pool locks; configuration hash and AppCmd backup verified before one Microsoft.Web.Administration configuration commit removing all sites and application pools (including default objects). Fresh inventory must confirm 0 sites and 0 pools. No website content/database/certificate or existing recovery evidence deleted; no IIS uninstall, auto restore or remote/shared configuration cleanup. Independent Windows IIS test pending."
+      "implementationNotes": "Added Clean IIS button on IIS management page and reused existing Actions menu. Explicit local test-server operation only; displays complete site/app/vdir/binding/pool inventory; two independent default-No confirmations; progress, shared GWD operation and site/pool locks; configuration hash and AppCmd backup verified before one Microsoft.Web.Administration configuration commit removing all sites and application pools (including default objects). Fresh inventory must confirm 0 sites and 0 pools. No website content/database/certificate or existing recovery evidence deleted; no IIS uninstall, auto restore or remote/shared configuration cleanup. Independent Windows IIS test pending. Physical-file scope subsequently expanded by V349-IIS-05; the earlier configuration-only scope is superseded."
     },
     {
       "id": "V349-IIS-05",
       "title": "Extend Clean IIS to reset physical inetpub contents",
       "request": "Owner explicitly requests removal of physical files in inetpub, including wwwroot and the rest of inetpub, in addition to all sites and pools. Databases on other drives must not be touched.",
-      "status": "OPEN",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
       "acceptance": "Two warnings explicitly state irreversible local inetpub file removal. Bound deletion to the system-drive inetpub; do not follow reparse points, delete outside paths or touch database servers. Preserve inetpub root and existing standard infrastructure directory shells; verify no residual files or unexpected directories. Configuration backup remains separate. Physical deletion also runs when configuration is already empty. Report protected, inaccessible, or locked data accurately; do not claim a complete reset on failure.",
-      "implementationCommit": null,
+      "implementationCommit": "ad65d8ed6ed36df798d6787458e8a8049270109a",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
-      "evidence": "Owner clarification after Clean IIS implementation, 2026-12-03."
+      "evidence": "Owner clarification after Clean IIS implementation, 2026-12-03.",
+      "implementationNotes": "Added scoped system-volume inetpub physical cleanup after verified zero IIS sites/pools. Both confirmations show irreversible file deletion; configuration-only backup explicitly distinguished. Existing inetpub root and recognized standard directory shells retained, all eligible content deleted individually, including orphaned files when configuration was already empty. Volume lease coordinates GWD deployment; no arbitrary IIS-configured paths, linked directories, outside volumes, database server operations or certificate deletion. Fail closed on recognized DB extensions or unresolved GWD marker inside inetpub, inaccessible/locked files and reparse points. Verify no residual files or unexpected folders and recheck empty IIS configuration before success. Actual Windows filesystem behavior and runtime are not tested."
     }
   ],
   "validation": {
@@ -216,12 +217,13 @@
     "release": "NOT_ACCEPTED",
     "staticReview": "Reviewed changed committed source and both version values. No compilation or Windows execution."
   },
-  "latestSourceCommit": "e21613287d0ae86a2423190b97b3e9ce0a41db21",
+  "latestSourceCommit": "ad65d8ed6ed36df798d6787458e8a8049270109a",
   "limitations": [
     "The historical 17-section handoff audit V348-AUDIT-01 remains OPEN.",
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
     "Exact name/scope of owner wording Document Cleanup Setting is not confirmed; Backup & Cleanup tab uses separate headings.",
-    "IIS verification and Clean IIS source changes are committed; build and Windows acceptance are not run. V349-IIS-03 remains OPEN; earlier unresolved recovery evidence is preserved. A fresh empty IIS inventory does not establish that every TCP port is free."
+    "IIS verification and Clean IIS source changes are committed; build and Windows acceptance are not run. V349-IIS-03 remains OPEN; earlier unresolved recovery evidence is preserved. A fresh empty IIS inventory does not establish that every TCP port is free.",
+    "V349-IIS-05 is implemented pending build and isolated Windows test; recognized database files/recovery markers inside inetpub and unsafe paths block cleanup. Standard directory shells retained. Configuration backup is not a file backup. No full IIS reinstall or restoration of factory files/settings is performed."
   ]
 }

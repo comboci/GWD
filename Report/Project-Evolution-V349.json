@@ -255,11 +255,12 @@
       "status": "PARTIAL",
       "acceptance": "Identify and fix stale static web assets before expensive publish where provably safe; retain bounded fallback and fail closed. Coalesce equivalent read-only navigation probes and reduce repetitive logs without dropping real errors or authoritative pre-mutation target validation. Benchmark and report actual cold/warm duration, frontend install/build counts and GWD overhead separately.",
       "evidence": "Owner-provided 2026-12-03 runtime log; GWD 349.0.0; attempt 62cdee7160e24d7cb8a82094ab44cda6. First dotnet publish exit 1 after 264.4s due to missing prior hashed JS asset. GWD removed 14 generated metadata items and retried once; second publish exit 0 after 260.7s. Build pipeline total 525.780s. NSPOffice's project BuildClientApp target invokes npm run build:locked; its script intentionally invokes npm ci and npm run build:source for every invocation. Repeated site/app/vdir/URLACL queries observed.",
-      "implementationCommit": "db0f7b36bc20e27e17ca8cc339cf5735d991e13d",
+      "implementationCommit": "ae887873d8e35cfee27eed9bab5c8fdcf87c3299",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
       "notes": "Product-specific frontend incremental-build contract is a separate NSPOffice issue, not permission to change that repository here. Never infer that a plain dotnet build bypasses an MSBuild-owned frontend.",
-      "implementationNotes": "Removed the IIS page's six-second external command poll (URLACL warnings no longer trigger repeated scans). Debounced port input changes and coalesced identical advisory requests. Port inspection now reads site/binding XML and URLACL plus in-process TCP listener inventory; app/vdir ownership is still independently validated. Navigation Review reuses exact fresh IIS target evidence for up to 120 seconds; actual deployment lease/preflight remains authoritative. No change to source publish retry or Static Web Assets repair yet. Added parser smoke cases and source guards; not executed. Timing improvement is unmeasured. Stage 5 eliminates routine environment and cached-installer probes for repeat modern local Single Folder deployment; advisory SDK/Node process results are reused within the session. Static Web Assets double-publish prevention and real timings remain pending. Stage 8 (2f0a58602b2a19ea76677837398218c2deb6018d): removed one redundant staging hash read for each copied file and duplicate CLI staged-application qualification, retaining mandatory verified copy and recovery hashes. Source publish retry / Static Web Assets double-publish prevention remains the next stage; no timing claims."
+      "implementationNotes": "Removed the IIS page's six-second external command poll (URLACL warnings no longer trigger repeated scans). Debounced port input changes and coalesced identical advisory requests. Port inspection now reads site/binding XML and URLACL plus in-process TCP listener inventory; app/vdir ownership is still independently validated. Navigation Review reuses exact fresh IIS target evidence for up to 120 seconds; actual deployment lease/preflight remains authoritative. No change to source publish retry or Static Web Assets repair yet. Added parser smoke cases and source guards; not executed. Timing improvement is unmeasured. Stage 5 eliminates routine environment and cached-installer probes for repeat modern local Single Folder deployment; advisory SDK/Node process results are reused within the session. Static Web Assets double-publish prevention and real timings remain pending. Stage 8 (2f0a58602b2a19ea76677837398218c2deb6018d): removed one redundant staging hash read for each copied file and duplicate CLI staged-application qualification, retaining mandatory verified copy and recovery hashes. Source publish retry / Static Web Assets double-publish prevention remains the next stage; no timing claims. Stage 9 (ae887873d8e35cfee27eed9bab5c8fdcf87c3299): normal Node-enabled ASP.NET Core publish invalidates an explicit allowlist of SDK-generated Static Web Assets metadata in the selected project's conventional obj/Release[/TFM[/RID]] before the first publish, after any GWD-owned frontend build and before MSBuild-owned targets execute. No recursive project-wide deletion, authored source changes, compiler clean, bin/obj wholesale deletion, NuGet cache removal, or node_modules removal. Linked directories/files are rejected or skipped, configuration and path scope are bounded, cancellation observed. Ordinary successful publish invokes dotnet publish once; GWD/MSBuild frontend ownership remains mutually exclusive as before. Retry is permitted only for an SDK missing-asset diagnostic and actual scoped metadata removal, once, in fresh owned staging; failed output is retained as evidence and no ordinary compiler error triggers repeat publish. The legacy change-aware local build retry uses the same narrower diagnostic and scoped repair; modern direct Compile Only remains a single standard dotnet build without cache repair/retry. Build Performance records first and recovery publish separately (no nested elapsed-time double counting) and reports actual top-level dotnet build/publish and GWD npm build invocation counts; MSBuild-owned child process counts are not inferred. SDK cache filenames cross-checked against official dotnet/sdk StaticWebAssets targets. Added unexecuted source guard tests/verify-v349-single-publish.cjs. This is mitigation, not a proven fix for the owner's exact failure: SDK/project-specific custom intermediate paths and in-process project target ordering may still need project-specific repair. No Windows build/tests, IIS, SQL, npm, publish, actual cache deletion, or performance measurement performed by this agent. Keep PARTIAL until benchmark and real failure reproduction/acceptance; do not claim a measured speedup.",
+      "previousImplementationCommit": "db0f7b36bc20e27e17ca8cc339cf5735d991e13d"
     },
     {
       "id": "V349-DEP-01",
@@ -354,7 +355,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "Stage 8: inspected the source diff and existing IIS target, direct publish, minimal transfer, collision ownership, retry, keyring, GUI and CLI integration paths. Stage 7 policy remains opt-in. No application build, test, Publish, Deploy, SQL, IIS or benchmark was executed; candidate remains NOT_ACCEPTED.",
+    "staticReview": "Stage 9: reviewed scoped generated SDK cache preparation, exact missing-asset recovery gate, separate publish invocation timing and unique staging, and unchanged direct Compile Only path. Nine-stage redesign source sequence implemented; outstanding tasks and runtime/benchmark evidence remain open. No build, test, SQL, IIS, publish, actual deletion or benchmark executed; candidate remains NOT_ACCEPTED.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -366,7 +367,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "2f0a58602b2a19ea76677837398218c2deb6018d",
+  "latestSourceCommit": "ae887873d8e35cfee27eed9bab5c8fdcf87c3299",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -375,7 +376,9 @@
     "Three latest changes are implemented pending validation. Prior unresolved recovery/legacy warnings are deliberately retained; no retroactive clearance without proof.",
     "Historical 17-section scope audit started against current source; original complete handoff and product/runtime evidence still needed. Windows build/test and performance NOT_RUN.",
     "Backup menu operations require a saved local profile and no running operation. No version bump or release acceptance.",
-    "Stage 8 changes are source-only. Explicit collision approval is available only for matching existing local Single Folder Core applications with optional extended verification OFF; missing/corrupt recovery evidence, unrelated startup identity and specialized contracts remain fail-closed. Mandatory per-file transfer integrity and recovery hashes remain. Existing keyring/data ACL and DB-binding safeguards remain. Actual collision and lock/retry behavior, build and Windows performance still require owner validation."
+    "Stage 8 changes are source-only. Explicit collision approval is available only for matching existing local Single Folder Core applications with optional extended verification OFF; missing/corrupt recovery evidence, unrelated startup identity and specialized contracts remain fail-closed. Mandatory per-file transfer integrity and recovery hashes remain. Existing keyring/data ACL and DB-binding safeguards remain. Actual collision and lock/retry behavior, build and Windows performance still require owner validation.",
+    "Stage 9: selected conventional intermediate directory only; the reported missing asset failure may still arise from MSBuild evaluation/target ordering or custom SDK intermediate paths. A single recovery publish remains possible for the exact recognized error and a successful scoped metadata removal. Project-owned npm ci / npm run build:locked behavior is unchanged; NSPOffice source outside scope. Failed staging retained, may consume disk. Actual single-publish behavior and performance are unverified.",
+    "Stage count is source implementation sequence progress, not task closure or release acceptance. V349-PERF-01, V349-DEP-01 (early metadata collision detection), V349-COMP-01 and remaining historical audit/runtime tasks retain their recorded unresolved status."
   ],
   "historicalScopeAudit": {
     "baselineScope": "Report/Project-Evolution-V347.json scope and remainingV346; Report/Project-Evolution-V346.json remaining; current exact source blobs",
@@ -492,7 +495,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "EIGHTH_STAGE_PENDING_VALIDATION",
+    "status": "NINTH_STAGE_SOURCE_IMPLEMENTED_PENDING_VALIDATION",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -507,6 +510,6 @@
       "V349-PERF-01",
       "V349-DEP-01"
     ],
-    "currentSourceCommit": "2f0a58602b2a19ea76677837398218c2deb6018d"
+    "currentSourceCommit": "ae887873d8e35cfee27eed9bab5c8fdcf87c3299"
   }
 }

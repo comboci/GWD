@@ -114,34 +114,40 @@
       "id": "V348-SET-01",
       "title": "Global Build, Backup & Cleanup settings",
       "request": "Move the lower Project Source Build & Cleanup Settings and backup/cleanup policy controls into a dedicated Software Settings tab. These policies are application-wide, not independently editable per project. Owner also requested separate organization of cleanup settings (worded 'Document Cleanup Setting'); exact intended subsection name/scope is not yet confirmed. Keep application Backup and Cleanup controls distinct within software settings.",
-      "status": "OPEN",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
       "acceptance": "One persistent global policy for local build configuration, automatic cleanup of old test artifacts, retention, background cleanup, application backup, previous-deployment retention and application backup cleanup/retention. Remove duplicated project-page and Review policy editors; show effective read-only policy where useful. Preserve project-specific storage paths and explicit manual backup/restore actions. All projects and normal GUI/CLI operations consume the same settings; legacy per-project fields must not override global policy. No automatic file deletion or build during development.",
       "evidence": "Owner feedback 2026-12-03; DeploymentSourceView.AddBuildCleanupSettings, ReviewStageView, DeploymentProfile, SettingsForm, AppDataService.",
-      "implementationCommit": null,
+      "implementationCommit": "7b60e8caf8c4b3206cfc8792c9e49f2d5e3b8533",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "implementedIn": "V349.0.0",
+      "implementationNotes": "Added software-wide BuildCleanupPolicy persisted in settings.json and Settings tabs: Build, Backup & Cleanup (separate headings), Paths & Protection. Removed project-level Build & Cleanup section, Review policy editors and versioned-location cleanup checkbox. Review displays read-only effective policy; manual backup/restore actions and project-specific storage roots remain. GUI and CLI apply the same policy; new profile saves omit global fields and profile fingerprints ignore them. The cleanup worker checks global enable/retention policy before deletions. Existing retention receipts are not shortened for local test artifacts; previous versioned-release deletion remains restricted to existing proven-ownership behavior, not newly authorized."
     },
     {
       "id": "V348-SET-02",
       "title": "Global Compile Only configuration defaults to Release",
       "request": "Owner approved Release as the default for Compile Only. Debug remains an optional software-wide setting; remove per-project selector from Project Source.",
-      "status": "OPEN",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
       "acceptance": "Persist global Debug/Release in settings.json; default Release when unset, apply to Compile Only across projects and normal CLI/GUI execution; normal IIS publish remains Release.",
       "evidence": "Owner feedback 2026-12-03; DeploymentProfile.LocalBuildConfiguration, SettingsForm, DeploymentService.V346.cs.",
-      "implementationCommit": null,
+      "implementationCommit": "7b60e8caf8c4b3206cfc8792c9e49f2d5e3b8533",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "implementedIn": "V349.0.0",
+      "implementationNotes": "Release is the default global Compile Only configuration; Debug remains selectable in Software Settings > Build. Applies to standard incremental local build and dependency preparation; existing non-Core package-validation workflows use the selected configuration where supported and retain their prior packaging behavior. Normal IIS publish remains Release."
     },
     {
       "id": "V348-UX-04",
       "title": "Move Selected behavior inline with build mode",
       "request": "Remove standalone Selected behavior caption and row. Display the existing orange mode-dependent description beside the Compile Only / Fast IIS Update / Full IIS Deploy / Prepared IIS Publish ComboBox.",
-      "status": "OPEN",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
       "acceptance": "Single responsive build mode row, description updates on selection; no standalone Selected behavior row.",
       "evidence": "Owner feedback 2026-12-03; DeploymentSourceView.ModeMeaning.",
-      "implementationCommit": null,
+      "implementationCommit": "7b60e8caf8c4b3206cfc8792c9e49f2d5e3b8533",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "implementedIn": "V349.0.0",
+      "implementationNotes": "Removed standalone Selected behavior row and placed the existing mode-specific description next to the Build / deployment mode ComboBox with a width-dependent label wrap."
     },
     {
       "id": "V348-IIS-01",
@@ -163,5 +169,6 @@
     "release": "NOT_ACCEPTED",
     "staticReview": "Committed source re-read; no build, tests or Windows execution performed."
   },
-  "latestSourceCommit": "8c2fc6620fba89e9dcedc5767101c4ad98fdc117"
+  "latestSourceCommit": "8c2fc6620fba89e9dcedc5767101c4ad98fdc117",
+  "continuedIn": "Report/Project-Evolution-V349.json"
 }

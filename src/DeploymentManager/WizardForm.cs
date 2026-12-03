@@ -2132,7 +2132,9 @@ public sealed partial class WizardForm : Form
         if (!isFastLocalTest && (_profile.UseDefaultIisWebsite ||
             !_profile.CreateBackupBeforeDeployment || !_profile.KeepPreviousDeploymentForRollback))
         {
-            var protection = $"Application/database recovery point: {(_profile.CreateBackupBeforeDeployment ? "ENABLED" : "DISABLED")}; Keep previous release: {(_profile.KeepPreviousDeploymentForRollback ? "ENABLED" : "DISABLED")}; Automatic FILE rollback: {(_profile.KeepPreviousDeploymentForRollback ? "ENABLED" : "DISABLED")}. Database data is never overwritten automatically. ";
+            var settings = _appData.GetSettings();
+            var recovery = settings.IsReadOnlyFallback ? "UNKNOWN (settings unreadable)" : settings.AutomaticRecoveryBackup ? "ENABLED" : "DISABLED";
+            var protection = $"Application backup: {(_profile.CreateBackupBeforeDeployment ? "ENABLED" : "DISABLED")}; Automatic recovery backup (application/database): {recovery}; Keep previous release for file rollback: {(_profile.KeepPreviousDeploymentForRollback ? "ENABLED" : "DISABLED")}. Database data is never overwritten automatically. ";
             if (!_profile.KeepPreviousDeploymentForRollback) protection += "Without rollback, a failed deployment may require manual recovery. ";
             if (_profile.UseDefaultIisWebsite) protection += "\r\n\r\n" +
                 @"Default website: C:\inetpub\wwwroot, port 80. Confirm that the folder is dedicated to this application. Other site bindings are not taken over automatically. Persistent database/data are not deleted.";

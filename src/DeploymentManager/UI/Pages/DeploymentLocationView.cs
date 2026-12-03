@@ -45,12 +45,12 @@ Default website mode: C:\inetpub\wwwroot, HTTP port 80. A different IIS site own
         AddRow(form, "Deployment layout", VerticalWrap(_single, _versioned));
         AddRow(form, "", hint);
         Controls.Add(form);
-        ApplyDefaultMode();
+        ApplyDefaultMode(userChanged: false);
         _hostingRoot.TextChanged += (_, _) => PublishCurrent();
         _hostingRoot.Leave += (_, _) => _flush?.Invoke();
         _single.CheckedChanged += (_, _) => { if (_single.Checked) PublishCurrent(); };
         _versioned.CheckedChanged += (_, _) => { if (_versioned.Checked) PublishCurrent(); };
-        _useDefault.CheckedChanged += (_, _) => { ApplyDefaultMode(); PublishCurrent(); };
+        _useDefault.CheckedChanged += (_, _) => { ApplyDefaultMode(userChanged: true); PublishCurrent(); };
         _browse.Click += (_, _) =>
         {
             if (_changed is null || IsDisposed || Disposing) return;
@@ -77,7 +77,7 @@ Default website mode: C:\inetpub\wwwroot, HTTP port 80. A different IIS site own
             _useDefault.Checked, _cleanup));
     }
 
-    private void ApplyDefaultMode()
+    private void ApplyDefaultMode(bool userChanged)
     {
         _applyingMode = true;
         try
@@ -88,7 +88,8 @@ Default website mode: C:\inetpub\wwwroot, HTTP port 80. A different IIS site own
                 _hostingRoot.Text = DefaultRoot;
                 _single.Checked = true;
             }
-            else if (IsDefaultRoot(_hostingRoot.Text))
+            // Opening this page must not rewrite an existing IIS site's detected physical root.
+            else if (userChanged && IsDefaultRoot(_hostingRoot.Text))
             {
                 _hostingRoot.Text = string.IsNullOrWhiteSpace(_lastCustomRoot) ? _fallbackRoot : _lastCustomRoot;
             }

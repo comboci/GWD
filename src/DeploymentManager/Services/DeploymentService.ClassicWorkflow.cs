@@ -11,8 +11,8 @@ namespace GenericWeb.DeploymentManager.Services;
 public sealed partial class DeploymentService
 {
     public const string ClassicReleaseManifest="gwd-classic-release.json";
-    private sealed record ClassicRelease(int SchemaVersion,string ReleaseId,string Strategy,string HealthPath,string DatabaseBinding,Dictionary<string,string> Files,string? IdentityKind=null);
-    private sealed record ClassicActivation(string Attempt,string Stage,string Target,string Site,string Pool,int Port,string Host,string ReleaseId,string ManifestSha,string DatabaseBinding,string HealthPath);
+    private sealed record ClassicRelease(int SchemaVersion,string OperationId,string Strategy,string HealthPath,string DatabaseBinding,Dictionary<string,string> Files,string? IdentityKind=null);
+    private sealed record ClassicActivation(string Attempt,string Stage,string Target,string Site,string Pool,int Port,string Host,string OperationId,string ManifestSha,string DatabaseBinding,string HealthPath);
     private ClassicActivation? _classicActivation;
     private bool _classicLiveVerified;
 
@@ -215,7 +215,7 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')),DB_N
         File.WriteAllText(manifest,JsonSerializer.Serialize(release,new JsonSerializerOptions{WriteIndented=true}),new UTF8Encoding(false));
         _=ReadClassicRelease(stage,ct);
         _classicActivation=new(_iisAttempt!.Id,stage,DeploymentPathSafety.Normalize(profile.HostingRoot),profile.SiteName,profile.AppPoolName,
-            profile.HttpPort,profile.HostHeader,release.ReleaseId,WorkspaceSynchronizer.Hash(manifest),release.DatabaseBinding,health);
+            profile.HttpPort,profile.HostHeader,release.OperationId,WorkspaceSynchronizer.Hash(manifest),release.DatabaseBinding,health);
         _classicLiveVerified=false;
         SealInitialStaging(stage,ct);
         _runner.Report("[CLASSIC] Verified current-attempt staging; database settings bound in web.config without changing source or database. Fast update uses fresh full package.");
@@ -261,9 +261,10 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')),DB_N
         var manifest=DeploymentPathSafety.RelativeFile(root,ClassicReleaseManifest);
         if(!File.Exists(manifest)||new FileInfo(manifest).Length is <1 or >16*1024*1024)
             throw new IOException("Classic release manifest missing or oversized.");
-        var release=JsonSerializer.Deserialize<ClassicRelease>(File.ReadAllText(manifest),new JsonSerializerOptions{MaxDepth=12})
-            ??throw new IOException("Invalid classic release manifest.");
-        if(release.SchemaVersion!=1||!Guid.TryParseExact(release.ReleaseId,"N",out _)||
+        using var document = JsonDocument.Parse(File.ReadAllText(manifest), new JsonDocumentOptions { MaxDepth = 12 });
+        var release = document.RootElement.Deserialize<ClassicRelease>() ?? throw new IOException("Invalid classic receipt.");
+        release = release with { OperationId = ReadOperationId(document.RootElement, pascalCase: true) };
+        if(release.SchemaVersion!=1||
             release.Strategy is not ("ClassicMsBuild" or "ClassicWebSiteCompiler")||
             !Regex.IsMatch(release.DatabaseBinding??"", @"\A[0-9A-F]{64}\z")||release.Files is null||release.Files.Count==0)
             throw new IOException("Unsupported classic release contract.");
@@ -293,14 +294,14 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')),DB_N
             profile.SiteName!=proof.Site||profile.AppPoolName!=proof.Pool||profile.HttpPort!=proof.Port||profile.HostHeader!=proof.Host||
             proof.DatabaseBinding!=ClassicDatabaseBinding(profile)||proof.HealthPath!=profile.HealthPath)
             throw new IOException("Classic release does not belong to the current locked attempt and database selection.");
-        if(ReadClassicRelease(folder,ct).ReleaseId!=proof.ReleaseId||
+        if(ReadClassicRelease(folder,ct).OperationId!=proof.OperationId||
             WorkspaceSynchronizer.Hash(Path.Combine(folder,ClassicReleaseManifest))!=proof.ManifestSha)
             throw new IOException("Classic release differs from current verified package.");
     }
 
     private async Task<HealthCheckResult> VerifyClassicHttpAsync(DeploymentProfile profile,string folder,ClassicRelease release,CancellationToken ct)
     {
-        if (!FullSha256Enabled) return await VerifySpecializedIdentityAsync(profile, ClassicReleaseManifest, release.ReleaseId, ct);
+        if (!FullSha256Enabled) return await VerifySpecializedIdentityAsync(profile, ClassicReleaseManifest, release.OperationId, ct);
         var url=new UriBuilder("http",IisEndpoint.LocalHost(profile),profile.HttpPort,"/").Uri;
         try
         {

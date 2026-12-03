@@ -21,10 +21,7 @@ public static partial class GenericSourceDiscovery
     private static readonly StringComparer Paths=StringComparer.OrdinalIgnoreCase;
     private static readonly HashSet<string> MetadataNames=new(Paths)
     {
-        "web.config","global.json","Directory.Build.props","Directory.Build.targets",
-        "Directory.Packages.props","NuGet.Config","package.json","package-lock.json",
-        "pnpm-lock.yaml","yarn.lock","deployment.manifest.json","gwd-deployment.json",
-        "nsp-portfolio-release.json","BUILD-METADATA.json"
+        "web.config", "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "NuGet.Config"
     };
     private const int MaxEntries=250000;
     private const int MaxMetadataBytes=2*1024*1024;
@@ -214,7 +211,7 @@ public static partial class GenericSourceDiscovery
                 if(Paths.Equals(name,"packages.config"))groups["NuGet configuration"].Add(entry);
                 if(IsFrontendConfiguration(name))groups["Frontend configuration"].Add(entry);
                 if(name.StartsWith("appsettings",StringComparison.OrdinalIgnoreCase)&&Paths.Equals(ext,".json")||
-                    MetadataNames.Contains(name)&&new[]{".config",".props",".targets"}.Contains(ext,Paths))
+                    MetadataNames.Contains(name))
                     groups["Configuration"].Add(entry);
                 if(new[]{"package.json","package-lock.json","npm-shrinkwrap.json","pnpm-lock.yaml","yarn.lock","bun.lock","bun.lockb","Directory.Packages.props"}.Contains(name,Paths))
                     groups["Package manifests"].Add(entry);

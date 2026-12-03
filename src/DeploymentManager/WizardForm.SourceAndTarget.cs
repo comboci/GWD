@@ -409,7 +409,7 @@ public sealed partial class WizardForm
         {
             // The path is always browse-only; locking also prevents folder changes.
             _sourceLocked = lockSource.Checked;
-            browse.Enabled = !lockSource.Checked;
+            browse.Enabled = view.ImportZip.Enabled = !lockSource.Checked;
             lockSource.Text = lockSource.Checked ? "Source locked" : "Lock source";
         };
         browse.Click += async (_, _) =>
@@ -428,6 +428,34 @@ public sealed partial class WizardForm
                 else source.Text = dialog.SelectedPath;
                 RememberBrowseSelection(dialog.SelectedPath, BrowseContext.Source);
             }
+        };
+        view.ImportZip.Click += async (_, _) =>
+        {
+            if (_sourceLocked || !CanNavigateInteractively()) return;
+            using var zip = new OpenFileDialog { Title = "Select project source ZIP", Filter = "Source archive (*.zip)|*.zip" };
+            if (zip.ShowDialog(this) != DialogResult.OK) return;
+            var folderName = Path.GetFileNameWithoutExtension(zip.FileName);
+            using var parent = new FolderBrowserDialog { Description = "Choose where to create the source folder: " + folderName,
+                UseDescriptionForTitle = true };
+            if (parent.ShowDialog(this) != DialogResult.OK) return;
+            var snapshot = _profile.SnapshotForHealth();
+            var archivePath = zip.FileName;
+            var destination = Path.Combine(parent.SelectedPath, folderName);
+            _pageActionRunning = true;
+            view.Enabled = false;
+            UpdateNavigationState();
+            string? imported = null;
+            try { imported = await Task.Run(() => SourceArchive.Import(snapshot, archivePath, destination)); }
+            catch (Exception ex) { if (!IsDisposed) MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Source ZIP import failed"); }
+            finally
+            {
+                _pageActionRunning = false;
+                if (!view.IsDisposed) view.Enabled = true;
+                if (!IsDisposed && !Disposing) UpdateNavigationState();
+            }
+            if (imported is null || view.IsDisposed || IsDisposed || _sourceLocked) return;
+            source.Text = imported;
+            RememberBrowseSelection(imported, BrowseContext.Source);
         };
         browsePreparedPublish.Click += async (_, _) =>
         {

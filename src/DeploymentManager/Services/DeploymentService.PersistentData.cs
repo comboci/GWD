@@ -110,10 +110,10 @@ public sealed partial class DeploymentService
             RequireServerHostedIntegrity(staging,root);
             return;
         }
+        _ = ReadOperationId(root);
         string Read(string name) => root.TryGetProperty(name, out var value) &&
             value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() ?? "" : "";
-        if (string.IsNullOrWhiteSpace(Read("releaseId")) ||
-            !string.Equals(Read("frontendSha256"), HashDirectory(Path.Combine(staging, "wwwroot")), StringComparison.Ordinal) ||
+        if (!string.Equals(Read("frontendSha256"), HashDirectory(Path.Combine(staging, "wwwroot")), StringComparison.Ordinal) ||
             !string.Equals(Read("apiPayloadSha256"), HashPublishedApiPayload(staging), StringComparison.Ordinal))
             throw new IOException("Prepared recovery artifact integrity could not be established; IIS was not stopped.");
     }

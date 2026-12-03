@@ -91,15 +91,21 @@ public sealed class DeploymentProfile
     public string DatabaseCreationInstance { get; set; } = "";
     public string DatabaseCreationName { get; set; } = "";
     public string DatabaseSelectionSource { get; set; } = "";
-    // Historical serialized fields are retained only to round-trip old profiles.
-    // No runtime adapter, default, permission or deployment action consumes them.
-    public string PortfolioAssetRoot { get; set; } = "";
-    public string PortfolioIPAddress { get; set; } = "";
-    public string PortfolioHttpHost { get; set; } = "";
-    public string PortfolioManagerUsers { get; set; } = "";
-    public string PortfolioManagerGroups { get; set; } = "";
-    public string PortfolioReaderUsers { get; set; } = "";
-    public string PortfolioReaderGroups { get; set; } = "";
+    // New profiles omit these historical fields. Preserve them only when supplied by a saved profile.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PortfolioAssetRoot { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PortfolioIPAddress { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PortfolioHttpHost { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PortfolioManagerUsers { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PortfolioManagerGroups { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PortfolioReaderUsers { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PortfolioReaderGroups { get; set; }
     public bool UseWindowsAuthentication { get; set; } = true;
     public string SqlUserName { get; set; } = "sa";
     [JsonIgnore]

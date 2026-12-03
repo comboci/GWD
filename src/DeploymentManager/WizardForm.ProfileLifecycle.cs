@@ -12,9 +12,7 @@ public sealed partial class WizardForm
     {
         nameof(DeploymentProfile.DatabaseMode),nameof(DeploymentProfile.DatabaseProvider),nameof(DeploymentProfile.ConnectionStringName),
         nameof(DeploymentProfile.DatabaseFilePath),nameof(DeploymentProfile.DatabaseCreationDirectory),nameof(DeploymentProfile.DatabaseCreationPolicy),
-        nameof(DeploymentProfile.DatabaseCreationInstance),nameof(DeploymentProfile.DatabaseCreationName),nameof(DeploymentProfile.DatabaseSelectionSource),
-        nameof(DeploymentProfile.PortfolioAssetRoot),nameof(DeploymentProfile.PortfolioIPAddress),nameof(DeploymentProfile.PortfolioHttpHost),
-        nameof(DeploymentProfile.PortfolioManagerUsers),nameof(DeploymentProfile.PortfolioManagerGroups),nameof(DeploymentProfile.PortfolioReaderUsers),nameof(DeploymentProfile.PortfolioReaderGroups)
+        nameof(DeploymentProfile.DatabaseCreationInstance),nameof(DeploymentProfile.DatabaseCreationName),nameof(DeploymentProfile.DatabaseSelectionSource)
     };
     private string? _selectedProjectPath, _savedProfileFingerprint, _savedProfileFileHash;
     private bool _autoDeployAllowed;

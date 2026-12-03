@@ -12,8 +12,8 @@ namespace GenericWeb.DeploymentManager.Services;
 public sealed partial class DeploymentService
 {
     public const string BrowserReleaseManifest="gwd-browser-release.json";
-    private sealed record BrowserRelease(int SchemaVersion,string ReleaseId,string Strategy,string Entry,Dictionary<string,string> Files,string? IdentityKind=null);
-    private sealed record BrowserActivation(string Attempt,string Stage,string Target,string Site,string Pool,int Port,string Host,string ReleaseId,string ManifestSha);
+    private sealed record BrowserRelease(int SchemaVersion,string OperationId,string Strategy,string Entry,Dictionary<string,string> Files,string? IdentityKind=null);
+    private sealed record BrowserActivation(string Attempt,string Stage,string Target,string Site,string Pool,int Port,string Host,string OperationId,string ManifestSha);
     private BrowserActivation? _browserActivation;
     private bool _browserLiveVerified;
 
@@ -102,7 +102,7 @@ public sealed partial class DeploymentService
         File.WriteAllText(manifest,JsonSerializer.Serialize(release,new JsonSerializerOptions{WriteIndented=true}),new UTF8Encoding(false));
         _=ReadBrowserRelease(stage,ct);
         _browserActivation=new(_iisAttempt!.Id,stage,DeploymentPathSafety.Normalize(profile.HostingRoot),profile.SiteName,profile.AppPoolName,
-            profile.HttpPort,profile.HostHeader,release.ReleaseId,WorkspaceSynchronizer.Hash(manifest));
+            profile.HttpPort,profile.HostHeader,release.OperationId,WorkspaceSynchronizer.Hash(manifest));
         _browserLiveVerified=false;
         SealInitialStaging(stage,ct);
         _runner.Report("[BROWSER] Verified current-attempt staging prepared. Package-only receipt retained separately; no package marker removed.");
@@ -137,7 +137,7 @@ public sealed partial class DeploymentService
         File.WriteAllText(Path.Combine(stage,PackageIncompleteMarker),DateTimeOffset.UtcNow.ToString("O"));
         _=ReadBrowserRelease(stage,ct);
         _browserActivation=new(_iisAttempt!.Id,stage,DeploymentPathSafety.Normalize(profile.HostingRoot),profile.SiteName,profile.AppPoolName,
-            profile.HttpPort,profile.HostHeader,release.ReleaseId,WorkspaceSynchronizer.Hash(manifest));
+            profile.HttpPort,profile.HostHeader,release.OperationId,WorkspaceSynchronizer.Hash(manifest));
         _browserLiveVerified=false;
         _v345CreatedStage=stage;
         SealInitialStaging(stage,ct);
@@ -281,9 +281,10 @@ public sealed partial class DeploymentService
             throw new IOException("Browser target contains potentially persistent data; migration/recovery review required.");
         var path=DeploymentPathSafety.RelativeFile(root,BrowserReleaseManifest);
         if(!File.Exists(path)||new FileInfo(path).Length is <1 or >16*1024*1024)throw new IOException("Browser release manifest missing or oversized.");
-        var release=JsonSerializer.Deserialize<BrowserRelease>(File.ReadAllText(path),new JsonSerializerOptions{MaxDepth=12})
-            ??throw new IOException("Invalid browser release manifest.");
-        if(release.SchemaVersion!=1||!Guid.TryParseExact(release.ReleaseId,"N",out _)||
+        using var document = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions { MaxDepth = 12 });
+        var release = document.RootElement.Deserialize<BrowserRelease>() ?? throw new IOException("Invalid browser receipt.");
+        release = release with { OperationId = ReadOperationId(document.RootElement, pascalCase: true) };
+        if(release.SchemaVersion!=1||
             release.Strategy is not ("StaticCopy" or "NpmBrowserBuild")||release.Files is null||release.Files.Count==0)
             throw new IOException("Unsupported browser release contract.");
         RequireEntryName(release.Entry);
@@ -319,14 +320,14 @@ public sealed partial class DeploymentService
             !PathsEqual(folder,staging?proof.Stage:proof.Target)||!PathsEqual(profile.HostingRoot,proof.Target)||
             profile.SiteName!=proof.Site||profile.AppPoolName!=proof.Pool||profile.HttpPort!=proof.Port||profile.HostHeader!=proof.Host)
             throw new IOException("Browser release is not owned by the current locked deployment attempt.");
-        if(ReadBrowserRelease(folder,ct).ReleaseId!=proof.ReleaseId||
+        if(ReadBrowserRelease(folder,ct).OperationId!=proof.OperationId||
             WorkspaceSynchronizer.Hash(Path.Combine(folder,BrowserReleaseManifest))!=proof.ManifestSha)
             throw new IOException("Browser release differs from current verified package.");
     }
 
     private async Task<HealthCheckResult> VerifyBrowserHttpAsync(DeploymentProfile profile,string folder,BrowserRelease release,CancellationToken ct)
     {
-        if (!FullSha256Enabled) return await VerifySpecializedIdentityAsync(profile, BrowserReleaseManifest, release.ReleaseId, ct);
+        if (!FullSha256Enabled) return await VerifySpecializedIdentityAsync(profile, BrowserReleaseManifest, release.OperationId, ct);
         var url=new UriBuilder("http",IisEndpoint.LocalHost(profile),profile.HttpPort,"/").Uri;
         try
         {

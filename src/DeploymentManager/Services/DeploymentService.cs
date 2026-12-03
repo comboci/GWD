@@ -796,10 +796,9 @@ public sealed partial class DeploymentService
 
         var manifest = manifestDocument.RootElement;
         var marker = markerDocument.RootElement;
-        var releaseId = RequiredString(manifest, "releaseId");
-        if (!string.Equals(releaseId, RequiredString(marker, "releaseId"), StringComparison.Ordinal)
-            || !Guid.TryParseExact(releaseId, "N", out _))
-            throw new IOException("FAST_BASELINE_UNVERIFIED: frontend and hosted manifest release identifiers disagree.");
+        var operationId = ReadOperationId(manifest);
+        if (operationId != ReadOperationId(marker))
+            throw new IOException("FAST_BASELINE_UNVERIFIED: frontend and hosted operation identifiers disagree.");
         var expectedHash = RequiredString(manifest, "frontendSha256");
         if (!Regex.IsMatch(expectedHash, @"\A[0-9A-F]{64}\z", RegexOptions.CultureInvariant)
             || !Regex.IsMatch(RequiredString(marker, "frontendBuildSha256"), @"\A[0-9A-F]{64}\z", RegexOptions.CultureInvariant)
@@ -877,10 +876,10 @@ public sealed partial class DeploymentService
         if (File.Exists(markerPath)) File.Delete(markerPath);
         ct.ThrowIfCancellationRequested();
         var frontendBuildHash = HashFrontendWithoutReleaseMarker(frontendRoot);
-        var releaseId = RequirePublishOperationId(); // legacy field name: actual GWD operation id
+        var operationId = RequirePublishOperationId();
         File.WriteAllText(markerPath, JsonSerializer.Serialize(new
         {
-            schemaVersion = 1, releaseId, operationId = releaseId, identityKind = "GwdOperation", sourceVersion,
+            schemaVersion = 1, operationId, identityKind = "GwdOperation", sourceVersion,
             frontendBuildSha256 = frontendBuildHash
         }));
         var finalFrontendHash = HashDirectory(frontendRoot);
@@ -888,7 +887,7 @@ public sealed partial class DeploymentService
         File.WriteAllText(Path.Combine(stagedPublish, "gwd-release-integrity.json"),
             JsonSerializer.Serialize(new
             {
-                releaseId, operationId = releaseId, identityKind = "GwdOperation", schemaVersion = 1,
+                operationId, identityKind = "GwdOperation", schemaVersion = 1,
                 sourceRoot = Path.GetFullPath(profile.SourceFolder),
                 apiProject = Path.GetRelativePath(profile.SourceFolder, profile.ApiProjectPath),
                 frontend = Path.GetRelativePath(profile.SourceFolder, client),
@@ -968,16 +967,15 @@ public sealed partial class DeploymentService
             }
 
             // Legacy projects remain supported. Prefer root release files; if
-            // none exist, use API-local files, then other non-generated source
-            // metadata only when all candidates agree. No arbitrary first match.
+            // none exist, accept declarations local to the selected application.
             var candidates = (inventory ?? EnumerateFingerprintInputs(root))
                 .Where(f => !IsGeneratedPath(Path.GetRelativePath(root, f)))
                 .Where(f => new[]{"version.txt","version.json","build-version.txt","release-version.txt"}.Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase))
                 .ToArray();
             var rootCandidates = candidates.Where(f => PathsEqual(Path.GetDirectoryName(f)!, root)).ToArray();
-            var apiDirectory = Path.GetDirectoryName(Path.GetFullPath(profile.ApiProjectPath));
+            var apiDirectory = string.IsNullOrWhiteSpace(profile.ApiProjectPath) ? null : Path.GetDirectoryName(Path.GetFullPath(profile.ApiProjectPath));
             var apiCandidates = candidates.Where(f => apiDirectory is not null && PathsEqual(Path.GetDirectoryName(f)!, apiDirectory)).ToArray();
-            var selected = rootCandidates.Length > 0 ? rootCandidates : apiCandidates.Length > 0 ? apiCandidates : candidates;
+            var selected = rootCandidates.Length > 0 ? rootCandidates : apiCandidates;
             string? observed = null;
             foreach (var file in selected.OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
             {
@@ -1153,7 +1151,7 @@ public sealed partial class DeploymentService
             throw new IOException("Build protection settings are unreadable. Review or recover settings before building.");
         var verifyGit = protection.GitVerification;
         if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase) && verifyGit)
-            trace.Measure("Git verification", () => VerifyIncomingGitProvenance(profile), "Strict incoming Git provenance verification.");
+            await trace.MeasureAsync("Git verification", () => VerifyIncomingGitProvenanceAsync(profile, ct), "Inspect local checkout evidence when present.");
         else
         {
             trace.AddSkipped("Git verification", "Software Git Verification is OFF; no Git commands are run.");
@@ -2853,14 +2851,14 @@ public sealed partial class DeploymentService
                 if(browser)
                 {
                     var proof=ReadBrowserRelease(preparedRelease,ct);
-                    if(_browserActivation is null||proof.ReleaseId!=_browserActivation.ReleaseId||
+                    if(_browserActivation is null||proof.OperationId!=_browserActivation.OperationId||
                         WorkspaceSynchronizer.Hash(Path.Combine(preparedRelease,BrowserReleaseManifest))!=_browserActivation.ManifestSha)
                         throw new IOException("Browser replacement differs from verified staging; original live payload retained.");
                 }
                 else if(classic)
                 {
                     var proof=ReadClassicRelease(preparedRelease,ct);
-                    if(_classicActivation is null||proof.ReleaseId!=_classicActivation.ReleaseId||
+                    if(_classicActivation is null||proof.OperationId!=_classicActivation.OperationId||
                         WorkspaceSynchronizer.Hash(Path.Combine(preparedRelease,ClassicReleaseManifest))!=_classicActivation.ManifestSha)
                         throw new IOException("Classic replacement differs from verified staging; original live payload retained.");
                 }
@@ -3397,7 +3395,7 @@ public sealed partial class DeploymentService
             {
                 var release=ReadBrowserRelease(publishFolder,ct);
                 var result=await VerifyBrowserHttpAsync(profile,publishFolder,release,ct);
-                if(result.Ok&&_browserActivation is { } proof&&release.ReleaseId==proof.ReleaseId&&
+                if(result.Ok&&_browserActivation is { } proof&&release.OperationId==proof.OperationId&&
                     PathsEqual(publishFolder,proof.Target)&&WorkspaceSynchronizer.Hash(Path.Combine(publishFolder,BrowserReleaseManifest))==proof.ManifestSha)
                     _browserLiveVerified=true;
                 return(result.Ok,result.Detail);
@@ -3406,7 +3404,7 @@ public sealed partial class DeploymentService
             {
                 var classic=ReadClassicRelease(publishFolder,ct);
                 var result=await VerifyClassicHttpAsync(profile,publishFolder,classic,ct);
-                if(result.Ok&&_classicActivation is { } proof&&classic.ReleaseId==proof.ReleaseId&&
+                if(result.Ok&&_classicActivation is { } proof&&classic.OperationId==proof.OperationId&&
                     PathsEqual(publishFolder,proof.Target)&&WorkspaceSynchronizer.Hash(Path.Combine(publishFolder,ClassicReleaseManifest))==proof.ManifestSha)
                     _classicLiveVerified=true;
                 return(result.Ok,result.Detail+" Server-rendered frontend; independent semantic UI version is not asserted.");
@@ -3427,10 +3425,7 @@ public sealed partial class DeploymentService
                 _runner.Report("[FRONTEND_RELEASE] NOT_APPLICABLE: no separately built frontend; immutable server resources verified. Live API identity is checked independently.");
                 return(true,"No independent frontend release marker applies; server content integrity verified. Live API identity remains a separate check.");
             }
-            if (!root.TryGetProperty("releaseId", out var releaseId) ||
-                releaseId.ValueKind != JsonValueKind.String ||
-                string.IsNullOrWhiteSpace(releaseId.GetString()))
-                return (false, "FRONTEND_RELEASE: Release ID missing.");
+            var operationId = ReadOperationId(root);
             var hash = root.TryGetProperty("frontendSha256", out var recordedHash) ? recordedHash : default;
             if (FullSha256Enabled && hash.ValueKind != JsonValueKind.String)
                 return (false, "FRONTEND_RELEASE: Frontend hash missing.");
@@ -3441,9 +3436,8 @@ public sealed partial class DeploymentService
             if (!response.IsSuccessStatusCode)
                 return (false, $"FRONTEND_RELEASE: HTTP {(int)response.StatusCode} retrieving frontend marker.");
             using var observed = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-            if (!observed.RootElement.TryGetProperty("releaseId", out var liveId) ||
-                !string.Equals(liveId.GetString(), releaseId.GetString(), StringComparison.Ordinal))
-                return (false, "FRONTEND_RELEASE: IIS is serving another frontend release.");
+            if (ReadOperationId(observed.RootElement) != operationId)
+                return (false, "FRONTEND_RELEASE: IIS is serving another deployment operation.");
             // V101: use the *recorded build evidence*, not a runtime guess.
             // Strict mode rejects missing evidence; Compatible mode logs UNVERIFIED.
             var strictUiVersion = IsStrictUiVersionMode(profile);
@@ -4142,7 +4136,7 @@ public sealed partial class DeploymentService
             if(_classicActivation is not { } classic||(_advancedHealthCheckForAttempt&&ExtendedReleaseEnabled&&!_classicLiveVerified)||_iisAttempt is not {IsDisposed:false,Resolved:false}||
                 _iisAttempt.Id!=classic.Attempt||!PathsEqual(publishFolder,classic.Target)||
                 WorkspaceSynchronizer.Hash(Path.Combine(publishFolder,ClassicReleaseManifest))!=classic.ManifestSha||
-                ReadClassicRelease(publishFolder,CancellationToken.None).ReleaseId!=classic.ReleaseId)
+                ReadClassicRelease(publishFolder,CancellationToken.None).OperationId!=classic.OperationId)
                 throw new IOException("Classic deployment success requires current attempt, disk and live application health proof.");
         }
         if(_initialProvisionPending is not null&&(!_initialProvisionVerified||!_initialAutostartVerified||
@@ -4153,7 +4147,7 @@ public sealed partial class DeploymentService
             if(_browserActivation is not { } browser||(_advancedHealthCheckForAttempt&&ExtendedReleaseEnabled&&!_browserLiveVerified)||_iisAttempt is not {IsDisposed:false,Resolved:false}||
                 _iisAttempt.Id!=browser.Attempt||!PathsEqual(publishFolder,browser.Target)||
                 WorkspaceSynchronizer.Hash(Path.Combine(publishFolder,BrowserReleaseManifest))!=browser.ManifestSha||
-                ReadBrowserRelease(publishFolder,CancellationToken.None).ReleaseId!=browser.ReleaseId)
+                ReadBrowserRelease(publishFolder,CancellationToken.None).OperationId!=browser.OperationId)
                 throw new IOException("Browser deployment success requires current attempt, disk and live HTTP release proof.");
         }
         if (_iisAttempt is { RequiresFullRedeploy: true })
@@ -4404,7 +4398,7 @@ public sealed partial class DeploymentService
     // V74: Detect a nested repository or stale worktree masquerading as the frontend.
     // The source may be a clean exported ZIP (without .git); in that case
     // WorkspaceSynchronizer's content hash verification remains authoritative.
-    private void VerifyIncomingGitProvenance(DeploymentProfile profile)
+    private async Task VerifyIncomingGitProvenanceAsync(DeploymentProfile profile, CancellationToken ct)
     {
         var hasProject = !string.IsNullOrWhiteSpace(profile.ApiProjectPath);
         var root = hasProject ? ResolveCanonicalSourceRoot(profile.SourceFolder, profile.ApiProjectPath)
@@ -4419,51 +4413,21 @@ public sealed partial class DeploymentService
         if (client is not null && Directory.Exists(client) && IsGeneratedPath(Path.GetRelativePath(root, client)))
             throw new InvalidOperationException("SOURCE_INTEGRITY: Frontend is inside an excluded worktree.");
 
-        string? Git(string directory, string args)
+        var evidence = await ReadLocalGitEvidenceAsync(root, ct);
+        if (evidence is null) return;
+        foreach (var component in new[] { api, client }.OfType<string>())
         {
-            using var process = new System.Diagnostics.Process();
-            process.StartInfo = new System.Diagnostics.ProcessStartInfo("git")
+            var directory = DeploymentPathSafety.Normalize(component);
+            if (!DeploymentPathSafety.Contains(root, directory))
+                throw new IOException("Source component is outside the selected root: " + component);
+            while (!PathsEqual(directory, root))
             {
-                RedirectStandardOutput = true, RedirectStandardError = true,
-                UseShellExecute = false, CreateNoWindow = true
-            };
-            process.StartInfo.ArgumentList.Add("-C");
-            process.StartInfo.ArgumentList.Add(directory);
-            foreach (var arg in args.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                process.StartInfo.ArgumentList.Add(arg);
-            try
-            {
-                if (!process.Start()) return null;
-                var output = process.StandardOutput.ReadToEnd().Trim();
-                if (!process.WaitForExit(10000))
-                {
-                    try { process.Kill(entireProcessTree: true); } catch { }
-                    throw new InvalidOperationException("SOURCE_INTEGRITY: Git provenance timed out.");
-                }
-                return process.ExitCode == 0 ? output : null;
+                var metadata = Path.Combine(directory, ".git");
+                if (File.Exists(metadata) || Directory.Exists(metadata))
+                    throw new IOException("Source component belongs to a nested checkout: " + component);
+                directory = Path.GetDirectoryName(directory)!;
             }
-            catch (System.ComponentModel.Win32Exception) { return null; }
         }
-
-        var rootGit = Git(root, "rev-parse --show-toplevel");
-        if (rootGit is null)
-        {
-            _runner.Report("[SOURCE] Git provenance NOT_VERIFIED; canonical source path safety remains active. No commit identity was invented.");
-            return;
-        }
-        var expected = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
-        if (!PathsEqual(rootGit, expected))
-            throw new InvalidOperationException("SOURCE_INTEGRITY: Incoming source is not the Git repository root.");
-        foreach (var component in new[] { api, client }.OfType<string>().Where(Directory.Exists))
-        {
-            var actual = Git(component, "rev-parse --show-toplevel");
-            if (actual is null || !PathsEqual(actual, expected))
-                throw new InvalidOperationException("SOURCE_INTEGRITY: Component belongs to another Git repository/worktree: " + component);
-        }
-        var sha = Git(root, "rev-parse HEAD");
-        if (string.IsNullOrWhiteSpace(sha))
-            throw new InvalidOperationException("SOURCE_INTEGRITY: Git HEAD cannot be resolved.");
-        _runner.Report("[SOURCE] Verified single Git root and HEAD: " + sha);
     }
 
     private static void VerifyBuildSourceIdentity(DeploymentProfile profile)

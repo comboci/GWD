@@ -13,7 +13,7 @@ public sealed partial class DeploymentService
         var sourceVersion = ExtendedReleaseEnabled ? TryReadSourceVersion(profile) : "unknown";
         var evidence = new Dictionary<string, object?>
         {
-            ["schemaVersion"] = 1, ["releaseId"] = operation, ["operationId"] = operation,
+            ["schemaVersion"] = 1, ["operationId"] = operation,
             ["identityKind"] = "GwdOperation", ["sourceRoot"] = Path.GetFullPath(profile.SourceFolder),
             ["apiProject"] = Path.GetRelativePath(profile.SourceFolder, profile.ApiProjectPath),
             ["applicationBinary"] = application.ApplicationBinary, ["sourceVersion"] = sourceVersion,
@@ -49,7 +49,7 @@ public sealed partial class DeploymentService
             }
             if (Protection.AdvancedHealthCheck && ExtendedReleaseEnabled)
                 File.WriteAllText(Path.Combine(wwwroot, "gwd-frontend-release.json"), JsonSerializer.Serialize(new
-                { schemaVersion = 1, releaseId = operation, operationId = operation, identityKind = "GwdOperation", sourceVersion }));
+                { schemaVersion = 1, operationId = operation, identityKind = "GwdOperation", sourceVersion }));
         }
         else evidence["frontendMode"] = ServerHostedFrontendMode;
         if (FullSha256Enabled)

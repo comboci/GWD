@@ -495,15 +495,47 @@ public sealed class AppDataService
 
     public DeploymentProfile? LoadProjectProfile(string projectName)
     {
-        if(string.IsNullOrWhiteSpace(projectName))return null;
-        var entries=new RecentProjectStore(this).List().Where(x=>x.Valid&&x.Profile is not null).ToArray();
-        // A filename is an unambiguous managed catalog selector; application
-        // names may occur on more than one deployment target.
-        var byFile=entries.Where(x=>string.Equals(x.Name,projectName,StringComparison.OrdinalIgnoreCase)).ToArray();
-        if(byFile.Length==1)return byFile[0].Profile;
-        var byApp=entries.Where(x=>string.Equals(x.Profile!.ApplicationName,projectName,StringComparison.OrdinalIgnoreCase)).ToArray();
-        if(byApp.Length>1)throw new IOException("Multiple projects have this application name. Select the unique managed profile filename.");
-        return byApp.SingleOrDefault()?.Profile;
+        return FindManagedProfile(projectName)?.Profile;
+    }
+
+    private RecentProject? FindManagedProfile(string projectName)
+    {
+        if (string.IsNullOrWhiteSpace(projectName)) return null;
+        var entries = new RecentProjectStore(this).List().Where(x => x.Valid && x.Profile is not null).ToArray();
+        var byFile = entries.SingleOrDefault(x => string.Equals(x.Name, projectName, StringComparison.OrdinalIgnoreCase));
+        if (byFile is not null) return byFile;
+        var byApp = entries.Where(x => string.Equals(x.Profile!.ApplicationName, projectName, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (byApp.Length > 1) throw new IOException("Multiple projects have this application name. Select the unique managed profile filename.");
+        return byApp.SingleOrDefault();
+    }
+
+    public string ImportProjectSource(string projectName, string zip, string destination)
+    {
+        var entry = FindManagedProfile(projectName) ?? throw new IOException("Managed project was not found: " + projectName);
+        if (entry.SourceLocked) throw new IOException("Unlock and save the project source before importing.");
+        var profile = entry.Profile!;
+        var source = SourceArchive.Import(profile, zip, destination);
+        try
+        {
+            string? preferred = null;
+            if (Path.IsPathFullyQualified(profile.SourceFolder) && Path.IsPathFullyQualified(profile.ApiProjectPath))
+            {
+                var oldRoot = DeploymentPathSafety.Normalize(profile.SourceFolder);
+                if (DeploymentPathSafety.Contains(oldRoot, DeploymentPathSafety.Normalize(profile.ApiProjectPath)))
+                    preferred = Path.Combine(source, Path.GetRelativePath(oldRoot, profile.ApiProjectPath));
+            }
+            var discovery = GenericSourceDiscovery.Inspect(source, File.Exists(preferred) ? preferred : null);
+            if (discovery.WebProjects.Length > 1 && discovery.StartupProject is null)
+                throw new IOException("Select the startup project in the source page.");
+            profile.SourceFolder = source;
+            profile.ApiProjectPath = discovery.StartupProject ?? "";
+            profile.RequiresNode = discovery.RequiresNode;
+            if (discovery.FrameworkMajor > 0) profile.TargetFrameworkMajor = discovery.FrameworkMajor;
+            ProjectStorage.Validate(profile);
+            new RecentProjectStore(this).Save(entry.Path, profile, entry.SourceLocked, entry.FileHash);
+            return source;
+        }
+        catch (Exception ex) { throw new IOException("Imported source is available at " + source + ". " + ex.Message, ex); }
     }
 
     public IReadOnlyList<(string ProfileName, DeploymentProfile Profile)> ListManagedProjectProfiles()
@@ -511,43 +543,6 @@ public sealed class AppDataService
 
     public IReadOnlyList<DeploymentProfile> ListProjectProfiles()
         => ListManagedProjectProfiles().Select(x=>x.Profile).ToArray();
-
-    public DeploymentProfile CreateLegacyProjectProfile(string projectName)
-    {
-        var state = LoadState();
-        var identity = GetDeploymentIdentitySettings();
-        var hosting = GetHostingSettings();
-        var source = state.LastSourceFolder;
-        var api = "";
-        try
-        {
-            if (Directory.Exists(source))
-                api = Directory.EnumerateFiles(source, "*.csproj", SearchOption.AllDirectories)
-                    .FirstOrDefault(path => File.ReadAllText(path).Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase)) ?? "";
-        }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Create legacy project profile"); }
-        return new DeploymentProfile
-        {
-            ApplicationName = string.IsNullOrWhiteSpace(projectName) ? identity.ApplicationName : projectName,
-            SiteName = identity.SiteName,
-            AppPoolName = identity.SiteName,
-            DatabaseName = identity.DatabaseName,
-            SourceFolder = source,
-            ApiProjectPath = api,
-            HostingRoot = hosting.HostingRoot,
-            DeploymentLayout = hosting.DeploymentLayout,
-            CleanupPreviousDeployments = hosting.CleanupPreviousDeployments,
-            UseDefaultIisWebsite = hosting.UseDefaultIisWebsite,
-            DeploymentRepositoryFolder = GetDeploymentRepositoryFolder(),
-            InstallerCacheFolder = GetInstallerCacheFolder(),
-            WorkspaceRoot = GetWorkspaceRoot(),
-            DependencyResolutionMode = GetDependencyResolutionMode(),
-            OfflineBuild = string.Equals(GetDependencyResolutionMode(), "Offline Only", StringComparison.OrdinalIgnoreCase),
-            HttpPort = hosting.UseDefaultIisWebsite ? 80 : 8080,
-            HostHeader = "",
-            HealthPath = "/api/v1/health"
-        };
-    }
 
     // The deployment manager is Windows-only; a single named mutex covers
     // settings writes from other windows/instances, including registry writes.

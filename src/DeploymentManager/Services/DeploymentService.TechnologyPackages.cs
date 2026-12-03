@@ -33,7 +33,7 @@ public sealed partial class DeploymentService
         var protection = Protection;
         if (protection.IsReadOnlyFallback) throw new IOException("Build protection settings are unreadable.");
         profile.GitSourceVerificationMode = protection.GitVerification ? "Strict" : "Off";
-        if (protection.GitVerification) VerifyIncomingGitProvenance(profile);
+        if (protection.GitVerification) await VerifyIncomingGitProvenanceAsync(profile, ct);
         if (protection.SourceSnapshot) profile = CreateSourceSnapshot(profile, ct);
         var root=DeploymentPathSafety.Normalize(Path.GetFullPath(profile.SourceFolder));
         var incoming=GenericSourceDiscovery.Inspect(root,string.IsNullOrWhiteSpace(profile.ApiProjectPath)?null:profile.ApiProjectPath,ct);

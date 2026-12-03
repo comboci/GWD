@@ -104,6 +104,13 @@ internal static class CliApplication
         }
 
         var projectName = RequireProject(args);
+        if (args.Command == "project" && args.Subcommand == "import-source")
+        {
+            if (args.Get("zip") is not { Length: > 0 } zip || args.Get("destination") is not { Length: > 0 } destination)
+                throw new CliFailure(2, "Supply --zip and --destination (a new source directory).");
+            var imported = appData.ImportProjectSource(projectName, Path.GetFullPath(zip), Path.GetFullPath(destination));
+            return CliResult.Ok("project import-source", projectName, new() { ["sourcePath"] = imported });
+        }
         var profile = ResolveProject(appData, projectName);
         if (args.Command == "project" && args.Subcommand == "show") return CliResult.Ok("project show", projectName, PublicProfile(profile));
         if (args.Command == "backups" && args.Subcommand == "list") return ListBackups(profile);
@@ -568,7 +575,28 @@ internal static class CliApplication
     private static bool IsAdministrator() { try { using var id = WindowsIdentity.GetCurrent(); return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator); } catch { return false; } }
     private static long FreeBytes(string path) { try { var root = Path.GetPathRoot(Path.GetFullPath(path)); return root is null ? 0 : new DriveInfo(root).AvailableFreeSpace; } catch { return 0; } }
     private static string SafeName(string value) { foreach (var c in Path.GetInvalidFileNameChars()) value = value.Replace(c, '-'); return value.Trim(); }
-    private static string? DetectVersion(string folder) { try { var state = Path.Combine(folder, ".smart-deploy-state.json"); if (File.Exists(state)) { using var doc = JsonDocument.Parse(File.ReadAllText(state)); if (doc.RootElement.TryGetProperty("SourceVersion", out var v)) return v.GetString(); if (doc.RootElement.TryGetProperty("sourceVersion", out v)) return v.GetString(); } var dll = Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*.dll", SearchOption.TopDirectoryOnly).FirstOrDefault() : null; return dll is null ? null : FileVersionInfo.GetVersionInfo(dll).FileVersion; } catch { return null; } }
+    private static string? DetectVersion(string folder)
+    {
+        foreach (var name in new[] { "gwd-release-integrity.json", ".smart-deploy-state.json" })
+        {
+            var path = Path.Combine(folder, name);
+            if (!File.Exists(path)) continue;
+            try
+            {
+                using var file = File.OpenRead(DeploymentPathSafety.Normalize(path));
+                if (file.Length > 1024 * 1024) return null;
+                using var doc = JsonDocument.Parse(file);
+                var root = doc.RootElement;
+                if ((root.TryGetProperty("sourceVersion", out var value) || root.TryGetProperty("SourceVersion", out value)) &&
+                    value.ValueKind == JsonValueKind.String && value.GetString() is { } version &&
+                    !string.IsNullOrWhiteSpace(version) && !version.Equals("unknown", StringComparison.OrdinalIgnoreCase))
+                    return version;
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return null; }
+        }
+        return null;
+    }
     private static string Redact(string text) => SecretRedactor.Redact(text);
     private static Dictionary<string, object?> PublicProfile(DeploymentProfile p) => new() { ["name"] = p.ApplicationName, ["sourcePath"] = p.SourceFolder, ["apiProjectPath"] = p.ApiProjectPath, ["siteName"] = p.SiteName, ["appPoolName"] = p.AppPoolName, ["targetPath"] = p.HostingRoot, ["bindingIp"] = p.IisBindingIp, ["hostHeader"] = p.HostHeader, ["authentication"] = p.IisAuthenticationMode, ["healthUrl"] = $"http://{IisEndpoint.DisplayHost(p)}:{p.HttpPort}/{p.HealthPath.TrimStart('/')}", ["backupRoot"] = ProjectStorage.ApplicationBase(p), ["persistentDataRoot"] = ProjectStorage.Data(p), ["recoveryBackupRoot"] = ProjectStorage.RecoveryBase(p), ["databaseBackupRoot"] = ProjectStorage.DatabaseBase(p), ["dependencyMode"] = p.DependencyResolutionMode, ["workspaceRoot"] = p.WorkspaceRoot, ["preserveProductionFiles"] = p.PreserveProductionFiles };
 
@@ -576,14 +604,15 @@ internal static class CliApplication
 Deployment Manager CLI V{VERSION}
 
 DeploymentManager.exe projects list --output json
-DeploymentManager.exe project show --project "NSP Office" --output json
-DeploymentManager.exe validate --project "NSP Office" --output json
-DeploymentManager.exe publish --project "NSP Office" --output json
-DeploymentManager.exe deploy --project "NSP Office" --mode full|fast --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] --output json
-DeploymentManager.exe status --project "NSP Office" --output json
-DeploymentManager.exe health-check --project "NSP Office" --output json
-DeploymentManager.exe rollback --project "NSP Office" --to latest --non-interactive --output json
-DeploymentManager.exe backups list --project "NSP Office" --output json
+DeploymentManager.exe project import-source --project "My Web App" --zip "D:\Sources\app.zip" --destination "D:\Sources\app" --output json
+DeploymentManager.exe project show --project "My Web App" --output json
+DeploymentManager.exe validate --project "My Web App" --output json
+DeploymentManager.exe publish --project "My Web App" --output json
+DeploymentManager.exe deploy --project "My Web App" --mode full|fast --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] --output json
+DeploymentManager.exe status --project "My Web App" --output json
+DeploymentManager.exe health-check --project "My Web App" --output json
+DeploymentManager.exe rollback --project "My Web App" --to latest --non-interactive --output json
+DeploymentManager.exe backups list --project "My Web App" --output json
 DeploymentManager.exe backups plan --root "C:\Deploy" [--keep 5] [--min-age-days 30] --output json
   Read-only stdout report; --result-file is ignored for backups plan.
 

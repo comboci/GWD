@@ -225,7 +225,7 @@ public sealed partial class DeploymentService
         stream.Flush(true);
     }
 
-    private sealed record LocalGitEvidence(string Head, HashSet<string> AuthoredPaths, int DirtyEntries);
+    private sealed record LocalGitEvidence(string? Head, HashSet<string> AuthoredPaths);
     private sealed record LocalCompilerInput(string Path, string Sha256, long LastWriteTicks);
     private sealed record LocalCompilerReceipt(string ConfigurationHash, DateTime FinishedUtc, LocalCompilerInput[] Inputs);
 
@@ -239,12 +239,14 @@ public sealed partial class DeploymentService
             return null;
         }
         DeploymentPathSafety.Normalize(dotGit);
-        async Task<string> Git(params string[] args)
+        async Task<(int ExitCode, string Output)> RunGit(params string[] args)
         {
             var info = new ProcessStartInfo("git.exe") { UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8 };
-            foreach (var arg in new[] { "--no-optional-locks", "-C", root }.Concat(args)) info.ArgumentList.Add(arg);
+            info.Environment["GIT_NO_LAZY_FETCH"] = "1";
+            info.Environment["GIT_TERMINAL_PROMPT"] = "0";
+            foreach (var arg in new[] { "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root }.Concat(args)) info.ArgumentList.Add(arg);
             using var process = Process.Start(info) ?? throw new IOException("Git did not start.");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(60));
@@ -254,21 +256,45 @@ public sealed partial class DeploymentService
             catch { try { process.Kill(true); } catch { } throw; }
             var output = await stdout;
             _ = await stderr;
-            if (process.ExitCode != 0) throw new IOException("Git checkout verification failed: " + args[0]);
-            return output;
+            return (process.ExitCode, output);
         }
-        var top = (await Git("rev-parse", "--show-toplevel")).Trim();
-        if (!PathsEqual(top, root)) throw new IOException("Direct checkout must select the actual Git root.");
-        var head = (await Git("rev-parse", "HEAD")).Trim();
-        if (!System.Text.RegularExpressions.Regex.IsMatch(head, @"\A[0-9a-f]{40,64}\z"))
-            throw new IOException("Git HEAD is not established.");
+
+        async Task<string> Git(params string[] args)
+        {
+            var result = await RunGit(args);
+            if (result.ExitCode != 0) throw new IOException("Git checkout verification failed: " + args[0]);
+            return result.Output;
+        }
+        string top;
+        try { top = (await Git("rev-parse", "--show-toplevel")).Trim(); }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode is 2 or 3)
+        {
+            _runner.Report("[SOURCE][GIT] Git unavailable. Commit NOT_VERIFIED.");
+            return null;
+        }
+        if (!PathsEqual(top, root)) throw new IOException("Selected source has mismatched Git metadata.");
+        var revision = await RunGit("rev-parse", "--verify", "--quiet", "HEAD^{commit}");
+        string? head = null;
+        if (revision.ExitCode == 0)
+        {
+            head = revision.Output.Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(head, @"\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z"))
+                throw new IOException("Invalid Git commit identifier.");
+        }
+        else
+        {
+            var branch = (await Git("symbolic-ref", "--quiet", "HEAD")).Trim();
+            if (revision.ExitCode != 1 || !branch.StartsWith("refs/heads/", StringComparison.Ordinal) ||
+                (await RunGit("show-ref", "--verify", "--quiet", branch)).ExitCode != 1)
+                throw new IOException("Cannot establish local Git HEAD.");
+        }
         var paths = (await Git("ls-files", "-z", "--cached", "--others", "--exclude-standard"))
             .Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .Select(x => x.Replace('\\', '/')).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var dirty = (await Git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=none"))
             .Split('\0', StringSplitOptions.RemoveEmptyEntries).Length;
-        _runner.Report($"[LOCAL][GIT] HEAD={head}; tracked/relevant untracked={paths.Count}; dirtyEntries={dirty}; SHA256 content checks remain mandatory.");
-        return new(head, paths, dirty);
+        _runner.Report($"[SOURCE][GIT] Local base commit={head ?? "(none)"}; working tree changes={dirty}; tracked and untracked paths={paths.Count}.");
+        return new(head, paths);
     }
 
     private static LocalCompilerInput[] CaptureLocalInputs(string root, CancellationToken ct)
@@ -325,7 +351,7 @@ public sealed partial class DeploymentService
     private static void RequireUnchangedLocalInputs(string root, LocalCompilerInput[] before, LocalCompilerInput[] after,
         LocalGitEvidence? gitBefore, LocalGitEvidence? gitAfter, string? output, string? client)
     {
-        if (gitBefore?.Head != gitAfter?.Head)
+        if ((gitBefore is null) != (gitAfter is null) || gitBefore?.Head != gitAfter?.Head)
             throw new IOException("Git HEAD changed during local compilation.");
         var old = before.ToDictionary(x => x.Path, StringComparer.OrdinalIgnoreCase);
         var current = after.ToDictionary(x => x.Path, StringComparer.OrdinalIgnoreCase);

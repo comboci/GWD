@@ -30,16 +30,17 @@ public sealed partial class DeploymentService
 
     private void RequireServerHostedIntegrity(string folder,JsonElement manifest)
     {
+        _ = ReadOperationId(manifest);
         string Read(string name)=>manifest.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.String?value.GetString()??"":"";
         var entry=PublishedWebApplication.Inspect(folder);
         if (!FullSha256Enabled)
         {
-            if (!IsServerHostedRelease(manifest) || string.IsNullOrWhiteSpace(Read("releaseId")) ||
+            if (!IsServerHostedRelease(manifest) ||
                 !string.Equals(Read("applicationBinary"), entry.ApplicationBinary, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Published application startup declaration is invalid.");
             return; // optional full payload SHA256 scan is genuinely OFF
         }
-        if(!IsServerHostedRelease(manifest)||string.IsNullOrWhiteSpace(Read("releaseId"))||
+        if(!IsServerHostedRelease(manifest)||
             !string.Equals(Read("applicationBinary"),entry.ApplicationBinary,StringComparison.OrdinalIgnoreCase)||
             !string.Equals(Read("frontendSha256"),HashDirectory(Path.Combine(folder,"wwwroot")),StringComparison.Ordinal)||
             !string.Equals(Read("apiPayloadSha256"),HashPublishedApiPayload(folder),StringComparison.Ordinal)||

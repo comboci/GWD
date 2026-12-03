@@ -6,6 +6,7 @@ internal sealed class DeploymentSourceView : UserControl
 {
     internal TextBox Source { get; }
     internal Button Browse { get; }
+    internal Button ImportZip { get; }
     internal CheckBox LockSource { get; }
     internal Label DetectedRoot { get; }
     internal ComboBox StartupProject { get; }
@@ -44,10 +45,12 @@ internal sealed class DeploymentSourceView : UserControl
         Source = new TextBox { Text = sourceFolder, Dock = DockStyle.Fill, ReadOnly = true, TabStop = false, BackColor = SystemColors.Window };
         Browse = new Button { Text = "Browse source...", AutoSize = true };
         LockSource = new CheckBox { Text = sourceLocked ? "Source locked" : "Lock source", AutoSize = true, Checked = sourceLocked, Margin = new Padding(8, 7, 3, 3) };
-        Browse.Enabled = !sourceLocked;
-        var sourceRow = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3 };
+        ImportZip = new Button { Text = "Import ZIP...", AutoSize = true };
+        ImportZip.Enabled = Browse.Enabled = !sourceLocked;
+        var sourceRow = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4 };
         sourceRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); sourceRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); sourceRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        sourceRow.Controls.Add(Source, 0, 0); sourceRow.Controls.Add(Browse, 1, 0); sourceRow.Controls.Add(LockSource, 2, 0);
+        sourceRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        sourceRow.Controls.Add(Source, 0, 0); sourceRow.Controls.Add(Browse, 1, 0); sourceRow.Controls.Add(ImportZip, 2, 0); sourceRow.Controls.Add(LockSource, 3, 0);
 
         DetectedRoot = new Label { AutoSize = true, MaximumSize = new Size(850, 0), ForeColor = Color.DimGray };
         StartupProject = new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill,Enabled=false };

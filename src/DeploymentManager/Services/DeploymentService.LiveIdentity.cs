@@ -16,8 +16,7 @@ public sealed partial class DeploymentService
         var text = await response.Content.ReadAsStringAsync(ct);
         if (text.Length > 16 * 1024 * 1024) throw new IOException("Live operation marker is oversized.");
         using var json = JsonDocument.Parse(text);
-        var value = json.RootElement.TryGetProperty("ReleaseId", out var recorded) ? recorded : default;
-        var matches = value.ValueKind == JsonValueKind.String && value.GetString() == expectedOperation;
+        var matches = ReadOperationId(json.RootElement, pascalCase: true) == expectedOperation;
         return new(matches, matches ? "Current operation marker verified; full HTTP SHA256 verification was OFF." : "IIS serves another operation marker.",
             matches ? "LIVE_IDENTITY_VERIFIED" : "LIVE_IDENTITY_MISMATCH", (int)response.StatusCode, url.ToString());
     }

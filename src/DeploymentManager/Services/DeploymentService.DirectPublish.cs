@@ -60,7 +60,7 @@ public sealed partial class DeploymentService
         var json = ReadDirectReleaseManifest(stage);
         using var doc = JsonDocument.Parse(json);
         var manifest = doc.RootElement;
-        if (!Guid.TryParseExact(ManifestString(manifest, "releaseId"), "N", out _) ||
+        if (ReadOperationId(manifest) != _iisAttempt.Id ||
             !manifest.TryGetProperty("schemaVersion", out var schema) || !schema.TryGetInt32(out var version) || version != 1 ||
             !PathsEqual(ManifestString(manifest, "sourceRoot"), compiled.SourceFolder) ||
             ManifestString(manifest, "apiProject") != Path.GetRelativePath(compiled.SourceFolder, compiled.ApiProjectPath))

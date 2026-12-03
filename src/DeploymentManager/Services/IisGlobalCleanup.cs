@@ -4,8 +4,8 @@ using System.Text.Json;
 
 namespace GenericWeb.DeploymentManager.Services;
 
-// Explicit local test-server configuration cleanup. No application file or
-// database deletion, automatic rollback, service restart or IIS uninstallation.
+// Explicit local test-server IIS and inetpub cleanup. No database-server
+// operations, outside-path deletion, automatic rollback or IIS uninstallation.
 internal sealed class IisGlobalCleanup(CommandRunner runner, string appRoot)
 {
     internal sealed record Site(string Name, long Id, string[] Bindings, string[] Applications);
@@ -45,7 +45,8 @@ internal sealed class IisGlobalCleanup(CommandRunner runner, string appRoot)
         return inventory;
     }
 
-    internal async Task<string?> ExecuteAsync(Inventory approved, IProgress<(int Percent, string Detail)> progress, CancellationToken ct = default)
+    internal async Task<string?> ExecuteAsync(Inventory approved, IisInetpubCleanup.Inventory approvedPhysical,
+        IProgress<(int Percent, string Detail)> progress, CancellationToken ct = default)
     {
         progress.Report((10, "Waiting for exclusive GWD operation access..."));
         using var operation = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(appRoot, ct);
@@ -67,13 +68,26 @@ internal sealed class IisGlobalCleanup(CommandRunner runner, string appRoot)
                 locks.Add(new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
             }
 
-            progress.Report((30, "Rechecking the confirmed configuration..."));
+            // Coordinate physical cleanup with deployments anywhere on this volume,
+            // including another profile whose site name is not in the inventory.
+            var inetpub = IisInetpubCleanup.Root();
+            if (!inetpub.Equals(approvedPhysical.Root, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Inetpub root changed after confirmation.");
+            var volumeLock = DeploymentPathSafety.Normalize(Path.Combine(Path.GetPathRoot(inetpub)!, ".gwd-content.lock"));
+            locks.Add(new FileStream(volumeLock, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+
+            progress.Report((25, "Rechecking the confirmed configuration and physical inetpub tree..."));
             var current = await InspectAsync(ct);
             if (current.Fingerprint != approved.Fingerprint)
                 throw new IOException("IIS configuration changed after confirmation. Review the new inventory and confirm again.");
-            if (current.Sites.Length == 0 && current.Pools.Length == 0)
+            // Fail before configuration mutation on a protected or uninspectable
+            // physical tree. Counts may change as the running IIS writes logs.
+            var physical = IisInetpubCleanup.Inspect();
+            if (!physical.Root.Equals(approvedPhysical.Root, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Inetpub root changed after confirmation.");
+            if (current.Sites.Length == 0 && current.Pools.Length == 0 && physical.Pending == 0)
             {
-                progress.Report((100, "Verified empty IIS inventory."));
+                progress.Report((100, "Verified empty IIS and inetpub inventory."));
                 return null;
             }
 
@@ -89,18 +103,33 @@ internal sealed class IisGlobalCleanup(CommandRunner runner, string appRoot)
                 throw new IOException("The backup or live configuration differs from the confirmed inventory. Nothing was deleted.");
             runner.Report("[CLEAN IIS] Verified configuration backup: " + backup);
 
-            progress.Report((65, $"Removing {current.Sites.Length} sites and {current.Pools.Length} pools in one IIS configuration commit..."));
-            // Once mutation is requested, wait for the bounded command and verify
-            // its outcome; cancellation is not proof that the commit did not run.
-            var output = await RunScriptAsync("clear", approved.Fingerprint, CancellationToken.None);
-            if (output != "CONFIGURATION_COMMITTED")
-                throw new IOException("IIS configuration commit outcome was not confirmed. Backup: " + backup);
+            if (current.Sites.Length != 0 || current.Pools.Length != 0)
+            {
+                progress.Report((60, $"Removing {current.Sites.Length} sites and {current.Pools.Length} pools in one IIS configuration commit..."));
+                // Do not delete content until configuration deletion is verified.
+                var output = await RunScriptAsync("clear", approved.Fingerprint, CancellationToken.None);
+                if (output != "CONFIGURATION_COMMITTED")
+                    throw new IOException("IIS configuration commit outcome was not confirmed. Backup: " + backup);
+            }
 
-            progress.Report((85, "Reading the remaining IIS websites and application pools..."));
+            progress.Report((75, "Verifying all IIS sites and pools are gone before removing files..."));
             var remaining = await InspectAsync(CancellationToken.None);
             if (remaining.Sites.Length != 0 || remaining.Pools.Length != 0)
                 throw new IOException($"IIS is not empty: {remaining.Sites.Length} sites and {remaining.Pools.Length} pools remain. Backup: {backup}");
-            progress.Report((100, "Verified: 0 websites and 0 application pools."));
+            try
+            {
+                progress.Report((80, "Deleting physical contents inside " + inetpub));
+                IisInetpubCleanup.Clear(approvedPhysical.Root, progress);
+                remaining = await InspectAsync(CancellationToken.None);
+                var finalPhysical = IisInetpubCleanup.Inspect();
+                if (remaining.Sites.Length != 0 || remaining.Pools.Length != 0 || finalPhysical.Pending != 0)
+                    throw new IOException("IIS configuration or inetpub contents changed during cleanup.");
+            }
+            catch (Exception ex)
+            {
+                throw new IOException("IIS configuration was cleared, but physical cleanup did not fully verify. Configuration backup: " + backup + ". Physical files already deleted cannot be restored from that backup. " + ex.Message, ex);
+            }
+            progress.Report((100, "Verified: 0 websites, 0 application pools and no remaining inetpub content."));
             return backup;
         }
         finally

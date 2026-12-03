@@ -20,9 +20,10 @@ public sealed partial class WizardForm
             UpdateNavigationState();
             var cleanup = new IisGlobalCleanup(_runner, _appData.Root);
             var inventory = await Task.Run(() => cleanup.InspectAsync());
-            if (inventory.Sites.Length == 0 && inventory.Pools.Length == 0)
+            var physical = await Task.Run(IisInetpubCleanup.Inspect);
+            if (inventory.Sites.Length == 0 && inventory.Pools.Length == 0 && physical.Pending == 0)
             {
-                MessageBox.Show(this, "Verified: IIS contains 0 websites and 0 application pools.", "Clean IIS", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Verified: IIS contains 0 websites, 0 application pools and no remaining inetpub content.", "Clean IIS", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -31,8 +32,8 @@ public sealed partial class WizardForm
             {
                 var banner = new Label
                 {
-                    Dock = DockStyle.Top, Height = 90, ForeColor = Color.Firebrick,
-                    Text = $"TEST SERVER ONLY: {Environment.MachineName}\r\nDelete ALL {inventory.Sites.Length} IIS websites (including Default Web Site, if present), their applications, virtual directories and bindings, and ALL {inventory.Pools.Length} application pools?\r\nAll hosted websites will stop serving. Physical files, databases and certificates are retained."
+                    Dock = DockStyle.Top, Height = 135, ForeColor = Color.Firebrick,
+                    Text = $"TEST SERVER ONLY: {Environment.MachineName}\r\nDelete ALL {inventory.Sites.Length} IIS websites, bindings and {inventory.Pools.Length} application pools, including defaults.\r\nPermanently erase physical content inside {physical.Root}, including wwwroot, logs and temporary files. Detected: {physical.Files} files and {physical.Directories} non-standard folders.\r\nOutside paths, database servers and certificates are untouched. The configuration backup does not back up physical files."
                 };
                 var info = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false };
                 info.Text = string.Join("\r\n\r\n", inventory.Sites.Select(site =>
@@ -53,7 +54,7 @@ public sealed partial class WizardForm
 
             // Second independent confirmation: default No, never auto-approved.
             if (MessageBox.Show(this,
-                $"FINAL CONFIRMATION — {Environment.MachineName}\r\n\r\nRemove every listed website, binding and application pool from local IIS? All sites will become unavailable. A configuration backup will be created first. Website files and databases will not be deleted.\r\n\r\nProceed with Clean IIS now?",
+                $"FINAL CONFIRMATION — {Environment.MachineName}\r\n\r\nRemove every IIS website, binding and application pool AND permanently delete all eligible physical contents of {physical.Root}?\r\n\r\nThe configuration backup does NOT include the physical files. Outside folders, database servers and certificates will not be deleted. Existing standard IIS directory shells are retained.\r\n\r\nProceed with Clean IIS now?",
                 "Clean IIS — confirmation 2 of 2", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return;
 
@@ -83,7 +84,7 @@ public sealed partial class WizardForm
             });
             progressDialog.Shown += async (_, _) =>
             {
-                try { backup = await Task.Run(() => cleanup.ExecuteAsync(inventory, progress)); }
+                try { backup = await Task.Run(() => cleanup.ExecuteAsync(inventory, physical, progress)); }
                 catch (Exception ex) { failure = ex; }
                 finally { running = false; progressDialog.Close(); }
             };
@@ -91,9 +92,9 @@ public sealed partial class WizardForm
             if (failure is not null)
                 throw new IOException("Clean IIS did not reach a verified empty inventory. Refresh and inspect IIS and the configuration backup before retrying. " + failure.Message, failure);
 
-            AppendLog("[CLEAN IIS] VERIFIED: 0 websites, 0 application pools. Configuration backup: " + (backup ?? "not needed"));
+            AppendLog("[CLEAN IIS] VERIFIED: 0 websites, 0 application pools, no remaining inetpub content. Configuration backup: " + (backup ?? "not needed"));
             MessageBox.Show(this,
-                "Clean IIS completed. Verified: 0 websites and 0 application pools.\r\nAll website bindings were removed. Other processes or HTTP.sys reservations may still use ports.\r\nConfiguration backup: " + (backup ?? "not needed") + "\r\nPhysical files, databases and certificates were retained.",
+                "Clean IIS completed. Verified: 0 websites, 0 application pools and no remaining inetpub content.\r\nAll website bindings were removed; other processes may still use ports.\r\nCleaned: " + physical.Root + "\r\nConfiguration backup: " + (backup ?? "not needed") + "\r\nOutside folders, databases and certificates were retained. Standard IIS directory shells remain.",
                 "Clean IIS completed", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)

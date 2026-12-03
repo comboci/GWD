@@ -1386,29 +1386,61 @@ public sealed partial class DeploymentService
         var dotnet = EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
         var prepared = profile.BuildMode == "Visual Studio prepared";
         var restoreProperties = prepared ? " --no-restore" : BuildRestoreProperties(profile);
-        var publishArguments = $"publish \"{profile.ApiProjectPath}\" -c Release -o \"{output}\"" +
+        string BuildPublishArguments(string destination) =>
+            $"publish \"{profile.ApiProjectPath}\" -c Release -o \"{destination}\"" +
             restoreProperties + (profile.RequiresNode && !projectOwnsFrontend ? " -p:SkipClientBuild=true" : "") +
             " --verbosity minimal";
-        await trace.MeasureAsync("dotnet publish", async () =>
+        // A frontend build can replace content-hashed filenames even when its
+        // source did not change. Do not feed last publish's generated SDK asset
+        // inventory to the next build. MSBuild still owns all required targets.
+        if (profile.RequiresNode)
         {
-            var first = await _runner.RunAsync(dotnet, publishArguments, profile.SourceFolder, ct);
-            if (first.ExitCode == 0) return;
-
+            var removed = trace.Measure("Static Web Assets cache preparation",
+                () => RemoveStaleStaticWebAssetMetadata(profile, "Release", ct),
+                "Invalidates only known SDK metadata in the selected project's conventional obj/Release tree; no source or compiler clean.");
+            _runner.Report($"[STATIC-ASSETS] Pre-publish SDK metadata invalidation: {removed} file(s). NuGet, node_modules and compiled assemblies retained.");
+        }
+        ct.ThrowIfCancellationRequested();
+        _runner.Report("[PUBLISH] dotnet publish attempt 1 (MSBuild owns required targets).");
+        var first = await trace.MeasureAsync("dotnet publish",
+            () => _runner.RunAsync(dotnet, BuildPublishArguments(output), profile.SourceFolder, ct),
+            "Release publish with normal NuGet restore and the selected frontend owner.");
+        ct.ThrowIfCancellationRequested();
+        if (first.ExitCode != 0)
+        {
             var diagnostic = first.Error + "\r\n" + first.Output;
             if (!IsStaleStaticWebAssetFailure(diagnostic))
                 throw new InvalidOperationException($"{dotnet} exited with code {first.ExitCode}.\r\n{diagnostic}");
 
-            _runner.Report("[STATIC-ASSETS] Stale ASP.NET Static Web Assets metadata detected. Repairing generated metadata and retrying publish once.");
-            var removed = RemoveStaleStaticWebAssetMetadata(profile.SourceFolder);
-            _runner.Report($"[STATIC-ASSETS] Removed {removed} generated metadata item(s). Source files and node_modules were not deleted.");
-            if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-            Directory.CreateDirectory(output);
-            File.WriteAllText(Path.Combine(output, ".deployment-incomplete"), DateTime.Now.ToString("O"));
-            var retry = await _runner.RunAsync(dotnet, publishArguments + (prepared ? "" : " --no-restore"), profile.SourceFolder, ct);
+            _runner.Report("[STATIC-ASSETS] SDK reported a missing asset. Checking the selected project's generated metadata before deciding whether a retry is justified.");
+            var removed = trace.Measure("Static Web Assets recovery",
+                () => RemoveStaleStaticWebAssetMetadata(profile, "Release", ct),
+                "One bounded recovery of known SDK metadata; custom intermediate paths and other projects are not guessed.");
+            if (removed == 0)
+                throw new InvalidOperationException($"Static Web Assets failed and no repairable generated SDK metadata was found in the selected project. Publish was not repeated.\r\n{diagnostic}");
+            // Do not clean or reuse the failed staging folder. Keep its evidence
+            // and use a new owned path; a retry must not overlay partial output.
+            ct.ThrowIfCancellationRequested();
+            var failedOutput = output;
+            var retryOutput = Path.Combine(stagingRoot, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N"));
+            DeploymentPathSafety.Normalize(retryOutput);
+            if (Directory.Exists(retryOutput) || File.Exists(retryOutput))
+                throw new IOException("Static Web Assets recovery staging already exists.");
+            Directory.CreateDirectory(retryOutput);
+            File.WriteAllText(Path.Combine(retryOutput, ".deployment-incomplete"), DateTime.Now.ToString("O"));
+            output = retryOutput;
+            _v345CreatedStage = output;
+            _runner.Report($"[STATIC-ASSETS] Repaired {removed} SDK metadata file(s). Failed staging retained: {failedOutput}");
+            var retryArguments = BuildPublishArguments(output) + (prepared ? "" : " --no-restore");
+            _runner.Report("[PUBLISH] dotnet publish attempt 2 (one missing-asset recovery only).");
+            var retry = await trace.MeasureAsync("dotnet publish recovery attempt",
+                () => _runner.RunAsync(dotnet, retryArguments, profile.SourceFolder, ct),
+                "Only a recognized missing-asset failure followed by actual SDK metadata invalidation can retry.");
+            ct.ThrowIfCancellationRequested();
             if (retry.ExitCode != 0)
                 throw new InvalidOperationException($"Static Web Assets repair was attempted once, but dotnet publish still failed with code {retry.ExitCode}.\r\n{retry.Error}\r\n{retry.Output}");
             _runner.Report("[STATIC-ASSETS] Recovery publish succeeded.");
-        }, "Release publish with incremental NuGet resolution and the selected frontend owner.");
+        }
         _runner.Report("[BACKEND] dotnet publish completed successfully.");
         if (projectOwnsFrontend)
         {
@@ -1491,38 +1523,76 @@ public sealed partial class DeploymentService
 
     private static bool IsStaleStaticWebAssetFailure(string text) =>
         text.Contains("Microsoft.NET.Sdk.StaticWebAssets", StringComparison.OrdinalIgnoreCase) &&
-        (text.Contains("No file exists for the asset", StringComparison.OrdinalIgnoreCase) ||
-         text.Contains("StaticWebAsset", StringComparison.OrdinalIgnoreCase));
+        text.Contains("No file exists for the asset", StringComparison.OrdinalIgnoreCase);
 
-    private static int RemoveStaleStaticWebAssetMetadata(string sourceRoot)
+    // Names generated by the .NET Static Web Assets SDK, not a wildcard clean.
+    // These are regenerated by normal Build/Publish; compiler outputs, NuGet
+    // assets, authored files and frontend outputs are deliberately untouched.
+    private static readonly HashSet<string> StaticWebAssetsMetadataNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        var removed = 0;
-        // Do not traverse or modify retained archived outputs while repairing
-        // generated metadata. Only obj directories under included source trees.
-        IEnumerable<string> FindObj(string directory)
+        "staticwebassets.build.json", "staticwebassets.build.json.cache",
+        "staticwebassets.publish.json", "staticwebassets.publish.json.cache",
+        "staticwebassets.development.json", "staticwebassets.pack.json",
+        "staticwebassets.build.endpoints.json", "staticwebassets.publish.endpoints.json",
+        "staticwebassets.references.upToDateCheck.txt", "staticwebassets.removed.txt",
+        "rpswa.dswa.cache.json", "swae.build.ex.cache", "swae.publish.ex.cache"
+    };
+
+    private static int RemoveStaleStaticWebAssetMetadata(DeploymentProfile profile, string configuration, CancellationToken ct)
+    {
+        if (configuration is not ("Release" or "Debug"))
+            throw new IOException("Unsupported SDK metadata configuration.");
+        ct.ThrowIfCancellationRequested();
+        var source = DeploymentPathSafety.Normalize(profile.SourceFolder);
+        var project = DeploymentPathSafety.Normalize(profile.ApiProjectPath);
+        if (!DeploymentPathSafety.Contains(source, project) ||
+            WorkspaceSynchronizer.IsExcluded(Path.GetRelativePath(source, project)))
+            throw new IOException("Selected project is outside the authorized source tree.");
+        var projectDirectory = Path.GetDirectoryName(project)!;
+        var intermediate = Path.Combine(projectDirectory, "obj", configuration);
+        // Reject linked obj/config roots. Do not follow links or remove directories.
+        intermediate = DeploymentPathSafety.Normalize(intermediate);
+        if (!Directory.Exists(intermediate)) return 0;
+        var candidates = new List<string>();
+        void Visit(string directory, int depth)
         {
+            ct.ThrowIfCancellationRequested();
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!StaticWebAssetsMetadataNames.Contains(Path.GetFileName(file))) continue;
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
+                candidates.Add(DeploymentPathSafety.Normalize(file));
+            }
+            // Conventional SDK layout: obj/Configuration[/TFM[/RID]].
+            // Never recurse into generated asset payload directories or other projects.
+            if (depth >= 2) return;
             foreach (var child in Directory.EnumerateDirectories(directory))
             {
+                ct.ThrowIfCancellationRequested();
                 var name = Path.GetFileName(child);
+                if (depth == 0 && !System.Text.RegularExpressions.Regex.IsMatch(name,
+                    @"\Anet(?:coreapp|standard)?[0-9][a-zA-Z0-9.-]*\z",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase)) continue;
+                if (depth == 1 && !System.Text.RegularExpressions.Regex.IsMatch(name,
+                    @"\A(?:win|linux|osx|freebsd|browser|android|ios|maccatalyst|tvos)(?:[-.][a-zA-Z0-9]+)+\z",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase)) continue;
                 if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0) continue;
-                if (name.Equals("obj", StringComparison.OrdinalIgnoreCase)) { yield return child; continue; }
-                if (WorkspaceSynchronizer.IsExcludedDirectoryName(name)) continue;
-                foreach (var nested in FindObj(child)) yield return nested;
+                Visit(DeploymentPathSafety.Normalize(child), depth + 1);
             }
         }
-        foreach (var obj in FindObj(sourceRoot).ToArray())
+        Visit(intermediate, 0);
+        var removed = 0;
+        foreach (var file in candidates)
         {
-            foreach (var path in Directory.EnumerateFileSystemEntries(obj, "*staticwebassets*", SearchOption.AllDirectories).OrderByDescending(x => x.Length).ToArray())
-            {
-                try
-                {
-                    if (File.Exists(path)) File.Delete(path);
-                    else if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
-                    else continue;
-                    removed++;
-                }
-                catch (Exception ex) { try { InternalDiagnostics.Record(ex, "Remove stale static web asset metadata: " + path); } catch { } }
-            }
+            ct.ThrowIfCancellationRequested();
+            var safe = DeploymentPathSafety.Normalize(file);
+            if (!DeploymentPathSafety.Contains(intermediate, safe) ||
+                !StaticWebAssetsMetadataNames.Contains(Path.GetFileName(safe)))
+                throw new IOException("SDK metadata path escaped its selected intermediate directory.");
+            if (!File.Exists(safe)) continue;
+            File.Delete(safe);
+            removed++;
         }
         return removed;
     }
@@ -1756,17 +1826,22 @@ public sealed partial class DeploymentService
             }
             await trace.MeasureAsync("dotnet incremental build", async () =>
             {
+                ct.ThrowIfCancellationRequested();
                 var first = await _runner.RunAsync(dotnet, buildArguments, profile.SourceFolder, ct);
+                ct.ThrowIfCancellationRequested();
                 if (first.ExitCode == 0) return;
 
                 var diagnostic = first.Error + "\r\n" + first.Output;
                 if (!IsStaleStaticWebAssetFailure(diagnostic))
                     throw new InvalidOperationException($"{dotnet} exited with code {first.ExitCode}.\r\n{diagnostic}");
 
-                _runner.Report("[STATIC-ASSETS] Fast Local Test detected stale ASP.NET Static Web Assets metadata. The first build already synchronized the project's bundled frontend; generated metadata will be repaired and build retried once.");
-                var removed = RemoveStaleStaticWebAssetMetadata(profile.SourceFolder);
-                _runner.Report($"[STATIC-ASSETS] Removed {removed} generated metadata item(s). Source, node_modules, bin, and NuGet restore state were preserved.");
+                var removed = RemoveStaleStaticWebAssetMetadata(profile, profile.LocalBuildConfiguration, ct);
+                if (removed == 0)
+                    throw new InvalidOperationException($"Static Web Assets failed and no repairable generated SDK metadata was found. Build was not repeated.\r\n{diagnostic}");
+                _runner.Report($"[STATIC-ASSETS] Repaired {removed} selected-project SDK metadata file(s); one legacy incremental build retry. Source, node_modules, bin, and NuGet restore state were preserved.");
+                ct.ThrowIfCancellationRequested();
                 var retry = await _runner.RunAsync(dotnet, buildArguments + " --no-restore", profile.SourceFolder, ct);
+                ct.ThrowIfCancellationRequested();
                 if (retry.ExitCode != 0)
                     throw new InvalidOperationException($"Static Web Assets repair was attempted once during Fast Local Test, but dotnet build still failed with code {retry.ExitCode}.\r\n{retry.Error}\r\n{retry.Output}");
                 _runner.Report("[STATIC-ASSETS] Fast Local Test recovery build succeeded.");

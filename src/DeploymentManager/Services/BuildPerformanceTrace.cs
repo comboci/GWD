@@ -184,7 +184,13 @@ public sealed class BuildPerformanceTrace
             for (var i = 0; i < top.Length; i++) lines.Add($"{i + 1}. {top[i].Name} — {top[i].Elapsed:hh\\:mm\\:ss\\.fff}");
         }
         lines.Add("");
+        var commands = Commands;
+        int CountCommands(string executable, string prefix) => commands.Count(command =>
+            Path.GetFileNameWithoutExtension(command.Executable).Equals(executable, StringComparison.OrdinalIgnoreCase) &&
+            command.Arguments.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
         lines.Add($"Compiler commands (top-level): {CompileMilliseconds / 1000:F3} s");
+        lines.Add($"Top-level command counts: dotnet build={CountCommands("dotnet", "build ")}; dotnet publish={CountCommands("dotnet", "publish ")}; GWD npm build={CountCommands("npm", "run build")}.");
+        lines.Add("MSBuild-owned child processes are included in parent elapsed time; their invocation counts are not inferred.");
         lines.Add($"Total until SUCCESS status: {OperationToSuccessMilliseconds / 1000:F3} s");
         lines.Add($"Outside build pipeline (includes IIS, history and other unclassified work): {OutsideBuildMilliseconds / 1000:F3} s");
         lines.Add("IIS stage durations (journal observations; separate from Build TOTAL):");

@@ -61,7 +61,7 @@ public sealed partial class DeploymentService
         {
             // Register only this attempt's backup. No age-based discovery of old,
             // incomplete, recovery or database backup folders is permitted.
-            if (profile.BackgroundCleanupAfterSuccess && profile.AutomaticallyCleanExpiredApplicationBackups &&
+            if (profile.BackgroundCleanupAfterSuccess && profile.AutomaticallyCleanExpiredApplicationBackups && !KeepPreviousDeploymentEnabled &&
                 _activeRollbackFolder is not null && _activeRollbackManifestSha is not null)
                 ApplicationBackupRetention.Enqueue(_appData.Root, profile, _activeRollbackFolder,
                     _activeRollbackManifestSha, _iisAttempt.Id, _iisAttempt.ClearedRecoveryMarkerPathsForCleanup(),

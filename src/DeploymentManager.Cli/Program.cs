@@ -146,7 +146,7 @@ internal static class CliApplication
         string stage;
         try { stage = await PublishWithQualityAsync(runner, deployment, profile); }
         catch (Exception ex) { throw new CliFailure(3, "Build/publish failed: " + ex.Message); }
-        ValidatePublishedOutput(profile, stage);
+        deployment.ValidateStagedApplication(profile, stage);
         return CliResult.Ok("publish", profile.ApplicationName, new() { ["sourcePath"] = profile.SourceFolder, ["publishPath"] = stage, ["version"] = DetectVersion(stage) });
     }
 
@@ -178,13 +178,21 @@ internal static class CliApplication
         var mode = (args.Get("mode") ?? "full").ToLowerInvariant();
         if (mode is not ("full" or "fast")) throw new CliFailure(2, "--mode must be full or fast.");
         var dryRun = args.Has("dry-run");
+        profile.BuildMode = mode == "fast" ? "Fast IIS Update" : "Full IIS Deploy";
         var validation = await ValidateAsync(profile, !dryRun, true);
         if (!validation.Success) throw new CliFailure(validation.ExitCode, string.Join("; ", validation.Errors));
         var previousVersion = DetectVersion(profile.HostingRoot);
+        var settings = new AppDataService().GetSettings();
+        if (settings.IsReadOnlyFallback) throw new CliFailure(2, "Protection settings are unreadable.");
         var dryRunData = new Dictionary<string, object?>(validation.Data)
         {
             ["mode"] = mode,
             ["dryRun"] = dryRun,
+            ["protection"] = new { settings.GitVerification, settings.RemoteVersionCheck, settings.StableWorkspaceSync,
+                settings.SourceSnapshot, settings.ExtendedSourceVerification, settings.FullSha256Verification,
+                settings.ExtendedReleaseVerification, settings.AdvancedHealthCheck, settings.AutomaticRecoveryBackup,
+                keepPreviousDeployment = settings.KeepPreviousDeployment || profile.KeepPreviousDeploymentForRollback,
+                automaticRollback = settings.AutomaticRollback && !args.Has("no-auto-rollback") },
             ["administrator"] = IsAdministrator(),
             ["readyForActualDeploy"] = validation.Success && IsAdministrator(),
             ["plannedActions"] = new[] { "validate", "build/publish to staging", "validate artifacts", "stop IIS site and application pool", profile.CreateBackupBeforeDeployment ? "backup" : "no backup (disabled)", "preserve production settings", "activate files", "start IIS", "apply advanced runtime verification policy", "automatic rollback only under selected recovery policy" },
@@ -197,19 +205,19 @@ internal static class CliApplication
             return result;
         }
 
-        profile.BuildMode = mode == "fast" ? "Fast IIS Update" : "Full IIS Deploy";
         var (runner, deployment, sql) = CreateEngine();
         runner.Output += line => Console.Error.WriteLine(Redact(line));
         try{await DatabaseLifecycle.RequirePlacementAsync(profile,sql);}
         catch(Exception ex) when(ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
         {throw new CliFailure(2,"Database placement is incomplete: "+Redact(ex.Message));}
-        using var iisAttempt = deployment.BeginIisAttempt(profile, allowFullRedeployRecovery: true);
+        using var iisAttempt = deployment.BeginIisAttempt(profile, allowFullRedeployRecovery: true,
+            disableAutomaticRollback: args.Has("no-auto-rollback"));
         await deployment.ValidateIisPreflightAsync(profile);
         deployment.IisStage("BUILD", "RUNNING");
         string stage;
         try { stage = await PublishWithQualityAsync(runner, deployment, profile); }
         catch (Exception ex) { throw new CliFailure(3, "Build/publish failed: " + ex.Message); }
-        ValidatePublishedOutput(profile, stage);
+        deployment.ValidateStagedApplication(profile, stage);
         deployment.IisStage("BUILD", "PASS");
 
         string backup = string.Empty;
@@ -251,28 +259,10 @@ internal static class CliApplication
             deployment.IisStage("START", "RUNNING");
             await deployment.RestartAppAsync(profile);
             deployment.IisStage("START", "PASS");
-            deployment.IisStage("HEALTH", "RUNNING");
-            var runtimeStatus = "NOT_VERIFIED";
-            HealthResult? health = null;
-            if (deployment.RequiresAdvancedRuntimeVerification(profile, target))
-            {
-                var engineHealth = await deployment.HealthCheckAsync(profile);
-                deployment.RecordDeploymentHealth(engineHealth.Classification + "; " + engineHealth.Detail);
-                if (!engineHealth.Ok) throw new CliFailure(5, engineHealth.Detail);
-                // The shared engine already ran its own retry policy.
-                health = new(engineHealth.Url ?? "", engineHealth.HttpStatus, engineHealth.Ok, engineHealth.Attempts, null);
-                await deployment.VerifyDatabaseAfterStartupAsync(profile);
-                var verification = deployment.VerifyActivatedDeployment(profile, target);
-                if (!verification.Ok) throw new CliFailure(5, verification.Detail);
-                var apiRelease = await deployment.VerifyRunningApiReleaseAsync(profile, target);
-                if (!apiRelease.Ok) throw new CliFailure(5, apiRelease.Detail);
-                var frontendRelease = await deployment.VerifyRunningFrontendReleaseAsync(profile, target);
-                if (!frontendRelease.Ok) throw new CliFailure(5, frontendRelease.Detail);
-                runtimeStatus = "VERIFIED";
-                deployment.IisStage("HEALTH", "PASS");
-            }
-            else
-                await deployment.CompleteWithoutAdvancedRuntimeAsync(profile, target);
+            var verified = await deployment.CompleteDeploymentRuntimeAsync(profile, target);
+            var runtimeStatus = verified is null ? "NOT_VERIFIED" : "VERIFIED";
+            HealthResult? health = verified is null ? null :
+                new(verified.Url ?? "", verified.HttpStatus, verified.Ok, verified.Attempts, null);
             deployment.IisStage("COMMIT", "RUNNING");
             deployment.IisStage("COMMIT", "PASS");
             // Preserve the recovery lease until both completion markers are durable.
@@ -290,7 +280,7 @@ internal static class CliApplication
             var result = CliResult.Ok("deploy", profile.ApplicationName, new()
             {
                 ["mode"] = deployment.IsFullRedeployRecovery ? "full" : mode, ["sourcePath"] = profile.SourceFolder, ["publishPath"] = target,
-                ["targetPath"] = profile.HostingRoot, ["backupPath"] = backup,
+                ["targetPath"] = profile.HostingRoot, ["backupPath"] = backup, ["previousDeploymentPath"] = deployment.RetainedPreviousDeployment,
                 ["previousVersion"] = previousVersion, ["deployedVersion"] = DetectVersion(target),
                 ["healthCheck"] = health, ["runtimeVerification"] = runtimeStatus, ["rolledBack"] = false
             });
@@ -301,11 +291,8 @@ internal static class CliApplication
         {
             try { await deployment.CollectIisFailureDiagnosticsAsync(profile); }
             catch (Exception diagnosticEx) { runner.Report("[DIAGNOSTICS] Collection failed; primary deployment error preserved: " + diagnosticEx.Message); }
-            if (deployment.IsFullRedeployRecovery || !args.Has("no-auto-rollback"))
-            {
-                try { await deployment.CleanupFailedDeploymentAsync(profile, target, previousSitePath); }
-                catch (Exception recoveryEx) { throw new CliFailure(7, "Deploy failed: " + ex.Message + "; Recovery: " + recoveryEx.Message); }
-            }
+            try { await deployment.CleanupFailedDeploymentAsync(profile, target, previousSitePath); }
+            catch (Exception recoveryEx) { throw new CliFailure(7, "Deploy failed: " + ex.Message + "; Recovery: " + recoveryEx.Message); }
             throw new CliFailure(5, "Deploy failed: " + ex.Message);
         }
     }
@@ -424,8 +411,18 @@ internal static class CliApplication
         var data = new Dictionary<string, object?> { ["sourcePath"] = profile.SourceFolder, ["apiProjectPath"] = profile.ApiProjectPath, ["targetPath"] = profile.HostingRoot, ["siteName"] = profile.SiteName, ["backupRoot"] = ProjectStorage.ApplicationBase(profile) };
         if (requireAdministrator && !IsAdministrator()) return new(false, 8, ["Administrator access is required."], data);
         try { ProjectStorage.Validate(profile); } catch (Exception ex) { errors.Add(ex.Message); }
-        if (!Directory.Exists(profile.SourceFolder)) errors.Add("Source folder was not found.");
-        if (!File.Exists(profile.ApiProjectPath)) errors.Add("Backend project file was not found.");
+        if (profile.BuildMode == "Prepared IIS Publish")
+        {
+            var prepared = DeploymentService.ValidatePreparedPublish(profile.ReadyPublishFolder);
+            if (!prepared.Ok) errors.Add(prepared.Detail);
+        }
+        else if (!Directory.Exists(profile.SourceFolder)) errors.Add("Source folder was not found.");
+        else
+        {
+            var source = GenericSourceDiscovery.Inspect(profile.SourceFolder, profile.ApiProjectPath);
+            if (!source.Ready && !DeploymentService.GetTechnologyPackagePlan(source).SupportsStandardWorkflow(profile.BuildMode))
+                errors.Add(source.Detail);
+        }
         var appcmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "inetsrv", "appcmd.exe");
         data["iisInstalled"] = File.Exists(appcmd);
         if (requireIisSite)
@@ -529,16 +526,6 @@ internal static class CliApplication
         if (!DeploymentPathSafety.Contains(root, project) || root.Equals(project, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Backup project folder escapes its root.");
         return project;
-    }
-
-    private static void ValidatePublishedOutput(DeploymentProfile profile, string stage)
-    {
-        if (!Directory.Exists(stage)) throw new CliFailure(3, "Publish staging folder is missing.");
-        if (!File.Exists(Path.Combine(stage, "web.config"))) throw new CliFailure(3, "Published web.config is missing.");
-        var expectedDll = Path.GetFileNameWithoutExtension(profile.ApiProjectPath) + ".dll";
-        if (!File.Exists(Path.Combine(stage, expectedDll))) throw new CliFailure(3, "Published main application DLL is missing: " + expectedDll);
-        var wwwroot = Path.Combine(stage, "wwwroot");
-        if (profile.RequiresNode && (!Directory.Exists(wwwroot) || !Directory.EnumerateFiles(wwwroot, "*", SearchOption.AllDirectories).Any())) throw new CliFailure(3, "Published frontend files are missing.");
     }
 
     private static (CommandRunner Runner, DeploymentService Deployment, SqlServerService Sql) CreateEngine()

@@ -178,8 +178,6 @@ public sealed class AppDataService
             if (extendedReleaseVerification is not null) current.ExtendedReleaseVerification = extendedReleaseVerification.Value;
             if (keepPreviousDeployment is not null) current.KeepPreviousDeployment = keepPreviousDeployment.Value;
             if (automaticRollback is not null) current.AutomaticRollback = automaticRollback.Value;
-            if (current.AutomaticRollback && !current.KeepPreviousDeployment)
-                throw new InvalidOperationException("Automatic Rollback requires Keep Previous Deployment.");
             if (current.SourceSnapshot && current.StableWorkspaceSync)
                 throw new InvalidOperationException("Choose either Source Snapshot or Stable Workspace Sync.");
             SaveSettingsCore(current);

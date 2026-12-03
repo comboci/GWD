@@ -393,7 +393,13 @@ public sealed partial class DeploymentService
         if (node["DataProtection"] is not JsonObject section) throw new IOException("Invalid DataProtection configuration object.");
         section["KeyRingPath"] = path;
         var temporary = settings + ".gwd-keyring-" + Guid.NewGuid().ToString("N");
-        try { File.WriteAllText(temporary, node.ToJsonString(new() { WriteIndented = true })); File.Move(temporary, settings, overwrite: true); }
+        try
+        {
+            File.WriteAllText(temporary, node.ToJsonString(new() { WriteIndented = true }));
+            var hash = _canUndoMinimal ? WorkspaceSynchronizer.Hash(temporary) : null;
+            File.Move(temporary, settings, overwrite: true);
+            RecordMinimalWrite(settings, hash);
+        }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 

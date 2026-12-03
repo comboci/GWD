@@ -98,7 +98,7 @@ public sealed partial class WizardForm
                     "History is project-wide; this metadata is not verification of the current target.",
                     "",
                     "Backup: " + (_profile.CreateBackupBeforeDeployment ? "Requested for this profile; copy Not Verified here" : "Not requested for this profile; copy Not Verified here"),
-                    "Rollback: " + (_profile.KeepPreviousDeploymentForRollback ? "Retention configured; restoration Not Verified here" : "Retention not selected; restoration Not Verified here"),
+                    "Previous deployment: " + ((_profile.KeepPreviousDeploymentForRollback || _appData.GetSettings().KeepPreviousDeployment) ? "Retention configured; restoration Not Verified here" : "Retention not selected; restoration Not Verified here"),
                     "Recovery: " + (scope.Project is null ? "Not Available" : last?.Result == "RecoveryFailed" || last is { EndedAtUtc: null }
                         ? "Latest project record requires review; inspect diagnostics and recovery evidence." : "Not Verified; consult recovery evidence if indicated."),
                     "",

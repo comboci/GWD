@@ -11,14 +11,13 @@ public sealed partial class DeploymentService
     // It lives independently of optional application/recovery backup storage.
     private sealed record MinimalTransfer(string AttemptId, string RecoveryOwner, string Project,
         string Site, string Pool, string Target, Dictionary<string, string> Incoming,
-        Dictionary<string, string> Existing, Dictionary<string, string> Retired, string? Writing = null);
+        Dictionary<string, string> Existing, Dictionary<string, string> Retired, string? Writing = null, string[]? Unowned = null);
     private MinimalTransfer? _minimalTransfer;
     private string? _minimalStaging;
     private sealed record MinimalTransferCursor(string AttemptId, string? Writing);
 
     private bool UsesMinimalTransfer(DeploymentProfile profile) =>
-        profile.TargetMode == "Local Server" && profile.DeploymentLayout == "Single Folder" &&
-        !profile.UseDefaultIisWebsite && !KeepPreviousDeploymentEnabled;
+        profile.TargetMode == "Local Server" && profile.DeploymentLayout == "Single Folder";
 
     private string MinimalTransferPath(DeploymentProfile profile, string file)
     {
@@ -51,6 +50,8 @@ public sealed partial class DeploymentService
             DeploymentPathSafety.RelativeFile(profile.HostingRoot, pair.Key);
             if (pair.Value.Length != 64 || !pair.Value.All(Uri.IsHexDigit)) throw new IOException("Invalid minimal file ownership hash.");
         }
+        if (plan.Unowned is not null && plan.Unowned.Any(name => !plan.Incoming.ContainsKey(name)))
+            throw new IOException("Unowned file is outside the transfer inventory.");
         if (plan.Writing is not null && !plan.Incoming.ContainsKey(plan.Writing))
             throw new IOException("Interrupted transfer does not identify a planned application file.");
     }
@@ -61,6 +62,14 @@ public sealed partial class DeploymentService
         if (!SourceMetadata.OptionalFile(path)) return null;
         using var receipt = RecoveryReceiptLease<MinimalTransfer>.Open(path);
         var plan = receipt.Value;
+        if (plan.Incoming is null || plan.Existing is null || plan.Retired is null)
+            throw new IOException("Incomplete minimal transfer inventory.");
+        plan = plan with
+        {
+            Incoming = new(plan.Incoming, StringComparer.OrdinalIgnoreCase),
+            Existing = new(plan.Existing, StringComparer.OrdinalIgnoreCase),
+            Retired = new(plan.Retired, StringComparer.OrdinalIgnoreCase)
+        };
         if (file == "pending.json")
         {
             var cursorPath = MinimalTransferPath(profile, "cursor.json");
@@ -121,7 +130,9 @@ public sealed partial class DeploymentService
         {
             ApplicationBackupRetention.ValidateSuccessfulAttempt(_appData.Root,
                 new(owned.Project, owned.Site, owned.Pool, owned.Target, owned.AttemptId, new()));
-            return new(owned.Incoming, StringComparer.OrdinalIgnoreCase);
+            var unowned = new HashSet<string>(owned.Unowned ?? [], StringComparer.OrdinalIgnoreCase);
+            return owned.Incoming.Where(x => !unowned.Contains(x.Key))
+                .ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
         }
         var proofPath = ApplicationPublishProofPath(profile);
         if (!SourceMetadata.OptionalFile(proofPath)) return new(StringComparer.OrdinalIgnoreCase);
@@ -143,9 +154,10 @@ public sealed partial class DeploymentService
         (profile.PreserveProductionFiles ?? []).Contains(relative, StringComparer.OrdinalIgnoreCase);
 
     private static bool MinimalPersistentFile(string relative) =>
-        new[] { ".db", ".sqlite", ".sqlite3", ".mdf", ".ldf", ".bak", ".pfx", ".p12", ".key" }
+        new[] { ".db", ".sqlite", ".sqlite3", ".mdf", ".ndf", ".ldf", ".mdb", ".accdb", ".ldb", ".laccdb", ".bak", ".pfx", ".p12", ".key" }
             .Contains(Path.GetExtension(relative), StringComparer.OrdinalIgnoreCase) ||
-        relative.EndsWith("-wal", StringComparison.OrdinalIgnoreCase) || relative.EndsWith("-shm", StringComparison.OrdinalIgnoreCase);
+        relative.EndsWith("-wal", StringComparison.OrdinalIgnoreCase) || relative.EndsWith("-shm", StringComparison.OrdinalIgnoreCase) ||
+        relative.EndsWith("-journal", StringComparison.OrdinalIgnoreCase);
 
     private static bool MinimalProtected(DeploymentProfile profile, string relative)
     {
@@ -182,6 +194,8 @@ public sealed partial class DeploymentService
             ? ReadMinimalTransfer(profile, "pending.json") : null;
         var incoming = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var existing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var unowned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var retryUnowned = new HashSet<string>(retry?.Unowned ?? [], StringComparer.OrdinalIgnoreCase);
         foreach (var file in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
         {
             ct.ThrowIfCancellationRequested();
@@ -197,11 +211,15 @@ public sealed partial class DeploymentService
             if (!ExistsRegularFile(destination)) continue;
             var actual = WorkspaceSynchronizer.Hash(destination);
             var preserved = (profile.PreserveProductionFiles ?? []).Contains(relative, StringComparer.OrdinalIgnoreCase);
-            if (!preserved && actual != producedHash &&
-                !(known.TryGetValue(relative, out var previousHash) && actual == previousHash) &&
-                !(retry is not null && retry.Incoming.TryGetValue(relative, out var retryHash) && actual == retryHash))
-                throw new IOException("Application file ownership is not proven; file retained: " + relative +
-                    ". Select explicit previous-deployment protection to adopt an older deployment safely.");
+            var verifiedOwner = known.TryGetValue(relative, out var previousHash) && actual == previousHash ||
+                retry is not null && !retryUnowned.Contains(relative) &&
+                retry.Incoming.TryGetValue(relative, out var retryHash) && actual == retryHash;
+            if (!verifiedOwner)
+            {
+                if (!preserved && actual != producedHash)
+                    throw new IOException("Application file ownership is not proven; existing file retained: " + relative);
+                unowned.Add(relative);
+            }
             existing.Add(relative, actual);
         }
         var retired = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -209,7 +227,7 @@ public sealed partial class DeploymentService
         // the destination. Never adopt arbitrary bytes or retire a file merely
         // because its name appears in that cursor or the previous overlay plan.
         var candidates = known.AsEnumerable();
-        if (retry is not null) candidates = candidates.Concat(retry.Incoming).Concat(retry.Retired);
+        if (retry is not null) candidates = candidates.Concat(retry.Incoming.Where(x => !retryUnowned.Contains(x.Key))).Concat(retry.Retired);
         foreach (var candidate in candidates.GroupBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
         {
             ct.ThrowIfCancellationRequested();
@@ -222,7 +240,27 @@ public sealed partial class DeploymentService
             if (candidate.Any(x => x.Value == actual)) retired.Add(relative, actual);
         }
         return new(_iisAttempt!.Id, retry?.RecoveryOwner ?? _iisAttempt.Id, profile.ApplicationName,
-            profile.SiteName, profile.AppPoolName, DeploymentPathSafety.Normalize(profile.HostingRoot), incoming, existing, retired);
+            profile.SiteName, profile.AppPoolName, DeploymentPathSafety.Normalize(profile.HostingRoot), incoming, existing, retired, Unowned: unowned.ToArray());
+    }
+
+    private static long EstimateMinimalTransferBytes(DeploymentProfile profile, string staging, MinimalTransfer plan, CancellationToken ct)
+    {
+        long growth = 0, largestOld = 0;
+        var preserved = new HashSet<string>(profile.PreserveProductionFiles ?? [], StringComparer.OrdinalIgnoreCase);
+        foreach (var item in plan.Incoming)
+        {
+            ct.ThrowIfCancellationRequested();
+            long old = 0;
+            if (plan.Existing.TryGetValue(item.Key, out var previous))
+            {
+                if (previous == item.Value || preserved.Contains(item.Key)) continue;
+                old = new FileInfo(DeploymentPathSafety.RelativeFile(plan.Target, item.Key)).Length;
+            }
+            var next = DeploymentCapacityGuard.EstimateFileCopyBytes(DeploymentPathSafety.RelativeFile(staging, item.Key));
+            growth = checked(growth + Math.Max(0, next - old));
+            largestOld = Math.Max(largestOld, Math.Min(old, next));
+        }
+        return checked(growth + largestOld);
     }
 
     private async Task TransferMinimalAsync(DeploymentProfile profile, string staging, MinimalTransfer plan, CancellationToken ct)
@@ -245,7 +283,15 @@ public sealed partial class DeploymentService
         IisStage("FILE_DEPLOY", "RUNNING");
         _filesChanged = true;
         _iisAttempt!.FilesChanged = true;
-        File.WriteAllText(DeploymentPathSafety.RelativeFile(profile.HostingRoot, ".deployment-incomplete"), DateTime.UtcNow.ToString("O"));
+        var incomplete = DeploymentPathSafety.RelativeFile(profile.HostingRoot, ".deployment-incomplete");
+        var markerBytes = Encoding.UTF8.GetBytes(plan.AttemptId);
+        using (var marker = new FileStream(incomplete, _iisAttempt.RequiresFullRedeploy ? FileMode.Create : FileMode.CreateNew,
+            FileAccess.Write, FileShare.None))
+        {
+            marker.Write(markerBytes);
+            marker.Flush(true);
+        }
+        RecordMinimalWrite(incomplete, Convert.ToHexString(SHA256.HashData(markerBytes)));
         var entries = _v345CreatedStage is not null && PathsEqual(_v345CreatedStage, staging) && !ShouldRetainFastArtifact(staging)
             ? new List<PostSuccessArtifactCleanup.Entry>() : null;
         var retiredCount = 0;
@@ -261,6 +307,7 @@ public sealed partial class DeploymentService
             if (WorkspaceSynchronizer.Hash(file) != pair.Value)
                 throw new IOException("Retired application file changed after approval; file retained: " + pair.Key);
             File.Delete(file);
+            RecordMinimalWrite(file, null);
         }
         var copied = 0;
         foreach (var pair in plan.Incoming)
@@ -280,8 +327,9 @@ public sealed partial class DeploymentService
                 if (before == pair.Value) continue;
             }
             else if (ExistsRegularFile(destination)) throw new IOException("Unapproved file appeared in hosting: " + pair.Key);
-            await CopyMinimalFileAtomicallyAsync(profile, source, destination, pair.Value,
-                plan.Existing.TryGetValue(pair.Key, out var previous) ? previous : null, ct);
+            using var input = File.OpenRead(source);
+            await ReplaceMinimalFileAsync(profile, input, destination, pair.Value,
+                plan.Existing.TryGetValue(pair.Key, out var previous) ? previous : null, ct, recordWrite: true);
         }
         // Each live file is either its approved old version or the complete
         // new version. The durable pending plan suffices for retry; no
@@ -306,8 +354,8 @@ public sealed partial class DeploymentService
         _runner.Report("[DEPLOY] Direct transfer completed; no intermediate release copy or displaced previous folder was created. Unknown and persistent files were retained.");
     }
 
-    private async Task CopyMinimalFileAtomicallyAsync(DeploymentProfile profile, string source, string destination,
-        string expected, string? previous, CancellationToken ct)
+    private async Task ReplaceMinimalFileAsync(DeploymentProfile profile, Stream input, string destination,
+        string expected, string? previous, CancellationToken ct, bool recordWrite = false)
     {
         RequireMinimalParents(profile, destination);
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
@@ -319,7 +367,6 @@ public sealed partial class DeploymentService
         var created = false;
         try
         {
-            using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
             using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 created = true;
@@ -345,6 +392,7 @@ public sealed partial class DeploymentService
                 File.Replace(temporary, destination, null, ignoreMetadataErrors: false);
             }
             created = false;
+            if (recordWrite) RecordMinimalWrite(destination, expected);
             if (WorkspaceSynchronizer.Hash(destination) != expected)
                 throw new IOException("Activated application file differs from publish: " + destination);
         }

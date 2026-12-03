@@ -132,7 +132,7 @@ internal sealed class DeploymentSourceView : UserControl
         panel.Controls.Add(Wrap(new Label { Text = "Retention Period (days)", AutoSize = true }, retention));
         Toggle("Background Cleanup After Success", profile.BackgroundCleanupAfterSuccess, value => profile.BackgroundCleanupAfterSuccess = value);
         Toggle("Backup Previous Build", profile.CreateBackupBeforeDeployment, value => profile.CreateBackupBeforeDeployment = value);
-        Toggle("Keep Previous Deployment", profile.KeepPreviousDeploymentForRollback, value => profile.KeepPreviousDeploymentForRollback = value);
+        Toggle("Retain previous deployment for this project", profile.KeepPreviousDeploymentForRollback, value => profile.KeepPreviousDeploymentForRollback = value);
         panel.Controls.Add(new Label { AutoSize = true, Text = "Backup Cleanup: Manual Only — Save Project to persist these settings." });
         var status = new Button { AutoSize = true, Text = "Cleanup status..." };
         status.Click += async (_, _) => await showStatus();

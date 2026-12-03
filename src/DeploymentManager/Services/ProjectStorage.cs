@@ -71,6 +71,7 @@ public static class ProjectStorage
         }
         Reserve(Path.Combine(p.DeploymentRoot, "Staging"));
         Reserve(packages);
+        Reserve(Path.Combine(p.DeploymentRoot, "PreviousDeployments"));
         Reserve(Path.Combine(p.DeploymentRoot, "Backups"));
         if (!string.IsNullOrWhiteSpace(p.InstallerCacheFolder))
         {

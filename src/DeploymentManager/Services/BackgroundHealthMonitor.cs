@@ -34,8 +34,11 @@ public sealed class BackgroundHealthMonitor : IDisposable
     public HealthSnapshot? Latest { get { lock (_gate) return _latest; } }
     public event Action<HealthSnapshot>? Updated;
 
-    public BackgroundHealthMonitor(EnvironmentService environment, SqlServerService sql, DeploymentProfile profile)
+    private readonly Func<bool> _httpEnabled;
+
+    public BackgroundHealthMonitor(EnvironmentService environment, SqlServerService sql, DeploymentProfile profile, Func<bool>? httpEnabled = null)
     {
+        _httpEnabled = httpEnabled ?? (() => false);
         _environment = environment;
         _sql = sql;
         _input = profile.SnapshotForHealth();
@@ -253,7 +256,7 @@ public sealed class BackgroundHealthMonitor : IDisposable
             sqlTime = DateTime.Now;
         }
         ct.ThrowIfCancellationRequested();
-        if (local && iis && !string.IsNullOrWhiteSpace(source.SiteName))
+        if (local && iis && !string.IsNullOrWhiteSpace(source.SiteName) && _httpEnabled())
         {
             try
             {

@@ -41,8 +41,24 @@ public sealed partial class DeploymentService
         if(_authorizedInitialTarget is not null)await RequireAuthorizedAbsentTargetAsync(profile,ct);
         else await RequireBrowserTargetAsync(profile,ct);
         _runner.Report("[BROWSER] Fast update uses a fresh full package; no hosted artifact reuse.");
-        if(plan.Strategy==TechnologyBuildStrategy.StaticCopy && !_appData.GetSettings().StableWorkspaceSync)
-            return PrepareDirectStaticStaging(profile,source,plan,ct);
+        if (plan.Strategy == TechnologyBuildStrategy.StaticCopy && !Protection.StableWorkspaceSync)
+        {
+            if (Protection.GitVerification) await VerifyIncomingGitProvenanceAsync(profile, ct);
+            if (Protection.SourceSnapshot)
+            {
+                profile = CreateSourceSnapshot(profile, ct);
+                source = GenericSourceDiscovery.Inspect(profile.SourceFolder, null, ct);
+                var captured = GetTechnologyPackagePlan(source);
+                if (!captured.CanPrepare || captured.Strategy != plan.Strategy || captured.EntryRelative != plan.EntryRelative)
+                    throw new IOException("Static entry changed while capturing the source snapshot.");
+                plan = captured;
+            }
+            var inputs = Protection.ExtendedSourceVerification
+                ? WorkspaceSynchronizer.Scan(source.Root, ct, _runner.Report, "Static source before staging") : null;
+            var stagePath = PrepareDirectStaticStaging(profile, source, plan, ct);
+            VerifyExtendedSourceInputs(source.Root, inputs, ct);
+            return stagePath;
+        }
         var payload=await PrepareTechnologyPackageAsync(profile,ct);
         ct.ThrowIfCancellationRequested();
         // Promotion is only from this invocation's package output, never from an

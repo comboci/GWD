@@ -42,8 +42,6 @@ public sealed partial class DeploymentService
     {
         var saved = _appData.GetSettings();
         if (saved.IsReadOnlyFallback) throw new IOException("Protection settings are unreadable; operation was not started.");
-        if (saved.AutomaticRollback && !saved.KeepPreviousDeployment)
-            throw new IOException("Automatic Rollback requires Keep Previous Deployment in Software Settings.");
         if (saved.SourceSnapshot && saved.StableWorkspaceSync)
             throw new IOException("Choose either Source Snapshot or Stable Workspace Sync in Software Settings.");
         return new()
@@ -84,7 +82,11 @@ public sealed partial class DeploymentService
                 Copy(child, DeploymentPathSafety.RelativeFile(root, Path.GetRelativePath(source, child)));
             }
         }
+        var inputs = Protection.ExtendedSourceVerification
+            ? WorkspaceSynchronizer.Scan(source, ct, _runner.Report, "Selected source before snapshot") : null;
         Copy(source, root);
+        VerifyExtendedSourceInputs(source, inputs, ct);
+        VerifyExtendedSourceInputs(root, inputs, ct);
         var copy = JsonSerializer.Deserialize<DeploymentProfile>(JsonSerializer.Serialize(selected))
             ?? throw new IOException("Could not capture source snapshot settings.");
         copy.SourceFolder = root;
@@ -109,6 +111,7 @@ public sealed partial class DeploymentService
         var url = $"http://{host}:{profile.HttpPort}{path}";
         using var http = local ? IisEndpoint.LocalClient(profile, TimeSpan.FromSeconds(15)) :
             new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
+        http.MaxResponseContentBufferSize = 65536;
         using var response = await http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
         var json = await response.Content.ReadAsStringAsync(ct);
@@ -118,9 +121,21 @@ public sealed partial class DeploymentService
             throw new IOException("Remote Version Check is enabled, but the selected endpoint declares no version.");
         var expected = TryReadSourceVersion(profile);
         var actual = observed.GetString() ?? "";
-        if (Version.TryParse(actual.TrimStart('v', 'V'), out var remote) &&
-            Version.TryParse(expected.TrimStart('v', 'V'), out var sourceVersion) && remote > sourceVersion)
-            throw new IOException("Remote Version Check blocked a downgrade from " + actual + " to " + expected + ".");
+        static Version? NumericVersion(string label)
+        {
+            var number = label.Trim().TrimStart('v', 'V');
+            if (int.TryParse(number, out var major) && major >= 0) return new Version(major, 0, 0, 0);
+            return Version.TryParse(number, out var parsed)
+                ? new Version(parsed.Major, parsed.Minor, Math.Max(parsed.Build, 0), Math.Max(parsed.Revision, 0)) : null;
+        }
+        if (!ReleaseVersionContract.Matches(expected, actual))
+        {
+            var remote = NumericVersion(actual);
+            var incoming = NumericVersion(expected);
+            if (remote is null || incoming is null)
+                throw new IOException("Remote Version Check could not compare the selected source and installed application versions.");
+            if (remote > incoming) throw new IOException("Remote Version Check blocked a downgrade from " + actual + " to " + expected + ".");
+        }
         _runner.Report("[REMOTE VERSION] Observed " + actual + "; selected source " + expected + ". No source or server settings were changed.");
     }
 }

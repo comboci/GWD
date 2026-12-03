@@ -90,6 +90,9 @@ public static class WorkspaceSynchronizer
         return new(info.Length, info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks);
     }
 
+    internal static Dictionary<string, string> Scan(string root, CancellationToken ct, Action<string> log, string phase)
+        => Scan(root, ct, log, phase, null);
+
     private static Dictionary<string, string> Scan(string root, CancellationToken ct, Action<string> log, string phase, Action<string, int, int?>? reportProgress,
         Dictionary<string, FileStamp>? capture = null, SourceInventory? prefetched = null)
     {

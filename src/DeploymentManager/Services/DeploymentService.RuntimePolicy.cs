@@ -5,29 +5,50 @@ namespace GenericWeb.DeploymentManager.Services;
 public sealed partial class DeploymentService
 {
     // One immutable settings snapshot per IIS attempt.
-    private bool _advancedHealthCheckForAttempt = true;
+    private bool _advancedHealthCheckForAttempt;
     private bool _automaticRecoveryBackupForAttempt;
 
     internal static bool ShouldVerifyRuntime(bool configured, bool recovery,
         bool firstInstall, bool specializedContract, bool strictVersion, bool databaseInitialization)
-        => configured || recovery || firstInstall || specializedContract || strictVersion || databaseInitialization;
+        => configured || recovery;
 
     public bool RequiresAdvancedRuntimeVerification(DeploymentProfile profile, string publishFolder)
     {
         RequireOwnedIisTarget(profile, requireMutation: true);
         if (_configuredPublishFolder is null || !PathsEqual(_configuredPublishFolder, publishFolder))
             throw new IOException("Runtime policy cannot be selected for an unconfigured release.");
-        // A verified, journal-bound minimal retry can complete on disk without
-        // asserting HTTP health. Other unresolved recovery contracts still need
-        // their original acceptance evidence. An app-initialized database may
-        // require a first request before its file can be verified.
-        var legacyRecovery = _iisAttempt!.RequiresFullRedeploy && _minimalTransfer is null;
-        var databaseInitialization = profile.DatabaseMode == DatabaseContract.Local &&
-            profile.DatabaseCreationPolicy == "Application initializes" &&
-            !File.Exists(DatabaseContract.RequireLocalFile(profile));
-        if (!_advancedHealthCheckForAttempt && (legacyRecovery || databaseInitialization))
-            _runner.Report("[RUNTIME] Required legacy recovery or database-initialization acceptance remains enabled.");
-        return _advancedHealthCheckForAttempt || legacyRecovery || databaseInitialization;
+        // A legacy recovery has an existing acceptance contract. Journal-bound direct retries can resolve on disk.
+        return _advancedHealthCheckForAttempt || (_iisAttempt!.RequiresFullRedeploy && _minimalTransfer is null);
+    }
+
+    public async Task<HealthCheckResult?> CompleteDeploymentRuntimeAsync(DeploymentProfile profile, string target,
+        CancellationToken ct = default)
+    {
+        IisStage("HEALTH", "RUNNING");
+        if (!RequiresAdvancedRuntimeVerification(profile, target))
+        {
+            await CompleteWithoutAdvancedRuntimeAsync(profile, target, ct);
+            return null;
+        }
+        var health = await HealthCheckAsync(profile, ct);
+        RecordDeploymentHealth($"{health.Classification}; HTTP={health.HttpStatus}; URL={health.Url}; {health.Detail}");
+        if (!health.Ok)
+        {
+            try { _runner.Report(await CollectStartupDiagnosticsAsync(profile, target, health, CancellationToken.None)); }
+            catch (Exception ex) { InternalDiagnostics.Record(ex, "Collect runtime failure diagnostics"); }
+            throw new IOException(health.Detail);
+        }
+        await VerifyDatabaseAfterStartupAsync(profile, ct);
+        var disk = VerifyActivatedDeployment(profile, target);
+        if (!disk.Ok) throw new IOException(disk.Detail);
+        var api = await VerifyRunningApiReleaseAsync(profile, target, ct, recoveryProbe: IsFullRedeployRecovery);
+        if (!api.Ok) throw new IOException(api.Detail);
+        var frontend = await VerifyRunningFrontendReleaseAsync(profile, target, ct, recoveryProbe: IsFullRedeployRecovery);
+        if (!frontend.Ok) throw new IOException(frontend.Detail);
+        _runner.Report($"[VERIFY] {disk.Detail} {api.Detail} {frontend.Detail}");
+        await CompleteInitialIisTargetAsync(profile, ct);
+        IisStage("HEALTH", "PASS");
+        return health;
     }
 
     // Shared ordinary deployment completion. No application HTTP request,
@@ -59,7 +80,10 @@ public sealed partial class DeploymentService
         if (!disk.Ok) throw new IOException(disk.Detail);
         _runner.Report("[VERIFY] " + disk.Detail);
         // Structural/existence checks, not a claim about application DB access.
-        await VerifyDatabaseAfterStartupAsync(profile, ct);
+        if (profile.DatabaseMode == DatabaseContract.Local && profile.DatabaseCreationPolicy == "Application initializes" &&
+            !File.Exists(DatabaseContract.RequireLocalFile(profile)))
+            _runner.Report("[DATABASE] Application-initialized database creation NOT_VERIFIED; the application has not created its file.");
+        else await VerifyDatabaseAfterStartupAsync(profile, ct);
         ct.ThrowIfCancellationRequested();
         RequireOwnedIisTarget(profile, requireMutation: true);
         await RequireObservedSiteIdentityAsync(profile, ct);

@@ -34,7 +34,7 @@ public sealed partial class DeploymentService
     private (string Site, string Pool)? _initialIisStates;
     private long? _initialIisSiteId;
     private string? _configuredPublishFolder;
-    public IDisposable BeginIisAttempt(DeploymentProfile profile, string? attemptId = null, bool allowFullRedeployRecovery = false)
+    public IDisposable BeginIisAttempt(DeploymentProfile profile, string? attemptId = null, bool allowFullRedeployRecovery = false, bool disableAutomaticRollback = false)
     {
         if (_iisAttempt is { IsDisposed: false }) throw new IOException("Another IIS deployment attempt is active in this engine.");
         if (!string.Equals(profile.TargetMode, "Local Server", StringComparison.OrdinalIgnoreCase)
@@ -42,6 +42,8 @@ public sealed partial class DeploymentService
             throw new IOException("LOCAL_TARGET_SAFETY_BLOCK: a remote or unknown target profile cannot be executed by the local IIS engine.");
         ValidateDeploymentPaths(profile);
         var attemptSettings = ReadProtection();
+        attemptSettings.KeepPreviousDeployment |= profile.KeepPreviousDeploymentForRollback;
+        if (disableAutomaticRollback) attemptSettings.AutomaticRollback = false;
         _attemptProtection = attemptSettings;
         if (attemptSettings.IsReadOnlyFallback)
             throw new IOException("Deployment protection settings are unreadable. Review or recover settings before changing IIS.");
@@ -98,7 +100,7 @@ public sealed partial class DeploymentService
         }
         catch { _iisAttempt.Dispose(); _iisAttempt = null; throw; }
         ReportIis($"[IIS] GWD={ProductInfo.Version}; attempt={_iisAttempt.Id}; site={profile.SiteName}; pool={profile.AppPoolName}; path={profile.HostingRoot}; initial state is an observation, not proof deployment caused a later failure.");
-        return _iisAttempt;
+        return new DeploymentAttemptLease(this, _iisAttempt);
     }
     public async Task ReviewResolvedDeploymentAsync(DeploymentProfile profile, string owner, CancellationToken ct = default)
     {
@@ -122,9 +124,9 @@ public sealed partial class DeploymentService
         await Iis().RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
         var health = await HealthCheckAsync(profile, ct);
         if (!health.Ok) throw new IOException(health.Detail);
-        var api = await VerifyRunningApiReleaseAsync(profile, target, ct);
+        var api = await VerifyRunningApiReleaseAsync(profile, target, ct, recoveryProbe: true);
         if (!api.Ok) throw new IOException(api.Detail);
-        var frontend = await VerifyRunningFrontendReleaseAsync(profile, target, ct);
+        var frontend = await VerifyRunningFrontendReleaseAsync(profile, target, ct, recoveryProbe: true);
         if (!frontend.Ok) throw new IOException(frontend.Detail);
         lease.ArchiveVerifiedRecovery(owner, journalRoot, target);
     }
@@ -745,6 +747,8 @@ public sealed partial class DeploymentService
         if (_iisAttempt is not { IsDisposed: false, Resolved: false, MutationStarted: false })
             throw new IOException("FAST_BASELINE_UNVERIFIED: an owned, unmodified IIS attempt lock is required.");
 
+        if (!_advancedHealthCheckForAttempt || !ExtendedReleaseEnabled || !FullSha256Enabled)
+            throw new IOException("FAST_BASELINE_UNVERIFIED: live release reuse requires enabled health, release and payload verification.");
         var hostedRoot = DeploymentPathSafety.RequireExclusiveLocalTarget(profile.HostingRoot);
         if (!Directory.Exists(hostedRoot))
             throw new IOException("FAST_BASELINE_UNVERIFIED: hosted directory is missing.");
@@ -2626,6 +2630,23 @@ public sealed partial class DeploymentService
             build.Error + "\r\n" + build.Output);
     }
 
+    public void ValidateStagedApplication(DeploymentProfile profile, string stage, CancellationToken ct = default)
+    {
+        if (_browserActivation is not null) RequireCurrentBrowserRelease(profile, stage, staging: true, ct);
+        else if (_classicActivation is not null) RequireCurrentClassicRelease(profile, stage, staging: true, ct);
+        else if (profile.BuildMode == "Prepared IIS Publish")
+        {
+            var result = ValidatePreparedPublish(stage);
+            if (!result.Ok) throw new IOException(result.Detail);
+        }
+        else
+        {
+            _ = PublishedWebApplication.Inspect(stage);
+            if (profile.RequiresNode && !Directory.EnumerateFiles(Path.Combine(stage, "wwwroot"), "*", SearchOption.AllDirectories).Any())
+                throw new IOException("Published frontend files are missing.");
+        }
+    }
+
     public async Task<string> ActivateStagingAsync(DeploymentProfile profile, string stagingFolder, CancellationToken ct = default)
     {
         if (!Directory.Exists(stagingFolder)) throw new DirectoryNotFoundException("Staging folder was not found: " + stagingFolder);
@@ -2635,8 +2656,9 @@ public sealed partial class DeploymentService
         var browser = _browserActivation is not null||File.Exists(Path.Combine(stagingFolder,BrowserReleaseManifest));
         var classic = _classicActivation is not null||File.Exists(Path.Combine(stagingFolder,ClassicReleaseManifest));
         if(browser&&classic)throw new IOException("Mixed release contracts are not deployable.");
-        if(browser)RequireCurrentBrowserRelease(profile,stagingFolder,staging:true,ct);
-        if(classic)RequireCurrentClassicRelease(profile,stagingFolder,staging:true,ct);
+        if ((browser && _browserActivation is null) || (classic && _classicActivation is null))
+            throw new IOException("Staged technology receipt does not belong to this operation.");
+        ValidateStagedApplication(profile, stagingFolder, ct);
         if((!browser&&File.Exists(Path.Combine(profile.HostingRoot,BrowserReleaseManifest)))||
            (!classic&&File.Exists(Path.Combine(profile.HostingRoot,ClassicReleaseManifest))))
             throw new IOException("Technology switch from a verified target requires an explicit migration and recovery plan.");
@@ -2676,6 +2698,16 @@ public sealed partial class DeploymentService
                 throw new IOException("Recovery staging marker missing; incomplete or foreign output rejected.");
         }
         var target = ResolveActivePublishFolder(profile);
+        var singleFolder = profile.DeploymentLayout == "Single Folder";
+        var previousPayload = singleFolder ? target : await GetSitePhysicalPathAsync(profile, ct)
+            ?? throw new IOException("Previous versioned site path could not be established.");
+        var previousSite = profile.SnapshotForHealth();
+        previousSite.HostingRoot = previousPayload;
+        if (!singleFolder)
+        {
+            await RequireExclusivePhysicalTargetAsync(previousSite, ct);
+            DeploymentPathSafety.RequireSeparate(previousPayload, stagingFolder);
+        }
         DeploymentPathSafety.RequireApplicationDirectory(target);
         DeploymentPathSafety.RequirePlainTree(target);
         DeploymentPathSafety.RequirePlainTree(stagingFolder);
@@ -2683,38 +2715,39 @@ public sealed partial class DeploymentService
         foreach (var relative in profile.PreserveProductionFiles ?? Array.Empty<string>())
             if (!string.IsNullOrWhiteSpace(relative)) DeploymentPathSafety.RelativeFile(target, relative);
         CaptureApplicationPublishProof(profile, stagingFolder, ct);
-        var minimal = UsesMinimalTransfer(profile);
+        var minimal = UsesMinimalTransfer(profile) && (!_iisAttempt!.RequiresFullRedeploy || CanResumeMinimalTransfer(profile));
         var minimalPlan = minimal ? PlanMinimalTransfer(profile, stagingFolder, ct) : null;
         // A browser release has a complete immutable asset inventory; no server
         // data or application configuration may be overlaid into that inventory.
-        var persistentDirectories = browser||classic||minimal ? Array.Empty<string>() : GetPersistentDirectories(profile, target);
-        if (persistentDirectories.Length > 0)
+        var persistentDirectories = browser||classic||minimal ? Array.Empty<string>() : GetPersistentDirectories(profile, previousPayload);
+        if (persistentDirectories.Length > 0 && singleFolder)
             RequireExplicitBackupForPersistentData(profile);
-        var applicationBackupRequested = profile.CreateBackupBeforeDeployment &&
-            string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase);
+        var applicationBackupRequested = profile.CreateBackupBeforeDeployment;
         var rollback = applicationBackupRequested ? CreateUniqueRollbackFolder(profile) : null;
         if (rollback is not null)
         {
+            DeploymentPathSafety.RequireSeparate(rollback, previousPayload);
             DeploymentPathSafety.RequireSeparate(rollback, target);
             DeploymentPathSafety.RequireSeparate(rollback, stagingFolder);
         }
-        ValidatePersistentKeyring(profile, target, stagingFolder);
+        ValidatePersistentKeyring(profile, previousPayload, stagingFolder);
         // Only reserve space for actual copies. With application backup OFF,
         // do not inspect an unused backup volume or size the entire old release.
-        var stagedBytes = DeploymentCapacityGuard.EstimateCopyBytes(stagingFolder, ct);
+        var stagedBytes = minimalPlan is null ? DeploymentCapacityGuard.EstimateCopyBytes(stagingFolder, ct)
+            : EstimateMinimalTransferBytes(profile, stagingFolder, minimalPlan, ct);
         var backupBytes = applicationBackupRequested
-            ? DeploymentCapacityGuard.EstimateCopyBytes(target, ct) : 0L;
-        var rollbackReserve = KeepPreviousDeploymentEnabled ? backupBytes : 0L;
+            ? DeploymentCapacityGuard.EstimateCopyBytes(previousPayload, ct) : 0L;
+        var rollbackReserve = !minimal && AutomaticRollbackEnabled ? backupBytes : 0L;
         long preservedReserve = 0;
         foreach (var relative in persistentDirectories)
             preservedReserve = checked(preservedReserve + DeploymentCapacityGuard.EstimateCopyBytes(
-                DeploymentPathSafety.RelativeFile(target, relative), ct));
-        if (!classic)
+                DeploymentPathSafety.RelativeFile(previousPayload, relative), ct));
+        if (!classic && !minimal)
             foreach (var relative in profile.PreserveProductionFiles ?? Array.Empty<string>())
             {
                 ct.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(relative)) continue;
-                var file = DeploymentPathSafety.RelativeFile(target, relative);
+                var file = DeploymentPathSafety.RelativeFile(previousPayload, relative);
                 if (ExistsRegularFile(file))
                     preservedReserve = checked(preservedReserve + DeploymentCapacityGuard.EstimateFileCopyBytes(file));
             }
@@ -2750,29 +2783,31 @@ public sealed partial class DeploymentService
         {
         if(browser)await RequireBrowserTargetAsync(profile,ct); // recheck previous inventory after STOP
         if(classic)await RequireClassicTargetAsync(profile,ct);
+        if (!singleFolder) await RequireExclusivePhysicalTargetAsync(previousSite, ct);
         Directory.CreateDirectory(Path.GetDirectoryName(target) ?? profile.HostingRoot);
-        if (rollback is not null && Directory.Exists(target))
+        if (rollback is not null && Directory.Exists(previousPayload) && Directory.EnumerateFileSystemEntries(previousPayload).Any())
         {
             await PrepareLegacyFileBackupRootAsync(profile, GetRollbackRoot(profile), ct);
-            var inventory = CaptureRecoveryInventory(target, ct);
+            var inventory = CaptureRecoveryInventory(previousPayload, ct);
             var poolSid = await ResolvePoolSidAsync(profile, ct);
-            BackupIntegrity.CopyNewTree(target, rollback, ct, folder => RequirePrivateRecoveryDirectory(folder, poolSid));
+            BackupIntegrity.CopyNewTree(previousPayload, rollback, ct, folder => RequirePrivateRecoveryDirectory(folder, poolSid));
             VerifyRecoveryInventory(rollback, inventory, ct);
-            VerifyRecoveryInventory(target, inventory, ct);
+            VerifyRecoveryInventory(previousPayload, inventory, ct);
             // The sidecar is outside the payload. Incomplete copies never become active
             // rollback sources, even when their directory already exists.
-            var manifest = new RecoveryBackup(_iisAttempt!.Id, Path.GetFullPath(target), inventory,
+            var manifest = new RecoveryBackup(_iisAttempt!.Id, Path.GetFullPath(previousPayload), inventory,
                 Guid.NewGuid().ToString("N"), profile.ApplicationName, DateTime.UtcNow);
             _activeRollbackManifestSha = RecoveryPointContract.WriteComplete(rollback + ".complete.json", manifest);
             _activeRollbackFolder = rollback;
             _iisAttempt.Observe($"BACKUP_COMPLETE path={rollback}; manifest={rollback}.complete.json");
             _runner.Report($"[DEPLOY] BACKUP = PASS; SHA256 inventory verified; path={rollback}");
         }
-        else _runner.Report(profile.CreateBackupBeforeDeployment ? "[DEPLOY] BACKUP = NOT_REQUIRED; no previous Single Folder payload." : "[DEPLOY] BACKUP = SKIPPED; disabled by project policy.");
+        else _runner.Report(profile.CreateBackupBeforeDeployment ? "[DEPLOY] BACKUP = NOT_REQUIRED; no previous application payload." : "[DEPLOY] BACKUP = SKIPPED; disabled by project policy.");
         // A self-contained recovery point protects the same stopped prior
         // application and its selected database, independently of short-lived
         // file rollback retention. Failure aborts before hosted replacement.
         await CaptureDeploymentRecoveryPointAsync(profile,ct);
+        if (minimalPlan is not null) await PrepareMinimalUndoAsync(profile, minimalPlan, ct);
         IisStage("BACKUP", _activeRollbackFolder is not null || CurrentRecoveryPoint is not null ? "PASS" : "SKIPPED");
         }
         catch (Exception backupEx)
@@ -2828,12 +2863,13 @@ public sealed partial class DeploymentService
                 await WaitForAppPoolStoppedAsync(profile, ct);
                 DeploymentPathSafety.RequirePlainTree(fullTarget);
                 DeploymentPathSafety.RequirePlainTree(preparedRelease);
-                if(!browser&&!classic) PreservePersistentDirectories(profile, fullTarget, preparedRelease, ct);
+                if (!singleFolder) await RequireExclusivePhysicalTargetAsync(previousSite, ct);
+                if(!browser&&!classic) PreservePersistentDirectories(profile, previousPayload, preparedRelease, ct);
                 // Copy old configuration before swapping, never after activation.
                 foreach (var relative in classic ? Array.Empty<string>() : (profile.PreserveProductionFiles ?? Array.Empty<string>()))
                 {
                     if (string.IsNullOrWhiteSpace(relative)) continue;
-                    var previous = DeploymentPathSafety.RelativeFile(fullTarget, relative);
+                    var previous = DeploymentPathSafety.RelativeFile(previousPayload, relative);
                     var next = DeploymentPathSafety.RelativeFile(preparedRelease, relative);
                     if (!ExistsRegularFile(previous)) continue;
                     Directory.CreateDirectory(Path.GetDirectoryName(next)!);
@@ -2938,142 +2974,9 @@ public sealed partial class DeploymentService
         }
         catch (Exception activationEx)
         {
-            // Failure reporting must not prevent the compensating rollback.
-            try { InternalDiagnostics.Record(activationEx, "Activate staging folder"); }
-            catch { }
-            // Recovery is a compensating operation: never reuse a cancelled deployment token.
-            // Keep the original activation failure if recovery also fails, and report both.
-            // Before the first live-folder mutation, a failed prepared copy or
-            // capacity check needs only original IIS-state recovery, not a second
-            // payload copy that may fail for the same disk-space reason.
-            if (_filesChanged && AutomaticRollbackEnabled && KeepPreviousDeploymentEnabled &&
-                string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) &&
-                rollback is not null && Directory.Exists(rollback))
-            {
-                try
-                {
-                    // Validate the owned, complete rollback before another IIS STOP.
-                    // An incomplete backup cannot recover the hosted files.
-                    RequireCompleteRollback(rollback, target);
-                    await RestoreHostedFolderSafelyAsync(rollback, target, profile);
-                    _runner.Report("[ROLLBACK] Activation failure restored the previous hosted folder.");
-                }
-                catch (Exception recoveryEx)
-                {
-                    try { InternalDiagnostics.Record(recoveryEx, "Restore hosted folder after activation failure"); }
-                    catch { }
-                    throw new AggregateException("Activation failed and rollback also failed; hosted folder may be incomplete.", activationEx, recoveryEx);
-                }
-            }
+            try { InternalDiagnostics.Record(activationEx, "Activate staging folder"); } catch { }
+            // GUI and CLI both enter CleanupFailedDeploymentAsync once, under this attempt's policy.
             throw;
-        }
-    }
-
-    // Prepare the backup copy before changing the active folder. If activation failed
-    // midway through copying, keep that partial folder available until the replacement
-    // is installed. This method intentionally ignores deployment cancellation.
-    private async Task RestoreHostedFolderSafelyAsync(string rollback, string target, DeploymentProfile profile)
-    {
-        DeploymentPathSafety.RequireApplicationDirectory(target);
-        DeploymentPathSafety.RequirePlainTree(target);
-        var approvedRollback = RequireCompleteRollback(rollback, target);
-
-        var fullTarget = Path.GetFullPath(target).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var parent = Path.GetDirectoryName(fullTarget) ?? throw new IOException("Hosted path has no parent directory.");
-        var prepared = Path.Combine(parent, Path.GetFileName(fullTarget) + ".gwd-restore-" + Guid.NewGuid().ToString("N"));
-        var displaced = Path.Combine(parent, Path.GetFileName(fullTarget) + ".gwd-displaced-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            CopyRecoveryPayloadWithDeadline(rollback, prepared, approvedRollback.Inventory);
-            DeploymentPathSafety.RequirePlainTree(prepared);
-            // Keep the current hosted service running until the recovery copy is ready.
-            // Until the first folder move, any STOP or path-validation failure
-            // must restore the original IIS state; the hosted payload is untouched.
-            try
-            {
-                await StopSiteForDeploymentAsync(profile, CancellationToken.None);
-                await WaitForAppPoolStoppedAsync(profile, CancellationToken.None);
-                DeploymentPathSafety.RequireApplicationDirectory(fullTarget);
-                DeploymentPathSafety.RequirePlainTree(fullTarget);
-                DeploymentPathSafety.RequirePlainTree(prepared);
-                PreserveRollbackPersistentData(profile, fullTarget, prepared, CancellationToken.None);
-            }
-            catch (Exception preSwapEx)
-            {
-                try { await RestoreOriginalIisStatesAsync(profile); }
-                catch (Exception iisRecoveryEx)
-                {
-                    try { InternalDiagnostics.Record(iisRecoveryEx, "Restore IIS after activation rollback pre-swap failure"); }
-                    catch { }
-                    throw new AggregateException("Activation rollback pre-swap failed and IIS state recovery also failed.", preSwapEx, iisRecoveryEx);
-                }
-                throw;
-            }
-            // A failed first move leaves the original payload untouched. Restore IIS
-            // instead of leaving the previously running site stopped.
-            try
-            {
-                if (Directory.Exists(fullTarget)) Directory.Move(fullTarget, displaced);
-            }
-            catch (Exception moveEx)
-            {
-                if (Directory.Exists(fullTarget) && !Directory.Exists(displaced))
-                {
-                    try { await RestoreOriginalIisStatesAsync(profile); }
-                    catch (Exception iisRecoveryEx)
-                    {
-                        try { InternalDiagnostics.Record(iisRecoveryEx, "Restore IIS after activation rollback first move failure"); }
-                        catch { }
-                        throw new AggregateException("Activation rollback first move failed and IIS state recovery also failed.", moveEx, iisRecoveryEx);
-                    }
-                }
-                throw;
-            }
-            try
-            {
-                Directory.Move(prepared, fullTarget);
-            }
-            catch (Exception replacementEx)
-            {
-                // If installing the prepared rollback fails, restore the displaced
-                // original payload before restarting IIS. Never restart IIS when
-                // the active folder is still missing.
-                try
-                {
-                    if (!Directory.Exists(fullTarget) && Directory.Exists(displaced))
-                        Directory.Move(displaced, fullTarget);
-                }
-                catch (Exception folderRecoveryEx)
-                {
-                    throw new AggregateException("Activation rollback replacement failed and the original hosted folder could not be restored.", replacementEx, folderRecoveryEx);
-                }
-                if (Directory.Exists(fullTarget) && !Directory.Exists(displaced))
-                {
-                    try { await RestoreOriginalIisStatesAsync(profile); }
-                    catch (Exception iisRecoveryEx)
-                    {
-                        try { InternalDiagnostics.Record(iisRecoveryEx, "Restore IIS after activation rollback replacement failure"); }
-                        catch { }
-                        throw new AggregateException("Activation rollback replacement failed and IIS state recovery also failed.", replacementEx, iisRecoveryEx);
-                    }
-                }
-                throw;
-            }
-            if (Directory.Exists(displaced))
-                _runner.Report("[DATA] Displaced failed payload retained after activation rollback: " + displaced);
-        }
-        finally
-        {
-            if (Directory.Exists(prepared))
-            {
-                try { Directory.Delete(prepared, recursive: true); }
-                catch (Exception ex)
-                {
-                    // Preserve the primary recovery error if diagnostics also fail.
-                    try { InternalDiagnostics.Record(ex, "Cleanup prepared activation rollback folder"); }
-                    catch { }
-                }
-            }
         }
     }
 
@@ -3315,9 +3218,9 @@ public sealed partial class DeploymentService
     // V78: Query the running API rather than trusting the staging manifest alone.
     // A healthy HTTP 200 is not sufficient if IIS is still serving a different release.
     public async Task<(bool Ok, string Detail)> VerifyRunningApiReleaseAsync(
-        DeploymentProfile profile, string publishFolder, CancellationToken ct = default)
+        DeploymentProfile profile, string publishFolder, CancellationToken ct = default, bool recoveryProbe = false)
     {
-        if (!ExtendedReleaseEnabled || !_advancedHealthCheckForAttempt)
+        if (!ExtendedReleaseEnabled || (!_advancedHealthCheckForAttempt && !recoveryProbe))
             return (true, "Live API release verification NOT_VERIFIED: optional verification is OFF.");
         try
         {
@@ -3385,9 +3288,9 @@ public sealed partial class DeploymentService
         ExtendedReleaseEnabled && string.Equals(profile.UiVersionContractMode, "Strict", StringComparison.OrdinalIgnoreCase);
 
     public async Task<(bool Ok, string Detail)> VerifyRunningFrontendReleaseAsync(
-        DeploymentProfile profile, string publishFolder, CancellationToken ct = default)
+        DeploymentProfile profile, string publishFolder, CancellationToken ct = default, bool recoveryProbe = false)
     {
-        if (!ExtendedReleaseEnabled || !_advancedHealthCheckForAttempt)
+        if (!ExtendedReleaseEnabled || (!_advancedHealthCheckForAttempt && !recoveryProbe))
             return (true, "Live frontend release verification NOT_VERIFIED: optional verification is OFF.");
         try
         {
@@ -3497,6 +3400,11 @@ public sealed partial class DeploymentService
         // A later COMMIT/Resolve failure must still be able to restore this backup.
         CleanupPreviousDeployments(profile, currentPublishFolder);
         RegisterSuccessfulStagingCleanup(profile, currentPublishFolder);
+        if (profile.BackgroundCleanupAfterSuccess)
+        {
+            try { RegisterMinimalUndoCleanup(profile, currentPublishFolder); }
+            catch (Exception ex) { _runner.Report("[CLEANUP] Temporary rollback material retained: " + SecretRedactor.Redact(ex.Message)); }
+        }
     }
 
     public void CleanupCommittedAttempt(DeploymentProfile profile)
@@ -3528,11 +3436,11 @@ public sealed partial class DeploymentService
             throw new IOException("PERSISTENT_DATA_BACKUP_REQUIRED: enable Backup Previous Build and Keep Previous Deployment explicitly before deployment; no automatic policy change is permitted.");
     }
 
-    // CLI must run the same policy before its legacy STOP/backup path.
+    // A recovery inherited from the older folder-swap engine retains its original backup requirements.
     public void ValidatePreviousPayloadBackupPolicy(DeploymentProfile profile, string? previousSitePath)
     {
         if (string.IsNullOrWhiteSpace(previousSitePath) || !Directory.Exists(previousSitePath)) return;
-        if (UsesMinimalTransfer(profile)) return; // mutable directories remain in place
+        if (!IsFullRedeployRecovery || CanResumeMinimalTransfer(profile)) return;
         if (!profile.CreateBackupBeforeDeployment || !KeepPreviousDeploymentEnabled)
         {
             if (GetPersistentDirectories(profile, previousSitePath).Length > 0)
@@ -3694,12 +3602,16 @@ public sealed partial class DeploymentService
         _iisAttempt?.RevokeVerifiedRedeploy();
         ReportDataRecoveryBoundary();
         await RetainInitialTargetForRecoveryAsync(profile);
-        if (_minimalTransfer is not null && _filesChanged && !KeepPreviousDeploymentEnabled)
+        if (_minimalTransfer is { } transfer && _filesChanged)
         {
-            // A failed direct transfer has no displaced tree to restart. Keep
-            // IIS stopped and retain its exact per-file journal for a fresh retry.
+            // Keep the site stopped until the changed files are restored or a journal-bound retry succeeds.
             await StopSiteForDeploymentAsync(profile, CancellationToken.None);
             await WaitForAppPoolStoppedAsync(profile, CancellationToken.None);
+            if (AutomaticRollbackEnabled && _canUndoMinimal && !_iisAttempt!.RequiresFullRedeploy)
+            {
+                await UndoMinimalTransferAsync(profile, transfer);
+                return;
+            }
             _iisAttempt!.RecordRecovery("OWNED_DIRECT_TRANSFER_INCOMPLETE / FRESH_PUBLISH_RETRY_REQUIRED / PERSISTENT_DATA_RETAINED");
             _runner.Report("[RECOVERY] IIS remains stopped. Retry deployment from a fresh publish; application backup is not required for the recorded replaceable files.");
             return;
@@ -3727,12 +3639,7 @@ public sealed partial class DeploymentService
         }
         var hasSingleFolderBackup = string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase)
             && Directory.Exists(GetRollbackFolder(profile));
-        if (!KeepPreviousDeploymentEnabled)
-        {
-            _runner.Report("[ROLLBACK] AUTOMATIC ROLLBACK DISABLED by project policy. Current and displaced files preserved for manual recovery.");
-            return;
-        }
-        if (!hasSingleFolderBackup && KeepPreviousDeploymentEnabled
+        if (!hasSingleFolderBackup
             && string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrWhiteSpace(_activeDisplacedFolder) && Directory.Exists(_activeDisplacedFolder))
         {
@@ -3954,7 +3861,7 @@ public sealed partial class DeploymentService
             _runner.Report("[ROLLBACK] FILES_RESTORED / IIS_UNHEALTHY; files restored; IIS/HTTP verification pending.");
             try { await RestoreOriginalIisStatesAsync(profile); }
             catch (Exception ex) { throw new IOException("FILES_RESTORED / IIS_UNHEALTHY: file rollback succeeded; IIS recovery failed. " + ex.Message, ex); }
-            if (_initialIisStates is not { Site: "Started", Pool: "Started" })
+            if ((!_advancedHealthCheckForAttempt && !IsFullRedeployRecovery) || _initialIisStates is not { Site: "Started", Pool: "Started" })
             {
                 _iisAttempt?.RecordRecovery("FILES_RESTORED / ORIGINAL_IIS_STATES_VERIFIED / HTTP_NOT_CHECKED");
                 ResolveIisAttempt();
@@ -4027,6 +3934,15 @@ public sealed partial class DeploymentService
                     {
                         DeploymentPathSafety.RequireApplicationDirectory(previousSitePath);
                         DeploymentPathSafety.RequirePlainTree(previousSitePath);
+                        foreach (var relative in GetPersistentDirectories(profile, previousSitePath)
+                            .Union(GetPersistentDirectories(profile, failedPublishFolder), StringComparer.OrdinalIgnoreCase))
+                        {
+                            var prior = DeploymentPathSafety.RelativeFile(previousSitePath, relative);
+                            var live = DeploymentPathSafety.RelativeFile(failedPublishFolder, relative);
+                            if (!Directory.Exists(prior) || !Directory.Exists(live))
+                                throw new IOException("Persistent directories differ; both releases have been retained: " + relative);
+                            VerifyRecoveryInventory(prior, CaptureRecoveryInventory(live, recoveryToken), recoveryToken);
+                        }
                     }
                     catch (Exception validationEx)
                     {
@@ -4170,10 +4086,13 @@ public sealed partial class DeploymentService
                 stream.Flush(flushToDisk: true);
             }
             // Same-directory rename: publication precedes incomplete-marker cleanup.
+            var successHash = _canUndoMinimal ? WorkspaceSynchronizer.Hash(pending) : null;
             File.Move(pending, success, overwrite: true);
+            RecordMinimalWrite(success, successHash);
             if (File.Exists(marker))
             {
                 File.Delete(marker);
+                RecordMinimalWrite(marker, null);
                 if (File.Exists(marker))
                     throw new IOException("Deployment completion marker could not be cleared: " + marker);
             }
@@ -4569,9 +4488,7 @@ public sealed partial class DeploymentService
         DeploymentPathSafety.RequireSeparate(profile.HostingRoot, ProjectStorage.Data(profile));
         // Protect configured and historical backup paths from overlap even
         // when disabled. Check an actual backup volume only when needed.
-        var backup = profile.CreateBackupBeforeDeployment &&
-            string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase)
-            ? GetRollbackRoot(profile) : null;
+        var backup = profile.CreateBackupBeforeDeployment ? GetRollbackRoot(profile) : null;
         var backupContainers = new[]
         {
             string.IsNullOrWhiteSpace(profile.BackupRoot) ? null :
@@ -4676,7 +4593,9 @@ public sealed partial class DeploymentService
                 }
                 if(SourceMetadata.ReadText(plan.Path,2*1024*1024)!=plan.Original)
                     throw new IOException("Published connection settings changed before replacement.");
+                var changedHash = _canUndoMinimal ? WorkspaceSynchronizer.Hash(temporary) : null;
                 File.Move(temporary,plan.Path,overwrite:true);
+                RecordMinimalWrite(plan.Path, changedHash);
             }
             finally
             {

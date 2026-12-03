@@ -59,7 +59,7 @@ internal sealed class ReviewStageView : UserControl
 
         var protection = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Padding = new Padding(8, 2, 8, 2) };
         var backup = new CheckBox { Text = "Backup application before deploy", AutoSize = true, Checked = state.Backup, Enabled = !state.OperationRunning };
-        var keep = new Label { Text = "Keep Previous Deployment (Software Settings): " + (state.KeepPrevious ? "ON" : "OFF"), AutoSize = true, Padding = new Padding(0, 4, 0, 0) };
+        var keep = new Label { Text = "Keep Previous Deployment: " + (state.KeepPrevious ? "ON" : "OFF"), AutoSize = true, Padding = new Padding(0, 4, 0, 0) };
         var count = new NumericUpDown { Minimum = 1, Maximum = 20, Value = Math.Clamp(state.KeepCount, 1, 20), Width = 55, Enabled = state.KeepPrevious && !state.OperationRunning };
         protection.Controls.Add(backup);
         protection.Controls.Add(keep);

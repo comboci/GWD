@@ -46,7 +46,13 @@ public sealed partial class DeploymentService
         try
         {
             if (plan.Strategy == TechnologyBuildStrategy.StaticCopy && (!protection.StableWorkspaceSync || protection.SourceSnapshot))
-                return PrepareDirectStaticPackage(profile, root, plan, trace, ct);
+            {
+                var before = protection.ExtendedSourceVerification
+                    ? WorkspaceSynchronizer.Scan(root, ct, _runner.Report, "Static source before packaging") : null;
+                var result = PrepareDirectStaticPackage(profile, root, plan, trace, ct);
+                VerifyExtendedSourceInputs(root, before, ct);
+                return result;
+            }
             var useWorkspace = protection.StableWorkspaceSync && !protection.SourceSnapshot;
             var workspaceBase=DeploymentPathSafety.RequireExclusiveLocalTarget(useWorkspace ? profile.WorkspaceRoot : Path.Combine(_appData.Root, "PackageOperations"));
             var packageBase=DeploymentPathSafety.RequireExclusiveLocalTarget(profile.DeploymentRoot);

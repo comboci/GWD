@@ -198,7 +198,8 @@ public sealed partial class WizardForm : Form
         _deployment = new DeploymentService(_runner, _sql, _appData);
         _history = new DeploymentHistoryService();
         _remote = new RemoteDeploymentService(_runner, _prereq);
-        _healthMonitor = new BackgroundHealthMonitor(_environment, _sql, _profile);
+        _healthMonitor = new BackgroundHealthMonitor(_environment, _sql, _profile,
+            () => _appData.GetSettings() is { IsReadOnlyFallback: false, AdvancedHealthCheck: true });
         _profile.InstallerCacheFolder = _appData.GetInstallerCacheFolder();
         _profile.DeploymentRepositoryFolder = _appData.GetDeploymentRepositoryFolder();
         _profile.WorkspaceRoot = _appData.GetWorkspaceRoot();
@@ -2114,12 +2115,12 @@ public sealed partial class WizardForm : Form
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         if (!isFastLocalTest && (_profile.UseDefaultIisWebsite ||
-            !_profile.CreateBackupBeforeDeployment || !_appData.GetSettings().KeepPreviousDeployment))
+            !_profile.CreateBackupBeforeDeployment || !(_appData.GetSettings().KeepPreviousDeployment || _profile.KeepPreviousDeploymentForRollback)))
         {
             var settings = _appData.GetSettings();
             var recovery = settings.IsReadOnlyFallback ? "UNKNOWN (settings unreadable)" : settings.AutomaticRecoveryBackup ? "ENABLED" : "DISABLED";
-            var protection = $"Application backup: {(_profile.CreateBackupBeforeDeployment ? "ENABLED" : "DISABLED")}; Automatic recovery backup (application/database): {recovery}; Keep previous release for file rollback: {(_appData.GetSettings().KeepPreviousDeployment ? "ENABLED" : "DISABLED")}. Database data is never overwritten automatically. ";
-            if (!_appData.GetSettings().KeepPreviousDeployment) protection += "Without rollback, a failed deployment may require manual recovery. ";
+            var protection = $"Application backup: {(_profile.CreateBackupBeforeDeployment ? "ENABLED" : "DISABLED")}; Automatic recovery backup (application/database): {recovery}; Keep previous deployment: {(settings.KeepPreviousDeployment || _profile.KeepPreviousDeploymentForRollback ? "ENABLED" : "DISABLED")}; Automatic rollback: {(settings.AutomaticRollback ? "ENABLED" : "DISABLED")}. Database data is never overwritten automatically. ";
+            if (!settings.AutomaticRollback) protection += "Without automatic rollback, a failed deployment may require manual recovery. ";
             if (_profile.UseDefaultIisWebsite) protection += "\r\n\r\n" +
                 @"Default website: C:\inetpub\wwwroot, port 80. Confirm that the folder is dedicated to this application. Other site bindings are not taken over automatically. Persistent database/data are not deleted.";
             if (MessageBox.Show(this, protection + "\r\n\r\nContinue with this deployment?", "Confirm deployment",
@@ -2233,7 +2234,6 @@ public sealed partial class WizardForm : Form
                 await Task.Run(() => _deployment.ValidatePreviousPayloadBackupPolicy(_profile, previousSitePath), ct);
             }
             AppendLog($"Starting deployment. Target mode: {_profile.TargetMode}; Build mode: {_profile.BuildMode}; Dependency mode: {_profile.DependencyResolutionMode}; Offline build: {_profile.OfflineBuild}");
-            if (isRemote) { AppendLog("[REMOTE] Checking/bootstrapping target prerequisites..."); await _remote.BootstrapAsync(_profile, ct); }
             if (!isFastLocalTest && !isRemote && DatabaseContract.NeedsSql(_profile))
             {
                 SetDeploymentWork("SQL connectivity");
@@ -2254,19 +2254,6 @@ public sealed partial class WizardForm : Form
             {
                 publish = stagedPublish;
                 AppendLog("[LOCAL] Compile validation passed. IIS, database preparation, remote transfer, health request, and hosted files were not touched.");
-            }
-            else if (isRemote)
-            {
-                AppendLog("[REMOTE] Transferring prepared publish output and activating remote IIS site...");
-                await _remote.DeployPublishAsync(_profile, stagedPublish, ct);
-                publish = _profile.HostingRoot;
-                var remoteHealth = await _remote.HealthCheckAsync(_profile, ct);
-                AppendLog("Remote health check: " + remoteHealth.Detail);
-                if (!remoteHealth.Ok) throw new InvalidOperationException("Remote deployment completed but the health check failed. Review the log.");
-                runtimeStatus = "VERIFIED";
-                AppendLog("[VERIFY] Remote health passed. File-level frontend fingerprint verification is performed for local IIS deployments; remote file-level verification remains transport-dependent.");
-                try { Directory.Delete(stagedPublish, true); } catch (Exception ex) { InternalDiagnostics.Record(ex, "Cleanup staged publish folder"); }
-                stagedPublish = null;
             }
             else
             {
@@ -2290,45 +2277,12 @@ public sealed partial class WizardForm : Form
                 await Task.Run(() => _deployment.RestartAppAsync(_profile, ct));
                 _deployment.IisStage("START", "PASS");
                 SetDeploymentWork("Deployment completion / runtime policy");
-                _deployment.IisStage("HEALTH", "RUNNING");
-                if (await Task.Run(() => _deployment.RequiresAdvancedRuntimeVerification(_profile, publish), ct))
-                {
-                await Task.Delay(2500, ct);
-                var health = await Task.Run(() => _deployment.HealthCheckAsync(_profile, ct));
-                AppendLog($"Health check [{health.Classification}]: " + health.Detail);
-                _deployment.RecordDeploymentHealth($"{health.Classification}; HTTP={health.HttpStatus}; URL={health.Url}; {health.Detail}");
-                if (!health.Ok)
-                {
-                    AppendLog("[DIAGNOSTICS] Health failure detected. Collecting startup diagnostics BEFORE rollback...");
-                    var startupDiagnostics = await Task.Run(() => _deployment.CollectStartupDiagnosticsAsync(_profile, publish, health, CancellationToken.None));
-                    AppendLog(startupDiagnostics);
-                    var summary = health.Classification == "ASP.NET_CORE_STARTUP_FAILURE_500_30"
-                        ? "ASP.NET Core Startup Failure — HTTP 500.30. The application process did not start successfully."
-                        : $"Post-deploy health failure — {health.Classification}.";
-                    throw new InvalidOperationException(summary + " Diagnostics were captured before rollback. Review the diagnostic report and log.");
-                }
-                await Task.Run(() => _deployment.VerifyDatabaseAfterStartupAsync(_profile, ct));
-                var deployVerification = await Task.Run(() => _deployment.VerifyActivatedDeployment(_profile, publish));
-                AppendLog("Post-deploy verification: " + deployVerification.Detail);
-                if (!deployVerification.Ok) throw new InvalidOperationException(deployVerification.Detail);
-                var apiRelease = await Task.Run(() => _deployment.VerifyRunningApiReleaseAsync(_profile, publish, ct));
-                AppendLog("Running API release verification: " + apiRelease.Detail);
-                if (!apiRelease.Ok) throw new InvalidOperationException(apiRelease.Detail);
-                var frontendRelease = await Task.Run(() => _deployment.VerifyRunningFrontendReleaseAsync(_profile, publish, ct));
-                AppendLog("Running frontend release verification: " + frontendRelease.Detail);
-                if (!frontendRelease.Ok) throw new InvalidOperationException(frontendRelease.Detail);
-                await Task.Run(()=>_deployment.CompleteInitialIisTargetAsync(_profile,ct));
-                runtimeStatus = "VERIFIED";
-                }
-                else
-                {
-                    await Task.Run(() => _deployment.CompleteWithoutAdvancedRuntimeAsync(_profile, publish, ct));
-                }
+                var health = await Task.Run(() => _deployment.CompleteDeploymentRuntimeAsync(_profile, publish, ct), ct);
+                runtimeStatus = health is null ? "NOT_VERIFIED" : "VERIFIED";
             }
 
             if (!isFastLocalTest)
             {
-                if (runtimeStatus == "VERIFIED") _deployment.IisStage("HEALTH", "PASS");
                 SetDeploymentWork("Commit completed deployment");
                 _deployment.IisStage("COMMIT", "RUNNING");
             }
@@ -2381,18 +2335,14 @@ public sealed partial class WizardForm : Form
             SetDeploymentWork("Cancellation / rollback");
             AppendLog("[CANCEL] Deployment cancellation acknowledged. Running cleanup/rollback...");
             var cleanupOk = true;
-            var rollbackAttempted = false;
             try
             {
-                try { await Task.Run(() => { if (!string.IsNullOrWhiteSpace(stagedPublish) && Directory.Exists(stagedPublish)) Directory.Delete(stagedPublish, recursive: true); }); }
-                catch (Exception stagingEx) { AppendLog("[CLEANUP] Staging cleanup failed; IIS recovery will still be attempted: " + stagingEx); }
                 if (!isFastLocalTest && _profile.TargetMode != "Remote IIS Server")
                 {
-                    rollbackAttempted = publish is not null;
                     await Task.Run(() => _deployment.CleanupFailedDeploymentAsync(_profile, publish, previousSitePath, CancellationToken.None));
                 }
 
-                AppendLog("[CANCEL] Recovery handler completed; inspect separate staging cleanup warnings. Rollback " + (rollbackAttempted ? "attempt completed (restoration not independently verified)." : "not required or not attempted."));
+                AppendLog("[CANCEL] Recovery handler completed. The attempt journal records the file and IIS state.");
             }
             catch (Exception cleanupEx)
             {
@@ -2428,8 +2378,6 @@ public sealed partial class WizardForm : Form
             var recoveryFailed = false;
             try
             {
-                try { await Task.Run(() => { if (!string.IsNullOrWhiteSpace(stagedPublish) && Directory.Exists(stagedPublish)) Directory.Delete(stagedPublish, recursive: true); }); }
-                catch (Exception stagingEx) { AppendLog("[CLEANUP] Staging cleanup failed; IIS recovery will still be attempted: " + stagingEx); }
                 if (!isFastLocalTest && _profile.TargetMode != "Remote IIS Server") await Task.Run(() => _deployment.CleanupFailedDeploymentAsync(_profile, publish, previousSitePath, CancellationToken.None));
 
             }

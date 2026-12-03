@@ -195,6 +195,17 @@
       "runtime": "PENDING_USER",
       "evidence": "Owner conversation and V349 screenshot 2026-12-03.",
       "implementationNotes": "Added Clean IIS button on IIS management page and reused existing Actions menu. Explicit local test-server operation only; displays complete site/app/vdir/binding/pool inventory; two independent default-No confirmations; progress, shared GWD operation and site/pool locks; configuration hash and AppCmd backup verified before one Microsoft.Web.Administration configuration commit removing all sites and application pools (including default objects). Fresh inventory must confirm 0 sites and 0 pools. No website content/database/certificate or existing recovery evidence deleted; no IIS uninstall, auto restore or remote/shared configuration cleanup. Independent Windows IIS test pending."
+    },
+    {
+      "id": "V349-IIS-05",
+      "title": "Extend Clean IIS to reset physical inetpub contents",
+      "request": "Owner explicitly requests removal of physical files in inetpub, including wwwroot and the rest of inetpub, in addition to all sites and pools. Databases on other drives must not be touched.",
+      "status": "OPEN",
+      "acceptance": "Two warnings explicitly state irreversible local inetpub file removal. Bound deletion to the system-drive inetpub; do not follow reparse points, delete outside paths or touch database servers. Preserve inetpub root and existing standard infrastructure directory shells; verify no residual files or unexpected directories. Configuration backup remains separate. Physical deletion also runs when configuration is already empty. Report protected, inaccessible, or locked data accurately; do not claim a complete reset on failure.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER",
+      "evidence": "Owner clarification after Clean IIS implementation, 2026-12-03."
     }
   ],
   "validation": {

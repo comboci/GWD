@@ -288,12 +288,13 @@
       "id": "V349-UX-03",
       "title": "Existing project uses saved IIS identity; IIS Utility for explicit changes",
       "request": "New projects configure site, pool, binding/port and hosted path once; valid loaded existing profile hides IIS and location setup stages in normal navigation and uses saved target without rewriting bindings. IIS Utility supports inventory, explicit changes, refresh and existing Clean IIS. Keep a lightweight target existence/identity check immediately before mutation; a genuinely missing target/conflict routes to utility, not silent creation/takeover. Preserve external sites, databases and bindings.",
-      "status": "OPEN",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
       "acceptance": "New projects configure site, pool, binding/port and hosted path once; valid loaded existing profile hides IIS and location setup stages in normal navigation and uses saved target without rewriting bindings. IIS Utility supports inventory, explicit changes, refresh and existing Clean IIS. Keep a lightweight target existence/identity check immediately before mutation; a genuinely missing target/conflict routes to utility, not silent creation/takeover. Preserve external sites, databases and bindings.",
       "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
-      "implementationCommit": null,
+      "implementationCommit": "76c3a42aba63619565e8dedd3eed36f34337d2f6",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "implementationNotes": "Local saved Single Folder target with structurally complete IIS identity and Existing or loaded By name selection hides IIS and Deployment Location from manual/automatic normal workflow; new, incomplete and versioned target configurations retain setup. Utilities / IIS Utility reuses established management presenter on demand, separate return action, no auto deployment or silent profile reconciliation. Existing target selection can explicitly adopt observed binding/pool/path in profile; live edits require existing confirmation, and inventory, refresh, pool operations and Clean IIS remain available. Repeat deployment skips duplicate navigation/background IIS-target and location validation but retains leased authoritative preflight and activation checks. Missing saved target blocks creation, mismatch directs to Utility, and repeat Single Folder configuration receives no physical path change authorization. First confirmed successful installation persists Existing selection via guarded profile save after leases release; profile save failure does not invalidate deployment. Default wwwroot confirmation, ACL/keyring preparation, remote limitations and existing deployment/rollback protections retained. Source-only review; no build/test/IIS runtime acceptance."
     },
     {
       "id": "V349-PREREQ-01",
@@ -333,12 +334,13 @@
       "id": "V349-DEP-02",
       "title": "Minimal repeat deployment to already configured IIS target",
       "request": "For saved valid local IIS profile: dotnet publish once to a dedicated staging/output folder, then transfer application files to existing physical hosting path and restart/reload only selected application as necessary. Do not rebuild on activation, reconfigure existing binding/pool/path, auto-create database, require optional backup or full proof/hash inventory for a user-approved dedicated target. Protect persistent data, reject unrelated paths, handle file locks and distinguish publish from activation results; no arbitrary foreign-file deletion. Prepared publish path copies without build. Keep first-time setup and utilities separate.",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "acceptance": "For saved valid local IIS profile: dotnet publish once to a dedicated staging/output folder, then transfer application files to existing physical hosting path and restart/reload only selected application as necessary. Do not rebuild on activation, reconfigure existing binding/pool/path, auto-create database, require optional backup or full proof/hash inventory for a user-approved dedicated target. Protect persistent data, reject unrelated paths, handle file locks and distinguish publish from activation results; no arbitrary foreign-file deletion. Prepared publish path copies without build. Keep first-time setup and utilities separate.",
       "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
-      "implementationCommit": null,
+      "implementationCommit": "76c3a42aba63619565e8dedd3eed36f34337d2f6",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "implementationNotes": " Stage 4: repeat saved Single Folder GUI deployment no longer traverses IIS/location setup or authorizes IIS path rewrite; retained existing activation and database/ACL/recovery behavior. Minimal transfer pipeline redesign remains pending."
     }
   ],
   "validation": {
@@ -347,7 +349,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "Inspected the changed source and integration paths for the independent modern local SQL utility, stale advisory handling, build-before-activation boundary and explicit creation policy. Source guard added; no build, test execution, SQL connection, database creation or IIS operations performed.",
+    "staticReview": "Reviewed stage 4 saved target predicate, independent utility navigation, explicit adoption, new/missing site policy, preflight and path rewrite authorization, first-install profile save. New source guard added but not executed; no build, tests, SQL or IIS operations performed.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -359,7 +361,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "8d3486743ca93316b434b0f5cd4c7979e78c9e26",
+  "latestSourceCommit": "76c3a42aba63619565e8dedd3eed36f34337d2f6",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -484,7 +486,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "THIRD_STAGE_PARTIAL_PENDING_VALIDATION",
+    "status": "FOURTH_STAGE_PENDING_VALIDATION",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -499,6 +501,6 @@
       "V349-PERF-01",
       "V349-DEP-01"
     ],
-    "currentSourceCommit": "8d3486743ca93316b434b0f5cd4c7979e78c9e26"
+    "currentSourceCommit": "76c3a42aba63619565e8dedd3eed36f34337d2f6"
   }
 }

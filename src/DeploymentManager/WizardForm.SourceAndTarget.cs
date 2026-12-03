@@ -66,10 +66,11 @@ public sealed partial class WizardForm
                 _ => "Runtime not verified"
             });
             view.DatabaseStatus.Text = type + " — " + status;
+            view.DatabaseStatus.ForeColor = Color.DimGray;
             view.SetDatabaseDetail(detail);
             database.ReadOnly = true;
-            // No-database projects skip the page normally; explicit review can reopen it.
-            view.DatabaseSettings.Visible = _profile.DatabaseMode == DatabaseContract.None;
+            // Database tools are independent from normal compile/deploy navigation.
+            view.DatabaseSettings.Visible = (UsesModernDotNet && !IsRemoteTarget) || _profile.DatabaseMode == DatabaseContract.None;
             view.DatabaseSettings.Enabled = view.DatabaseSettings.Visible;
         }
         view.DatabaseSettings.Click += (_, _) => OpenDatabaseStage();
@@ -233,6 +234,7 @@ public sealed partial class WizardForm
             if (stamp != observedStamp)
             {
                 observedStamp = stamp;
+                InvalidateSqlAdvisory();
                 var key = NavigationSourceKey();
                 RememberNavigationSourceReadiness(key.Prepared, key.Folder, false);
                 InvalidateEnvironmentEvidence();
@@ -267,6 +269,7 @@ public sealed partial class WizardForm
             var preferredProject=prepared||!preserveIdentity?null:_profile.ApiProjectPath;
             if(prepared||!preserveIdentity)SetStartupChoices(null);
             var input = prepared ? selectedPrepared : selectedSource;
+            if (_sqlAdvisoryKey != CurrentSqlAdvisoryKey()) InvalidateSqlAdvisory();
             targetMode.Enabled=true;
             _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
             var expected = (App: app.Text, Site: _profile.SiteName, Pool: _profile.AppPoolName);
@@ -305,6 +308,16 @@ public sealed partial class WizardForm
                 !IsDisposed && !Disposing && !view.IsDisposed && !view.Disposing && _pageIndex == 0 &&
                 string.Equals(mode, _profile.BuildMode, StringComparison.Ordinal) &&
                 string.Equals(input, (prepared ? preparedPublish.Text : source.Text).Trim(), StringComparison.Ordinal);
+
+            async Task ShowSqlAdvisoryAsync()
+            {
+                var key = CurrentSqlAdvisoryKey();
+                view.DatabaseStatus.Text = "SQL Server — checking database (optional)";
+                var result = await RequestSqlAdvisoryAsync();
+                if (result is null || !Current() || key != CurrentSqlAdvisoryKey()) return;
+                ShowDatabaseStatus(result.Detail, SqlAdvisoryCaption(result));
+                view.DatabaseStatus.ForeColor = SqlAdvisoryColor(result);
+            }
 
             async Task RunSourceTestsAsync()
             {
@@ -360,6 +373,7 @@ public sealed partial class WizardForm
                     }
                     acceptedStamp = scannedStamp;
                     RememberNavigationSourceReadiness(prepared, input, result.Ready);
+                    if (result.Ready && IndependentSqlWorkflow) _ = ShowSqlAdvisoryAsync();
                     UpdateNavigationState();
                     if (!prepared) AppendLog($"Source preflight completed: {Math.Max(0, result.Lines.Length - result.Failures)} passed, {result.Failures} failed.");
                     if (followWithEnvironment && result.Ready && Current())
@@ -512,11 +526,13 @@ public sealed partial class WizardForm
             _deployment.CancelSourceInventoryPrefetch();
             _profile.TargetMode = selected;
             _profile.TargetHost = selected == "Local Server" ? Environment.MachineName : string.Empty;
+            InvalidateSqlAdvisory();
             _profile.RemoteUserName = "";
             _profile.RemotePassword = "";
             InvalidateEnvironmentEvidence();
             _sql.Connections.Invalidate(_profile, "Deployment target changed");
             UpdateNavigationState();
+            RunSourcePreflight();
         };
         buildMode.SelectedIndexChanged += (_, _) =>
         {

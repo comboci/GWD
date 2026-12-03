@@ -458,12 +458,12 @@ END;";
         _runner.Report("[SQL RECOVERY] Recovery verified: Windows sysadmin access and SA login both work.");
     }
 
-    public async Task CreateDatabaseAndAppPoolLoginAsync(DeploymentProfile profile, CancellationToken ct = default)
+    public async Task CreateDatabaseAndAppPoolLoginAsync(DeploymentProfile profile, CancellationToken ct = default, bool allowCreate = true)
     {
         DatabaseContract.RequireSelection(profile);
         if(!DatabaseContract.NeedsSql(profile))return;
         var fingerprint = Connections.Fingerprint(profile);
-        try { await PrepareDatabaseAsync(profile, ct); }
+        try { await PrepareDatabaseAsync(profile, ct, allowCreate); }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { Connections.Invalidate(profile, ex.Message, fingerprint); throw; }
     }
@@ -568,7 +568,24 @@ CASE WHEN IS_SRVROLEMEMBER('sysadmin')=1 OR HAS_PERMS_BY_NAME(NULL,NULL,'ALTER A
         return create+$" ON PRIMARY (NAME=N'{Lit(name)}', FILENAME=N'{Lit(mdf)}') LOG ON (NAME=N'{Lit(name+"_log")}', FILENAME=N'{Lit(ldf)}');";
     }
 
-    private async Task PrepareDatabaseAsync(DeploymentProfile profile, CancellationToken ct)
+    // Explicit utility operation: create only the confirmed empty catalog.
+    // No IIS login, grants, schema, relocation or automatic credential recovery.
+    internal async Task CreateDatabaseFromUtilityAsync(DeploymentProfile profile, CancellationToken ct = default)
+    {
+        RequireCreationSelection(profile);
+        var builder = SqlDatabaseAdvisoryProbe.BuildConnection(profile);
+        builder.InitialCatalog = "master";
+        builder.ApplicationIntent = ApplicationIntent.ReadWrite;
+        await using var master = new SqlConnection(builder.ConnectionString);
+        await master.OpenAsync(ct);
+        var placement = await ReadDatabasePlacementAsync(master, profile.DatabaseName.Trim(), ct);
+        if (placement.Exists) return;
+        await using var create = master.CreateCommand();
+        create.CommandText = BuildCreateDatabaseCommand(profile);
+        await create.ExecuteNonQueryAsync(ct);
+    }
+
+    private async Task PrepareDatabaseAsync(DeploymentProfile profile, CancellationToken ct, bool allowCreate)
     {
         var dbName = profile.DatabaseName.Trim();
         if (string.IsNullOrWhiteSpace(dbName)) throw new InvalidOperationException("Database name is required.");
@@ -581,6 +598,7 @@ CASE WHEN IS_SRVROLEMEMBER('sysadmin')=1 OR HAS_PERMS_BY_NAME(NULL,NULL,'ALTER A
                 _runner.Report("[DATABASE] Existing database file placement retained: "+string.Join("; ",placement.Files));
             else
             {
+                if (!allowCreate) throw new IOException("Selected SQL database is missing. Use SQL Database Utility to create it explicitly.");
                 await using var create=master.CreateCommand();
                 create.CommandText=BuildCreateDatabaseCommand(profile);
                 await create.ExecuteNonQueryAsync(ct);

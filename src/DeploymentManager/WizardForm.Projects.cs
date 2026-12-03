@@ -197,6 +197,7 @@ public sealed partial class WizardForm
     private void ResetProjectSession(DeploymentProfile next, bool locked)
     {
         // Cancel old evidence producers and dispose presenters before switching.
+        InvalidateSqlAdvisory();
         _deployment.CancelSourceInventoryPrefetch();
         InvalidateNavigationSourceReadiness();
         CancelBackgroundVerification();

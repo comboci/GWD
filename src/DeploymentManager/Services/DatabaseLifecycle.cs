@@ -39,13 +39,13 @@ public static class DatabaseLifecycle
     // File DBs are app-owned: GWD validates the location, never creates a dummy
     // file or fabricates a schema. Explicit separate initializer hooks, app
     // authentication and coordinated database snapshots are not yet enabled.
-    internal static async Task PrepareAsync(DeploymentProfile profile,SqlServerService sql,CancellationToken ct)
+    internal static async Task PrepareAsync(DeploymentProfile profile,SqlServerService sql,CancellationToken ct,bool requireExistingSqlDatabase=false)
     {
         if(profile.DatabaseMode==DatabaseContract.External || profile.DatabaseProvider=="Access")return; // The selected published connection was checked at activation.
-        await RequirePlacementAsync(profile,sql,ct);
+        if (!requireExistingSqlDatabase || !DatabaseContract.NeedsSql(profile)) await RequirePlacementAsync(profile,sql,ct);
         if(profile.BuildMode=="Fast Local Test"||profile.DatabaseMode==DatabaseContract.None)return;
         if(DatabaseContract.NeedsSql(profile))
-            await sql.CreateDatabaseAndAppPoolLoginAsync(profile,ct);
+            await sql.CreateDatabaseAndAppPoolLoginAsync(profile,ct,allowCreate:!requireExistingSqlDatabase);
         else if(profile.DatabaseMode==DatabaseContract.Local)
             _=DatabaseContract.RequireLocalFile(profile);
         else throw new InvalidOperationException("Unsupported database lifecycle.");

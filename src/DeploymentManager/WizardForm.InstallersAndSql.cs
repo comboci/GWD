@@ -21,7 +21,7 @@ public sealed partial class WizardForm
         // Cache paths are located by the read-only background worker.
         var sqlInstalled = _sqlInstances.Count > 0;
         var view = new UI.Pages.InstallerStageView(_profile.InstallerCacheFolder, CompatibleSqlVersions().Cast<object>().ToArray(),
-            _profile.SqlExpressVersion, sqlInstalled, sqlInstalled ? InstalledSqlSummary() : string.Empty);
+            _profile.SqlExpressVersion, sqlInstalled, sqlInstalled ? InstalledSqlSummary() : string.Empty, showSqlPackage: !IndependentSqlWorkflow);
         var cacheText = view.CacheText;
         var browseCache = view.BrowseCache;
         var openCache = view.OpenCache;
@@ -84,7 +84,7 @@ public sealed partial class WizardForm
                 : _sqlInstances.Count > 0
                 ? new PrerequisiteState(true, "Already Installed — " + InstalledSqlSummary() + ". No replacement SQL Server package is required.")
                 : new PrerequisiteState(File.Exists(_profile.SqlInstallerPath), File.Exists(_profile.SqlInstallerPath) ? "Installer ready for the next step." : "SQL Server is missing; choose or download an installer.");
-            if(DatabaseContract.NeedsSql(_profile))
+            if(DatabaseContract.NeedsSql(_profile) && !IndependentSqlWorkflow)
                 list.Controls.Add(InstallerCard(sqlPackage, () => _profile.SqlInstallerPath, x => _profile.SqlInstallerPath = x,
                     sqlState, required: !_sqlAdminConnectionVerified && _sqlInstances.Count == 0, installAction: null, disableInstallerActionsWhenInstalled: true));
             }
@@ -120,7 +120,7 @@ public sealed partial class WizardForm
                 (_prereq.HostingBundle(_profile.TargetFrameworkMajor), () => _profile.HostingBundleInstallerPath, x => _profile.HostingBundleInstallerPath=x, UsesModernDotNet&&!_hostingState.Installed),
                 (_prereq.DotNetSdk(_profile.TargetFrameworkMajor), () => _profile.DotNetSdkInstallerPath, x => _profile.DotNetSdkInstallerPath=x, UsesModernDotNet&&_profile.BuildMode != "Prepared IIS Publish" && !_sdkState.Installed),
                 (_prereq.Node(), () => _profile.NodeInstallerPath, x => _profile.NodeInstallerPath=x, _profile.BuildMode != "Prepared IIS Publish" && _profile.RequiresNode && !_nodeState.Installed),
-                (_prereq.Sql(_profile.SqlExpressVersion), () => _profile.SqlInstallerPath, x => _profile.SqlInstallerPath=x, DatabaseContract.NeedsSql(_profile) && !_sqlAdminConnectionVerified && _sqlInstances.Count==0)
+                (_prereq.Sql(_profile.SqlExpressVersion), () => _profile.SqlInstallerPath, x => _profile.SqlInstallerPath=x, !IndependentSqlWorkflow && DatabaseContract.NeedsSql(_profile) && !_sqlAdminConnectionVerified && _sqlInstances.Count==0)
             };
             foreach (var item in packages.Where(x => x.needed && !File.Exists(x.get())))
             {

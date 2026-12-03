@@ -21,6 +21,7 @@ public sealed class BackgroundHealthMonitor : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
     private DeploymentProfile _input;
+    private bool _sqlAdvisoryOnly;
     private long _generation;
     private long _sequence;
     private Task? _loop;
@@ -45,17 +46,20 @@ public sealed class BackgroundHealthMonitor : IDisposable
     }
 
     // Called by the owner thread. Background work never reads the live profile.
-    public void SubmitProfile(DeploymentProfile profile) => SubmitProfileCore(profile, force: false);
+    public void SubmitProfile(DeploymentProfile profile, bool? sqlAdvisoryOnly = null) =>
+        SubmitProfileCore(profile, force: false, sqlAdvisoryOnly: sqlAdvisoryOnly);
 
-    internal void ResetForProfile(DeploymentProfile profile) => SubmitProfileCore(profile, force: true);
+    internal void ResetForProfile(DeploymentProfile profile) => SubmitProfileCore(profile, force: true, sqlAdvisoryOnly: false);
 
-    private void SubmitProfileCore(DeploymentProfile profile, bool force)
+    private void SubmitProfileCore(DeploymentProfile profile, bool force, bool? sqlAdvisoryOnly)
     {
         CancellationTokenSource? cancel = null;
         HealthSnapshot? invalidated = null;
         lock (_gate)
         {
-            if (_disposed || (!force && SameInput(_input, profile))) return;
+            var advisory = sqlAdvisoryOnly ?? _sqlAdvisoryOnly;
+            if (_disposed || (!force && SameInput(_input, profile) && advisory == _sqlAdvisoryOnly)) return;
+            _sqlAdvisoryOnly = advisory;
             _input = profile.SnapshotForHealth();
             _generation++;
             invalidated = Empty(_generation, ++_sequence, "Configuration changed; not checked.");
@@ -172,6 +176,7 @@ public sealed class BackgroundHealthMonitor : IDisposable
         while (true)
         {
             DeploymentProfile source;
+            bool sqlAdvisoryOnly;
             long generation;
             long sqlSequence;
             CancellationTokenSource request;
@@ -184,6 +189,7 @@ public sealed class BackgroundHealthMonitor : IDisposable
                 }
                 _pending = false;
                 source = _input;
+                sqlAdvisoryOnly = _sqlAdvisoryOnly;
                 generation = _generation;
                 _inFlightGeneration = generation;
                 sqlSequence = _sequence;
@@ -191,7 +197,7 @@ public sealed class BackgroundHealthMonitor : IDisposable
             }
             try
             {
-                var result = await CheckAsync(source, request.Token);
+                var result = await CheckAsync(source, request.Token, sqlAdvisoryOnly);
                 HealthSnapshot? published = null;
                 lock (_gate)
                 {
@@ -217,7 +223,7 @@ public sealed class BackgroundHealthMonitor : IDisposable
         }
     }
 
-    private async Task<HealthSnapshot> CheckAsync(DeploymentProfile source, CancellationToken ct)
+    private async Task<HealthSnapshot> CheckAsync(DeploymentProfile source, CancellationToken ct, bool sqlAdvisoryOnly)
     {
         ct.ThrowIfCancellationRequested();
         // Compile does not require the deployment host or database. A future
@@ -246,7 +252,7 @@ public sealed class BackgroundHealthMonitor : IDisposable
             catch (Exception ex) { iis = false; InternalDiagnostics.Record(ex, "Background IIS health"); }
         }
         ct.ThrowIfCancellationRequested();
-        if (!string.IsNullOrWhiteSpace(source.SqlInstance))
+        if (!sqlAdvisoryOnly && !string.IsNullOrWhiteSpace(source.SqlInstance))
         {
             // This session is independent of the live profile: health reports
             // administrative reachability, not database readiness.

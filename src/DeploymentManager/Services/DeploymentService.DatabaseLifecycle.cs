@@ -7,7 +7,7 @@ public sealed partial class DeploymentService
     // One preparation entry for GUI and CLI, after activation/configure and
     // before START. Require the current engine attempt and stopped exclusive
     // IIS target before invoking any provider mutation.
-    public async Task PrepareDatabaseForActivationAsync(DeploymentProfile profile,string publishFolder,CancellationToken ct=default)
+    public async Task PrepareDatabaseForActivationAsync(DeploymentProfile profile,string publishFolder,CancellationToken ct=default,bool requireExistingSqlDatabase=false)
     {
         RequireOwnedIisTarget(profile,requireMutation:true);
         await RequireObservedSiteIdentityAsync(profile,ct);
@@ -41,7 +41,7 @@ public sealed partial class DeploymentService
         if(profile.DatabaseMode==DatabaseContract.External || profile.DatabaseProvider=="Access")
             await DatabaseProviderProbe.VerifyAsync(profile,publishFolder,ct);
         if(!DatabaseContract.NeedsSql(profile))WriteConnectionString(publishFolder,profile);
-        await DatabaseLifecycle.PrepareAsync(profile,_sql,ct);
+        await DatabaseLifecycle.PrepareAsync(profile,_sql,ct,requireExistingSqlDatabase);
         if(DatabaseContract.NeedsSql(profile))WriteConnectionString(publishFolder,profile);
         _runner.Report("[DATABASE] Preparation completed for selected database mode; schema and live health verification remain separate.");
     }

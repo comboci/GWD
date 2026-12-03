@@ -12,7 +12,7 @@ internal sealed class InstallerStageView : UserControl
     internal FlowLayoutPanel List { get; }
 
     internal InstallerStageView(string installerCache, object[] compatibleSqlVersions, string selectedSqlVersion,
-        bool sqlInstalled, string installedSummary)
+        bool sqlInstalled, string installedSummary, bool showSqlPackage = true)
     {
         Dock = DockStyle.Fill;
         TabStop = false;
@@ -35,6 +35,8 @@ internal sealed class InstallerStageView : UserControl
         var currentIndex = SqlVersion.Items.IndexOf(selectedSqlVersion);
         SqlVersion.SelectedIndex = currentIndex >= 0 ? currentIndex : 0;
         SqlVersion.Enabled = !sqlInstalled;
+        if (showSqlPackage)
+        {
         versionRow.Controls.Add(new Label { Text = "SQL Express package", AutoSize = true, Padding = new Padding(0, 7, 8, 0) });
         versionRow.Controls.Add(SqlVersion);
         versionRow.Controls.Add(new Label
@@ -44,6 +46,13 @@ internal sealed class InstallerStageView : UserControl
             ForeColor = sqlInstalled ? Color.ForestGreen : Color.DimGray,
             Padding = new Padding(10, 7, 0, 0)
         });
+        }
+        else
+        {
+            SqlVersion.Visible = false;
+            versionRow.Controls.Add(SqlVersion);
+            versionRow.Controls.Add(new Label { Text = "SQL setup is available in Utilities.", AutoSize = true });
+        }
         DownloadAll = new Button { Text = "Download all missing installers", AutoSize = true, Margin = new Padding(18, 3, 3, 3) };
         versionRow.Controls.Add(DownloadAll);
         root.Controls.Add(versionRow, 0, 1);

@@ -102,7 +102,7 @@ public sealed partial class WizardForm
         try
         {
             UpdateNavigationState();
-            if(await EnsureDatabasePlacementAsync())await SaveSelectedProjectAsync(false);
+            if(IndependentSqlWorkflow || await EnsureDatabasePlacementAsync())await SaveSelectedProjectAsync(false);
         }
         catch(Exception ex){MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Review settings incomplete",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
         finally{_pageActionRunning=false;if(!IsDisposed&&!Disposing)UpdateNavigationState();}

@@ -33,7 +33,7 @@ public sealed partial class WizardForm
         (!DirectDotNetCompile || index is (0 or 7)) &&
         (_profile.BuildMode != "Fast Local Test" || index is not (1 or 3 or 5 or 6)) &&
         (index != 1 || IsRemoteTarget) &&
-        (index != 5 || _databaseStageRequested || _pageIndex == 5 || _profile.DatabaseMode != Services.DatabaseContract.None);
+        (index != 5 || _databaseStageRequested || _pageIndex == 5 || (!IndependentSqlWorkflow && _profile.DatabaseMode != Services.DatabaseContract.None));
     private int VisibleStageCount => StageOrder.Count(StageApplicable);
     private int VisibleStageNumber(int index) => StageOrder.Take(StagePosition(index)+1).Count(StageApplicable);
     private int AdjacentStage(int index, int direction)
@@ -45,9 +45,8 @@ public sealed partial class WizardForm
 
     private void OpenDatabaseStage()
     {
-        if (_profile.BuildMode == "Fast Local Test" || !CanNavigateInteractively() || !EnsureNavigationSourceReadiness()) return;
-        _databaseStageRequested = true;
-        ShowPage(5);
+        if (UsesModernDotNet && !IsRemoteTarget) { OpenSqlDatabaseUtility(); return; }
+        OpenAdvancedDatabaseStage();
     }
 
     // Keep the original one-argument entry point for existing smoke tests.

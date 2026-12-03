@@ -58,7 +58,7 @@ internal sealed class DeploymentSourceView : UserControl
         _technologyName = new Label { AutoSize = true, Text = "Technology not detected", MaximumSize = new Size(460, 0),
             Margin = new Padding(5, 5, 3, 3), AccessibleName = "Detected technology" };
         Database = new TextBox { Text = databaseName, Width = 190, ReadOnly = true, TabStop = false, AccessibleName = "Database name or file" };
-        DatabaseSettings = new Button { Text = "Review database settings", AutoSize = true, Visible = false };
+        DatabaseSettings = new Button { Text = "Database Utility...", AutoSize = true, Visible = false };
         DatabaseStatus = new Label { Text = databaseMode, AutoSize = true, MaximumSize = new Size(800, 0), Margin = new Padding(3, 7, 3, 3) };
         Disposed += (_, _) => _databaseDetail.Dispose();
         BuildMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300, FormattingEnabled = true };

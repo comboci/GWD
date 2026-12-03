@@ -199,6 +199,15 @@ public sealed partial class DeploymentService
             ReportIis("[PREFLIGHT] Confirmed free first-install target; IIS objects will be created only after verified staging.");
             return;
         }
+        // Recovery is independent of application backup. Validate its selected
+        // destination only when an existing application will be backed up.
+        if (_automaticRecoveryBackupForAttempt)
+        {
+            var recoveryRoot = RecoveryPointContract.Root(profile);
+            RecoveryPointContract.RequireSeparateFromProject(profile, recoveryRoot);
+            if (profile.DatabaseMode != DatabaseContract.None && !string.IsNullOrWhiteSpace(profile.DatabaseBackupRoot))
+                DeploymentPathSafety.RequireExclusiveLocalTarget(profile.DatabaseBackupRoot);
+        }
         if((profile.IisSiteSelection == "New" || _authorizedInitialTarget is not null) && !_initialProvisionVerified)
             throw new IOException("A previously absent IIS target appeared after confirmation; no existing resource will be adopted.");
         var state = await Iis().ValidateAsync(profile.SiteName, profile.AppPoolName, ct);

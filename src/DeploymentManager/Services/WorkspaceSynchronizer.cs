@@ -55,7 +55,7 @@ public static class WorkspaceSynchronizer
 
     public static string Hash(string file) => Hash(file, CancellationToken.None);
 
-    private static string Hash(string file, CancellationToken ct)
+    internal static string Hash(string file, CancellationToken ct)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(128 * 1024);

@@ -26,7 +26,7 @@ public sealed partial class DeploymentService
         foreach(FileSystemAccessRule rule in acl.GetAccessRules(true,true,typeof(SecurityIdentifier)))
         {
             if(rule.IdentityReference is not SecurityIdentifier sid||rule.AccessControlType!=AccessControlType.Allow)continue;
-            if((sid.Equals(pool)||broad.Contains(sid.Value)||sid.Value.StartsWith("S-1-5-82-",StringComparison.Ordinal))&&
+            if(((pool is not null && sid.Equals(pool))||broad.Contains(sid.Value)||sid.Value.StartsWith("S-1-5-82-",StringComparison.Ordinal))&&
                (rule.FileSystemRights&(FileSystemRights.ReadData|FileSystemRights.WriteData|FileSystemRights.AppendData|
                  FileSystemRights.Delete|FileSystemRights.ChangePermissions|FileSystemRights.TakeOwnership))!=0)
                 throw new IOException("Recovery directory has broad public or IIS application-pool access. Choose a private backup root and review ACLs independently.");

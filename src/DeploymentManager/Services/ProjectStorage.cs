@@ -16,21 +16,26 @@ public static class ProjectStorage
     // Explicit locations reserve the entire selected directory for that purpose.
     internal static IEnumerable<string> BackupLocations(DeploymentProfile p)
     {
-        if (string.IsNullOrWhiteSpace(p.ApplicationBackupRoot))
+        // An unset optional destination has no owned subtree. Never turn a
+        // blank legacy base into a relative backup path in the working directory.
+        if (!string.IsNullOrWhiteSpace(p.ApplicationBackupRoot))
+            yield return p.ApplicationBackupRoot;
+        else if (!string.IsNullOrWhiteSpace(p.BackupRoot))
             yield return DeploymentService.ApplicationBackupPath(p);
-        else yield return p.ApplicationBackupRoot;
-        if (string.IsNullOrWhiteSpace(p.RecoveryBackupRoot))
+        if (!string.IsNullOrWhiteSpace(p.RecoveryBackupRoot))
+            yield return p.RecoveryBackupRoot;
+        else if (!string.IsNullOrWhiteSpace(p.BackupRoot))
         {
             yield return Path.Combine(p.BackupRoot, "GWD-RecoveryPoints");
             yield return Path.Combine(p.BackupRoot, "GWD-RestoreDrills");
         }
-        else yield return p.RecoveryBackupRoot;
-        if (string.IsNullOrWhiteSpace(p.DatabaseBackupRoot))
+        if (!string.IsNullOrWhiteSpace(p.DatabaseBackupRoot))
+            yield return p.DatabaseBackupRoot;
+        else if (!string.IsNullOrWhiteSpace(p.BackupRoot))
         {
             yield return Path.Combine(p.BackupRoot, "GWD-SQLiteOnlineBackups");
             yield return Path.Combine(p.BackupRoot, "GWD-SQLiteOnlineDrills");
         }
-        else yield return p.DatabaseBackupRoot;
     }
 
     public static void Validate(DeploymentProfile p)
@@ -38,8 +43,10 @@ public static class ProjectStorage
         if (string.IsNullOrWhiteSpace(p.DeploymentRoot) || string.IsNullOrWhiteSpace(p.DeploymentRepositoryFolder) ||
             string.IsNullOrWhiteSpace(p.WorkspaceRoot))
             throw new IOException("Choose a deployment work root, dependency repository and stable workspace.");
-        if (new[] { ApplicationBase(p), RecoveryBase(p), DatabaseBase(p) }.Any(string.IsNullOrWhiteSpace))
-            throw new IOException("Choose a backup root for each category or supply the legacy backup base.");
+        // Only requested backups require a configured destination. Existing
+        // configured paths stay reserved below, even when automatic backup is OFF.
+        if (p.CreateBackupBeforeDeployment && string.IsNullOrWhiteSpace(ApplicationBase(p)))
+            throw new IOException("Choose an application backup root before enabling application backup.");
         var roots = new List<string>();
         void Reserve(string path)
         {

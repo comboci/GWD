@@ -84,12 +84,16 @@ public sealed partial class DeploymentService
         _automaticRecoveryBackupForAttempt = false; // This explicit file operation does not capture databases.
         await ValidateIisPreflightAsync(profile, ct);
         if (await GetSitePhysicalPathAsync(profile, ct) is null) throw new IOException("No existing IIS application to back up.");
+        // Explicit manual backup still requires a valid destination before stopping IIS.
+        var backup = CreateUniqueRollbackFolder(profile);
+        RecoveryPointContract.RequireSeparateFromProject(profile, backup);
+        await RequireRecoveryRootOutsideIisAsync(backup, ct);
         try
         {
             await StopSiteForDeploymentAsync(profile, ct);
             var source = await RequireRecoveryPhysicalSourceAsync(profile, ct);
             if (!Directory.EnumerateFileSystemEntries(source).Any()) throw new IOException("The application directory is empty.");
-            await CaptureApplicationBackupAsync(profile, source, CreateUniqueRollbackFolder(profile), ct);
+            await CaptureApplicationBackupAsync(profile, source, backup, ct);
         }
         finally
         {

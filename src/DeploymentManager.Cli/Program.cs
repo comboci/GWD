@@ -378,9 +378,11 @@ internal static class CliApplication
         }
         data["sourceFreeBytes"] = FreeBytes(profile.SourceFolder);
         data["targetFreeBytes"] = FreeBytes(Path.GetPathRoot(profile.HostingRoot) ?? profile.HostingRoot);
-        data["backupFreeBytes"] = FreeBytes(ProjectStorage.ApplicationBase(profile));
+        long? backupFreeBytes = requireIisSite && profile.CreateBackupBeforeDeployment
+            ? FreeBytes(ProjectStorage.ApplicationBase(profile)) : null;
+        data["backupFreeBytes"] = backupFreeBytes;
         if (requireIisSite && (long)data["targetFreeBytes"]! < 1_073_741_824L) errors.Add("Less than 1 GB is free on the target drive.");
-        if (requireIisSite && profile.CreateBackupBeforeDeployment && (long)data["backupFreeBytes"]! < 1_073_741_824L) errors.Add("Less than 1 GB is free on the backup drive.");
+        if (backupFreeBytes is < 1_073_741_824L) errors.Add("Less than 1 GB is free on the backup drive.");
         if (errors.Count == 0) return new(true, 0, errors, data);
         var notFound = errors.Any(x => x.Contains("not found", StringComparison.OrdinalIgnoreCase));
         return new(false, notFound ? 9 : 2, errors, data);

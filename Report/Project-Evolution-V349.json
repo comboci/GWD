@@ -238,9 +238,9 @@
     {
       "id": "V349-COMP-01",
       "title": "Strict minimal .NET Compile Only",
-      "request": "Owner requests a simple direct dotnet compilation without unrelated SQL, IIS, Git/PR, repeated prerequisite scans, deploy or recovery work.",
+      "request": "Owner requests a simple direct dotnet compilation without unrelated SQL, IIS, Git/PR, repeated prerequisite scans, deploy or recovery work. Owner clarified only ordinary compilation; eliminate mandatory environment/installer stages, do not force Git/workspace checks, database and IIS management are independent utilities.",
       "status": "OPEN",
-      "acceptance": "For modern .NET Compile Only, source/project selection plus a single standard dotnet build with selected Debug/Release configuration; no deployment-related stages, SQL/IIS/HTTP checks or GWD source snapshot/Git verification; no independent frontend reification unless expressly required by the selected project build contract. Preserve source, user data and deployment modes. Respect cancellation, compiler output and actual exit code. Compare equivalent command/configuration/cache state with Visual Studio or CLI before acceptance. Do not silently skip a project's own required build targets.",
+      "acceptance": "For modern .NET Compile Only, source/project selection plus a single standard dotnet build with selected Debug/Release configuration; no deployment-related stages, SQL/IIS/HTTP checks or GWD source snapshot/Git verification; no independent frontend reification unless expressly required by the selected project build contract. Preserve source, user data and deployment modes. Respect cancellation, compiler output and actual exit code. Compare equivalent command/configuration/cache state with Visual Studio or CLI before acceptance. Do not silently skip a project's own required build targets. UI source and compile result only for modern .NET; no forced GWD frontend rebuild; project/MSBuild owns its own targets. Separate explicit backend-only command if project declares support. Build target may restore if needed.",
       "evidence": "Owner-provided 2026-12-03 runtime log; GWD 349.0.0; attempt 62cdee7160e24d7cb8a82094ab44cda6.",
       "implementationCommit": null,
       "build": "NOT_RUN",
@@ -266,6 +266,72 @@
       "status": "OPEN",
       "acceptance": "Validate prior/current release ownership contract and handle genuinely GWD-owned release metadata safely; never overwrite unknown or foreign files based on filename alone. Where feasible detect existing ownership blockers before building. Verify no-mutation classification and preserve earlier recovery evidence; runtime acceptance remains pending.",
       "evidence": "Owner-provided 2026-12-03 runtime log; GWD 349.0.0; attempt 62cdee7160e24d7cb8a82094ab44cda6. PlanMinimalTransfer rejected gwd-release-integrity.json at 16:00:25. Rollback explicitly skipped because hosted files were not changed. The actual prior ownership receipt and destination file contents were not supplied.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "V349-UX-02",
+      "title": "Separate SQL Database Utility from normal build/deploy workflow",
+      "request": "Remove mandatory database wizard stage. Read the selected application's effective connection string and perform a nonblocking, cancellable read-only database probe after source/profile selection or connection change. Show compact source/header status: reachable target DB, server reachable but database absent, connection failed, not configured/unknown. SQL Database Utility can edit connection settings, explicitly create/move databases and recheck. Compile/build is never gated by connectivity; no automatic create/move/reset/mutation in background. Do not equate master connectivity with target database existence.",
+      "status": "OPEN",
+      "acceptance": "Remove mandatory database wizard stage. Read the selected application's effective connection string and perform a nonblocking, cancellable read-only database probe after source/profile selection or connection change. Show compact source/header status: reachable target DB, server reachable but database absent, connection failed, not configured/unknown. SQL Database Utility can edit connection settings, explicitly create/move databases and recheck. Compile/build is never gated by connectivity; no automatic create/move/reset/mutation in background. Do not equate master connectivity with target database existence.",
+      "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "V349-UX-03",
+      "title": "Existing project uses saved IIS identity; IIS Utility for explicit changes",
+      "request": "New projects configure site, pool, binding/port and hosted path once; valid loaded existing profile hides IIS and location setup stages in normal navigation and uses saved target without rewriting bindings. IIS Utility supports inventory, explicit changes, refresh and existing Clean IIS. Keep a lightweight target existence/identity check immediately before mutation; a genuinely missing target/conflict routes to utility, not silent creation/takeover. Preserve external sites, databases and bindings.",
+      "status": "OPEN",
+      "acceptance": "New projects configure site, pool, binding/port and hosted path once; valid loaded existing profile hides IIS and location setup stages in normal navigation and uses saved target without rewriting bindings. IIS Utility supports inventory, explicit changes, refresh and existing Clean IIS. Keep a lightweight target existence/identity check immediately before mutation; a genuinely missing target/conflict routes to utility, not silent creation/takeover. Preserve external sites, databases and bindings.",
+      "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "V349-PREREQ-01",
+      "title": "Install prerequisites once; no repeated inventory in normal builds",
+      "request": "Treat owner wording pull request as likely prerequisites (SDK, hosting bundle, Node/npm etc.), not Git pull requests. Move installer/runtime preparation to Utility; cache machine/toolchain readiness, refresh on toolchain changes or explicit request, let real compiler/restore errors expose missing prerequisites; never silently skip a required dependency restore. Eliminate redundant synchronous queries and log spam; no IIS/SQL check in compile path.",
+      "status": "OPEN",
+      "acceptance": "Treat owner wording pull request as likely prerequisites (SDK, hosting bundle, Node/npm etc.), not Git pull requests. Move installer/runtime preparation to Utility; cache machine/toolchain readiness, refresh on toolchain changes or explicit request, let real compiler/restore errors expose missing prerequisites; never silently skip a required dependency restore. Eliminate redundant synchronous queries and log spam; no IIS/SQL check in compile path.",
+      "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "V349-GIT-01",
+      "title": "Remove GWD runtime Git integration",
+      "request": "Remove executable Git checks, provenance requirements, remote version/PR polling and associated runtime settings/branches from GWD. Accept ordinary extracted ZIP/local source without .git. Do not delete the repository's development history, workflows or ignore/exclusion rules required to avoid copying .git metadata; no changes to application build targets in other repositories.",
+      "status": "OPEN",
+      "acceptance": "Remove executable Git checks, provenance requirements, remote version/PR polling and associated runtime settings/branches from GWD. Accept ordinary extracted ZIP/local source without .git. Do not delete the repository's development history, workflows or ignore/exclusion rules required to avoid copying .git metadata; no changes to application build targets in other repositories.",
+      "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "V349-PROTECT-01",
+      "title": "All backup and recovery protections are opt-in only",
+      "request": "Global software settings own backup, automatic recovery, rollback, previous versions, integrity/source snapshots etc. Defaults disabled; retain existing explicit utilities where applicable. Normal deploy with protections disabled neither prepares optional backups nor performs optional recovery/rollback. Do not erase existing unresolved evidence or permit data loss outside the selected hosting target. Clean IIS is a separate explicit test-server operation.",
+      "status": "OPEN",
+      "acceptance": "Global software settings own backup, automatic recovery, rollback, previous versions, integrity/source snapshots etc. Defaults disabled; retain existing explicit utilities where applicable. Normal deploy with protections disabled neither prepares optional backups nor performs optional recovery/rollback. Do not erase existing unresolved evidence or permit data loss outside the selected hosting target. Clean IIS is a separate explicit test-server operation.",
+      "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
+    },
+    {
+      "id": "V349-DEP-02",
+      "title": "Minimal repeat deployment to already configured IIS target",
+      "request": "For saved valid local IIS profile: dotnet publish once to a dedicated staging/output folder, then transfer application files to existing physical hosting path and restart/reload only selected application as necessary. Do not rebuild on activation, reconfigure existing binding/pool/path, auto-create database, require optional backup or full proof/hash inventory for a user-approved dedicated target. Protect persistent data, reject unrelated paths, handle file locks and distinguish publish from activation results; no arbitrary foreign-file deletion. Prepared publish path copies without build. Keep first-time setup and utilities separate.",
+      "status": "OPEN",
+      "acceptance": "For saved valid local IIS profile: dotnet publish once to a dedicated staging/output folder, then transfer application files to existing physical hosting path and restart/reload only selected application as necessary. Do not rebuild on activation, reconfigure existing binding/pool/path, auto-create database, require optional backup or full proof/hash inventory for a user-approved dedicated target. Protect persistent data, reject unrelated paths, handle file locks and distinguish publish from activation results; no arbitrary foreign-file deletion. Prepared publish path copies without build. Keep first-time setup and utilities separate.",
+      "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
       "implementationCommit": null,
       "build": "NOT_RUN",
       "runtime": "PENDING_USER"
@@ -411,6 +477,23 @@
       "Minimal Publish/Deploy and Git-independent product runtime: source paths exist; cross-technology acceptance and remaining contract audit open.",
       "Single optional backup, independent retention and background cleanup: implemented in source; Windows and failure/expiry verification open.",
       "Windows Release, regressions, three target applications, no-Git/ZIP/dirty/offline/cold/warm, OFF/ON logs, isolated IIS/SQL failure/retention and performance comparison: NOT_RUN."
+    ]
+  },
+  "architectureDirection": {
+    "status": "OWNER_REQUESTED",
+    "date": "2026-12-03",
+    "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
+    "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
+    "priorities": [
+      "V349-COMP-01",
+      "V349-UX-02",
+      "V349-UX-03",
+      "V349-PREREQ-01",
+      "V349-GIT-01",
+      "V349-PROTECT-01",
+      "V349-DEP-02",
+      "V349-PERF-01",
+      "V349-DEP-01"
     ]
   }
 }

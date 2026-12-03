@@ -49,8 +49,6 @@ public sealed partial class DeploymentService
         finally { _v345DisposableStage = null; _v345StageEntries = null; }
     }
 
-    // Receipt records actual locked installation, never an externally
-    // prepared node_modules tree or a mere successful npm ls.
     private sealed record NpmDependencyReceipt(string Key, string InstalledLockHash);
 
     private static string NpmDependencyKey(DeploymentProfile profile, string client, string toolchain)
@@ -138,20 +136,75 @@ public sealed partial class DeploymentService
         File.Move(temp, path, overwrite: true);
     }
 
-    private async Task<bool> EnsureLockedFrontendDependenciesAsync(DeploymentProfile profile, string client,
-        string npm, string toolchain, bool installedThisInvocation, BuildPerformanceTrace trace, CancellationToken ct)
+    private async Task<string> FrontendToolchainKeyAsync(string client, string npm, CancellationToken ct)
     {
-        if (installedThisInvocation)
+        var node = EnvironmentService.ResolveExecutable("node.exe", @"C:\Program Files\nodejs\node.exe");
+        var nodeVersion = await _runner.RunCheckedAsync(node, "--version", client, ct);
+        var npmVersion = await _runner.RunCheckedAsync(npm, "--version", client, ct);
+        var settings = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+            .Where(x => x.Key.ToString()!.StartsWith("npm_config_", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(x => x.Key.ToString(), StringComparer.OrdinalIgnoreCase)
+            .Select(x => new { Name = x.Key.ToString(), Value = x.Value?.ToString() }).ToArray();
+        return FastDigest(new { node, npm, nodeVersion = nodeVersion.Output.Trim(), npmVersion = npmVersion.Output.Trim(),
+            platform = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, settings,
+            nodeEnvironment = Environment.GetEnvironmentVariable("NODE_ENV") });
+    }
+
+    private static bool MatchesPreparedNpmInstallation(string client)
+    {
+        var installed = InstalledNpmLock(client);
+        if (!File.Exists(installed) || !CheckFrontendDependenciesFast(client).Ok) return false;
+        var shrinkwrap = Path.Combine(client, "npm-shrinkwrap.json");
+        var source = File.Exists(shrinkwrap) ? shrinkwrap : Path.Combine(client, "package-lock.json");
+        try
         {
-            trace.AddSkipped("npm ci/install", "Actual locked installation already completed in this invocation's offline validation.");
-            WriteNpmDependencyReceipt(profile, client, toolchain);
-            return true;
+            using var wanted = JsonDocument.Parse(SourceMetadata.ReadText(source, 32 * 1024 * 1024));
+            using var actual = JsonDocument.Parse(SourceMetadata.ReadText(installed, 32 * 1024 * 1024));
+            using var manifest = JsonDocument.Parse(SourceMetadata.ReadText(Path.Combine(client, "package.json"), 1024 * 1024));
+            if (!wanted.RootElement.TryGetProperty("packages", out var declared) || declared.ValueKind != JsonValueKind.Object ||
+                !declared.TryGetProperty("", out var root) ||
+                !actual.RootElement.TryGetProperty("packages", out var present) || present.ValueKind != JsonValueKind.Object) return false;
+
+            static bool SameField(JsonElement left, JsonElement right, string field)
+            {
+                var hasLeft = left.TryGetProperty(field, out var a);
+                return right.TryGetProperty(field, out var b) == hasLeft && (!hasLeft || JsonElement.DeepEquals(a, b));
+            }
+            foreach (var key in new[] { "dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "workspaces" })
+                if (!SameField(manifest.RootElement, root, key)) return false;
+            foreach (var package in declared.EnumerateObject())
+            {
+                if (package.Name == "") continue;
+                if (!present.TryGetProperty(package.Name, out var found))
+                {
+                    if (package.Value.TryGetProperty("optional", out var optional) && optional.ValueKind == JsonValueKind.True) continue;
+                    return false;
+                }
+                if (!found.TryGetProperty("version", out _) ||
+                    !new[] { "version", "integrity", "resolved", "link" }.All(key => SameField(found, package.Value, key))) return false;
+            }
+            return present.EnumerateObject().All(p => declared.TryGetProperty(p.Name, out _)) &&
+                InstalledNpmPackagesPresent(client, installed);
         }
+        catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException)
+        { return false; }
+    }
+
+    private async Task<bool> EnsureLockedFrontendDependenciesAsync(DeploymentProfile profile, string client,
+        string npm, string toolchain, BuildPerformanceTrace trace, CancellationToken ct)
+    {
         if (trace.Measure("npm cache receipt", () => HasLockedFrontendReceipt(profile, client, toolchain),
             "Lockfile, package settings, installed lock, toolchain and required local commands."))
         {
             trace.AddSkipped("npm ci/install", "Verified compatible locked installation retained.");
             trace.AddSkipped("npm ls", "Actual locked install receipt and required tools match.");
+            return false;
+        }
+        if (!File.Exists(NpmReceiptPath(client)) && MatchesPreparedNpmInstallation(client) &&
+            (await CheckFrontendDependenciesAsync(npm, client, ct)).Ok)
+        {
+            WriteNpmDependencyReceipt(profile, client, toolchain);
+            trace.AddSkipped("npm ci/install", "Prepared dependency tree matches the selected lockfile and local build tools.");
             return false;
         }
         var before = NpmDependencyKey(profile, client, toolchain);

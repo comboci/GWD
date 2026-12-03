@@ -6,21 +6,73 @@ namespace GenericWeb.DeploymentManager.Services;
 
 public sealed partial class DeploymentService
 {
-    // Recognize an explicit project-owned frontend build target. Other
-    // target graphs retain the existing GWD frontend-owner path.
     private static bool HasProjectOwnedLocalFrontend(DeploymentProfile profile)
     {
-        if (!profile.RequiresNode) return false;
-        var project = XDocument.Parse(SourceMetadata.ReadText(profile.ApiProjectPath, 1024 * 1024));
-        return project.Descendants().Where(x => x.Name.LocalName == "Target")
-            .Any(target => ((string?)target.Attribute("BeforeTargets") ?? "")
-                .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Any(x => x is "PrepareForBuild" or "BeforeBuild") &&
-                target.Elements().Where(x => x.Name.LocalName == "Exec")
-                .Any(exec => System.Text.RegularExpressions.Regex.IsMatch(
-                    ((string?)exec.Attribute("Command") ?? "").Trim(),
-                    @"\Anpm(?:\.cmd)?\s+run\s+build(?:[:\w.-]+)?(?:\s|\z)",
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase)));
+        if (!profile.RequiresNode || !File.Exists(profile.ApiProjectPath)) return false;
+        var project = DeploymentPathSafety.Normalize(profile.ApiProjectPath);
+        var root = DeploymentPathSafety.Normalize(profile.SourceFolder);
+        var files = new Queue<string>();
+        files.Enqueue(project);
+        var directory = Path.GetDirectoryName(project)!;
+        foreach (var name in new[] { "Directory.Build.props", "Directory.Build.targets" })
+        {
+            for (var dir = directory; dir is not null && DeploymentPathSafety.Contains(root, dir); dir = Path.GetDirectoryName(dir))
+            {
+                var buildFile = Path.Combine(dir, name);
+                if (SourceMetadata.OptionalFile(buildFile)) { files.Enqueue(buildFile); break; }
+            }
+        }
+
+        // Follow literal local imports and the build/publish hooks that can call a frontend target.
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { "Build", "BeforeBuild", "AfterBuild", "PrepareForBuild", "CoreBuild", "Compile", "CoreCompile", "GetCopyToOutputDirectoryItems" };
+        if (profile.BuildMode != "Fast Local Test")
+            active.UnionWith(new[] { "Publish", "BeforePublish", "AfterPublish", "PrepareForPublish", "ComputeFilesToPublish",
+                "GetCopyToPublishDirectoryItems", "CopyFilesToPublishDirectory", "PipelinePreDeployCopyAllFilesToOneFolder" });
+        var targets = new List<XElement>();
+        var dependencies = new List<XElement>();
+        while (files.TryDequeue(out var path))
+        {
+            if (!seen.Add(path)) continue;
+            var xml = XDocument.Parse(SourceMetadata.ReadText(path, 2 * 1024 * 1024));
+            targets.AddRange(xml.Descendants().Where(x => x.Name.LocalName == "Target"));
+            dependencies.AddRange(xml.Descendants().Where(x => x.Parent?.Name.LocalName == "PropertyGroup" &&
+                x.Name.LocalName.EndsWith("DependsOn", StringComparison.OrdinalIgnoreCase)));
+            foreach (var import in xml.Descendants().Where(x => x.Name.LocalName == "Import"))
+            {
+                var value = ((string?)import.Attribute("Project") ?? "")
+                    .Replace("$(MSBuildThisFileDirectory)", Path.GetDirectoryName(path) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                    .Replace("$(MSBuildProjectDirectory)", directory, StringComparison.OrdinalIgnoreCase);
+                if (value.Length == 0 || value.IndexOfAny(new[] { '$', '@', '%', '*', '?' }) >= 0) continue;
+                var imported = Path.GetFullPath(value, Path.GetDirectoryName(path)!);
+                if (DeploymentPathSafety.Contains(root, imported) && SourceMetadata.OptionalFile(imported)) files.Enqueue(imported);
+            }
+        }
+
+        static string[] Names(string? value) => (value ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        int previous;
+        do
+        {
+            previous = active.Count;
+            foreach (var property in dependencies)
+                if (active.Contains(property.Name.LocalName[..^9])) active.UnionWith(Names(property.Value));
+            foreach (var target in targets)
+            {
+                var name = (string?)target.Attribute("Name") ?? "";
+                if (Names((string?)target.Attribute("BeforeTargets")).Any(active.Contains) ||
+                    Names((string?)target.Attribute("AfterTargets")).Any(active.Contains)) active.Add(name);
+                if (!active.Contains(name)) continue;
+                active.UnionWith(Names((string?)target.Attribute("DependsOnTargets")));
+                foreach (var call in target.Elements().Where(x => x.Name.LocalName == "CallTarget"))
+                    active.UnionWith(Names((string?)call.Attribute("Targets")));
+                if (target.Descendants().Where(x => x.Name.LocalName == "Exec").Any(exec =>
+                    System.Text.RegularExpressions.Regex.IsMatch((string?)exec.Attribute("Command") ?? "",
+                        @"(?:^|&&|\|\||[\r\n])\s*(?:call\s+)?npm(?:\.cmd)?\s+(?:--prefix\s+(?:""[^""]+""|\S+)\s+)?run(?:-script)?\s+build(?:[:\w.-]+)?(?:\s|$)",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase))) return true;
+            }
+        } while (active.Count != previous);
+        return false;
     }
 
     private async Task BuildMinimalLocalTestAsync(DeploymentProfile profile, string output,
@@ -40,9 +92,9 @@ public sealed partial class DeploymentService
         {
             var npm = EnvironmentService.ResolveExecutable("npm.cmd", @"C:\Program Files\nodejs\npm.cmd");
             var toolchain = await trace.MeasureAsync("Frontend toolchain",
-                () => FastToolchainHashAsync(profile, client!, ct), "Explicit GWD frontend owner; locked dependency receipt.");
+                () => FrontendToolchainKeyAsync(client!, npm, ct), "Explicit GWD frontend owner; locked dependency receipt.");
             var installed = await EnsureLockedFrontendDependenciesAsync(profile, client!, npm, toolchain,
-                false, trace, ct);
+                trace, ct);
             var build = await trace.MeasureAsync("Frontend build",
                 () => _runner.RunAsync(npm, "run build --loglevel=error", client, ct));
             if (build.ExitCode != 0 && !installed && LooksLikeMissingBuildTool(build))
@@ -59,23 +111,8 @@ public sealed partial class DeploymentService
                 ? "The selected project explicitly owns its frontend target."
                 : "No Node frontend declared.");
 
-        // Neutral uses implicit restore. Explicit policies retain the selected
-        // local feed/cache settings and prevent a duplicate implicit restore.
-        var restoreArgument = "";
-        if (profile.DependencyResolutionMode != "Neutral")
-        {
-            var restore = BuildProjectRestoreArguments(profile);
-            if (projectOwnsFrontend)
-                restore = restore.Replace(" -p:SkipClientBuild=true", "", StringComparison.Ordinal);
-            await trace.MeasureAsync("dotnet local restore",
-                () => _runner.RunCheckedAsync(dotnet, restore, profile.SourceFolder, ct),
-                "Explicit dependency policy; standard NuGet incremental restore.");
-            restoreArgument = " --no-restore";
-        }
-        else trace.AddSkipped("Separate dotnet restore", "Neutral: implicit restore belongs to dotnet build.");
-
-        var arguments = $"build \"{profile.ApiProjectPath}\" -c {profile.LocalBuildConfiguration}{restoreArgument}" +
-            (gwdOwnsFrontend ? " -p:SkipClientBuild=true" : "") + " --verbosity minimal";
+        var arguments = $"build \"{profile.ApiProjectPath}\" -c {profile.LocalBuildConfiguration}" +
+            BuildRestoreProperties(profile) + (gwdOwnsFrontend ? " -p:SkipClientBuild=true" : "") + " --verbosity minimal";
         await trace.MeasureAsync("dotnet incremental build", async () =>
         {
             var result = await _runner.RunAsync(dotnet, arguments, profile.SourceFolder, ct);

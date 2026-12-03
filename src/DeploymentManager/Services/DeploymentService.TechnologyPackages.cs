@@ -33,16 +33,29 @@ public sealed partial class DeploymentService
         var protection = Protection;
         if (protection.IsReadOnlyFallback) throw new IOException("Build protection settings are unreadable.");
         profile.GitSourceVerificationMode = protection.GitVerification ? "Strict" : "Off";
+        using var sourceLease = AcquireDirectCheckoutLease(profile);
         if (protection.GitVerification) await VerifyIncomingGitProvenanceAsync(profile, ct);
-        if (protection.SourceSnapshot) profile = CreateSourceSnapshot(profile, ct);
-        var root=DeploymentPathSafety.Normalize(Path.GetFullPath(profile.SourceFolder));
-        var incoming=GenericSourceDiscovery.Inspect(root,string.IsNullOrWhiteSpace(profile.ApiProjectPath)?null:profile.ApiProjectPath,ct);
-        var plan=TechnologyPackagePlan.Inspect(incoming);
-        if(!plan.CanPrepare)throw new InvalidOperationException(plan.Detail);
+        var root = DeploymentPathSafety.Normalize(profile.SourceFolder);
+        var incoming = GenericSourceDiscovery.Inspect(root, profile.ApiProjectPath, ct);
+        var plan = TechnologyPackagePlan.Inspect(incoming);
+        if (!plan.CanPrepare) throw new InvalidOperationException(plan.Detail);
+        var classicReferences = plan.Strategy == TechnologyBuildStrategy.ClassicWebSiteCompiler
+            ? Path.Combine(MapInput(root, plan.EntryRelative), "bin") : null;
+        var referenceInputs = protection.ExtendedSourceVerification && classicReferences is not null && Directory.Exists(classicReferences)
+            ? CaptureRecoveryInventory(classicReferences, ct) : null;
+        if (protection.SourceSnapshot)
+        {
+            profile = CreateSourceSnapshot(profile, ct);
+            root = profile.SourceFolder;
+            if (classicReferences is not null && Directory.Exists(classicReferences))
+                CopyDirectory(classicReferences, Path.Combine(MapInput(root, plan.EntryRelative), "bin"), ct);
+        }
         profile.DependencyResolutionMode=NormalizeDependencyMode(profile.DependencyResolutionMode);
         profile.OfflineBuild=IsOfflineOnly(profile);
         var trace=new BuildPerformanceTrace("Prepare verified package",profile.DependencyResolutionMode);
         LastPerformanceSnapshot=trace;
+        using var commandTrace = _runner.BeginPerformanceTrace(trace);
+        using var offlineNpm = profile.OfflineBuild ? _runner.BeginOfflineNpmEnvironment(GetOfflinePaths(profile).NpmCache) : null;
         try
         {
             if (plan.Strategy == TechnologyBuildStrategy.StaticCopy && (!protection.StableWorkspaceSync || protection.SourceSnapshot))
@@ -54,7 +67,7 @@ public sealed partial class DeploymentService
                 return result;
             }
             var useWorkspace = protection.StableWorkspaceSync && !protection.SourceSnapshot;
-            var workspaceBase=DeploymentPathSafety.RequireExclusiveLocalTarget(useWorkspace ? profile.WorkspaceRoot : Path.Combine(_appData.Root, "PackageOperations"));
+            var workspaceBase=DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(_appData.Root, "PackageOperations"));
             var packageBase=DeploymentPathSafety.RequireExclusiveLocalTarget(profile.DeploymentRoot);
             var workRoot=DeploymentPathSafety.Normalize(Path.Combine(workspaceBase,"TechnologyPackages"));
             var packageRoot=DeploymentPathSafety.Normalize(Path.Combine(packageBase,"BuildPackages"));
@@ -91,21 +104,28 @@ public sealed partial class DeploymentService
             if(Directory.Exists(attempt)||Directory.Exists(finalAttempt))throw new IOException("Package attempt directory collision.");
             Directory.CreateDirectory(attempt);
             using var lease=new FileStream(Path.Combine(attempt,".gwd-package.lock"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None);
-            var work=useWorkspace ? Path.Combine(attempt,"source") : root;
+            // A Web Site's bin can contain supplied references. Keep its explicit mirror
+            // isolated from previous assemblies; other compilers retain a stable cache.
+            var isolatedSite = useWorkspace && plan.Strategy == TechnologyBuildStrategy.ClassicWebSiteCompiler;
+            using var workspaceLease = useWorkspace && !isolatedSite ? AcquireWorkspaceLease(profile, root) : null;
+            var work = workspaceLease is not null ? Path.GetDirectoryName(workspaceLease.Name)! :
+                isolatedSite ? Path.Combine(attempt, "source") : root;
             var generated=Path.Combine(attempt,"generated");
             Directory.CreateDirectory(generated);
             _runner.Report("[PACKAGE] "+plan.Strategy+" — "+plan.Detail);
-            _runner.Report("[PACKAGE] Verified isolated workspace; source scripts run only after explicit package request. This is not a process sandbox.");
+            _runner.Report("[PACKAGE] Build source: " + work);
             if (useWorkspace)
             {
                 var sync=trace.Measure("Verified package source mirror",
                     ()=>WorkspaceSynchronizer.Sync(root,work,_runner.Report,ct,(phase,done,total)=>trace.UpdateWork(phase,done,total)),
                     "Explicit Stable Workspace Sync; source-copy safety verification.");
                 _runner.CodeQuality?.BindVerifiedSourceFingerprint(sync.VerifiedSourceFiles);
+                if (isolatedSite && classicReferences is not null && Directory.Exists(classicReferences))
+                    CopyDirectory(classicReferences, Path.Combine(MapInput(work, plan.EntryRelative), "bin"), ct);
             }
             else trace.AddSkipped("Package source mirror", "Stable Workspace Sync OFF: compile directly from the selected source or explicitly requested snapshot.");
             var workspaceProject=plan.ProjectRelative.Length==0?null:MapInput(work,plan.ProjectRelative);
-            var workDiscovery=GenericSourceDiscovery.Inspect(work,workspaceProject,ct);
+            var workDiscovery = useWorkspace || protection.SourceSnapshot ? GenericSourceDiscovery.Inspect(work,workspaceProject,ct) : incoming;
             var confirmed=TechnologyPackagePlan.Inspect(workDiscovery);
             if(!confirmed.CanPrepare||confirmed!=plan)
                 throw new IOException("Package plan changed during verified source transfer. Reinspect the original source.");
@@ -117,21 +137,20 @@ public sealed partial class DeploymentService
                 ? WorkspaceSynchronizer.Scan(work, ct, _runner.Report, "Extended package source verification") : null;
             var entry=MapInput(work,plan.EntryRelative);
             string? nodeOutput=null;
-            if(plan.RequiresNode)
-                nodeOutput=await BuildLockedBrowserPackageAsync(profile,plan,root,work,trace,ct);
+            var projectOwnsFrontend = plan.Strategy == TechnologyBuildStrategy.DotNetPublish && HasProjectOwnedLocalFrontend(profile);
+            if(plan.RequiresNode && !projectOwnsFrontend)
+                nodeOutput=await BuildLockedBrowserPackageAsync(profile,plan,root,work,attempt,trace,ct);
             switch(plan.Strategy)
             {
                 case TechnologyBuildStrategy.DotNetPublish:
                 {
                     var dotnet=FindPackageTool("dotnet.exe",root,attempt,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"dotnet","dotnet.exe"));
-                    var paths=GetOfflinePaths(profile);
-                    string? config=null;
-                    if(profile.DependencyResolutionMode!="Neutral")Directory.CreateDirectory(paths.NugetPackages);
-                    if(profile.DependencyResolutionMode is "Offline Only" or "Hybrid")config=WriteNugetConfig(profile,profile.OfflineBuild);
-                    var args=BuildSourceRestoreArguments(profile,paths.NugetPackages,config,profile.OfflineBuild);
-                    await trace.MeasureAsync("Package dotnet restore",()=>_runner.RunCheckedAsync(dotnet,args,work,ct,TimeSpan.FromMinutes(15)));
-                    await trace.MeasureAsync("Package dotnet publish",()=>_runner.RunCheckedAsync(dotnet,
-                        $"publish \"{profile.ApiProjectPath}\" -c Release --no-restore -o \"{generated}\" -p:SkipClientBuild=true --verbosity minimal",work,ct,TimeSpan.FromMinutes(30)));
+                    var publish = $"publish \"{profile.ApiProjectPath}\" -c Release -o \"{generated}\"" +
+                        BuildRestoreProperties(profile) + (nodeOutput is null ? "" : " -p:SkipClientBuild=true") + " --verbosity minimal";
+                    await trace.MeasureAsync("Package dotnet publish",()=>_runner.RunCheckedAsync(dotnet,publish,work,ct,TimeSpan.FromMinutes(30)));
+                    if (projectOwnsFrontend && (!Directory.Exists(Path.Combine(generated, "wwwroot")) ||
+                        !Directory.EnumerateFiles(Path.Combine(generated, "wwwroot"), "*", SearchOption.AllDirectories).Any()))
+                        throw new IOException("MSBuild did not publish the associated frontend.");
                     if(nodeOutput is not null)
                     {
                         var wwwroot=Path.Combine(generated,"wwwroot");
@@ -149,12 +168,11 @@ public sealed partial class DeploymentService
                 case TechnologyBuildStrategy.ClassicMsBuild:
                 {
                     var msbuild=await FindClassicMsBuildAsync(root,attempt,ct);
-                    var config=profile.DependencyResolutionMode is "Offline Only" or "Hybrid"?WriteNugetConfig(profile,profile.OfflineBuild):null;
-                    var restore=$"\"{profile.ApiProjectPath}\" /t:Restore /p:RestorePackagesConfig=true /p:Configuration=Release /nologo";
-                    if(config is not null)restore+=$" \"/p:RestoreConfigFile={config}\"";
-                    if(profile.OfflineBuild)restore+=" /p:RestoreNoCache=true";
-                    await trace.MeasureAsync("Classic NuGet restore",()=>_runner.RunCheckedAsync(msbuild,restore,work,ct,TimeSpan.FromMinutes(15)));
-                    var publish=$"\"{profile.ApiProjectPath}\" /t:Build /p:Configuration=Release /p:BuildProjectReferences=true /p:DeployOnBuild=true /p:WebPublishMethod=FileSystem \"/p:PublishUrl={generated}\" /p:DeleteExistingFiles=false /nologo /verbosity:minimal";
+                    var solutionRoot = Path.GetDirectoryName(profile.ApiProjectPath)!;
+                    while (!PathsEqual(solutionRoot, work) && !Directory.EnumerateFiles(solutionRoot, "*.sln", SearchOption.TopDirectoryOnly).Any())
+                        solutionRoot = Path.GetDirectoryName(solutionRoot)!;
+                    var publish=$"\"{profile.ApiProjectPath}\" /restore /t:Build /p:RestorePackagesConfig=true /p:Configuration=Release /p:BuildProjectReferences=true /p:DeployOnBuild=true /p:WebPublishMethod=FileSystem \"/p:PublishUrl={generated}\" /p:DeleteExistingFiles=false /nologo /verbosity:minimal" +
+                        $" \"-p:RestoreSolutionDirectory={solutionRoot}\" \"-p:SolutionDir={solutionRoot}/\"" + BuildRestoreProperties(profile);
                     await trace.MeasureAsync("Classic MSBuild web publish",()=>_runner.RunCheckedAsync(msbuild,publish,work,ct,TimeSpan.FromMinutes(30)));
                     break;
                 }
@@ -178,6 +196,17 @@ public sealed partial class DeploymentService
             ct.ThrowIfCancellationRequested();
             trace.Measure("Validate technology package",()=>ValidateTechnologyPayload(plan.Strategy,generated,ct));
             VerifyExtendedSourceInputs(work, extendedInputs, ct);
+            if (protection.ExtendedSourceVerification && classicReferences is not null)
+            {
+                var compiledReferences = Path.Combine(entry, "bin");
+                if (referenceInputs is not null)
+                {
+                    VerifyRecoveryInventory(classicReferences, referenceInputs, ct);
+                    if (!PathsEqual(classicReferences, compiledReferences)) VerifyRecoveryInventory(compiledReferences, referenceInputs, ct);
+                }
+                else if (Directory.Exists(classicReferences) || Directory.Exists(compiledReferences))
+                    throw new IOException("Classic Web Site references changed during package preparation.");
+            }
             // No package visible as complete until copied bytes and inventory match.
             var inventory=PackageInventory(generated,ct);
             Directory.CreateDirectory(finalAttempt);
@@ -189,7 +218,7 @@ public sealed partial class DeploymentService
             CopyDirectory(generated,payload,ct);
             var copied=PackageInventory(payload,ct,allowIncompleteMarker:true);
             if(inventory.Count!=copied.Count||inventory.Any(x=>!copied.TryGetValue(x.Key,out var sha)||sha!=x.Value))
-                throw new IOException("Package copy failed SHA-256 verification.");
+                throw new IOException("Package copy does not match the generated inventory.");
             var receipt=new
             {
                 schemaVersion=1,strategy=plan.Strategy.ToString(),state="PACKAGE_PREPARED_NOT_DEPLOYED",
@@ -201,7 +230,7 @@ public sealed partial class DeploymentService
             File.WriteAllText(Path.Combine(finalAttempt,"gwd-package-receipt.json"),JsonSerializer.Serialize(receipt,new JsonSerializerOptions{WriteIndented=true}));
             ct.ThrowIfCancellationRequested();
             File.Delete(Path.Combine(payload,PackageIncompleteMarker));
-            _runner.Report("[PACKAGE] Package prepared and SHA-256 verified (NOT DEPLOYED): "+payload);
+            _runner.Report("[PACKAGE] Package prepared and verified (NOT DEPLOYED): "+payload);
             return payload;
         }
         finally{trace.Complete();}
@@ -247,27 +276,41 @@ public sealed partial class DeploymentService
         throw new InvalidOperationException("No installed Visual Studio MSBuild with Web Application targets found. Install the Web Build Tools workload and required .NET Framework targeting pack.");
     }
 
-    private async Task<string> BuildLockedBrowserPackageAsync(DeploymentProfile profile,TechnologyPackagePlan plan,string sourceRoot,string work,BuildPerformanceTrace trace,CancellationToken ct)
+    private async Task<string> BuildLockedBrowserPackageAsync(DeploymentProfile profile,TechnologyPackagePlan plan,string sourceRoot,string work,string attempt,BuildPerformanceTrace trace,CancellationToken ct)
     {
         var client=MapInput(work,plan.FrontendRelative);
         var candidates=plan.FrontendOutput.Length>0?new[]{MapInput(client,plan.FrontendOutput)}:
             new[]{"dist","build","out"}.Select(x=>Path.Combine(client,x)).ToArray();
-        // Never delete source-owned build directories or trust old output.
-        foreach(var candidate in candidates)
-            if(Directory.Exists(candidate)||File.Exists(candidate))
-                throw new IOException("Frontend output path already exists before build. Use a fresh generated output directory or declare frontend.output.");
-        var node=FindPackageTool("node.exe",sourceRoot,Path.GetDirectoryName(work)!,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe"));
-        var npmCli=Path.Combine(Path.GetDirectoryName(node)!,"node_modules","npm","bin","npm-cli.js");
-        if(!File.Exists(npmCli))throw new FileNotFoundException("npm CLI was not found beside the installed node.exe.",npmCli);
-        var cache=GetFastCachePaths(profile).NpmCache;
-        if(profile.DependencyResolutionMode is "Hybrid" or "Offline Only")Directory.CreateDirectory(cache);
-        var install=BuildNpmInstallArguments(profile.DependencyResolutionMode,cache,"ci",ignoreScripts:false);
-        _runner.Report("[PACKAGE] npm ci uses the selected dependency policy; project scripts are trusted code, not sandboxed network execution.");
-        await trace.MeasureAsync("Locked npm restore",()=>_runner.RunCheckedAsync(node,$"\"{npmCli}\" {install}",client,ct,TimeSpan.FromMinutes(20)));
-        foreach(var candidate in candidates)
-            if(Directory.Exists(candidate)||File.Exists(candidate))
-                throw new IOException("Dependency restore created the designated browser output. Fresh build output cannot be established.");
-        await trace.MeasureAsync("Browser frontend build",()=>_runner.RunCheckedAsync(node,$"\"{npmCli}\" run build --loglevel=error",client,ct,TimeSpan.FromMinutes(30)));
+        var npm = FindPackageTool("npm.cmd", sourceRoot, attempt,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "npm.cmd"));
+        var arguments = "run build --loglevel=error";
+        using var package = JsonDocument.Parse(SourceMetadata.ReadText(Path.Combine(client, "package.json"), 1024 * 1024));
+        var script = package.RootElement.GetProperty("scripts").GetProperty("build").GetString() ?? "";
+        // Pass a fresh output directory to common builders. Prior dist/build content and
+        // the compiler's own incremental caches stay in the selected checkout.
+        var redirect = System.Text.RegularExpressions.Regex.Match(script.Trim(),
+            @"^(?:tsc(?:\s+[-.\w/]+)*\s*&&\s*)?(vite\s+build|ng\s+build|webpack)(?:\s+[-.\w/=]+)*$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (redirect.Success)
+        {
+            var output = Path.Combine(attempt, "browser-output");
+            var option = redirect.Groups[1].Value.StartsWith("vite", StringComparison.OrdinalIgnoreCase) ? "--outDir" : "--output-path";
+            arguments += $" -- {option} \"{output}\"";
+            candidates = new[] { output };
+        }
+        foreach (var candidate in candidates)
+            DeploymentPathSafety.RequirePlainTree(candidate);
+        var previous = new Dictionary<string, (long Length, long WriteTicks, long CreatedTicks)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var directory in candidates.Where(Directory.Exists))
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            {
+                ct.ThrowIfCancellationRequested();
+                var info = new FileInfo(file);
+                previous[file] = (info.Length, info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks);
+            }
+        var key = await FrontendToolchainKeyAsync(client, npm, ct);
+        await EnsureLockedFrontendDependenciesAsync(profile, client, npm, key, trace, ct);
+        await trace.MeasureAsync("Browser frontend build",()=>_runner.RunCheckedAsync(npm,arguments,client,ct,TimeSpan.FromMinutes(30)));
         var roots=new List<string>();
         foreach(var candidate in candidates.Where(Directory.Exists))
         {
@@ -277,9 +320,42 @@ public sealed partial class DeploymentService
             roots.AddRange(directories.Where(x=>!directories.Any(y=>!string.Equals(x,y,StringComparison.OrdinalIgnoreCase)&&DeploymentPathSafety.Contains(y,x))));
         }
         if(roots.Count!=1)throw new IOException("No unique fresh browser output root. Declare frontend.output with the actual browser publish directory.");
-        if(plan.FrontendOutput.Length>0&&!string.Equals(roots[0],candidates[0],StringComparison.OrdinalIgnoreCase))
+        if(!redirect.Success && plan.FrontendOutput.Length>0&&!string.Equals(roots[0],candidates[0],StringComparison.OrdinalIgnoreCase))
             throw new IOException("Declared frontend.output must itself contain the browser entry document.");
         ValidateTechnologyPayload(TechnologyBuildStrategy.NpmBrowserBuild,roots[0],ct);
+        if (!redirect.Success)
+        {
+            // Custom incremental builders may leave their own successful output untouched.
+            // Carry those bytes only when the previous build recorded that exact file.
+            var stateRoot = DeploymentPathSafety.Normalize(Path.Combine(_appData.Root, "BrowserBuildState"));
+            DeploymentPathSafety.RequireSeparate(stateRoot, work);
+            Directory.CreateDirectory(stateRoot);
+            var identity = FastDigest(new { client, output = roots[0], script });
+            var receipt = DeploymentPathSafety.RelativeFile(stateRoot, identity + ".json");
+            var known = File.Exists(receipt)
+                ? JsonSerializer.Deserialize<Dictionary<string, string>>(SourceMetadata.ReadText(receipt, 32 * 1024 * 1024))
+                : null;
+            var completed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in Directory.EnumerateFiles(roots[0], "*", SearchOption.AllDirectories))
+            {
+                ct.ThrowIfCancellationRequested();
+                var relative = Path.GetRelativePath(roots[0], file);
+                var info = new FileInfo(file);
+                var hash = WorkspaceSynchronizer.Hash(file, ct);
+                if (previous.TryGetValue(file, out var stamp) &&
+                    stamp == (info.Length, info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks) &&
+                    (known is null || !known.TryGetValue(relative, out var approved) || approved != hash))
+                    throw new IOException("Unverified pre-existing browser output: " + relative);
+                completed.Add(relative, hash);
+            }
+            var temp = receipt + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, JsonSerializer.Serialize(completed));
+                File.Move(temp, receipt, overwrite: true);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
         return roots[0];
     }
 
@@ -291,6 +367,7 @@ public sealed partial class DeploymentService
         ".wav",".mp4",".webm",".vtt",".csv",".m4a"
     };
     private static bool IsStaticMetadata(string name)=>name.Equals(".gwd-workspace-manifest.json",StringComparison.OrdinalIgnoreCase)||
+        name.Equals(".gwd-workspace.lock",StringComparison.OrdinalIgnoreCase)||name.Equals(WorkspaceOwnerName,StringComparison.OrdinalIgnoreCase)||
         name.Equals("deployment.manifest.json",StringComparison.OrdinalIgnoreCase)||
         name.Equals("package.json",StringComparison.OrdinalIgnoreCase)||name.Equals("package-lock.json",StringComparison.OrdinalIgnoreCase)||
         name.Equals("npm-shrinkwrap.json",StringComparison.OrdinalIgnoreCase)||name.Equals("README.md",StringComparison.OrdinalIgnoreCase)||
@@ -300,7 +377,7 @@ public sealed partial class DeploymentService
 
     // Direct static source traversal: skip only explicit repository/editor metadata;
     // never traverse .git, do not invoke a compiler or copy a source mirror.
-    private static void CopyDirectStaticAssets(string source, string destination, CancellationToken ct)
+    private static void CopyDirectStaticAssets(string source, string destination, CancellationToken ct, bool allowReviewedConfig = false)
     {
         DeploymentPathSafety.RequireSeparate(source, destination);
         void Visit(string directory)
@@ -323,7 +400,7 @@ public sealed partial class DeploymentService
                     throw new IOException("Private, generated or persistent directory in static source: " + relative);
                 if ((attributes & FileAttributes.Directory) != 0) { Visit(path); continue; }
                 RequireBrowserAsset(path);
-                if (name.Equals("web.config", StringComparison.OrdinalIgnoreCase))
+                if (!allowReviewedConfig && name.Equals("web.config", StringComparison.OrdinalIgnoreCase))
                     throw new IOException("Custom web.config requires the explicit reviewed package workflow.");
                 var next = DeploymentPathSafety.RelativeFile(destination, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(next)!);
@@ -347,7 +424,7 @@ public sealed partial class DeploymentService
         DeploymentPathSafety.Normalize(payload);
         if (Directory.Exists(attempt)) throw new IOException("Static package collision.");
         Directory.CreateDirectory(payload);
-        trace.Measure("Direct static source copy", () => CopyDirectStaticAssets(MapInput(source, plan.EntryRelative), payload, ct),
+        trace.Measure("Direct static source copy", () => CopyDirectStaticAssets(MapInput(source, plan.EntryRelative), payload, ct, allowReviewedConfig: true),
             "No source mirror, dotnet or npm. One copy into the requested local package.");
         ValidateTechnologyPayload(TechnologyBuildStrategy.StaticCopy, payload, ct);
         File.WriteAllText(Path.Combine(payload, TechnologyPackageOnlyMarker), "Package-only static output; not deployed.");
@@ -398,7 +475,7 @@ public sealed partial class DeploymentService
             throw new IOException("Unrecognized static asset: "+name+". No file was silently published or discarded.");
     }
 
-    private static void CopyStaticAssets(string source,string output,CancellationToken ct)
+    private void CopyStaticAssets(string source,string output,CancellationToken ct)
     {
         DeploymentPathSafety.RequirePlainTree(source);
         foreach(var file in Directory.EnumerateFiles(source,"*",SearchOption.AllDirectories))
@@ -409,7 +486,7 @@ public sealed partial class DeploymentService
             var target=DeploymentPathSafety.RelativeFile(output,Path.GetRelativePath(source,file));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(file,target,overwrite:false);
-            if(WorkspaceSynchronizer.Hash(file)!=WorkspaceSynchronizer.Hash(target))throw new IOException("Static asset copy verification failed.");
+
         }
     }
 

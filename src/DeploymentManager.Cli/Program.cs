@@ -138,15 +138,14 @@ internal static class CliApplication
     private static async Task<CliResult> PublishAsync(DeploymentProfile profile, Arguments args)
     {
         using var projectLock = AcquireProjectLock(profile.ApplicationName);
+        profile.BuildMode = "Full IIS Deploy";
         var validation = await ValidateAsync(profile, false, false);
         if (!validation.Success) throw new CliFailure(validation.ExitCode, string.Join("; ", validation.Errors));
-        profile.BuildMode = "Full IIS Deploy";
         var (runner, deployment, _) = CreateEngine();
         runner.Output += line => Console.Error.WriteLine(Redact(line));
         string stage;
         try { stage = await PublishWithQualityAsync(runner, deployment, profile); }
         catch (Exception ex) { throw new CliFailure(3, "Build/publish failed: " + ex.Message); }
-        deployment.ValidateStagedApplication(profile, stage);
         return CliResult.Ok("publish", profile.ApplicationName, new() { ["sourcePath"] = profile.SourceFolder, ["publishPath"] = stage, ["version"] = DetectVersion(stage) });
     }
 
@@ -449,8 +448,8 @@ internal static class CliApplication
         data["sourceFreeBytes"] = FreeBytes(profile.SourceFolder);
         data["targetFreeBytes"] = FreeBytes(Path.GetPathRoot(profile.HostingRoot) ?? profile.HostingRoot);
         data["backupFreeBytes"] = FreeBytes(ProjectStorage.ApplicationBase(profile));
-        if ((long)data["targetFreeBytes"]! < 1_073_741_824L) errors.Add("Less than 1 GB is free on the target drive.");
-        if (profile.CreateBackupBeforeDeployment && (long)data["backupFreeBytes"]! < 1_073_741_824L) errors.Add("Less than 1 GB is free on the backup drive.");
+        if (requireIisSite && (long)data["targetFreeBytes"]! < 1_073_741_824L) errors.Add("Less than 1 GB is free on the target drive.");
+        if (requireIisSite && profile.CreateBackupBeforeDeployment && (long)data["backupFreeBytes"]! < 1_073_741_824L) errors.Add("Less than 1 GB is free on the backup drive.");
         if (errors.Count == 0) return new(true, 0, errors, data);
         var notFound = errors.Any(x => x.Contains("not found", StringComparison.OrdinalIgnoreCase));
         return new(false, notFound ? 9 : 2, errors, data);

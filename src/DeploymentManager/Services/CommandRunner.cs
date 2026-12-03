@@ -64,6 +64,21 @@ public sealed class CommandRunner
             CreateNoWindow = true,
             WorkingDirectory = cwd
         };
+        // A Windows npm.cmd shim cannot be launched as an executable with shell
+        // execution disabled. Run the same installed npm CLI through its Node host.
+        if (OperatingSystem.IsWindows() && Path.GetFileName(fileName).Equals("npm.cmd", StringComparison.OrdinalIgnoreCase))
+        {
+            var directories = Path.IsPathFullyQualified(fileName) ? new[] { Path.GetDirectoryName(fileName)! } :
+                (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(x => x.Trim().Trim('"')).Where(Path.IsPathFullyQualified);
+            var npmDirectory = directories.FirstOrDefault(dir => File.Exists(Path.Combine(dir, "npm.cmd")));
+            if (npmDirectory is null) throw new FileNotFoundException("Installed npm.cmd was not found.", fileName);
+            var npmCli = Path.Combine(npmDirectory, "node_modules", "npm", "bin", "npm-cli.js");
+            if (!File.Exists(npmCli)) throw new FileNotFoundException("Installed npm CLI was not found.", npmCli);
+            var node = Path.Combine(npmDirectory, "node.exe");
+            psi.FileName = File.Exists(node) ? node : EnvironmentService.ResolveExecutable("node.exe", @"C:\Program Files\nodejs\node.exe");
+            psi.Arguments = $"\"{npmCli}\" {arguments}";
+        }
         psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         psi.Environment["DOTNET_NOLOGO"] = "1";
         if (environment is not null)

@@ -49,20 +49,8 @@ public sealed record TechnologyPackagePlan(TechnologyBuildStrategy Strategy, boo
             };
             if(strategy==TechnologyBuildStrategy.Unsupported)return Block("No qualified package builder for this technology in this release.");
             var node=strategy==TechnologyBuildStrategy.NpmBrowserBuild||(strategy==TechnologyBuildStrategy.DotNetPublish&&source.RequiresNode);
-            // Classic project manifests that include JS build integration must
-            // not be treated as plain MSBuild web applications.
-            if(strategy==TechnologyBuildStrategy.ClassicMsBuild&&source.StartupProject is not null)
-            {
-                var projectText=SourceMetadata.ReadText(source.StartupProject,2*1024*1024);
-                if(new[]{"npm ","pnpm ","yarn ","ClientApp","package.json"}.Any(x=>projectText.Contains(x,StringComparison.OrdinalIgnoreCase)))
-                    return Block("Classic project has frontend build integration; a reviewed combined build contract is required.");
-            }
-            if(strategy==TechnologyBuildStrategy.ClassicWebSiteCompiler)
-            {
-                var bin=Path.Combine(technology.EntryRoot,"bin");
-                if(Directory.Exists(bin)&&Directory.EnumerateFileSystemEntries(bin).Any())
-                    return Block("Classic Web Site requires preexisting bin dependencies; explicit dependency staging is not yet implemented.");
-            }
+            // Classic Web Application targets own their build graph, including frontend Exec tasks.
+            // Web Site precompilation consumes the application's supplied bin references.
             string output="";
             if(node)
             {

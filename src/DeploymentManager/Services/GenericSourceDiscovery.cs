@@ -294,11 +294,8 @@ public static partial class GenericSourceDiscovery
         var graphBlocked=tech.Projects.Any(x=>x.RequiredReferenceProblems>0);
         var managerBlocked=package is not null&&package.Managers.Any(x=>x!="npm");
         var serverBlocked=package?.ServerEvidence==true;
-        // Preserve the established C# ASP.NET Core/npm engine boundary. Detection
-        // does not imply support for classic MSBuild, other languages, or JS hosts.
-        var ready=info.Language=="C#"&&major>0&&(!frontend.Required||frontend.Root is not null)&&!graphBlocked&&!managerBlocked&&!serverBlocked;
-        var detail=info.Language!="C#"?"Web language recognized; this build engine currently accepts C# web startup projects only.":
-            major==0?"Target framework cannot be established as a supported modern .NET target; SDK evaluation or an older-runtime build engine is required.":
+        var ready = major > 0 && (!frontend.Required || frontend.Root is not null) && !graphBlocked && !managerBlocked && !serverBlocked;
+        var detail=major==0?"A single supported target framework is required to select the build and runtime.":
             graphBlocked?"A required literal project reference is missing, excluded or outside the selected source. Select the complete source tree.":
             managerBlocked?"Non-npm or conflicting package-manager evidence detected; the current frontend build engine only supports npm.":
             serverBlocked?"Associated frontend has Node/SSR server indicators; a separate reviewed runtime contract is required.":frontend.Detail;

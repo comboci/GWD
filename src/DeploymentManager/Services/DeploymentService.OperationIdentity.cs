@@ -5,6 +5,7 @@ namespace GenericWeb.DeploymentManager.Services;
 public sealed partial class DeploymentService
 {
     private string? _operationManifestDigest;
+    private readonly AsyncLocal<string?> _standalonePublishOperation = new();
     private static string ReadOperationId(JsonElement receipt, bool pascalCase = false)
     {
         var current = pascalCase ? "OperationId" : "operationId";
@@ -22,6 +23,8 @@ public sealed partial class DeploymentService
     // missing application's commit, release version or product release manifest.
     private string RequirePublishOperationId()
     {
+        if (_standalonePublishOperation.Value is { } standalone && _iisAttempt is not { IsDisposed: false })
+            return standalone;
         if (_iisAttempt is not { IsDisposed: false, Resolved: false } attempt ||
             !Guid.TryParseExact(attempt.Id, "N", out _))
             throw new IOException("Publish integrity evidence requires the actual current operation identity.");

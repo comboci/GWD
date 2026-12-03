@@ -57,7 +57,10 @@ public sealed partial class WizardForm
         // Initialize captured state before registering handlers that call local functions.
         CancellationTokenSource? portRequest=null;
         IisPortSafety.Result? portEvidence=null;
+        Task? portTask = null;
+        (string TargetMode, string TargetHost, string Site, string Pool, int Port, string Host, string Ip)? portKey = null;
         bool blink=false;
+        bool renderedTargetFresh = false;
         CancellationTokenSource? inventoryRequest = null;
         bool applyingSiteChoice = false;
         bool targetEdited = false;
@@ -82,7 +85,7 @@ public sealed partial class WizardForm
             _profile.IisSiteSelection = "Existing";
             AppendLog("[IIS] Classic empty target prepared (NOT DEPLOYED).");
             await RefreshIisStatus();
-            if(advanced.Checked)await LoadSites();
+            if (advanced.Checked) await LoadSites(refreshPort: false);
         });
         recoveryReview.Click += async (_, _) =>
         {
@@ -117,40 +120,81 @@ public sealed partial class WizardForm
             finally { _operationRunning = false; recoveryReview.Enabled = true; UpdateNavigationState(); }
         };
         var portTimer = new System.Windows.Forms.Timer { Interval=900 };
-        var portPoll = new System.Windows.Forms.Timer { Interval=6000 };
         void RenderPort()
         {
             if(view.IsDisposed||status.IsDisposed||portEvidence is null)return;
-            UpdateStatusCard(status,"IIS / HTTP port "+_profile.HttpPort,portEvidence.Detail,!portEvidence.BlocksDeployment && FreshIisTarget);
+            renderedTargetFresh = FreshIisTarget;
+            UpdateStatusCard(status,"IIS / HTTP port "+_profile.HttpPort,portEvidence.Detail,!portEvidence.BlocksDeployment && renderedTargetFresh);
             if(status.Controls["StatusText"] is Label label)
             {
                 label.Text=portEvidence.BlocksDeployment?(portEvidence.Conflict?"PORT CONFLICT":"PORT CHECK BLOCKED"):portEvidence.Potential?"PORT WARNING":FreshIisTarget?"● Target verified":"PORT CHECKED — target not verified";
                 label.ForeColor=portEvidence.BlocksDeployment?(blink?Color.Firebrick:Color.DarkRed):portEvidence.Potential||!FreshIisTarget?Color.DarkOrange:Color.ForestGreen;
             }
         }
-        async Task CheckPortAsync()
+
+        // Page evidence is advisory. Reuse identical requests while editing;
+        // never poll netsh/AppCmd just because an ordinary URLACL warning remains.
+        (string TargetMode, string TargetHost, string Site, string Pool, int Port, string Host, string Ip) CurrentPortKey() =>
+            (_profile.TargetMode, _profile.TargetHost, _profile.SiteName, _profile.AppPoolName,
+                _profile.HttpPort, _profile.HostHeader, _profile.IisBindingIp);
+
+        Task CheckPortAsync(bool refresh = false)
         {
+            if (view.IsDisposed || view.Disposing) return Task.CompletedTask;
             UpdateStepIndicator();
+            var key = CurrentPortKey();
+            if (!refresh && portKey == key)
+            {
+                if (portTask is { IsCompleted: false }) return portTask;
+                if (portEvidence is not null) { RenderPort(); return Task.CompletedTask; }
+            }
             portRequest?.Cancel();
-            var request=new CancellationTokenSource();portRequest=request;
-            var profile=_profile.SnapshotForHealth();
+            var request = new CancellationTokenSource();
+            portRequest = request;
+            portKey = key;
+            portEvidence = null;
+            var profile = _profile.SnapshotForHealth();
+            UpdateStatusCard(status, "IIS / HTTP port " + profile.HttpPort, "Checking selected binding...", false);
+            portTask = CheckPortCoreAsync(profile, request);
+            return portTask;
+        }
+
+        async Task CheckPortCoreAsync(DeploymentProfile profile, CancellationTokenSource request)
+        {
+            bool Current() => ReferenceEquals(request, portRequest) && !request.IsCancellationRequested &&
+                !view.IsDisposed && !view.Disposing && _pageIndex == 3 && portKey == CurrentPortKey();
             try
             {
-                var evidence=await Task.Run(()=>new IisPortSafety(_runner).InspectAsync(profile,request.Token),request.Token);
-                if(!ReferenceEquals(request,portRequest)||request.IsCancellationRequested||view.IsDisposed||_pageIndex!=3||
-                    profile.IisBindingIp!=_profile.IisBindingIp||profile.HttpPort!=_profile.HttpPort||profile.HostHeader!=_profile.HostHeader||profile.SiteName!=_profile.SiteName||profile.AppPoolName!=_profile.AppPoolName)return;
-                portEvidence=evidence;RenderPort();
+                // Debounce keystrokes in host/IP/name fields; only the latest
+                // complete selection needs a new external read.
+                await Task.Delay(250, request.Token);
+                var evidence = await Task.Run(() => new IisPortSafety(_runner).InspectAsync(profile, request.Token), request.Token);
+                if (!Current()) return;
+                portEvidence = evidence;
+                RenderPort();
             }
-            catch(OperationCanceledException)when(request.IsCancellationRequested){}
-            catch(Exception ex)
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            catch (Exception ex)
             {
-                if(ReferenceEquals(request,portRequest)&&!view.IsDisposed){portEvidence=new(true,false,true,"Port inventory unavailable: "+SecretRedactor.Redact(ex.Message));RenderPort();}
+                if (Current())
+                {
+                    portEvidence = new(true, false, true, "Port inventory unavailable: " + SecretRedactor.Redact(ex.Message));
+                    RenderPort();
+                }
             }
-            finally{if(ReferenceEquals(request,portRequest))portRequest=null;request.Dispose();}
+            finally
+            {
+                if (ReferenceEquals(request, portRequest)) portRequest = null;
+                request.Dispose();
+            }
         }
-        portTimer.Tick+=(_,_)=>{blink=!blink;if(portEvidence?.BlocksDeployment==true)RenderPort();};
-        portPoll.Tick+=async(_,_)=>{if(portRequest is null&&!view.IsDisposed&&_pageIndex==3&&(portEvidence is null||portEvidence.BlocksDeployment||portEvidence.Potential))await CheckPortAsync();else if(!view.IsDisposed&&_pageIndex==3)RenderPort();};
-        view.Disposed+=(_,_)=>{portRequest?.Cancel();portTimer.Stop();portTimer.Dispose();portPoll.Stop();portPoll.Dispose();};
+        // The timer only refreshes presentation; it never invokes a process.
+        portTimer.Tick += (_, _) =>
+        {
+            blink = !blink;
+            if (portEvidence is not null && (portEvidence.BlocksDeployment || renderedTargetFresh != FreshIisTarget)) RenderPort();
+        };
+        view.Disposed += (_, _) => { portRequest?.Cancel(); portTimer.Stop(); portTimer.Dispose(); };
         async Task EditIisIdentityAsync()
         {
             if (applyingSiteChoice) return;
@@ -158,15 +202,15 @@ public sealed partial class WizardForm
             var site=view.TargetSite.Text.Trim();var pool=view.TargetPool.Text.Trim();
             if(site==_profile.SiteName&&pool==_profile.AppPoolName)return;
             _profile.SiteName=site;_profile.AppPoolName=pool;
-            InvalidateEnvironmentEvidence();UpdateNavigationState();await CheckPortAsync();
+            InvalidateIisSelectionEvidence();UpdateNavigationState();await CheckPortAsync();
         }
         view.TargetSite.TextChanged+=async(_,_)=>await EditIisIdentityAsync();
         view.TargetPool.TextChanged+=async(_,_)=>await EditIisIdentityAsync();
-        targetPort.ValueChanged += async (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.HttpPort = _profile.UseDefaultIisWebsite ? 80 : (int)targetPort.Value; UpdateNavigationState();await CheckPortAsync(); };
-        targetHost.TextChanged += async (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.HostHeader = _profile.UseDefaultIisWebsite ? string.Empty : targetHost.Text.Trim();await CheckPortAsync(); };
-        view.TargetRoot.TextChanged += (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.HostingRoot = view.TargetRoot.Text.Trim(); UpdateNavigationState(); };
-        view.TargetIp.TextChanged += async (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.IisBindingIp = view.TargetIp.Text.Trim(); await CheckPortAsync(); };
-        view.Authentication.SelectedIndexChanged += (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.IisAuthenticationMode = (string)view.Authentication.SelectedItem!; _healthMonitor.SubmitProfile(_profile); };
+        targetPort.ValueChanged += async (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.HttpPort = _profile.UseDefaultIisWebsite ? 80 : (int)targetPort.Value; InvalidateIisSelectionEvidence(); UpdateNavigationState(); await CheckPortAsync(); };
+        targetHost.TextChanged += async (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.HostHeader = _profile.UseDefaultIisWebsite ? string.Empty : targetHost.Text.Trim(); InvalidateIisSelectionEvidence(); UpdateNavigationState(); await CheckPortAsync(); };
+        view.TargetRoot.TextChanged += (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.HostingRoot = view.TargetRoot.Text.Trim(); InvalidateIisSelectionEvidence(); UpdateNavigationState(); };
+        view.TargetIp.TextChanged += async (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.IisBindingIp = view.TargetIp.Text.Trim(); InvalidateIisSelectionEvidence(); UpdateNavigationState(); await CheckPortAsync(); };
+        view.Authentication.SelectedIndexChanged += (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.IisAuthenticationMode = (string)view.Authentication.SelectedItem!; InvalidateIisSelectionEvidence(); UpdateNavigationState(); };
 
         // SelectionChangeCommitted is not raised when an inventory refresh selects a
         // ComboBox item. Use the same atomic profile/UI update for both paths.
@@ -208,7 +252,7 @@ public sealed partial class WizardForm
             }
             finally { applyingSiteChoice = false; }
 
-            if (changed) InvalidateEnvironmentEvidence();
+            if (changed) InvalidateIisSelectionEvidence();
             UpdateNavigationState();
             _ = CheckPortAsync();
         }
@@ -225,8 +269,10 @@ public sealed partial class WizardForm
                     targetPort.Enabled = targetHost.Enabled = view.TargetIp.Enabled = true;
                     view.TargetRoot.ReadOnly = false;
                 }
+                InvalidateIisSelectionEvidence();
                 UpdateNavigationState();
                 view.ApplySettings.Visible = false;
+                _ = CheckPortAsync();
                 return;
             }
             ApplySiteChoice(choice, explicitSelection: true);
@@ -242,12 +288,11 @@ public sealed partial class WizardForm
             if (MessageBox.Show(this, summary, "Confirm live IIS configuration", MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             await _deployment.ApplyExistingIisSettingsAsync(target, choice.Site, choice.Binding);
-            InvalidateEnvironmentEvidence();
+            InvalidateIisSelectionEvidence();
             await LoadSites();
-            await CheckPortAsync();
         });
-        portTimer.Start();portPoll.Start();
-        targetHealth.TextChanged += (_, _) => { _profile.HealthPath = targetHealth.Text.Trim(); _healthMonitor.SubmitProfile(_profile); };
+        portTimer.Start();
+        targetHealth.TextChanged += (_, _) => { _profile.HealthPath = targetHealth.Text.Trim(); InvalidateIisSelectionEvidence(); UpdateNavigationState(); };
         _content.Controls.Add(view);
         _=CheckPortAsync();
 
@@ -256,8 +301,12 @@ public sealed partial class WizardForm
             var result = await _environment.CheckIisAsync();
             if (view.IsDisposed || view.Disposing || status.IsDisposed || _pageIndex != 3) return;
             _iisState = result;
+            InvalidateIisSelectionEvidence();
+            portRequest?.Cancel();
+            portEvidence = null;
+            portKey = null;
             UpdateStatusCard(status, "IIS status", _iisState.Detail, _iisState.Installed);
-            if(_iisState.Installed)await CheckPortAsync();
+            if (_iisState.Installed) await CheckPortAsync(refresh: true);
             install.Enabled = !_iisState.Installed; advanced.Enabled = _iisState.Installed;
             view.CleanIis.Enabled = !IsRemoteTarget && _iisState.Installed;
             if (!_iisState.Installed) { advanced.Checked = false; management.Visible = false; }
@@ -266,14 +315,15 @@ public sealed partial class WizardForm
 
         grid.Disposed += (_, _) => inventoryRequest?.Cancel();
 
-        Task LoadSites()
+        Task LoadSites(bool refreshPort = true)
         {
-            var task = LoadSitesCore();
+            if (refreshPort) InvalidateIisSelectionEvidence();
+            var task = LoadSitesCore(refreshPort);
             _iisPageInventoryTask = task;
             return task;
         }
 
-        async Task LoadSitesCore()
+        async Task LoadSitesCore(bool refreshPort)
         {
             if (!_iisState.Installed || grid.IsDisposed || poolGrid.IsDisposed) return;
             inventoryRequest?.Cancel();
@@ -362,6 +412,7 @@ public sealed partial class WizardForm
                     lastIisCheck.Text = "Last checked: " + DateTime.Now.ToString("HH:mm:ss");
                 }
                 finally { grid.ResumeLayout(); poolGrid.ResumeLayout(); }
+                if (refreshPort && Current()) await CheckPortAsync(refresh: true);
             }
             catch (OperationCanceledException) when (request.IsCancellationRequested) { }
             catch (Exception ex)
@@ -389,12 +440,12 @@ public sealed partial class WizardForm
             .Select(r => (IisSiteInfo)r.Tag!).ToList();
 
         install.Click += async (_, _) => await BusyAsync(install, async () => { AppendLog("Enabling IIS features with DISM..."); await _environment.InstallIisAsync(); await RefreshIisStatus(); });
-        refresh.Click += async (_, _) => { await RefreshIisStatus(); if (advanced.Checked) await LoadSites(); };
+        refresh.Click += async (_, _) => { await RefreshIisStatus(); if (advanced.Checked) await LoadSites(refreshPort: false); };
         advanced.Checked = _iisState.Installed;
         advanced.CheckedChanged += async (_, _) => { if (_iisState.Installed && advanced.Checked) { management.Visible = true; await LoadSites(); } else management.Visible = false; };
         view.Disposed += (_, _) => { _iisPageInventoryTask = null; };
         // Start and retain the task synchronously so Next/Auto Deploy can join it.
-        if (_iisState.Installed) _ = LoadSites();
+        if (_iisState.Installed) _ = LoadSites(refreshPort: false);
         refreshSites.Click += async (_, _) => await LoadSites();
         IisAppPoolInfo? SelectedPool() => inventoryRequest is not null ? null : poolGrid.CurrentRow?.Tag as IisAppPoolInfo;
         startPool.Click += async (_, _) => { var x=SelectedPool(); if(x is null)return; await BusyAsync(startPool, async () => { await _environment.StartIisAppPoolAsync(x.Name); await LoadSites(); }); };

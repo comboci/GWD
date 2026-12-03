@@ -31,7 +31,7 @@ public sealed partial class WizardForm
             _profile.DeploymentLayout = choice.Layout;
             if (_profile.UseDefaultIisWebsite) { _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
             // Project-specific settings are written only by Save Project Profile.
-            if (changed) InvalidateEnvironmentEvidence();
+            if (changed) InvalidateIisSelectionEvidence();
             UpdateNavigationState();
         }, FlushDeferredSettingsSaves);
         view.PublishCurrent();

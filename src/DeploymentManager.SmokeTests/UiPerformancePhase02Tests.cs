@@ -34,6 +34,14 @@ internal static class UiPerformancePhase02Tests
         Check(rows.Count == 2 && alpha.AppPool == "PoolA" &&
             alpha.PhysicalPath == @"%SystemDrive%\Sites\A & Co" && beta.State == "Stopped",
             "IIS inventory exact root join, case, XML escaping and state");
+        var bindingRows = IisInventoryParser.ParseSiteBindings(sites);
+        Check(bindingRows.SequenceEqual(IisPortSafety.ParseBindings(rows)) &&
+            bindingRows.Single(b => b.Port == 80).Site == "Alpha & Co" &&
+            bindingRows.Single(b => b.Port == 443).State == "Stopped",
+            "Port-only inventory matches full XML binding projection without app/vdir queries");
+        Check(IisInventoryParser.ParseSiteBindings("<appcmd/>").Length == 0, "Empty port-only inventory");
+        Reject(() => IisInventoryParser.ParseSiteBindings("""<appcmd><SITE SITE.NAME="A" state="Started" bindings="http/*:80:"/><SITE SITE.NAME="a" state="Stopped" bindings="http/*:81:"/></appcmd>"""), "duplicate port inventory identities rejected");
+        Reject(() => IisInventoryParser.ParseSiteBindings("""<appcmd><SITE SITE.NAME="A" state="Started" bindings="http/invalid"/></appcmd>"""), "malformed HTTP binding rejected");
         var pools = IisInventoryParser.ParsePools("""<appcmd><APPPOOL APPPOOL.NAME="Pool A" state="Started"/><APPPOOL APPPOOL.NAME="Pool B" state="Stopped"/></appcmd>""");
         Check(pools.Count == 2 && pools.Single(x => x.Name == "Pool B").State == "Stopped", "IIS pool inventory");
         Check(IisInventoryParser.ParseSites("<appcmd/>", "<appcmd/>", "<appcmd/>").Count == 0, "IIS empty inventory");

@@ -11,7 +11,10 @@ public sealed class IisPortSafety(CommandRunner runner)
     public sealed record Result(bool BlocksDeployment,bool Conflict,bool Potential,string Detail);
     public sealed record Binding(string Site,string State,string Protocol,string Ip,int Port,string Host);
 
-    public static Binding[] ParseBindings(IEnumerable<IisSiteInfo> sites)
+    public static Binding[] ParseBindings(IEnumerable<IisSiteInfo> sites) =>
+        ParseBindingRows(sites.Select(site => (site.Name, site.State, site.Bindings)));
+
+    internal static Binding[] ParseBindingRows(IEnumerable<(string Name, string State, string Bindings)> sites)
     {
         var result=new List<Binding>();
         foreach(var site in sites)
@@ -62,13 +65,15 @@ public sealed class IisPortSafety(CommandRunner runner)
                 throw new IOException("Read-only inventory failed: "+args);
             return result.Output;
         }
-        var sites=IisInventoryParser.ParseSites(await Read(appcmd,"list site /xml"),await Read(appcmd,"list app /xml"),await Read(appcmd,"list vdir /xml"));
+        // Binding conflict checks need only site names, states and bindings.
+        // Pool/path ownership remains independently checked by the deploy engine.
+        var bindings = IisInventoryParser.ParseSiteBindings(await Read(appcmd, "list site /xml"));
         var reserved=await Read("netsh.exe","http show urlacl");
         var hasReservation=Regex.IsMatch(reserved,$@"https?://[^\s/]+:{profile.HttpPort}/",RegexOptions.IgnoreCase);
         var ip=IisEndpoint.BindingIp(profile);
         var listening=IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x=>x.Port==profile.HttpPort &&
             (ip=="*" || x.Address.Equals(IPAddress.Any) || x.Address.Equals(IPAddress.IPv6Any) || x.Address.Equals(IPAddress.Parse(ip.Trim('[',']')))));
-        var decision=Evaluate(profile.HttpPort,profile.SiteName,profile.HostHeader,ParseBindings(sites),listening,hasReservation,ip);
+        var decision=Evaluate(profile.HttpPort,profile.SiteName,profile.HostHeader,bindings,listening,hasReservation,ip);
         if(decision.Conflict&&listening)
         {
             // netstat ownership is supplementary; failure never converts a

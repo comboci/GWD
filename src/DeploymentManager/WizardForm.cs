@@ -1600,6 +1600,18 @@ public sealed partial class WizardForm : Form
         UpdateStepIndicator();
     }
 
+    // Editing an IIS binding or hosting folder invalidates target evidence,
+    // not the SDK/Node/runtime inventory for the same machine and source.
+    private void InvalidateIisSelectionEvidence()
+    {
+        CancelBackgroundVerification();
+        _iisAutoVerified = _deploymentLocationAutoVerified = false;
+        _verifiedIisTarget = null;
+        _verifiedLocation = null;
+        _iisTargetCheckedAt = _locationCheckedAt = 0;
+        UpdateStepIndicator();
+    }
+
     private void CancelEnvironmentScan()
     {
         var request = _environmentScanCts;
@@ -1638,7 +1650,9 @@ public sealed partial class WizardForm : Form
 
     private void StartBackgroundVerificationIfReady(bool allowNavigation = false)
     {
-        if (DirectDotNetCompile) return;
+        // The IIS page owns its explicit inventory/port queries. Do not start
+        // another full background target check for each field edit.
+        if (DirectDotNetCompile || _pageIndex == 3) return;
         if (!IsHandleCreated || IsDisposed || Disposing || _operationRunning || _dependencySyncRunning || _pageActionRunning ||
             (!allowNavigation && !CanNavigateInteractively()) ||
             !_navigationSourceReady || _navigationSourceKey != NavigationSourceKey() ||
@@ -2051,6 +2065,14 @@ public sealed partial class WizardForm : Form
             if (ReferenceEquals(inventory, _iisPageInventoryTask)) break;
         }
         if (_profile.UseDefaultIisWebsite) { _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
+        ct.ThrowIfCancellationRequested();
+        // Review may reuse a fresh exact navigation result. The actual engine
+        // still checks the live target under its lease before build/activation.
+        if (_pageIndex == 7 && FreshIisTarget)
+        {
+            AppendLog("[IIS][REUSE] Current navigation target verified; deployment preflight remains authoritative.");
+            return;
+        }
         var owner = _profile;
         var profile = owner.SnapshotForHealth();
         var key = CurrentIisKey();

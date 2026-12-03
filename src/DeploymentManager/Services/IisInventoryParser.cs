@@ -68,6 +68,12 @@ public static class IisInventoryParser
         return result;
     }
 
+    // Port-only projection deliberately does not pretend to establish a
+    // site's root application or physical-directory ownership.
+    public static IisPortSafety.Binding[] ParseSiteBindings(string xml) =>
+        IisPortSafety.ParseBindingRows(Index(Rows(xml, "SITE"), "SITE.NAME")
+            .Select(pair => (pair.Key, State(pair.Value), Attribute(pair.Value, "bindings"))));
+
     public static IReadOnlyList<string> ParseSiteNames(string xml)
         => Index(Rows(xml,"SITE"),"SITE.NAME").Keys.ToArray();
 

@@ -260,7 +260,7 @@ public sealed partial class WizardForm
 
     private void BuildSqlPage()
     {
-        if (_profile.DatabaseMode is DatabaseContract.Unknown or DatabaseContract.None)
+        if (_profile.DatabaseMode is DatabaseContract.Unknown or DatabaseContract.None or DatabaseContract.External)
         {
             BuildUnresolvedDatabasePage();
             return;
@@ -306,6 +306,21 @@ public sealed partial class WizardForm
         var databaseName = view.DatabaseName;
         var verifyDatabase = view.VerifyDatabase;
         var databaseState = view.DatabaseState;
+        var catalogs=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=320};
+        var listCatalogs=new Button{AutoSize=true,Text="List existing databases"};
+        body.Controls.Add(Wrap(listCatalogs,catalogs));
+        listCatalogs.Click+=async(_,_)=>await BusyAsync(listCatalogs,async()=>{
+            var fingerprint=_sql.Connections.Fingerprint(_profile);
+            var names=await _sql.ListUserDatabasesAsync(_profile.SnapshotForHealth());
+            if(catalogs.IsDisposed || fingerprint!=_sql.Connections.Fingerprint(_profile))return;
+            catalogs.Items.Clear();catalogs.Items.AddRange(names.Cast<object>().ToArray());
+            if(names.Count>0)catalogs.DroppedDown=true;
+        });
+        catalogs.SelectionChangeCommitted+=(_,_)=>{
+            if(catalogs.SelectedItem is not string name)return;
+            _profile.DatabaseCreationPolicy=_profile.DatabaseCreationDirectory=_profile.DatabaseCreationName=_profile.DatabaseCreationInstance="";
+            databaseName.Text=name;
+        };
         var invalidatePlacement=AddSqlPlacementControls(body);
         var key = new TextBox { Name = "DatabaseConnectionKey", Text = _profile.ConnectionStringName, Width = 350 };
         var server = new TextBox { Name = "DatabaseServer", Text = _profile.SqlInstance, Width = 500 };

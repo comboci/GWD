@@ -44,7 +44,7 @@ public sealed partial class DeploymentService
         profile.WorkspaceRoot, profile.DeploymentRepositoryFolder, profile.DeploymentRoot, profile.BackupRoot, profile.PersistentDataRoot, profile.ApplicationBackupRoot,
         profile.RecoveryBackupRoot, profile.DatabaseBackupRoot,
         profile.DatabaseName, profile.SqlInstance, profile.UseWindowsAuthentication, profile.SqlUserName,
-        profile.DatabaseMode, profile.DatabaseProvider, profile.ConnectionStringName, profile.DatabaseFilePath,
+        profile.DatabaseMode, profile.DatabaseProvider, profile.ConnectionStringName, profile.ExternalConnectionTarget, profile.DatabaseFilePath,
         profile.DatabaseCreationDirectory, profile.DatabaseCreationPolicy,
         profile.PreserveProductionFiles, profile.PreserveProductionDirectories,
         profile.DataProtectionKeyRingPath, profile.DataProtectionRequiresUserProfile,

@@ -274,6 +274,7 @@ public sealed partial class DeploymentService
     // the same attempt lease and snapshot implementation as deployment.
     public async Task<string> CreateRecoveryPointNowAsync(DeploymentProfile selection,CancellationToken ct=default)
     {
+        if(selection.DatabaseMode==DatabaseContract.External)throw new IOException("Coordinated backup has no snapshot adapter for this external database provider.");
         if(_iisAttempt is {IsDisposed:false})throw new IOException("Recovery point cannot run during another deployment.");
         var profile=selection.SnapshotForHealth();
         profile.BuildMode="Full IIS Deploy";

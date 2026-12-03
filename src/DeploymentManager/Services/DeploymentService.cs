@@ -179,6 +179,8 @@ public sealed partial class DeploymentService
     public async Task ValidateIisPreflightAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
         ValidateDeploymentPaths(profile);
+        if (profile.DatabaseMode == DatabaseContract.External && _automaticRecoveryBackupForAttempt)
+            throw new IOException("Coordinated snapshots are unavailable for this external provider. Review the recovery policy before deployment.");
         // BeginIisAttempt resets backup ownership; a repeated preflight within
         // this attempt must not discard an already verified rollback receipt.
         IisStage("PREFLIGHT", "RUNNING");
@@ -530,7 +532,7 @@ public sealed partial class DeploymentService
             profile.SiteName, profile.AppPoolName, profile.HostingRoot, profile.DeploymentLayout,
             profile.HttpPort, profile.HostHeader, profile.IisBindingIp, profile.IisAuthenticationMode, profile.HealthPath,
             profile.UseDefaultIisWebsite, profile.SqlInstance, profile.DatabaseName,
-            profile.DatabaseMode, profile.DatabaseProvider, profile.ConnectionStringName, profile.DatabaseFilePath,
+            profile.DatabaseMode, profile.DatabaseProvider, profile.ConnectionStringName, profile.ExternalConnectionTarget, profile.DatabaseFilePath,
             profile.DatabaseCreationDirectory, profile.DatabaseCreationPolicy,
             profile.UseWindowsAuthentication, profile.SqlUserName,
             profile.DependencyResolutionMode, profile.OfflineBuild,
@@ -4670,7 +4672,8 @@ public sealed partial class DeploymentService
                     throw new IOException("Selected published connection must be a string.");
                 if(profile.DatabaseMode==DatabaseContract.Local)
                     _=DatabaseContract.RewriteLocalConnection(value,profile);
-                else DatabaseContract.RequireSqlConnectionTemplate(value);
+                else if (DatabaseContract.NeedsSql(profile)) DatabaseContract.RequireSqlConnectionTemplate(value);
+                else if (string.IsNullOrWhiteSpace(value) && profile.ExternalConnectionTarget.Length==0) throw new IOException("External connection is empty.");
             }
             plans.Add(new(path,node,strings,keys,original));
         }
@@ -4684,6 +4687,7 @@ public sealed partial class DeploymentService
     public void WriteConnectionString(string publishFolder, DeploymentProfile profile)
     {
         var plans=InspectPublishedConnectionSettings(publishFolder,profile);
+        if (profile.DatabaseMode == DatabaseContract.External && profile.ExternalConnectionTarget.Length==0) return; // Existing provider owns its connection options.
         // Compute all values first; failed provider validation cannot partially
         // change the base/Production pair. Individual renames are atomic, not
         // a multi-file transaction; a later I/O failure enters normal recovery.
@@ -4691,7 +4695,7 @@ public sealed partial class DeploymentService
             foreach(var key in plan.Keys)
                 plan.Strings[key]=profile.DatabaseMode==DatabaseContract.Local
                     ?DatabaseContract.RewriteLocalConnection(plan.Strings[key]?.GetValue<string>()??"",profile)
-                    :_sql.BuildConnectionString(profile);
+                    :profile.DatabaseMode==DatabaseContract.External ? profile.ExternalConnectionTarget : _sql.BuildConnectionString(profile);
         foreach(var plan in plans)
             if(SourceMetadata.ReadText(plan.Path,2*1024*1024)!=plan.Original)
                 throw new IOException("Published connection settings changed after inspection.");

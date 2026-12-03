@@ -27,12 +27,12 @@ public sealed partial class WizardForm
             var fingerprint = _sql.Connections.Fingerprint(_profile);
             if (_operationRunning) SetDeploymentWork("Verifying SQL password recovery eligibility");
             AppendLog("[SQL][RESET] Selected local SA login rejected (SQL " + error.ProviderNumber +
-                "); verifying exact instance, Mixed Mode and Windows sysadmin access before offering timed reset.");
+                "); verifying exact instance, Mixed Mode and Windows sysadmin access before offering manual reset.");
             await Task.Run(() => _sql.ValidateTimedSaResetAsync(instance, ct), ct);
             ct.ThrowIfCancellationRequested();
             if (fingerprint != _sql.Connections.Fingerprint(_profile))
                 throw new OperationCanceledException("SQL configuration changed; no password was changed.");
-            if (_operationRunning) SetDeploymentWork("SQL password recovery confirmation (10 seconds)");
+            if (_operationRunning) SetDeploymentWork("SQL password recovery confirmation");
             using var dialog = new SqlPasswordResetForm(instance, _profile.DatabaseName, GenerateStrongPassword,
                 _profile.SqlPassword, ct);
             if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -48,9 +48,7 @@ public sealed partial class WizardForm
 
             var password = dialog.SelectedPassword;
             SecretRedactor.Register(password);
-            AppendLog(dialog.AcceptedByTimeout
-                ? "[SQL][RESET] 10-second countdown elapsed; applying the selected generated/edited candidate."
-                : "[SQL][RESET] Reset now confirmed by the operator.");
+            AppendLog("[SQL][RESET] Reset now confirmed by the operator.");
             if (_operationRunning) SetDeploymentWork("Resetting selected local SQL password");
             AppendLog("[SQL][RESET] Applying selected replacement password to the verified local SA login (password redacted).");
             try

@@ -468,6 +468,17 @@ END;";
         catch (Exception ex) { Connections.Invalidate(profile, ex.Message, fingerprint); throw; }
     }
 
+    internal async Task<List<string>> ListUserDatabasesAsync(DeploymentProfile profile,CancellationToken ct=default)
+    {
+        await using var master=await Connections.OpenAsync(profile,"master",ct);
+        await using var query=master.CreateCommand();
+        query.CommandText="SELECT name FROM sys.databases WHERE database_id > 4 AND source_database_id IS NULL AND is_read_only = 0 AND state = 0 AND HAS_DBACCESS(name) = 1 ORDER BY name";
+        await using var reader=await query.ExecuteReaderAsync(ct);
+        var result=new List<string>();
+        while(await reader.ReadAsync(ct)) result.Add(reader.GetString(0));
+        return result;
+    }
+
     public sealed record DatabasePlacement(bool Exists,string[] Files,string DefaultDataPath,string DefaultLogPath);
 
     public static bool HasCreationSelection(DeploymentProfile profile) =>

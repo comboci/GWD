@@ -34,7 +34,7 @@ public sealed partial class DeploymentService
     private static string ClassicDatabaseBinding(DeploymentProfile p)
         =>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[]{
             p.DatabaseMode,p.DatabaseProvider,p.ConnectionStringName,p.SqlInstance,p.DatabaseName,p.DatabaseFilePath,
-            p.UseWindowsAuthentication?"Windows":"Other"}))));
+            p.ExternalConnectionTarget,p.UseWindowsAuthentication?"Windows":"Other"}))));
 
     private void RequireClassicProfile(DeploymentProfile profile)
     {
@@ -88,17 +88,20 @@ public sealed partial class DeploymentService
 
     // Only read-only checks: the generic SQL preparation can create DBs, grant
     // db_owner, or change runtime credentials; none of those is permitted here.
-    internal async Task<DatabaseLifecycle.Placement> RequireClassicDatabaseAsync(DeploymentProfile profile,CancellationToken ct=default)
+    internal async Task<DatabaseLifecycle.Placement> RequireClassicDatabaseAsync(DeploymentProfile profile,CancellationToken ct=default,string? publishedFolder=null)
     {
         DatabaseContract.RequireSelection(profile);
         if(profile.BuildMode=="Fast Local Test"||profile.DatabaseMode==DatabaseContract.None)
             return new(false,"Classic database provisioning not applicable.");
+        if(profile.DatabaseMode==DatabaseContract.External || profile.DatabaseProvider=="Access")
+            return new(true,await DatabaseProviderProbe.VerifyAsync(profile,publishedFolder,ct,verifyPublished:publishedFolder is not null));
         if(profile.DatabaseMode==DatabaseContract.Local)
         {
             var file=DatabaseContract.RequireExistingLocalFile(profile);
             DeploymentPathSafety.RequireSeparate(Path.GetDirectoryName(file)!,Path.Combine(profile.DeploymentRoot,"Staging"));
             DeploymentPathSafety.RequireSeparate(Path.GetDirectoryName(file)!,Path.Combine(profile.DeploymentRoot,"BuildPackages"));
-            return new(true,"Existing external SQLite/Access file checked; matching x64 provider and application-pool access must already be configured.");
+            await Task.Run(()=>SqliteSnapshotIntegrity.OpenExistingReadOnly(file),ct);
+            return new(true,"Existing SQLite database opened read-only.");
         }
         if(!DatabaseContract.NeedsSql(profile)||!profile.UseWindowsAuthentication||
             SqlServerService.LocalSaRecoveryInstance(profile.SqlInstance) is null||string.IsNullOrWhiteSpace(profile.ConnectionStringName))

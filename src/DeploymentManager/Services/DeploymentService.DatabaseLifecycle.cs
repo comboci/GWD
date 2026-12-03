@@ -31,13 +31,15 @@ public sealed partial class DeploymentService
         if(_classicActivation is not null||File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
         {
             RequireCurrentClassicRelease(profile,publishFolder,staging:false,ct);
-            await RequireClassicDatabaseAsync(profile,ct);
+            await RequireClassicDatabaseAsync(profile,ct,_configuredPublishFolder);
             _runner.Report("[DATABASE] Classic web.config already bound in verified staging; existing database checked without creation, grants or schema mutation.");
             return;
         }
         // Validate the complete published configuration pair before SQL
         // creation/grants. Do not write unverified runtime credentials.
         _=InspectPublishedConnectionSettings(publishFolder,profile);
+        if(profile.DatabaseMode==DatabaseContract.External || profile.DatabaseProvider=="Access")
+            await DatabaseProviderProbe.VerifyAsync(profile,publishFolder,ct);
         if(!DatabaseContract.NeedsSql(profile))WriteConnectionString(publishFolder,profile);
         await DatabaseLifecycle.PrepareAsync(profile,_sql,ct);
         if(DatabaseContract.NeedsSql(profile))WriteConnectionString(publishFolder,profile);
@@ -49,11 +51,11 @@ public sealed partial class DeploymentService
         if(_classicActivation is not null||File.Exists(Path.Combine(profile.HostingRoot,ClassicReleaseManifest)))
         {
             RequireCurrentClassicRelease(profile,profile.HostingRoot,staging:false,ct);
-            await RequireClassicDatabaseAsync(profile,ct);
+            await RequireClassicDatabaseAsync(profile,ct,_configuredPublishFolder);
             _runner.Report("[DATABASE][POST-START] Existing classic database selection verified; application schema and data rollback are not asserted.");
             return;
         }
-        var detail=await DatabaseLifecycle.VerifyAfterStartupAsync(profile,_sql,ct);
+        var detail=await DatabaseLifecycle.VerifyAfterStartupAsync(profile,_sql,ct,_configuredPublishFolder);
         _runner.Report("[DATABASE][POST-START] "+detail);
     }
 }

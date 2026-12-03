@@ -39,6 +39,27 @@ public static class SqliteSnapshotIntegrity
     private static extern void sqlite3_progress_handler(IntPtr db,int instructions,ProgressCallback callback,IntPtr state);
     private static byte[] Utf8(string s)=>Encoding.UTF8.GetBytes(s+"\0");
 
+    internal static void OpenExistingReadOnly(string path)
+    {
+        IntPtr db = IntPtr.Zero, statement = IntPtr.Zero;
+        try
+        {
+            // SQLITE_OPEN_READONLY, no URI interpretation or create flag. Let SQLite
+            // use normal locks and see committed WAL data on a live database.
+            if (sqlite3_open_v2(Utf8(DeploymentPathSafety.Normalize(path)), out db, 1, IntPtr.Zero) != Ok ||
+                sqlite3_prepare_v2(db, Utf8("PRAGMA schema_version"), -1, out statement, IntPtr.Zero) != Ok ||
+                statement == IntPtr.Zero || sqlite3_step(statement) != Row)
+                throw new IOException("Windows SQLite could not read schema metadata from the existing database.");
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        { throw new IOException("The Windows SQLite reader is unavailable.", ex); }
+        finally
+        {
+            if (statement != IntPtr.Zero) sqlite3_finalize(statement);
+            if (db != IntPtr.Zero) sqlite3_close(db);
+        }
+    }
+
     public static void Verify(string snapshot,CancellationToken ct=default)
     {
         snapshot=DeploymentPathSafety.Normalize(snapshot);

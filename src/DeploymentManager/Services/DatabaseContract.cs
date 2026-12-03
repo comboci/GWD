@@ -11,17 +11,19 @@ namespace GenericWeb.DeploymentManager.Services;
 
 public static class DatabaseContract
 {
-    public const string SqlServer="SQL Server", Local="Local Database", None="No Database", Unknown="Unknown";
+    public const string SqlServer="SQL Server", Local="Local Database", None="No Database", Unknown="Unknown", External="Other provider";
     public sealed record Detection(string Mode,string Provider,string Key,string Name,string SuggestedFile,string Detail,string SqlInstance="",bool? IntegratedSecurity=null,string SqlUser="");
     public static bool NeedsSql(DeploymentProfile p)=>p.DatabaseMode==SqlServer;
 
     public static void ValidateMode(DeploymentProfile p)
     {
-        if(p.DatabaseMode is not (SqlServer or Local or None or Unknown))throw new InvalidDataException("Unknown database mode value.");
-        if(p.DatabaseProvider is not ("" or "SqlServer" or "SQLite" or "Access"))throw new InvalidDataException("Unsupported database provider.");
+        if(p.DatabaseMode is not (SqlServer or Local or None or Unknown or External))throw new InvalidDataException("Unknown database mode value.");
+        if(p.DatabaseMode!=External && p.DatabaseProvider is not ("" or "SqlServer" or "SQLite" or "Access"))throw new InvalidDataException("Unsupported database provider.");
         if(p.DatabaseMode==Local && p.DatabaseProvider is not ("SQLite" or "Access"))throw new InvalidDataException("Select SQLite or Access for a local database.");
         if(p.DatabaseMode==SqlServer&&p.DatabaseProvider is not ("" or "SqlServer"))
             throw new InvalidDataException("SQL Server mode conflicts with the selected provider.");
+        if(p.ExternalConnectionTarget.Length>0) ValidateExternalTarget(p.DatabaseMode,p.DatabaseProvider,p.ExternalConnectionTarget);
+        if(p.DatabaseMode==External && !IsProviderName(p.DatabaseProvider))throw new InvalidDataException("Enter the database provider invariant name.");
         if(p.DatabaseMode==None&&p.DatabaseProvider!="")
             throw new InvalidDataException("No Database mode requires an empty provider.");
     }
@@ -40,13 +42,20 @@ public static class DatabaseContract
         return JsonDocument.Parse(SourceMetadata.ReadText(path,2*1024*1024),
             new JsonDocumentOptions{AllowTrailingCommas=true,CommentHandling=JsonCommentHandling.Skip,MaxDepth=32});
     }
+    internal static bool IsProviderName(string value) => !string.IsNullOrWhiteSpace(value) &&
+        Regex.IsMatch(value, @"\A[A-Za-z][A-Za-z0-9._-]{0,127}\z");
+    internal static bool IsAccessEngine(string value) =>
+        new[]{"Microsoft.ACE.OLEDB.12.0","Microsoft.ACE.OLEDB.16.0","Microsoft.Jet.OLEDB.4.0"}.Contains(value,StringComparer.OrdinalIgnoreCase);
     private static string Provider(string value)=>value.Trim().ToLowerInvariant() switch
     {
         "sqlserver" or "sql server" or "system.data.sqlclient" or "microsoft.data.sqlclient" =>"SqlServer",
         "sqlite" or "microsoft.data.sqlite" or "system.data.sqlite" =>"SQLite",
         "access" or "mdb" or "oledb" or "ace" or "jet" or "system.data.oledb" =>"Access",
         "none" or "no database" =>"None",
-        _=>""
+        "postgresql" or "npgsql"=>"Npgsql",
+        "mysql" or "mysql.data.mysqlclient"=>"MySql.Data.MySqlClient",
+        "odbc" or "system.data.odbc"=>"System.Data.Odbc",
+        _=>IsProviderName(value.Trim()) ? value.Trim() : ""
     };
     private static bool FileExtensionMatches(string path,string provider)=>provider=="SQLite"?
         new[]{".db",".sqlite",".sqlite3",".db3"}.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase):
@@ -122,7 +131,12 @@ public static class DatabaseContract
                 result.Add("SqlServer");
             if(Matches("Microsoft.EntityFrameworkCore.Sqlite")||Matches("Microsoft.Data.Sqlite")||Matches("System.Data.SQLite"))
                 result.Add("SQLite");
-            if(Matches("System.Data.OleDb"))result.Add("Access");
+            if(Matches("System.Data.OleDb"))result.Add("System.Data.OleDb");
+            if(Matches("Npgsql"))result.Add("Npgsql");
+            if(Matches("MySqlConnector"))result.Add("MySqlConnector");
+            if(Matches("MySql.Data"))result.Add("MySql.Data.MySqlClient");
+            if(Matches("Oracle.ManagedDataAccess"))result.Add("Oracle.ManagedDataAccess.Client");
+            if(Matches("System.Data.Odbc"))result.Add("System.Data.Odbc");
         }
         while(pending.TryDequeue(out var path))
         {
@@ -163,7 +177,66 @@ public static class DatabaseContract
         return result;
     }
 
-    public static Detection Detect(string root,string? project)
+    private static void ReadSettings(string directory, Dictionary<string,string> settings, Dictionary<string,string> providers)
+    {
+        foreach(var name in new[]{"appsettings.json","appsettings.Production.json"})
+        {
+            var path=Path.Combine(directory,name);
+            if(!SourceMetadata.OptionalFile(path))continue;
+            using var doc=ReadJson(path);
+            if(doc.RootElement.ValueKind!=JsonValueKind.Object)
+                throw new InvalidDataException("Application settings must be an object.");
+            if(!Has(doc.RootElement,"ConnectionStrings",out var strings))continue;
+            if(strings.ValueKind!=JsonValueKind.Object)
+                throw new InvalidDataException("ConnectionStrings must be an object.");
+            var entries=strings.EnumerateObject().ToArray();
+            if(entries.GroupBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Any(g=>g.Count()>1))
+                throw new InvalidDataException("Duplicate connection string keys.");
+            foreach(var property in entries)
+            {
+                if(property.Value.ValueKind!=JsonValueKind.String)
+                    throw new InvalidDataException("Non-string connection setting.");
+                settings[property.Name]=property.Value.GetString()??"";
+            }
+        }
+        var webConfig=Path.Combine(directory,"web.config");
+        if(SourceMetadata.OptionalFile(webConfig))ReadWebConnections(webConfig,settings,providers);
+    }
+
+    internal static Dictionary<string,string> Connections(DeploymentProfile profile, string? folder = null)
+    {
+        if (folder == null)
+        {
+            folder = profile.BuildMode == "Prepared IIS Publish" ? profile.ReadyPublishFolder : profile.SourceFolder;
+            if (profile.BuildMode != "Prepared IIS Publish" && !string.IsNullOrWhiteSpace(profile.ApiProjectPath))
+            {
+                var project = DeploymentPathSafety.Normalize(profile.ApiProjectPath);
+                if (!DeploymentPathSafety.Contains(DeploymentPathSafety.Normalize(folder), project))
+                    throw new IOException("Startup project is outside the selected source.");
+                folder = Path.GetDirectoryName(project)!;
+            }
+        }
+        var values = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        ReadSettings(DeploymentPathSafety.Normalize(folder), values, new(StringComparer.OrdinalIgnoreCase));
+        return values;
+    }
+
+    internal static string SelectedConnection(DeploymentProfile profile, string? folder = null, bool verifyPublished = false)
+    {
+        if (!Connections(profile,folder).TryGetValue(profile.ConnectionStringName,out var value))
+            throw new IOException("Selected connection key is missing or empty.");
+        if (profile.DatabaseMode==External && profile.ExternalConnectionTarget.Length>0)
+        {
+            ValidateExternalTarget(profile.DatabaseMode,profile.DatabaseProvider,profile.ExternalConnectionTarget);
+            if (verifyPublished && !string.Equals(value,profile.ExternalConnectionTarget,StringComparison.Ordinal))
+                throw new IOException("Published external connection differs from the selected target.");
+            return profile.ExternalConnectionTarget;
+        }
+        if(string.IsNullOrWhiteSpace(value))throw new IOException("Selected connection is empty.");
+        return value;
+    }
+
+    public static Detection Detect(string root,string? project,string? selectedKey=null)
     {
         var unknown=new Detection(Unknown,"","","","","No authoritative database declaration; select the database type explicitly. An empty connection string is not proof of no database.");
         if(!Directory.Exists(root))return unknown;
@@ -198,34 +271,19 @@ public static class DatabaseContract
             // Only inspect the selected startup directory (or selected publish/
             // website root). Repository-level settings are not automatically
             // inherited by a nested ASP.NET startup application.
-            foreach(var name in new[]{"appsettings.json","appsettings.Production.json"})
-            {
-                var path=Path.Combine(directory,name);
-                if(!SourceMetadata.OptionalFile(path))continue;
-                using var doc=ReadJson(path);
-                if(doc.RootElement.ValueKind!=JsonValueKind.Object)
-                    return unknown with{Detail="Application settings must be an object."};
-                if(!Has(doc.RootElement,"ConnectionStrings",out var strings))continue;
-                if(strings.ValueKind!=JsonValueKind.Object)
-                    return unknown with{Detail="ConnectionStrings must be an object; production override cannot be inferred."};
-                var entries=strings.EnumerateObject().ToArray();
-                if(entries.GroupBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Any(g=>g.Count()>1))
-                    return unknown with{Detail="Duplicate case-insensitive connection string keys in application settings."};
-                foreach(var property in entries)
-                {
-                    if(property.Value.ValueKind!=JsonValueKind.String)
-                        return unknown with{Detail="Non-string connection setting requires explicit review; base values are not reused."};
-                    settings[property.Name]=property.Value.GetString()??"";
-                }
-            }
-            var webConfig=Path.Combine(directory,"web.config");
-            if(SourceMetadata.OptionalFile(webConfig))ReadWebConnections(webConfig,settings,providers);
+            ReadSettings(directory,settings,providers);
             if(declaredKey.Length>0&&settings.Count>0&&!settings.ContainsKey(declaredKey))
                 return unknown with{Detail="Declared connection key is missing from selected startup configuration."};
+            if (!string.IsNullOrWhiteSpace(selectedKey))
+            {
+                if (declaredKey.Length > 0 && !declaredKey.Equals(selectedKey,StringComparison.OrdinalIgnoreCase))
+                    return unknown with { Detail = "Selected key conflicts with the deployment manifest." };
+                declaredKey = selectedKey;
+            }
             var dependencies=ReadProviderDependencies(root,project);
             var sqlDependency=dependencies.Contains("SqlServer");
             var sqliteDependency=dependencies.Contains("SQLite");
-            var accessDependency=dependencies.Contains("Access");
+            var accessDependency=dependencies.Contains("System.Data.OleDb");
             var found=new List<Detection>();
             var configuredCount=0;
             foreach(var entry in settings)
@@ -233,16 +291,27 @@ public static class DatabaseContract
                 if(declaredKey.Length>0&&!entry.Key.Equals(declaredKey,StringComparison.OrdinalIgnoreCase))continue;
                 if(string.IsNullOrWhiteSpace(entry.Value))continue;
                 configuredCount++;
+                var cs=new DbConnectionStringBuilder{ConnectionString=entry.Value};
                 var explicitProvider="";
                 if(providers.TryGetValue(entry.Key,out var providerName))
                 {
                     explicitProvider=Provider(providerName);
-                    if(explicitProvider is not ("SqlServer" or "SQLite" or "Access"))
+                    if(providerName.Equals("System.Data.OleDb",StringComparison.OrdinalIgnoreCase) &&
+                        (!cs.TryGetValue("Provider",out var engine) || !IsAccessEngine(Convert.ToString(engine)??"")))
+                        explicitProvider="System.Data.OleDb";
+                    if(explicitProvider.Length==0)
                         return unknown with{Detail="Unsupported explicit database provider; review the connection configuration."};
                     if(declared.Length>0&&declared!=explicitProvider)
                         return unknown with{Detail="Declared database provider conflicts with web.config providerName."};
                 }
-                var cs=new DbConnectionStringBuilder{ConnectionString=entry.Value};
+                var other = explicitProvider.Length > 0 ? explicitProvider : declared;
+                if (other.Length == 0 && cs.ContainsKey("DSN")) other = "System.Data.Odbc";
+                if (other.Length == 0 && dependencies.Count == 1 && !accessDependency) other = dependencies.Single();
+                if (other.Length > 0 && other is not ("None" or "SqlServer" or "SQLite" or "Access"))
+                {
+                    found.Add(new(External,other,entry.Key,"","","External database provider declared: "+other));
+                    continue;
+                }
                 var fileKeys=cs.Keys.Cast<string>().Count(k=>new[]{"Data Source","DataSource","Filename","File Name"}.Contains(k,StringComparer.OrdinalIgnoreCase));
                 if(fileKeys>1)return unknown with{Detail="Ambiguous data-source aliases in a configured connection string."};
                 var data=DataSource(cs);
@@ -251,7 +320,7 @@ public static class DatabaseContract
                 var sqlMarkers=new[]{"Initial Catalog","Database","Integrated Security","Trusted_Connection","User ID","UID","Server","Address","Addr","Network Address"}
                     .Any(k=>cs.ContainsKey(k));
                 var isAccess=cs.TryGetValue("Provider",out var provider)&&Convert.ToString(provider) is string p&&
-                    (p.Contains("ACE.OLEDB",StringComparison.OrdinalIgnoreCase)||p.Contains("Jet.OLEDB",StringComparison.OrdinalIgnoreCase));
+                    IsAccessEngine(p);
                 var sqlSpecific=new[]{"Initial Catalog","Integrated Security","Trusted_Connection"}
                     .Any(k=>cs.ContainsKey(k));
                 if(isAccess)
@@ -263,7 +332,8 @@ public static class DatabaseContract
                 }
                 else if((explicitProvider is "" or "SQLite") && !sqlMarkers&&FileExtensionMatches(data,"SQLite"))
                 {
-                    if(explicitProvider=="SQLite"||declared=="SQLite"||sqliteDependency)
+                    if(explicitProvider=="SQLite"||declared=="SQLite"||sqliteDependency||
+                        new[]{".sqlite",".sqlite3"}.Contains(Path.GetExtension(data),StringComparer.OrdinalIgnoreCase))
                         found.Add(new(Local,"SQLite",entry.Key,"",data,"SQLite provider and file connection detected."));
                     // A file-shaped connection must not fall through to the SQL
                     // parser, which also accepts a Data Source parameter.
@@ -281,7 +351,7 @@ public static class DatabaseContract
                 }
             }
             if(declared=="None")
-                return found.Count==0&&settings.Count==0&&!sqlDependency&&!sqliteDependency&&!accessDependency?
+                return found.Count==0&&settings.Count==0&&dependencies.Count==0?
                     new(None,"","","","","Explicit manifest declares no database."):unknown with{Detail="No-database declaration conflicts with connection or provider evidence."};
             if(configuredCount>1)return unknown with{Detail="Multiple configured database connections; select the intended connection key explicitly."};
             if(found.Count==1&&(declared.Length==0||found[0].Provider==declared))return found[0];
@@ -295,14 +365,18 @@ public static class DatabaseContract
             // A single provider dependency can guide first installation, but
             // an empty configuration is never proof of an existing database.
             var suggestedKey=settings.Count==1?settings.Keys.Single():"";
+            if(declaredKey.Length>0 && declared.Length>0 && declared is not ("SqlServer" or "SQLite" or "Access" or "None"))
+                return new(External,declared,declaredKey,"","","Provider declared; verify an existing named connection.");
             if(declared.Length>0)
                 return unknown with{Detail="Explicit provider declaration lacks a usable connection key; do not infer a different provider."};
+            if(dependencies.Count>1)return unknown with{Detail="Multiple provider dependencies; select a connection key."};
             if(sqlDependency&&!sqliteDependency&&!accessDependency)
                 return new(SqlServer,"SqlServer",suggestedKey,"","","SQL Server dependency detected; connection and database must be established.");
             if(sqliteDependency&&!sqlDependency&&!accessDependency)
                 return new(Local,"SQLite",suggestedKey,"","","SQLite dependency detected; select the database file and confirm schema initialization if necessary.");
             if(accessDependency&&!sqlDependency&&!sqliteDependency)
-                return new(Local,"Access",suggestedKey,"","","Access dependency detected; select an existing database file.");
+                return new(External,"System.Data.OleDb",suggestedKey,"","","OLE DB dependency detected; select the actual driver and connection.");
+            if(dependencies.Count==1)return new(External,dependencies.Single(),suggestedKey,"","","Provider dependency detected. Verify the selected connection.");
             return unknown;
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or XmlException or ArgumentException or InvalidOperationException)
@@ -313,6 +387,7 @@ public static class DatabaseContract
     {
         if(preserve && (p.DatabaseSelectionSource.Length==0||p.DatabaseSelectionSource==source) && p.DatabaseMode!=Unknown)return;
         p.SqlPassword="";p.SqlCredentialConfigured=false;
+        p.ExternalConnectionTarget="";
         p.DatabaseMode=d.Mode;p.DatabaseProvider=d.Provider;p.ConnectionStringName=d.Key;p.DatabaseName=d.Name;
         p.DatabaseFilePath="";p.DatabaseCreationPolicy="";p.DatabaseCreationDirectory="";p.DatabaseCreationInstance="";p.DatabaseCreationName="";
         p.DatabaseSelectionSource=source;
@@ -325,8 +400,58 @@ public static class DatabaseContract
         if(d.Mode==Local&&Path.IsPathFullyQualified(d.SuggestedFile))p.DatabaseFilePath=d.SuggestedFile;
         if(d.Mode!=SqlServer){p.SqlInstance="";p.DatabaseName="";p.SqlUserName="";p.UseWindowsAuthentication=true;}
     }
+    internal static void ValidateExternalTarget(string mode,string provider,string value)
+    {
+        if(mode!=External)throw new IOException("An external connection override requires Other provider mode.");
+        var cs=new DbConnectionStringBuilder{ConnectionString=value};
+        string[] fields=provider switch
+        {
+            "System.Data.Odbc" => ["DSN"],
+            "Npgsql" => ["Host","Port","Database"],
+            "MySqlConnector" or "MySql.Data.MySqlClient" => ["Server","Port","Database"],
+            _ => []
+        };
+        var endpoint=fields.FirstOrDefault();
+        if(endpoint is null || !cs.ContainsKey(endpoint) ||
+            cs.Keys.Cast<string>().Any(k=>!fields.Contains(k,StringComparer.OrdinalIgnoreCase)) ||
+            cs.Values.Cast<object>().Any(v=>!Regex.IsMatch(Convert.ToString(v)??"", @"\A[\p{L}\p{N}_.: -]{1,253}\z")))
+            throw new IOException("Store only a DSN, or a server, port and database. For credentials and additional options, use the named application connection.");
+        if(cs.TryGetValue("Port",out var port)&&(!int.TryParse(Convert.ToString(port),out var n)||n is <1 or >65535))
+            throw new IOException("Invalid database port.");
+    }
+
+    internal static void ImportTarget(DeploymentProfile profile,string value)
+    {
+        if (profile.DatabaseMode==SqlServer)
+        {
+            var sql=new SqlConnectionStringBuilder(value);
+            if(string.IsNullOrWhiteSpace(sql.DataSource)||string.IsNullOrWhiteSpace(sql.InitialCatalog)||
+                !string.IsNullOrEmpty(sql.AttachDBFilename)||sql.UserInstance)
+                throw new IOException("Enter an existing server and named catalog without a file attachment.");
+            profile.SqlInstance=sql.DataSource;profile.DatabaseName=sql.InitialCatalog;
+            profile.UseWindowsAuthentication=sql.IntegratedSecurity;
+            profile.SqlUserName=sql.IntegratedSecurity ? "" : sql.UserID;
+            profile.SqlPassword=sql.IntegratedSecurity ? "" : sql.Password;
+        }
+        else
+        {
+            var cs=new DbConnectionStringBuilder{ConnectionString=value};
+            var file=DataSource(cs);
+            if(!FileExtensionMatches(file,profile.DatabaseProvider)||!Path.IsPathFullyQualified(file))
+                throw new IOException("The connection must name an absolute database file of the selected type.");
+            if(profile.DatabaseProvider=="Access" && (!cs.TryGetValue("Provider",out var engine)||!IsAccessEngine(Convert.ToString(engine)??"")))
+                throw new IOException("Select the ACE or Jet Access provider.");
+            profile.DatabaseFilePath=file;
+        }
+        // An imported target never inherits a prior authorization to create a database.
+        profile.DatabaseCreationPolicy=profile.DatabaseCreationDirectory=profile.DatabaseCreationName=profile.DatabaseCreationInstance="";
+    }
+
     public static void CopySelection(DeploymentProfile from,DeploymentProfile to)
     {
+        to.UseWindowsAuthentication=from.UseWindowsAuthentication;
+        to.SqlUserName=from.SqlUserName;to.SqlPassword=from.SqlPassword;to.SqlCredentialConfigured=from.SqlCredentialConfigured;
+        to.ExternalConnectionTarget=from.ExternalConnectionTarget;
         to.DatabaseMode=from.DatabaseMode;to.DatabaseProvider=from.DatabaseProvider;to.ConnectionStringName=from.ConnectionStringName;
         to.DatabaseName=from.DatabaseName;to.SqlInstance=from.SqlInstance;to.DatabaseFilePath=from.DatabaseFilePath;
         to.DatabaseCreationDirectory=from.DatabaseCreationDirectory;to.DatabaseCreationPolicy=from.DatabaseCreationPolicy;
@@ -336,10 +461,12 @@ public static class DatabaseContract
     {
         ValidateMode(p);
         if(p.DatabaseMode==Unknown)throw new InvalidOperationException("Database type is Unknown. Choose SQL Server, Local Database or No Database in Database / Connection Settings.");
+        if (NeedsSql(p) && new[]{"master","tempdb","model","msdb","distribution"}.Contains(p.DatabaseName.Trim(),StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Select an application database outside the SQL Server system catalogs.");
         if(NeedsSql(p)&&string.IsNullOrWhiteSpace(p.DatabaseName))throw new InvalidOperationException("SQL Server database name is required.");
         if(NeedsSql(p)&&p.DatabaseSelectionSource.Length>0&&string.IsNullOrWhiteSpace(p.ConnectionStringName))
             throw new InvalidOperationException("Select the exact SQL Server connection string name; new projects must use a declared key.");
-        if(p.DatabaseMode==Local&&string.IsNullOrWhiteSpace(p.ConnectionStringName))throw new InvalidOperationException("Select the exact connection string key for the local database.");
+        if(p.DatabaseMode is (Local or External)&&string.IsNullOrWhiteSpace(p.ConnectionStringName))throw new InvalidOperationException("Select the exact connection string key for the local database.");
         if(p.DatabaseMode==None&&(!string.IsNullOrWhiteSpace(p.DatabaseName)||!string.IsNullOrWhiteSpace(p.SqlInstance)||!string.IsNullOrWhiteSpace(p.DatabaseFilePath)))
             throw new InvalidOperationException("No Database is selected but database settings remain; clear them explicitly.");
     }
@@ -432,7 +559,7 @@ public static class DatabaseContract
         if(p.DatabaseProvider=="SQLite" && new[]{"Initial Catalog","Database","Integrated Security","Trusted_Connection","Server","Provider"}.Any(cs.ContainsKey))
             throw new IOException("The named source connection is not a compatible SQLite template; changing provider does not convert it.");
         if(p.DatabaseProvider=="Access"&&(!cs.TryGetValue("Provider",out var provider)||
-            !(Convert.ToString(provider)??"").Contains("OLEDB",StringComparison.OrdinalIgnoreCase)))
+            !IsAccessEngine(Convert.ToString(provider)??"")))
             throw new IOException("Access connection has no reviewed OLE DB provider.");
         var keys=cs.Keys.Cast<string>().Where(k=>new[]{"Data Source","DataSource","Filename","File Name"}.Contains(k,StringComparer.OrdinalIgnoreCase)).ToArray();
         if(keys.Length!=1)throw new IOException("Connection string does not contain one unambiguous file-path key.");

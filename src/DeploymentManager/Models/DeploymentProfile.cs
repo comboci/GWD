@@ -83,6 +83,7 @@ public sealed class DeploymentProfile
     // New projects start Unknown and require source evidence or an explicit choice.
     public string DatabaseMode { get; set; } = "SQL Server";
     public string DatabaseProvider { get; set; } = "";
+    public string ExternalConnectionTarget { get; set; } = "";
     public string ConnectionStringName { get; set; } = "";
     public string DatabaseFilePath { get; set; } = "";
     public string DatabaseCreationDirectory { get; set; } = "";

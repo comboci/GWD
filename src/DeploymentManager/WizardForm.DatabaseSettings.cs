@@ -11,9 +11,16 @@ public sealed partial class WizardForm
         var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,AutoScroll=true,Padding=new Padding(16)};
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         void Row(string caption,Control c){var i=grid.RowCount++;grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.Controls.Add(new Label{Text=caption,AutoSize=true},0,i);grid.Controls.Add(c,1,i);}
-        var mode=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};mode.Items.AddRange([DatabaseContract.Unknown,DatabaseContract.SqlServer,DatabaseContract.Local,DatabaseContract.None]);mode.SelectedItem=owner.DatabaseMode;Row("Database type",mode);
-        var provider=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};provider.Items.AddRange(["SQLite","Access"]);provider.SelectedItem=owner.DatabaseProvider=="Access"?"Access":"SQLite";Row("Local provider",provider);
-        var key=new TextBox{Text=owner.ConnectionStringName,Dock=DockStyle.Fill};Row("Connection string name",key);
+        var mode=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};mode.Items.AddRange([DatabaseContract.Unknown,DatabaseContract.SqlServer,DatabaseContract.Local,DatabaseContract.External,DatabaseContract.None]);mode.SelectedItem=owner.DatabaseMode;Row("Database type",mode);
+        var provider=new ComboBox{DropDownStyle=ComboBoxStyle.DropDown,Dock=DockStyle.Fill};provider.Items.AddRange(["SQLite","Access","System.Data.Odbc","Npgsql","MySqlConnector","MySql.Data.MySqlClient"]);provider.Text=owner.DatabaseProvider;Row("Provider / invariant name",provider);
+        var key=new ComboBox{Text=owner.ConnectionStringName,Dock=DockStyle.Fill,DropDownStyle=ComboBoxStyle.DropDown};Row("Connection string name",key);
+        try { key.Items.AddRange(DatabaseContract.Connections(owner).Keys.Cast<object>().ToArray()); }
+        catch(Exception ex) when(ex is IOException or ArgumentException or System.Text.Json.JsonException or System.Xml.XmlException or UnauthorizedAccessException or InvalidDataException)
+        { key.AccessibleDescription="Source keys unavailable; enter the declared key."; }
+        var external=new TextBox{Dock=DockStyle.Fill,Text=owner.ExternalConnectionTarget,PlaceholderText="Leave blank to use the application connection"};
+        Row("External target (no secrets)",external);
+        var target=new TextBox{Dock=DockStyle.Fill, UseSystemPasswordChar=true, PlaceholderText="Optional SQL Server or file connection"};
+        Row("Import connection target",target);
         var db=new TextBox{Text=owner.DatabaseName,Dock=DockStyle.Fill};Row("SQL database name",db);
         var instance=new TextBox{Text=owner.SqlInstance,Dock=DockStyle.Fill};Row("SQL instance",instance);
         var file=new TextBox{Text=owner.DatabaseFilePath,Dock=DockStyle.Fill};Row("SQLite / MDB / ACCDB file",file);
@@ -24,20 +31,51 @@ public sealed partial class WizardForm
         var buttons=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Bottom,FlowDirection=FlowDirection.RightToLeft};
         var save=new Button{Text="Apply to project",DialogResult=DialogResult.OK,AutoSize=true};var cancel=new Button{Text="Cancel",DialogResult=DialogResult.Cancel,AutoSize=true};
         buttons.Controls.AddRange([cancel,save]);form.Controls.Add(grid);form.Controls.Add(buttons);form.CancelButton=cancel;
-        void Enable(){var local=mode.Text==DatabaseContract.Local;var sql=mode.Text==DatabaseContract.SqlServer;provider.Enabled=file.Enabled=browse.Enabled=local;create.Enabled=local&&provider.Text=="SQLite";key.Enabled=local||sql;db.Enabled=instance.Enabled=sql;}
-        mode.SelectedIndexChanged+=(_,_)=>Enable();provider.SelectedIndexChanged+=(_,_)=>Enable();Enable();
-        if(form.ShowDialog(parent)!=DialogResult.OK)return false;
+        void Enable(){var local=mode.Text==DatabaseContract.Local;var sql=mode.Text==DatabaseContract.SqlServer;provider.Enabled=local||mode.Text==DatabaseContract.External;file.Enabled=browse.Enabled=local;target.Enabled=sql||local;external.Enabled=mode.Text==DatabaseContract.External;create.Enabled=local&&provider.Text=="SQLite";key.Enabled=mode.Text!=DatabaseContract.None;db.Enabled=instance.Enabled=sql;}
+        key.SelectionChangeCommitted+=(_,_)=>{
+            var prepared=owner.BuildMode=="Prepared IIS Publish";
+            var found=DatabaseContract.Detect(prepared?owner.ReadyPublishFolder:owner.SourceFolder,prepared?null:owner.ApiProjectPath,key.Text);
+            detail.Text=found.Detail;
+            if(found.Mode==DatabaseContract.Unknown)return;
+            mode.SelectedItem=found.Mode;provider.Text=found.Provider;
+            instance.Text=found.SqlInstance;db.Text=found.Name;
+            file.Text=!string.IsNullOrEmpty(found.SuggestedFile)&&Path.IsPathFullyQualified(found.SuggestedFile)?found.SuggestedFile:"";
+            create.Checked=false;target.Clear();Enable();
+        };
+        mode.SelectedIndexChanged+=(_,_)=>Enable();provider.TextChanged+=(_,_)=>Enable();Enable();
         var staged=owner.SnapshotForHealth();
-        staged.DatabaseMode=mode.Text;staged.DatabaseProvider=mode.Text==DatabaseContract.Local?provider.Text:mode.Text==DatabaseContract.SqlServer?"SqlServer":"";
-        staged.ConnectionStringName=mode.Text is DatabaseContract.Local or DatabaseContract.SqlServer?key.Text.Trim():"";
-        staged.DatabaseName=mode.Text==DatabaseContract.SqlServer?db.Text.Trim():"";staged.SqlInstance=mode.Text==DatabaseContract.SqlServer?instance.Text.Trim():"";
-        staged.DatabaseFilePath=mode.Text==DatabaseContract.Local?file.Text.Trim():"";
-        staged.DatabaseSelectionSource=owner.BuildMode=="Prepared IIS Publish"?owner.ReadyPublishFolder:owner.SourceFolder;
-        if(mode.Text==DatabaseContract.Local){staged.DatabaseCreationPolicy=create.Checked&&provider.Text=="SQLite"?"Application initializes":"";staged.DatabaseCreationDirectory="";}
-        else if(mode.Text!=owner.DatabaseMode||staged.DatabaseName!=owner.DatabaseName||staged.SqlInstance!=owner.SqlInstance)
-        {staged.DatabaseCreationPolicy="";staged.DatabaseCreationDirectory="";staged.DatabaseCreationInstance="";staged.DatabaseCreationName="";}
-        try{DatabaseContract.RequireSelection(staged);if(staged.DatabaseMode==DatabaseContract.Local)DatabaseContract.ValidateLocalFileSelection(staged);}
-        catch(Exception ex){MessageBox.Show(parent,SecretRedactor.Redact(ex.Message),"Database settings incomplete",MessageBoxButtons.OK,MessageBoxIcon.Warning);return false;}
+        form.FormClosing += (_, e) =>
+        {
+            if(form.DialogResult!=DialogResult.OK)return;
+            try
+            {
+                staged.ExternalConnectionTarget=mode.Text==DatabaseContract.External?external.Text.Trim():"";
+                staged.DatabaseMode=mode.Text;staged.DatabaseProvider=mode.Text is DatabaseContract.Local or DatabaseContract.External?provider.Text.Trim():mode.Text==DatabaseContract.SqlServer?"SqlServer":"";
+                staged.ConnectionStringName=mode.Text is DatabaseContract.Local or DatabaseContract.SqlServer or DatabaseContract.External?key.Text.Trim():"";
+                staged.DatabaseName=mode.Text==DatabaseContract.SqlServer?db.Text.Trim():"";staged.SqlInstance=mode.Text==DatabaseContract.SqlServer?instance.Text.Trim():"";
+                staged.DatabaseFilePath=mode.Text==DatabaseContract.Local?file.Text.Trim():"";
+                staged.DatabaseSelectionSource=owner.BuildMode=="Prepared IIS Publish"?owner.ReadyPublishFolder:owner.SourceFolder;
+                if(mode.Text==DatabaseContract.Local){staged.DatabaseCreationPolicy=create.Checked&&provider.Text=="SQLite"?"Application initializes":"";staged.DatabaseCreationDirectory="";}
+                else if(mode.Text!=owner.DatabaseMode||staged.DatabaseName!=owner.DatabaseName||staged.SqlInstance!=owner.SqlInstance)
+                {staged.DatabaseCreationPolicy="";staged.DatabaseCreationDirectory="";staged.DatabaseCreationInstance="";staged.DatabaseCreationName="";}
+                if(mode.Text!=DatabaseContract.SqlServer||staged.SqlInstance!=owner.SqlInstance)
+                {
+                    staged.UseWindowsAuthentication=true;
+                    staged.SqlUserName=staged.SqlPassword="";
+                    staged.SqlCredentialConfigured=false;
+                }
+                if(target.Enabled && target.TextLength>0) DatabaseContract.ImportTarget(staged,target.Text);
+                DatabaseContract.RequireSelection(staged);
+                if(staged.DatabaseMode==DatabaseContract.Local) DatabaseContract.ValidateLocalFileSelection(staged);
+            }
+            catch(Exception ex)
+            {
+                e.Cancel=true;
+                MessageBox.Show(form,ex is ArgumentException ? "Invalid connection string." : SecretRedactor.Redact(ex.Message),
+                    "Database settings incomplete",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            }
+        };
+        if(form.ShowDialog(parent)!=DialogResult.OK)return false;
         DatabaseContract.CopySelection(staged,owner);return true;
     }
 
@@ -46,6 +84,7 @@ public sealed partial class WizardForm
         DatabaseContract.SqlServer => "SQL Server",
         DatabaseContract.Local when _profile.DatabaseProvider == "SQLite" => "SQLite",
         DatabaseContract.Local when _profile.DatabaseProvider == "Access" => "Access",
+        DatabaseContract.External => DatabaseContract.External,
         DatabaseContract.None => "No Database",
         _ => "Unknown"
     };
@@ -55,17 +94,19 @@ public sealed partial class WizardForm
     private void ApplyDatabaseTypeOverride(string choice)
     {
         if (choice == DatabaseTypeChoice()) return;
-        if (choice is not ("SQL Server" or "SQLite" or "Access" or "No Database" or "Unknown"))
+        if (choice is not ("SQL Server" or "SQLite" or "Access" or "No Database" or DatabaseContract.External or "Unknown"))
             throw new ArgumentException("Unsupported database choice.", nameof(choice));
         CancelBackgroundVerification();
+        _profile.ExternalConnectionTarget="";
         _profile.DatabaseMode = choice switch
         {
             "SQL Server" => DatabaseContract.SqlServer,
             "SQLite" or "Access" => DatabaseContract.Local,
+            DatabaseContract.External => DatabaseContract.External,
             "No Database" => DatabaseContract.None,
             _ => DatabaseContract.Unknown
         };
-        _profile.DatabaseProvider = choice == "SQL Server" ? "SqlServer" : choice is "SQLite" or "Access" ? choice : "";
+        _profile.DatabaseProvider = choice == DatabaseContract.External ? "System.Data.Odbc" : choice == "SQL Server" ? "SqlServer" : choice is "SQLite" or "Access" ? choice : "";
         if (_profile.DatabaseMode is DatabaseContract.None or DatabaseContract.Unknown) _profile.ConnectionStringName = "";
         _profile.DatabaseName = _profile.SqlInstance = _profile.DatabaseFilePath = "";
         _profile.DatabaseCreationPolicy = _profile.DatabaseCreationDirectory = _profile.DatabaseCreationName = _profile.DatabaseCreationInstance = "";
@@ -80,11 +121,19 @@ public sealed partial class WizardForm
     private void AddDatabaseTypeSelector(FlowLayoutPanel body)
     {
         var mode = new ComboBox { Name = "DatabaseTypeOverride", DropDownStyle = ComboBoxStyle.DropDownList, Width = 240 };
-        mode.Items.AddRange(["Unknown", "SQL Server", "SQLite", "Access", "No Database"]);
+        mode.Items.AddRange(["Unknown", "SQL Server", "SQLite", "Access", DatabaseContract.External, "No Database"]);
         mode.SelectedItem = DatabaseTypeChoice();
         var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         row.Controls.Add(new Label { Text = "Database technology (detected or saved; change only if necessary)", AutoSize = true });
         row.Controls.Add(mode);
+        var configure = new Button { AutoSize=true,Text="Connection string and key..." };
+        row.Controls.Add(configure);
+        configure.Click+=(_,_)=>{
+            if(!CanNavigateInteractively() || !EditDatabaseConfiguration(_profile,this)) return;
+            _sql.Connections.Invalidate(_profile,"Database settings changed");
+            InvalidateEnvironmentEvidence();
+            RebuildCurrentPage();
+        };
         row.Controls.Add(new Label { Text = "Changing provider does not migrate data or convert application code. A compatible source connection is required.", AutoSize = true, MaximumSize = new Size(740, 0) });
         body.Controls.Add(row);
         body.Controls.SetChildIndex(row, 0);
@@ -111,6 +160,17 @@ public sealed partial class WizardForm
             : "No authoritative provider was found. Review the source configuration or explicitly correct the provider here.";
         var body = VerticalPanel();
         AddDatabaseTypeSelector(body);
+        if (_profile.DatabaseMode==DatabaseContract.External)
+        {
+            _pageDescription.Text="Verify a named existing connection using the installed x64 provider.";
+            var check=new Button{Text="Check provider and connection",AutoSize=true};
+            var status=new Label{AutoSize=true,Text=_profile.DatabaseProvider+" / "+_profile.ConnectionStringName};
+            body.Controls.Add(check);body.Controls.Add(status);
+            check.Click+=async(_,_)=>await BusyAsync(check,async()=>{
+                var detail=await DatabaseProviderProbe.VerifyAsync(_profile.SnapshotForHealth());
+                if(!status.IsDisposed)status.Text=detail;
+            });
+        }
         _content.Controls.Add(body);
     }
 
@@ -172,13 +232,23 @@ public sealed partial class WizardForm
             };
             if (picker.ShowDialog(this) == DialogResult.OK) file.Text = picker.FileName;
         };
-        check.Click += (_, _) =>
+        check.Click += async (_, _) =>
         {
             try
             {
                 var path = ClassicWorkflow ? DatabaseContract.RequireExistingLocalFile(owner) : DatabaseContract.RequireLocalFile(owner);
-                status.Text = File.Exists(path)
-                    ? "Existing file placement checked. Application/provider runtime and schema verification remain separate."
+                if(owner.DatabaseProvider=="Access")
+                {
+                    var snapshot=owner.SnapshotForHealth();
+                    var result=await DatabaseProviderProbe.VerifyAsync(snapshot);
+                    if(status.IsDisposed || owner.DatabaseFilePath!=snapshot.DatabaseFilePath || owner.ConnectionStringName!=snapshot.ConnectionStringName)return;
+                    status.Text=result;status.ForeColor=Color.ForestGreen;return;
+                }
+                bool existing=File.Exists(path);
+                if(existing)await Task.Run(()=>SqliteSnapshotIntegrity.OpenExistingReadOnly(path));
+                if(status.IsDisposed || owner.DatabaseFilePath!=path)return;
+                status.Text = existing
+                    ? "Existing SQLite database opened read-only; schema metadata was readable."
                     : "New SQLite file location checked. No database has been created.";
                 status.ForeColor = Color.ForestGreen;
             }
@@ -258,6 +328,7 @@ public sealed partial class WizardForm
                 {status.Text="SQL selection changed during inspection. Check again.";return;}
                 if(placement.Exists)
                 {
+                    owner.DatabaseCreationPolicy=owner.DatabaseCreationDirectory=owner.DatabaseCreationName=owner.DatabaseCreationInstance="";
                     status.Text="Existing database — files retained: "+string.Join("; ",placement.Files);
                     return;
                 }
@@ -315,7 +386,7 @@ public sealed partial class WizardForm
             ct.ThrowIfCancellationRequested();
             if(!ReferenceEquals(owner,_profile)||fingerprint!=_sql.Connections.Fingerprint(owner)||
                 snapshot.DatabaseMode!=owner.DatabaseMode||snapshot.DatabaseProvider!=owner.DatabaseProvider||
-                snapshot.ConnectionStringName!=owner.ConnectionStringName||snapshot.DatabaseFilePath!=owner.DatabaseFilePath||
+                snapshot.ExternalConnectionTarget!=owner.ExternalConnectionTarget||snapshot.ConnectionStringName!=owner.ConnectionStringName||snapshot.DatabaseFilePath!=owner.DatabaseFilePath||
                 snapshot.DatabaseCreationPolicy!=owner.DatabaseCreationPolicy||
                 snapshot.DatabaseCreationDirectory!=owner.DatabaseCreationDirectory||
                 snapshot.DatabaseCreationName!=owner.DatabaseCreationName||snapshot.DatabaseCreationInstance!=owner.DatabaseCreationInstance)

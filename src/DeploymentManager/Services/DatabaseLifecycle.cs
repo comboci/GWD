@@ -15,10 +15,14 @@ public static class DatabaseLifecycle
         DatabaseContract.RequireSelection(profile);
         if(profile.BuildMode=="Fast Local Test"||profile.DatabaseMode==DatabaseContract.None)
             return new(false,"Database preparation not applicable.");
+        if(profile.DatabaseMode==DatabaseContract.External || profile.DatabaseProvider=="Access")
+            return new(true,await DatabaseProviderProbe.VerifyAsync(profile,ct:ct));
         if(profile.DatabaseMode==DatabaseContract.Local)
         {
             var path=DatabaseContract.RequireLocalFile(profile);
-            return new(File.Exists(path),"Local database placement checked; no file created.");
+            if (!File.Exists(path)) return new(false,"New SQLite location confirmed; application initializes the database.");
+            await Task.Run(()=>SqliteSnapshotIntegrity.OpenExistingReadOnly(path),ct);
+            return new(true,"Existing SQLite database opened read-only; schema metadata was readable.");
         }
         if(!DatabaseContract.NeedsSql(profile))
             throw new InvalidOperationException("No supported database lifecycle for the selected provider.");
@@ -35,6 +39,7 @@ public static class DatabaseLifecycle
     // authentication and coordinated database snapshots are not yet enabled.
     internal static async Task PrepareAsync(DeploymentProfile profile,SqlServerService sql,CancellationToken ct)
     {
+        if(profile.DatabaseMode==DatabaseContract.External || profile.DatabaseProvider=="Access")return; // The selected published connection was checked at activation.
         await RequirePlacementAsync(profile,sql,ct);
         if(profile.BuildMode=="Fast Local Test"||profile.DatabaseMode==DatabaseContract.None)return;
         if(DatabaseContract.NeedsSql(profile))
@@ -44,18 +49,19 @@ public static class DatabaseLifecycle
         else throw new InvalidOperationException("Unsupported database lifecycle.");
     }
 
-    public static async Task<string> VerifyAfterStartupAsync(DeploymentProfile profile,SqlServerService sql,CancellationToken ct=default)
+    public static async Task<string> VerifyAfterStartupAsync(DeploymentProfile profile,SqlServerService sql,CancellationToken ct=default,string? publishedFolder=null)
     {
         ct.ThrowIfCancellationRequested();
         DatabaseContract.RequireSelection(profile);
         if(profile.BuildMode=="Fast Local Test"||profile.DatabaseMode==DatabaseContract.None)
             return "Not applicable; no database required for this operation.";
+        if(profile.DatabaseMode==DatabaseContract.External || profile.DatabaseProvider=="Access")
+            return await DatabaseProviderProbe.VerifyAsync(profile,publishedFolder,ct,verifyPublished:publishedFolder is not null);
         if(profile.DatabaseMode==DatabaseContract.Local)
         {
-            _=DatabaseContract.RequireExistingLocalFile(profile);
-            return profile.DatabaseProvider=="SQLite"
-                ?"Selected SQLite file exists and its format header is readable. This is not a schema or integrity check."
-                :"Selected Access file exists and is nonempty. Provider and schema acceptance remain separate.";
+            var file=DatabaseContract.RequireExistingLocalFile(profile);
+            await Task.Run(()=>SqliteSnapshotIntegrity.OpenExistingReadOnly(file),ct);
+            return "Existing SQLite database opened read-only.";
         }
         if(DatabaseContract.NeedsSql(profile))
         {

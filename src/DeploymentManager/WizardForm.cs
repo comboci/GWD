@@ -1027,7 +1027,7 @@ public sealed partial class WizardForm : Form
             2 => FreshEnvironment || _environmentScanTask is { IsCompleted: false },
             3 => localOnly || _iisState.Installed,
             4 => InstallersPageReady(),
-            5 => TechnologyDatabaseAllowed && _profile.DatabaseMode != DatabaseContract.Unknown && (localOnly || IsRemoteTarget || _profile.DatabaseMode == DatabaseContract.None || _profile.DatabaseMode == DatabaseContract.Local || (DatabaseContract.NeedsSql(_profile) && !string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified)),
+            5 => TechnologyDatabaseAllowed && _profile.DatabaseMode != DatabaseContract.Unknown && (localOnly || IsRemoteTarget || _profile.DatabaseMode == DatabaseContract.None || _profile.DatabaseMode is (DatabaseContract.Local or DatabaseContract.External) || (DatabaseContract.NeedsSql(_profile) && !string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified)),
             6 => localOnly || !string.IsNullOrWhiteSpace(_profile.HostingRoot),
             7 => true,
             _ => false
@@ -1221,7 +1221,7 @@ public sealed partial class WizardForm : Form
                     case 5:
                         if(!TechnologyDatabaseAllowed)throw new InvalidOperationException("Browser hosting requires No Database; classic SQL requires an existing local Windows-authenticated database.");
                         DatabaseContract.RequireSelection(_profile);
-                        if(ClassicWorkflow){if(!await EnsureDatabasePlacementAsync(ct))return;break;}
+                        if(ClassicWorkflow || _profile.DatabaseMode==DatabaseContract.External || _profile.DatabaseProvider=="Access"){if(!await EnsureDatabasePlacementAsync(ct))return;break;}
                         if (_profile.DatabaseMode == DatabaseContract.None || IsRemoteTarget || string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
                         if (_profile.DatabaseMode == DatabaseContract.Local)
                         {
@@ -1382,7 +1382,7 @@ public sealed partial class WizardForm : Form
                 case 5:
                     if(!TechnologyDatabaseAllowed)throw new InvalidOperationException("Browser hosting requires No Database; classic SQL requires an existing local Windows-authenticated database.");
                     DatabaseContract.RequireSelection(_profile);
-                    if(ClassicWorkflow){if(!await EnsureDatabasePlacementAsync())return;break;}
+                    if(ClassicWorkflow || _profile.DatabaseMode==DatabaseContract.External || _profile.DatabaseProvider=="Access"){if(!await EnsureDatabasePlacementAsync())return;break;}
                     if (_profile.DatabaseMode == DatabaseContract.None || IsRemoteTarget || string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) break;
                     if (_profile.DatabaseMode == DatabaseContract.Local)
                     {

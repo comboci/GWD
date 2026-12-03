@@ -61,6 +61,7 @@ public sealed partial class WizardForm
                             or nameof(DeploymentProfile.ApplicationBackupRoot)
                             or nameof(DeploymentProfile.RecoveryBackupRoot)
                             or nameof(DeploymentProfile.DatabaseBackupRoot)
+                            or nameof(DeploymentProfile.ExternalConnectionTarget)
                             or nameof(DeploymentProfile.IisBindingIp)
                             or nameof(DeploymentProfile.IisAuthenticationMode)
                             or nameof(DeploymentProfile.IisSiteSelection)

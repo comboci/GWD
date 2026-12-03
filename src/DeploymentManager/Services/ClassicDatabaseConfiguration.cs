@@ -43,16 +43,23 @@ public static class ClassicDatabaseConfiguration
                 if(adds.Length!=0)throw new IOException("No Database conflicts with named classic connection strings.");
                 return doc.ToString(SaveOptions.DisableFormatting);
             }
-            if(string.IsNullOrWhiteSpace(profile.ConnectionStringName)||adds.Length!=1||
-                !Names.Equals((string?)adds[0].Attribute("name"),profile.ConnectionStringName))
-                throw new IOException("Classic deployment requires exactly one explicit matching connection name; additional connections cannot be silently ignored.");
-            var connection=adds[0];
+            if(adds.Any(x=>string.IsNullOrWhiteSpace((string?)x.Attribute("name"))) ||
+                adds.GroupBy(x=>(string?)x.Attribute("name"),Names).Any(group=>group.Count()!=1))
+                throw new IOException("Missing or duplicate classic connection name.");
+            var connection=adds.SingleOrDefault(x=>Names.Equals((string?)x.Attribute("name"),profile.ConnectionStringName))
+                ?? throw new IOException("Selected connection key is missing from classic web.config.");
             if(connection.HasElements||connection.Attributes().Any(a=>a.Name.LocalName is not ("name" or "connectionString" or "providerName")))
                 throw new IOException("Unsupported classic connection entry.");
             var existing=(string?)connection.Attribute("connectionString");
             var provider=(string?)connection.Attribute("providerName")??"System.Data.SqlClient";
             if(string.IsNullOrWhiteSpace(existing))throw new IOException("A compatible nonempty provider-specific connection template is required.");
             string rewritten;
+            if(profile.DatabaseMode==DatabaseContract.External)
+            {
+                if(!Names.Equals(provider,profile.DatabaseProvider))throw new IOException("Classic connection provider differs from selection.");
+                if(profile.ExternalConnectionTarget.Length>0)connection.SetAttributeValue("connectionString",profile.ExternalConnectionTarget);
+                return doc.ToString(SaveOptions.DisableFormatting);
+            }
             if(DatabaseContract.NeedsSql(profile))
             {
                 if(!profile.UseWindowsAuthentication||SqlServerService.LocalSaRecoveryInstance(profile.SqlInstance) is null||

@@ -57,6 +57,9 @@ public sealed partial class WizardForm
         IisPortSafety.Result? portEvidence=null;
         bool blink=false;
         CancellationTokenSource? inventoryRequest = null;
+        bool applyingSiteChoice = false;
+        bool targetEdited = false;
+        bool initialInventoryPending = true;
         view.EnableClassicFeatures.Visible=view.PrepareClassicTarget.Visible=ClassicWorkflow;
         view.EnableClassicFeatures.Enabled=view.PrepareClassicTarget.Enabled=ClassicWorkflow&&!IsRemoteTarget;
         view.EnableClassicFeatures.Click+=async(_,_)=>await BusyAsync(view.EnableClassicFeatures,async()=>
@@ -147,6 +150,8 @@ public sealed partial class WizardForm
         view.Disposed+=(_,_)=>{portRequest?.Cancel();portTimer.Stop();portTimer.Dispose();portPoll.Stop();portPoll.Dispose();};
         async Task EditIisIdentityAsync()
         {
+            if (applyingSiteChoice) return;
+            targetEdited = true;
             var site=view.TargetSite.Text.Trim();var pool=view.TargetPool.Text.Trim();
             if(site==_profile.SiteName&&pool==_profile.AppPoolName)return;
             _profile.SiteName=site;_profile.AppPoolName=pool;
@@ -154,13 +159,60 @@ public sealed partial class WizardForm
         }
         view.TargetSite.TextChanged+=async(_,_)=>await EditIisIdentityAsync();
         view.TargetPool.TextChanged+=async(_,_)=>await EditIisIdentityAsync();
-        targetPort.ValueChanged += async (_, _) => { _profile.HttpPort = _profile.UseDefaultIisWebsite ? 80 : (int)targetPort.Value; UpdateNavigationState();await CheckPortAsync(); };
-        targetHost.TextChanged += async (_, _) => { _profile.HostHeader = _profile.UseDefaultIisWebsite ? string.Empty : targetHost.Text.Trim();await CheckPortAsync(); };
-        view.TargetRoot.TextChanged += (_, _) => { _profile.HostingRoot = view.TargetRoot.Text.Trim(); UpdateNavigationState(); };
-        view.TargetIp.TextChanged += async (_, _) => { _profile.IisBindingIp = view.TargetIp.Text.Trim(); await CheckPortAsync(); };
-        view.Authentication.SelectedIndexChanged += (_, _) => { _profile.IisAuthenticationMode = (string)view.Authentication.SelectedItem!; _healthMonitor.SubmitProfile(_profile); };
+        targetPort.ValueChanged += async (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.HttpPort = _profile.UseDefaultIisWebsite ? 80 : (int)targetPort.Value; UpdateNavigationState();await CheckPortAsync(); };
+        targetHost.TextChanged += async (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.HostHeader = _profile.UseDefaultIisWebsite ? string.Empty : targetHost.Text.Trim();await CheckPortAsync(); };
+        view.TargetRoot.TextChanged += (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.HostingRoot = view.TargetRoot.Text.Trim(); UpdateNavigationState(); };
+        view.TargetIp.TextChanged += async (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.IisBindingIp = view.TargetIp.Text.Trim(); await CheckPortAsync(); };
+        view.Authentication.SelectedIndexChanged += (_, _) => { if (applyingSiteChoice) return; targetEdited = true; _profile.IisAuthenticationMode = (string)view.Authentication.SelectedItem!; _healthMonitor.SubmitProfile(_profile); };
+
+        // SelectionChangeCommitted is not raised when an inventory refresh selects a
+        // ComboBox item. Use the same atomic profile/UI update for both paths.
+        void ApplySiteChoice(IisSiteChoice choice, bool explicitSelection)
+        {
+            var root = Environment.ExpandEnvironmentVariables(choice.Site.PhysicalPath);
+            var port = choice.Binding.Port > 0 ? choice.Binding.Port : _profile.HttpPort;
+            var host = choice.Binding.Port > 0 ? choice.Binding.Host : _profile.HostHeader;
+            var ip = choice.Binding.Port > 0 ? choice.Binding.Ip : "*";
+            var auth = explicitSelection ? "Preserve" : _profile.IisAuthenticationMode;
+            var changed = _profile.IisSiteSelection != "Existing" || _profile.UseDefaultIisWebsite ||
+                _profile.SiteName != choice.Site.Name || _profile.AppPoolName != choice.Site.AppPool ||
+                _profile.HostingRoot != root || _profile.HttpPort != port ||
+                _profile.HostHeader != host || _profile.IisBindingIp != ip || _profile.IisAuthenticationMode != auth;
+
+            applyingSiteChoice = true;
+            try
+            {
+                _profile.IisSiteSelection = "Existing";
+                _profile.UseDefaultIisWebsite = false;
+                _profile.SiteName = choice.Site.Name;
+                _profile.AppPoolName = choice.Site.AppPool;
+                _profile.HostingRoot = root;
+                _profile.HttpPort = port;
+                _profile.HostHeader = host;
+                _profile.IisBindingIp = ip;
+                _profile.IisAuthenticationMode = auth;
+
+                targetPort.Enabled = targetHost.Enabled = view.TargetIp.Enabled = true;
+                view.TargetRoot.ReadOnly = false;
+                view.TargetSite.Text = choice.Site.Name;
+                view.TargetPool.Text = choice.Site.AppPool;
+                view.TargetRoot.Text = root;
+                targetHost.Text = host;
+                targetPort.Value = Math.Clamp(port, 1, 65535);
+                view.TargetIp.Text = ip;
+                view.Authentication.SelectedItem = auth;
+                view.ApplySettings.Visible = !IsRemoteTarget;
+            }
+            finally { applyingSiteChoice = false; }
+
+            if (changed) InvalidateEnvironmentEvidence();
+            UpdateNavigationState();
+            _ = CheckPortAsync();
+        }
+
         view.SiteChoices.SelectionChangeCommitted += (_, _) =>
         {
+            targetEdited = true;
             if (view.SiteChoices.SelectedItem is not IisSiteChoice choice)
             {
                 _profile.IisSiteSelection = Equals(view.SiteChoices.SelectedItem, existingTarget) ? "Existing" : Equals(view.SiteChoices.SelectedItem, newTarget) ? "New" : "By name";
@@ -174,23 +226,7 @@ public sealed partial class WizardForm
                 view.ApplySettings.Visible = false;
                 return;
             }
-            _profile.IisSiteSelection = "Existing";
-            _profile.UseDefaultIisWebsite = false;
-            targetPort.Enabled = targetHost.Enabled = view.TargetIp.Enabled = true;
-            view.TargetRoot.ReadOnly = false;
-            view.TargetSite.Text = choice.Site.Name;
-            view.TargetPool.Text = choice.Site.AppPool;
-            view.TargetRoot.Text = Environment.ExpandEnvironmentVariables(choice.Site.PhysicalPath);
-            if (choice.Binding.Port > 0)
-            {
-                targetHost.Text = choice.Binding.Host;
-                targetPort.Value = choice.Binding.Port;
-                view.TargetIp.Text = choice.Binding.Ip;
-            }
-            else view.TargetIp.Text = "*";
-            view.Authentication.SelectedItem = "Preserve";
-            view.ApplySettings.Visible = true;
-            UpdateNavigationState();
+            ApplySiteChoice(choice, explicitSelection: true);
         };
         view.ApplySettings.Click += async (_, _) => await BusyAsync(view.ApplySettings, async () =>
         {
@@ -232,6 +268,10 @@ public sealed partial class WizardForm
             inventoryRequest?.Cancel();
             var request = new CancellationTokenSource();
             inventoryRequest = request;
+            var requestedProfile = _profile;
+            var requestedTarget = (_profile.IisSiteSelection, _profile.UseDefaultIisWebsite, _profile.SiteName,
+                _profile.AppPoolName, _profile.HostingRoot, _profile.HttpPort, _profile.HostHeader,
+                _profile.IisBindingIp, _profile.IisAuthenticationMode, _profile.TargetMode, _profile.TargetHost);
             refreshSites.Enabled = false;
             lastIisCheck.Text = "Refreshing IIS inventory...";
             bool Current() => ReferenceEquals(inventoryRequest, request) && !request.IsCancellationRequested &&
@@ -277,6 +317,31 @@ public sealed partial class WizardForm
                             }
                         }
                     }
+                    // Resolve an existing site by exact name on the first successful load.
+                    // Never infer a binding from multiple unmatched HTTP endpoints, or
+                    // overwrite manual edits/explicit new targets while the scan is in flight.
+                    if (initialInventoryPending && !IsRemoteTarget && !targetEdited && ReferenceEquals(_profile, requestedProfile) &&
+                        requestedTarget == (_profile.IisSiteSelection, _profile.UseDefaultIisWebsite, _profile.SiteName,
+                            _profile.AppPoolName, _profile.HostingRoot, _profile.HttpPort, _profile.HostHeader,
+                            _profile.IisBindingIp, _profile.IisAuthenticationMode, _profile.TargetMode, _profile.TargetHost) &&
+                        !_profile.UseDefaultIisWebsite && _profile.IisSiteSelection is ("Existing" or "By name"))
+                    {
+                        var matches = view.SiteChoices.Items.OfType<IisSiteChoice>()
+                            .Where(x => x.Site.Name.Equals(_profile.SiteName, StringComparison.OrdinalIgnoreCase) && x.Binding.Port > 0)
+                            .ToArray();
+                        var exact = matches.Where(x => x.Binding.Port == _profile.HttpPort &&
+                            x.Binding.Ip.Equals(IisEndpoint.BindingIp(_profile), StringComparison.OrdinalIgnoreCase) &&
+                            x.Binding.Host.Equals(_profile.HostHeader, StringComparison.OrdinalIgnoreCase)).ToArray();
+                        var resolved = matches.Length == 1 ? matches[0] : exact.Length == 1 ? exact[0] : null;
+                        if (resolved is not null && !string.IsNullOrWhiteSpace(resolved.Site.AppPool) &&
+                            !string.IsNullOrWhiteSpace(resolved.Site.PhysicalPath) &&
+                            inventory.pools.Any(x => x.Name.Equals(resolved.Site.AppPool, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            view.SiteChoices.SelectedItem = resolved;
+                            ApplySiteChoice(resolved, explicitSelection: false);
+                        }
+                    }
+                    initialInventoryPending = false;
                     poolGrid.Rows.Clear();
                     foreach (var ap in inventory.pools)
                     {

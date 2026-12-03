@@ -2734,18 +2734,34 @@ public sealed partial class DeploymentService
         var persistentDirectories = browser||classic ? Array.Empty<string>() : GetPersistentDirectories(profile, target);
         if (persistentDirectories.Length > 0)
             RequireExplicitBackupForPersistentData(profile);
-        var rollback = profile.CreateBackupBeforeDeployment ? CreateUniqueRollbackFolder(profile) :
-            Path.Combine(GetRollbackRoot(profile), "unused-" + Guid.NewGuid().ToString("N"));
-        DeploymentPathSafety.RequireSeparate(rollback, target);
-        DeploymentPathSafety.RequireSeparate(rollback, stagingFolder);
+        var applicationBackupRequested = profile.CreateBackupBeforeDeployment &&
+            string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase);
+        var rollback = applicationBackupRequested ? CreateUniqueRollbackFolder(profile) : null;
+        if (rollback is not null)
+        {
+            DeploymentPathSafety.RequireSeparate(rollback, target);
+            DeploymentPathSafety.RequireSeparate(rollback, stagingFolder);
+        }
         ValidatePersistentKeyring(profile, target, stagingFolder);
-        // Estimate capacity before IIS STOP, including the staged sibling and
-        // a potential rollback copy. Never delete existing releases to make room.
+        // Only reserve space for actual copies. With application backup OFF,
+        // do not inspect an unused backup volume or size the entire old release.
         var stagedBytes = DeploymentCapacityGuard.EstimateCopyBytes(stagingFolder, ct);
-        var previousBytes = DeploymentCapacityGuard.EstimateCopyBytes(target, ct);
-        var backupBytes = profile.CreateBackupBeforeDeployment && string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) ? previousBytes : 0;
-        var rollbackReserve = profile.KeepPreviousDeploymentForRollback && backupBytes > 0 ? previousBytes : 0;
-        var preservedReserve = persistentDirectories.Length > 0 || (profile.PreserveProductionFiles?.Any(x => !string.IsNullOrWhiteSpace(x)) ?? false) ? previousBytes : 0;
+        var backupBytes = applicationBackupRequested
+            ? DeploymentCapacityGuard.EstimateCopyBytes(target, ct) : 0L;
+        var rollbackReserve = profile.KeepPreviousDeploymentForRollback ? backupBytes : 0L;
+        long preservedReserve = 0;
+        foreach (var relative in persistentDirectories)
+            preservedReserve = checked(preservedReserve + DeploymentCapacityGuard.EstimateCopyBytes(
+                DeploymentPathSafety.RelativeFile(target, relative), ct));
+        if (!classic)
+            foreach (var relative in profile.PreserveProductionFiles ?? Array.Empty<string>())
+            {
+                ct.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(relative)) continue;
+                var file = DeploymentPathSafety.RelativeFile(target, relative);
+                if (ExistsRegularFile(file))
+                    preservedReserve = checked(preservedReserve + DeploymentCapacityGuard.EstimateFileCopyBytes(file));
+            }
         var targetBytes = checked(stagedBytes + rollbackReserve + preservedReserve);
         DeploymentCapacityGuard.Check(target, targetBytes, backupBytes > 0 ? rollback : null, backupBytes);
         _runner.Report("[CAPACITY] Estimated activation and recovery space available; recheck before copying. Concurrent disk use remains possible.");
@@ -2779,7 +2795,7 @@ public sealed partial class DeploymentService
         if(browser)await RequireBrowserTargetAsync(profile,ct); // recheck previous inventory after STOP
         if(classic)await RequireClassicTargetAsync(profile,ct);
         Directory.CreateDirectory(Path.GetDirectoryName(target) ?? profile.HostingRoot);
-        if (profile.CreateBackupBeforeDeployment && string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) && Directory.Exists(target))
+        if (rollback is not null && Directory.Exists(target))
         {
             await PrepareLegacyFileBackupRootAsync(profile, GetRollbackRoot(profile), ct);
             var inventory = CaptureRecoveryInventory(target, ct);
@@ -2966,7 +2982,9 @@ public sealed partial class DeploymentService
             // Before the first live-folder mutation, a failed prepared copy or
             // capacity check needs only original IIS-state recovery, not a second
             // payload copy that may fail for the same disk-space reason.
-            if (_filesChanged && profile.KeepPreviousDeploymentForRollback && string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) && Directory.Exists(rollback))
+            if (_filesChanged && profile.KeepPreviousDeploymentForRollback &&
+                string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) &&
+                rollback is not null && Directory.Exists(rollback))
             {
                 try
                 {
@@ -4572,20 +4590,34 @@ public sealed partial class DeploymentService
         ProjectDeploymentRouter.RequireGenericSource(profile);
         DeploymentPathSafety.RequireApplicationDirectory(profile.HostingRoot);
         var staging = Path.Combine(DeploymentPathSafety.RequireApplicationDirectory(profile.DeploymentRoot), "Staging");
-        var backup = GetRollbackRoot(profile);
         DeploymentPathSafety.RequireSeparate(profile.HostingRoot, staging);
         DeploymentPathSafety.RequireSeparate(profile.HostingRoot, Path.Combine(profile.DeploymentRoot, "Data"));
-        DeploymentPathSafety.RequireSeparate(profile.HostingRoot, backup);
-        // BackupRoot is a container; the CLI writes only beneath this application's subfolder.
-        var cliBackup = Path.Combine(profile.BackupRoot, SanitizeFolderName(profile.ApplicationName));
-        DeploymentPathSafety.RequireSeparate(profile.HostingRoot, cliBackup);
+        // Protect configured and historical backup paths from overlap even
+        // when disabled. Check an actual backup volume only when needed.
+        var backup = profile.CreateBackupBeforeDeployment &&
+            string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase)
+            ? GetRollbackRoot(profile) : null;
+        var backupContainers = new[]
+        {
+            string.IsNullOrWhiteSpace(profile.BackupRoot) ? null :
+                Path.Combine(profile.BackupRoot, SanitizeFolderName(profile.ApplicationName)),
+            Path.Combine(profile.DeploymentRoot, "Backups", SanitizeFolderName(profile.ApplicationName)),
+            backup
+        }.Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => path!)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        foreach (var container in backupContainers)
+        {
+            DeploymentPathSafety.RequireSeparate(profile.HostingRoot, container);
+            DeploymentPathSafety.RequireSeparate(staging, container);
+        }
         var activeSource = string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase)
             ? profile.ReadyPublishFolder : profile.SourceFolder;
         foreach (var source in new[] { activeSource }.Where(x => !string.IsNullOrWhiteSpace(x)))
         {
             DeploymentPathSafety.RequireSeparate(profile.HostingRoot, source);
             DeploymentPathSafety.RequireSeparate(staging, source);
-            DeploymentPathSafety.RequireSeparate(backup, source);
+            foreach (var container in backupContainers)
+                DeploymentPathSafety.RequireSeparate(container, source);
         }
     }
 

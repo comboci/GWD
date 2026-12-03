@@ -276,12 +276,13 @@
       "id": "V349-UX-02",
       "title": "Separate SQL Database Utility from normal build/deploy workflow",
       "request": "Remove mandatory database wizard stage. Read the selected application's effective connection string and perform a nonblocking, cancellable read-only database probe after source/profile selection or connection change. Show compact source/header status: reachable target DB, server reachable but database absent, connection failed, not configured/unknown. SQL Database Utility can edit connection settings, explicitly create/move databases and recheck. Compile/build is never gated by connectivity; no automatic create/move/reset/mutation in background. Do not equate master connectivity with target database existence.",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "acceptance": "Remove mandatory database wizard stage. Read the selected application's effective connection string and perform a nonblocking, cancellable read-only database probe after source/profile selection or connection change. Show compact source/header status: reachable target DB, server reachable but database absent, connection failed, not configured/unknown. SQL Database Utility can edit connection settings, explicitly create/move databases and recheck. Compile/build is never gated by connectivity; no automatic create/move/reset/mutation in background. Do not equate master connectivity with target database existence.",
       "evidence": "Owner architectural clarification 2026-12-03, following runtime attempt 62cdee7160e24d7cb8a82094ab44cda6.",
-      "implementationCommit": null,
+      "implementationCommit": "8d3486743ca93316b434b0f5cd4c7979e78c9e26",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "implementationNotes": "Modern local .NET projects with detected SQL Server: independent SQL Database Utility accessible from Source and Utilities; cancellable read-only advisory probe runs independently after accepted source detection and shows actual target catalog reachability, proven absence, incomplete evidence or connection failure. Same-input requests are coalesced and stale results rejected. No mandatory SQL navigation stage, periodic administrative SQL probe, SQL installation gate or pre-publish connectivity gate in the migrated GUI path. Explicit database creation uses confirmed server/catalog and storage choice; existing relocation utility retained. Full deployment checks selected existing catalog after publish and before IIS mutation; implicit creation is disallowed in migrated activation, but existing database/IIS grant preparation and protection behavior remain. Classic, other providers and CLI retain their established behavior. Source-only SQL credentials can be tested for matching declared target; deployment's existing credential/session requirements remain. Source contract checks still apply. New regression guards added but not executed; Windows build and SQL/IIS runtime acceptance pending."
     },
     {
       "id": "V349-UX-03",
@@ -304,7 +305,7 @@
       "implementationCommit": "db0f7b36bc20e27e17ca8cc339cf5735d991e13d",
       "build": "NOT_RUN",
       "runtime": "PENDING_USER",
-      "implementationNotes": "IIS identity, port, authentication, health and hosting location edits now invalidate only IIS/location evidence, not environment SDK/Node scan evidence for unchanged environment inputs. Suppressed new background verification while editing IIS page, retained manual checks, first-install scan and current authoritative deployment checks. Prerequisite Utility, durable readiness policy, and remaining repetitive scans are not complete."
+      "implementationNotes": "IIS identity, port, authentication, health and hosting location edits now invalidate only IIS/location evidence, not environment SDK/Node scan evidence for unchanged environment inputs. Suppressed new background verification while editing IIS page, retained manual checks, first-install scan and current authoritative deployment checks. Prerequisite Utility, durable readiness policy, and remaining repetitive scans are not complete. Stage 3 removes SQL from normal installer cards/download-all and SQL instance discovery/admin probing for the migrated modern local GUI workflow; other runtime prerequisite scans and explicit advanced SQL setup remain."
     },
     {
       "id": "V349-GIT-01",
@@ -346,7 +347,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "Reviewed exact source changes, confirmed removal of periodic IIS port polling, two primary port inventory commands, preserved full ownership parser and deploy preflight; added source-contract and parser smoke-test code. No build, test execution or actual IIS/SQL changes.",
+    "staticReview": "Inspected the changed source and integration paths for the independent modern local SQL utility, stale advisory handling, build-before-activation boundary and explicit creation policy. Source guard added; no build, test execution, SQL connection, database creation or IIS operations performed.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -358,7 +359,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "db0f7b36bc20e27e17ca8cc339cf5735d991e13d",
+  "latestSourceCommit": "8d3486743ca93316b434b0f5cd4c7979e78c9e26",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -483,7 +484,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "SECOND_STAGE_PARTIAL_PENDING_VALIDATION",
+    "status": "THIRD_STAGE_PARTIAL_PENDING_VALIDATION",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -498,6 +499,6 @@
       "V349-PERF-01",
       "V349-DEP-01"
     ],
-    "currentSourceCommit": "db0f7b36bc20e27e17ca8cc339cf5735d991e13d"
+    "currentSourceCommit": "8d3486743ca93316b434b0f5cd4c7979e78c9e26"
   }
 }

@@ -74,7 +74,7 @@ public sealed partial class DeploymentService
             throw new IOException($"HTTP_BINDING_MISMATCH: selected site must own an HTTP binding for port {profile.HttpPort} and selected host. No HTTPS binding, certificate, or other site binding was modified.");
     }
 
-    private async Task RequireExclusivePhysicalTargetAsync(DeploymentProfile profile, CancellationToken ct)
+    private async Task RequireExclusivePhysicalTargetAsync(DeploymentProfile profile, CancellationToken ct, bool compareLocalVolumes = false)
     {
         var target = DeploymentPathSafety.RequireExclusiveLocalTarget(profile.HostingRoot);
         var inventory = await Iis().CheckedAsync("list vdir /xml", ct);
@@ -91,6 +91,8 @@ public sealed partial class DeploymentService
             var other = DeploymentPathSafety.Normalize(Environment.ExpandEnvironmentVariables(path));
             if (DeploymentPathSafety.Contains(target, other) || DeploymentPathSafety.Contains(other, target))
                 throw new IOException("Recovery target overlaps another IIS application or virtual directory: " + name);
+            if (compareLocalVolumes)
+                DeploymentPathSafety.RequireSeparateLocalVolumePaths(target, other);
         }
     }
 

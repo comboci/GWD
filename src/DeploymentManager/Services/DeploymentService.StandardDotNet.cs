@@ -10,10 +10,7 @@ public sealed record StandardDotNetOptions(string DependencyMode = "Neutral", st
 
 public sealed record StandardDotNetResult(string Configuration, string DependencyMode, string SourceRoot,
     string ProjectPath, string? PublishPath, int ExitCode, string? RequestedFramework,
-    string? RequestedRuntime, bool? RequestedSelfContained)
-{
-    public StandardPublishArtifactReference? Artifact { get; init; }
-}
+    string? RequestedRuntime, bool? RequestedSelfContained);
 
 public sealed class StandardDotNetCommandException(string operation, int exitCode)
     : IOException($"{operation} exited with code {exitCode}. See the build log.")
@@ -25,11 +22,46 @@ public sealed partial class DeploymentService
 {
     public Task<StandardDotNetResult> CompileStandardDotNetAsync(DeploymentProfile selected,
         StandardDotNetOptions? options = null, CancellationToken ct = default)
-        => RunStandardDotNetAsync(selected, publish: false, options ?? new(), ct);
+        => RunStandardDotNetAsync(selected, output: null, options ?? new(), ct);
 
-    public Task<StandardDotNetResult> PublishStandardDotNetAsync(DeploymentProfile selected,
-        StandardDotNetOptions? options = null, CancellationToken ct = default)
-        => RunStandardDotNetAsync(selected, publish: true, options ?? new(), ct);
+    // Folder-only publish is an explicit user destination, never a GWD archive.
+    // Require a new directory so a failed operation can discard its own output
+    // without deleting a previous or user-managed folder.
+    public async Task<StandardDotNetResult> PublishStandardDotNetAsync(DeploymentProfile selected,
+        string destination, StandardDotNetOptions? options = null, CancellationToken ct = default)
+    {
+        var output = DeploymentPathSafety.RequireExclusiveLocalTarget(destination);
+        RequireSeparateStandardOutput(selected, output);
+        DeploymentPathSafety.RequireSeparate(_appData.Root, output);
+        DeploymentPathSafety.RequireSeparateLocalVolumePaths(_appData.Root, output);
+        ct.ThrowIfCancellationRequested();
+        try { _ = File.GetAttributes(output); throw new IOException("Choose a new Publish Folder that does not already exist."); }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
+        // Coordinate explicit folder publishers; never overwrite another operation.
+        var parent = Path.GetDirectoryName(output)!;
+        Directory.CreateDirectory(parent);
+        using var outputLease = new FileStream(DeploymentPathSafety.Normalize(output + ".gwd-publish.lock"),
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        try { _ = File.GetAttributes(output); throw new IOException("Publish Folder already exists."); }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
+        Directory.CreateDirectory(output);
+        try
+        {
+            return await RunStandardDotNetAsync(selected, output, options ?? new(), ct);
+        }
+        catch
+        {
+            try { DeleteStandardPublishDirectory(output); }
+            catch (Exception ex)
+            {
+                try { _runner.Report("[PUBLISH] OUTPUT_CLEANUP_BLOCKED: " + SecretRedactor.Redact(ex.Message)); }
+                catch (Exception logError) { try { InternalDiagnostics.Record(logError, "Report blocked folder publish cleanup"); } catch { } }
+            }
+            throw;
+        }
+    }
 
     private static string StandardDependencyMode(string mode)
     {
@@ -47,9 +79,10 @@ public sealed partial class DeploymentService
         return value;
     }
 
-    private async Task<StandardDotNetResult> RunStandardDotNetAsync(DeploymentProfile selected, bool publish,
+    private async Task<StandardDotNetResult> RunStandardDotNetAsync(DeploymentProfile selected, string? output,
         StandardDotNetOptions options, CancellationToken ct)
     {
+        var publish = output is not null;
         ct.ThrowIfCancellationRequested();
         if (_iisAttempt is { IsDisposed: false })
             throw new IOException("Standard artifact production cannot run inside a deployment attempt.");
@@ -59,8 +92,6 @@ public sealed partial class DeploymentService
         var trace = new BuildPerformanceTrace(publish ? "Publish Folder" : "Fast Local Test", mode);
         LastPerformanceSnapshot = trace;
         using var commandTrace = _runner.BeginPerformanceTrace(trace);
-        string? attemptRoot = null;
-        StandardPublishGeneration? generation = null;
         try
         {
             var settings = _appData.GetSettings();
@@ -93,21 +124,12 @@ public sealed partial class DeploymentService
                 ? _runner.BeginOfflineNpmEnvironment(GetOfflinePaths(profile).NpmCache) : null;
             var dotnet = EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
 
-            string? output = null;
-            StandardPublishArtifactReference? artifact = null;
-            if (publish)
+            if (output is not null)
             {
-                // A stable scope is an organizational identity, not a proof of
-                // unchanged inputs. Until the evaluated SDK output set can be
-                // established, publish to a fresh owned generation every time.
-                // Keep the project's normal bin/obj, NuGet and build server caches.
-                var restoreRoot = mode == "Neutral" ? null : GetOfflinePaths(profile).Root;
-                var scope = new StandardPublishScope(root, project, configuration, framework, runtime,
-                    options.SelfContained, mode, restoreRoot, dotnet);
-                generation = trace.Measure("Publish generation allocation",
-                    () => StandardPublishStore.Begin(_appData.Root, profile, scope, ct));
-                attemptRoot = generation.Folder;
-                output = generation.Payload;
+                output = DeploymentPathSafety.RequireExclusiveLocalTarget(output);
+                DeploymentPathSafety.RequireSeparateLocalVolumePaths(root, output);
+                if (!Directory.Exists(output) || Directory.EnumerateFileSystemEntries(output).Any())
+                    throw new IOException("Standard Publish requires an empty output folder.");
             }
 
             var arguments = $"{(publish ? "publish" : "build")} \"{project}\" -c {configuration}" +
@@ -127,47 +149,16 @@ public sealed partial class DeploymentService
 
             if (output is not null)
             {
-                // The exact observed file set comes from this fresh generation,
-                // never a warm directory or the prior successful payload.
-                OperationPerformanceBaseline.Current?.MarkPhase("Publish output qualification");
-                artifact = trace.Measure("Publish generation inventory / commit",
-                    () => generation!.Complete(settings.FullSha256Verification, ct));
-                _runner.Report($"[PUBLISH] Standard folder output completed: {output}; generation={artifact.GenerationId}; files={artifact.FileCount}; bytes={artifact.TotalBytes}; proof={artifact.ProofKind}.");
-                _runner.Report("[PUBLISH] Only the current output is kept. Earlier owned outputs were discarded; native compiler caches were not cleared.");
+                if (!Directory.EnumerateFiles(output, "*", SearchOption.TopDirectoryOnly).Any())
+                    throw new IOException("Publish returned success but produced no root files.");
+                _runner.Report("[PUBLISH] Standard folder output completed: " + output);
             }
             else _runner.Report("[COMPILE] PASS — dotnet returned exit code 0.");
 
-            return new StandardDotNetResult(configuration, mode, root, project, output, result.ExitCode, framework, runtime, options.SelfContained)
-                { Artifact = artifact };
-        }
-        catch
-        {
-            if (generation is not null)
-            {
-                try
-                {
-                    generation.DiscardFailed();
-                    _runner.Report("[PUBLISH] Failed current output discarded; no failed Publish archive.");
-                }
-                catch (Exception cleanupError)
-                {
-                    // Preserve the actual compiler error. An unsafe or locked
-                    // output cannot be silently removed or reported as deleted.
-                    try
-                    {
-                        _runner.Report("[PUBLISH] OUTPUT_CLEANUP_BLOCKED: " + SecretRedactor.Redact(cleanupError.Message) +
-                            ". No new publish can supersede this output until owned cleanup succeeds.");
-                    }
-                    catch (Exception logError) { try { InternalDiagnostics.Record(logError, "Report blocked publish output cleanup"); } catch { } }
-                }
-            }
-            else if (attemptRoot is not null)
-                _runner.Report("[PUBLISH] Output allocation failed: " + attemptRoot);
-            throw;
+            return new(configuration, mode, root, project, output, result.ExitCode, framework, runtime, options.SelfContained);
         }
         finally
         {
-            generation?.Dispose();
             trace.Complete();
             _runner.Report($"[PERF] Standard artifact pipeline total: {trace.TotalElapsed:hh\\:mm\\:ss\\.fff}.");
         }

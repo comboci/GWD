@@ -9,13 +9,18 @@ namespace GenericWeb.DeploymentManager.Services;
 // adapter. Never choose an arbitrary dependency DLL as the application.
 public sealed record PublishedWebApplication(string ApplicationBinary,int FrameworkMajor,bool HasStaticRoot,bool FrameworkDependent)
 {
-    public static PublishedWebApplication Inspect(string folder)
+    public static PublishedWebApplication Inspect(string folder) => Inspect(folder, inspectTree: true);
+
+    internal static PublishedWebApplication Inspect(string folder, bool inspectTree)
     {
         var root=DeploymentPathSafety.Normalize(Path.GetFullPath(folder));
-        DeploymentPathSafety.RequirePlainTree(root);
-        if(Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories).Any(x=>GenericSourceDiscovery.IsPhpEvidence(Path.GetFileName(x))))
-            throw new InvalidDataException("PHP or mixed PHP payloads are outside the supported deployment scope.");
-        var config=Path.Combine(root,"web.config");
+        if (inspectTree)
+        {
+            DeploymentPathSafety.RequirePlainTree(root);
+            if(Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories).Any(x=>GenericSourceDiscovery.IsPhpEvidence(Path.GetFileName(x))))
+                throw new InvalidDataException("PHP or mixed PHP payloads are outside the supported deployment scope.");
+        }
+        var config=DeploymentPathSafety.RelativeFile(root,"web.config");
         if(!File.Exists(config)||new FileInfo(config).Length>1024*1024)
             throw new InvalidDataException("A readable bounded web.config is required.");
         using var reader=XmlReader.Create(config,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=1024*1024});
@@ -45,8 +50,8 @@ public sealed record PublishedWebApplication(string ApplicationBinary,int Framew
         if(!File.Exists(binary)||new FileInfo(binary).Length==0)
             throw new InvalidDataException("The startup application named in web.config is missing or empty.");
         var stem=Path.GetFileNameWithoutExtension(entry);
-        var runtime=Path.Combine(root,stem+".runtimeconfig.json");
-        var deps=Path.Combine(root,stem+".deps.json");
+        var runtime=DeploymentPathSafety.RelativeFile(root,stem+".runtimeconfig.json");
+        var deps=DeploymentPathSafety.RelativeFile(root,stem+".deps.json");
         if(dependent&&(!File.Exists(runtime)||!File.Exists(deps)))
             throw new InvalidDataException("Framework-dependent hosting requires the matching runtimeconfig and deps files.");
         int major=0;

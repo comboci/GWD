@@ -365,9 +365,12 @@
       "title": "Shared standard Compile / Publish contract",
       "request": "One standard build or publish per operation, native SDK restore path available, separate artifact production from hosting and SQL; GUI and CLI modern .NET entrypoints.",
       "acceptance": "Compile only one build; Direct one publish, no GWD forced frontend/cache/restore properties in Native, compiler error without silent retry; evaluated profile/SDK parity verified.",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "sourceStatus": "IMPLEMENTED_PENDING_VALIDATION",
+      "implementationCommit": "de621a5b2fe0fd393fa760b99f600b7e1e01993d",
+      "implementationNotes": "Shared RunStandardDotNetAsync used by existing GUI Compile Only wrapper and new independent public standard Compile/Publish methods. Scope is explicitly selected C# SDK Web projects; literal project recognition reads selected csproj only, with existing checkout lease and no GWD source mirror, environment/prequisite scan, IIS/SQL validation, cache clear, standalone npm, manifest inside payload or automatic retry/Full promotion. One dotnet invocation; normal MSBuild restore/project targets remain authoritative. Native/Neutral adds no GWD restore overrides; existing GUI Compile Only keeps its configured dependency policy and global Debug/Release. New explicit CLI compile, publish-folder and publish --artifact-only default Neutral, accept saved profile or absolute source+startup-project without saving/loading a deployment profile, and support typed configuration/TFM/RID/self-contained options. Real nonzero compiler exit propagated. Existing CLI publish/deploy and Full/Fast/Prepared behavior unchanged. Interim GUI Project > Publish Folder (Native SDK) or (selected dependency policy) and Cancel Folder Publish on modern Compile Only Source page; no Review/Deploy or transfer. New fresh GUID output under GWD app data StandardPublishOutputs/<attempt>/payload with sibling incomplete/completed marker, source separation and lexical overlap rejection for configured absolute hosting path. Successful output requires compiler exit 0 and root file(s); incomplete attempts retained. No claim of exact output inventory or physical hosting identity; stable cache, stronger output ownership, retention and transfer are AUD-30/AUD-40. No .pubxml import or evaluated VS parity proven; requested flags are not effective properties. AUD-10 optional trace is connected; new source guard and two existing moved-call-site guards updated, NOT_RUN. No project mode defaults changed. No NSPOffice source edits, build, restore, publish, tests, SQL, IIS, cleanup or file transfer performed."
     },
     {
       "id": "GWD-AUD-30",
@@ -430,7 +433,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "GWD-AUD-10: source-only review of operation-local baseline scope, optional GUI/CLI entrypoints, monotonic phase/runner observation, command classification, privacy boundaries, and existing trace integration. Historical five PARTIAL tasks remain open. No build, test, restore, publish, actual IIS/SQL, deployment or benchmark executed. Candidate NOT_ACCEPTED.",
+    "staticReview": "GWD-AUD-20: source-only review of standard artifact engine, selected-project validation, Native restore behavior, single command, output generation and GUI/CLI routing. Old Full/Fast/Prepared paths preserved. AUD-10 and AUD-20 runtime/benchmark evidence pending; historical unresolved tasks retained. No build, test, restore, publish, actual SQL/IIS, deployment or benchmark executed. Candidate NOT_ACCEPTED.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -442,7 +445,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "d62bccc46a048fe8a13b6093b338ed884fcc8a3c",
+  "latestSourceCommit": "de621a5b2fe0fd393fa760b99f600b7e1e01993d",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -456,7 +459,8 @@
     "Stage count is source implementation sequence progress, not task closure or release acceptance. V349-PERF-01, V349-DEP-01 (early metadata collision detection), V349-COMP-01 and remaining historical audit/runtime tasks retain their recorded unresolved status.",
     "Final audit: source-only corrections do not certify runtime. Existing historical guards with retired method/call text need reconciliation before interpreting a manual CI failure as an application defect. The new V349 guards have not been executed; the current workflow dispatch list includes older guards and does not automatically cover all newer guards.",
     "V349-DEP-01 early check only covers the known generated root release receipt in normal Core full publishing; optional verification OFF still requires actual post-publish collision approval, and other file collisions cannot be established from the old receipt alone. Unrelated or unowned recovery markers are not auto-cleared.",
-    "GWD-AUD-10 instruments observed top-level runner calls only. No raw Binlog or process-tree sampling is run automatically; effective MSBuild properties, actual nested npm/tsc/Vite durations, in-process SQL/HTTP and independent background command counts still require separately authorized observation. The baseline uses the existing V349 workflow, not the future Direct/Fast design; no measured speedup."
+    "GWD-AUD-10 instruments observed top-level runner calls only. No raw Binlog or process-tree sampling is run automatically; effective MSBuild properties, actual nested npm/tsc/Vite durations, in-process SQL/HTTP and independent background command counts still require separately authorized observation. The baseline uses the existing V349 workflow, not the future Direct/Fast design; no measured speedup.",
+    "GWD-AUD-20: first adapter supports literal Microsoft.NET.Sdk.Web C# projects only. New independent Folder Publish is not yet Direct IIS Publish; no transfer, fixed output reuse, exact inventory, or actual IDE/.pubxml parity. Existing GUI Compile Only respects its current dependency policy; new CLI standard commands default Neutral. Existing ordinary CLI publish and Full/Fast remain legacy until later stages. Authored project targets can themselves run npm or other code; GWD does not sandbox MSBuild. Full background/utility parity remains AUD-50. No acceptance or measured speedup."
   ],
   "historicalScopeAudit": {
     "baselineScope": "Report/Project-Evolution-V347.json scope and remainingV346; Report/Project-Evolution-V346.json remaining; current exact source blobs",
@@ -573,7 +577,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "APPROVED_AUDIT_ROADMAP_STAGE_1_SOURCE_PENDING_VALIDATION",
+    "status": "APPROVED_AUDIT_ROADMAP_STAGE_2_SOURCE_PENDING_VALIDATION",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -588,7 +592,7 @@
       "V349-PERF-01",
       "V349-DEP-01"
     ],
-    "currentSourceCommit": "d62bccc46a048fe8a13b6093b338ed884fcc8a3c"
+    "currentSourceCommit": "de621a5b2fe0fd393fa760b99f600b7e1e01993d"
   },
   "finalIntegrationAudit": {
     "date": "2026-12-03",
@@ -733,7 +737,7 @@
     "approvalDate": "2026-12-03",
     "baselineHead": "f5761e267ca483198af0f1bb0bfda6e81f339896",
     "approvedBy": "Owner",
-    "status": "AUD_10_SOURCE_IMPLEMENTED_VALIDATION_PENDING",
+    "status": "AUD_20_SOURCE_IMPLEMENTED_VALIDATION_PENDING",
     "version": "V349.0.0",
     "implementationScope": "Modern .NET / local dedicated IIS first; preserve established other technology routes until supported adapters are accepted. Five user choices composed of shared Build/Publish, file transfer and Full coordinator, not five duplicate engines.",
     "modes": [
@@ -761,9 +765,9 @@
     ],
     "separateProductTask": "NSP-BUILD-01",
     "auditEvidence": "Owner-supplied Work Report.html; approved architecture, section 9 roadmap and section 10 benchmark plan. No runtime evidence.",
-    "currentTask": "GWD-AUD-10",
-    "nextSourceTask": "GWD-AUD-20",
+    "currentTask": "GWD-AUD-20",
+    "nextSourceTask": "GWD-AUD-30",
     "planCommit": "51021af596b9f0251c398715d55dff6b08b9a40e",
-    "latestSourceCommit": "d62bccc46a048fe8a13b6093b338ed884fcc8a3c"
+    "latestSourceCommit": "de621a5b2fe0fd393fa760b99f600b7e1e01993d"
   }
 }

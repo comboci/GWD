@@ -18,8 +18,8 @@ public sealed partial class WizardForm
         _pageTitle.Text = "Select project source";
         _pageDescription.Text = "Choose the incoming source and build mode. Source preflight runs automatically. Persistent repository, workspace and offline actions are in the Dependencies menu." ;
         var view = new UI.Pages.DeploymentSourceView(_profile.SourceFolder, _sourceLocked, _profile.ApplicationName,
-            _profile.SiteName, _profile.DatabaseName, _profile.BuildMode, NormalizeDependencyMode(_profile.DependencyResolutionMode),
-            _profile.ReadyPublishFolder, _profile.DeploymentRepositoryFolder, _profile.WorkspaceRoot, _profile.TargetMode, _profile.AppPoolName, _profile.DatabaseMode);
+            _profile.DatabaseName, _profile.BuildMode, NormalizeDependencyMode(_profile.DependencyResolutionMode),
+            _profile.ReadyPublishFolder, _profile.TargetMode, _profile.DatabaseMode);
         view.AddBuildCleanupSettings(_profile, () =>
         {
             if (!_appData.GetSettings().StableWorkspaceSync) _deployment.CancelSourceInventoryPrefetch();
@@ -42,7 +42,6 @@ public sealed partial class WizardForm
         var source = view.Source;
         var browse = view.Browse;
         var lockSource = view.LockSource;
-        var detectedRoot = view.DetectedRoot;
         var startupProject = view.StartupProject;
         bool applyingStartupChoices = false;
         void SetStartupChoices(SourceDiscoveryResult? discovery)
@@ -59,12 +58,27 @@ public sealed partial class WizardForm
             finally{applyingStartupChoices=false;}
         }
         var app = view.App;
-        var site = view.SiteInput;
-        var pool = view.ApplicationPool;
         var database = view.Database;
         void ShowDatabaseStatus(string detail = "")
         {
-            view.DatabaseStatus.Text = DatabaseTypeChoice() + (detail.Length == 0 ? "" : " — " + detail);
+            database.Text = _profile.DatabaseMode switch
+            {
+                DatabaseContract.None => "—",
+                DatabaseContract.Local => string.IsNullOrWhiteSpace(_profile.DatabaseFilePath) ? "Not selected" : Path.GetFileName(_profile.DatabaseFilePath),
+                DatabaseContract.External => string.IsNullOrWhiteSpace(_profile.ConnectionStringName) ? "Not selected" : "Key: " + _profile.ConnectionStringName,
+                _ => string.IsNullOrWhiteSpace(_profile.DatabaseName) ? "Not detected" : _profile.DatabaseName
+            };
+            var type = DatabaseTypeChoice();
+            if (_profile.DatabaseMode == DatabaseContract.External && !string.IsNullOrWhiteSpace(_profile.DatabaseProvider))
+                type = _profile.DatabaseProvider;
+            var status = _profile.DatabaseMode switch
+            {
+                DatabaseContract.None => "Not required",
+                DatabaseContract.Unknown => "Selection required",
+                _ => "Runtime not verified"
+            };
+            view.DatabaseStatus.Text = type + " — " + status;
+            view.DatabaseStatus.AccessibleDescription = detail;
             database.ReadOnly = true;
             // No-database projects skip the page normally; explicit review can reopen it.
             view.DatabaseSettings.Visible = _profile.DatabaseMode == DatabaseContract.None;
@@ -272,7 +286,7 @@ public sealed partial class WizardForm
             acceptedPackagePlan = null;
             _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
             view.PrepareVerifiedPackage.Enabled = false;
-            var expected = (App: app.Text, Site: site.Text, Pool: pool.Text, Db: database.Text);
+            var expected = (App: app.Text, Site: _profile.SiteName, Pool: _profile.AppPoolName);
             preparedPublish.Enabled = browsePreparedPublish.Enabled = prepared;
             view.SetPreparedMode(prepared);
             if (!string.Equals(watchedPath, input, StringComparison.OrdinalIgnoreCase) || watcherPrepared != prepared)
@@ -288,13 +302,14 @@ public sealed partial class WizardForm
             RememberNavigationSourceReadiness(prepared, input, false);
             preparedValidation.Text = prepared ? "Checking prepared publish..." : "Not applicable for source-build mode.";
             preparedValidation.ForeColor = Color.DimGray;
-            detectedRoot.Text = prepared ? "Source project not required in Prepared IIS Publish mode." : "Checking the selected source...";
-            detectedRoot.ForeColor = Color.DimGray;
+            view.SetTechnology(null, prepared, checking: true);
+            ShowDatabaseStatus();
             // Disable readiness until the newest background result is accepted,
             // even for a recheck of the same path.
             UpdateNavigationState();
             if (input.Length == 0)
             {
+                view.SetTechnology(null);
                 sourceTestResult.Text = "Waiting for a source or prepared publish folder...";
                 sourceTestResult.ForeColor = Color.DimGray;
                 return;
@@ -328,6 +343,7 @@ public sealed partial class WizardForm
                     if (!Current()) return;
                     SetStartupChoices(result.Discovery);
                     ApplyWorkflowTechnology(result);
+                    view.SetTechnology(result.Discovery?.Technology, prepared && result.Ready);
                     if (prepared)
                     {
                         preparedValidation.Text = result.Detail;
@@ -340,31 +356,29 @@ public sealed partial class WizardForm
                         _profile.ApiProjectPath = result.ProjectFile ?? string.Empty;
                         if (result.FrameworkMajor > 0) _profile.TargetFrameworkMajor = result.FrameworkMajor;
                         _profile.RequiresNode = result.RequiresNode;
-                        var technology = result.Discovery?.Technology;
-                        detectedRoot.Text = technology is null ? result.Detail :
-                            technology.Name + (result.SourceRoot is null ? "" : "\r\n" + result.SourceRoot) +
-                            (result.ProjectFile is null ? "\r\n" + result.Detail : "\r\nWeb project: " + result.ProjectFile);
-                        detectedRoot.ForeColor = result.Ready ? Color.ForestGreen : Color.Firebrick;
                     }
-                    app.ReadOnly = false;site.ReadOnly = pool.ReadOnly = true; // edit IIS identity only in IIS stage
+                    app.ReadOnly = false;
                     if(result.Database is { } evidence)
-                    {
                         DatabaseContract.AdoptDetection(_profile,evidence,input,preserveIdentity);
-                        database.Text = _profile.DatabaseName;
-                        ShowDatabaseStatus(evidence.Detail);
-                    }
+                    ShowDatabaseStatus(result.Database?.Detail ?? "");
                     if (result.SuggestedIdentity is { Length: > 0 } inferred)
                     {
                         var simple = new string(inferred.Where(char.IsLetterOrDigit).ToArray());
                         // A new source/version is not permission to change a saved
                         // application or IIS identity. Suggest names only for blank fields.
                         if (app.Text == expected.App && string.IsNullOrWhiteSpace(app.Text)) app.Text = inferred;
-                        if (site.Text == expected.Site && string.IsNullOrWhiteSpace(site.Text)) site.Text = simple;
-                        // Pool has its own identity and never tracks subsequent Site edits.
-                        if (pool.Text == expected.Pool && string.IsNullOrWhiteSpace(pool.Text)) pool.Text = simple + "Pool";
+                        if (_profile.SiteName == expected.Site && string.IsNullOrWhiteSpace(_profile.SiteName)) _profile.SiteName = simple;
+                        // Suggest only blank IIS identities; editing is confined to the IIS page.
+                        if (_profile.AppPoolName == expected.Pool && string.IsNullOrWhiteSpace(_profile.AppPoolName)) _profile.AppPoolName = simple + "Pool";
                         // A database name must come from an actual connection/manifest or user selection, not the app name.
                     }
-                    sourceTestResult.Text = string.Join(Environment.NewLine, result.Lines);
+                    // Keep source diagnostics, but do not repeat the detected root on this page.
+                    var displayLines = result.Lines.Where(line =>
+                        !line.StartsWith("Detected application root:", StringComparison.OrdinalIgnoreCase) &&
+                        !line.StartsWith("Detected source root:", StringComparison.OrdinalIgnoreCase));
+                    sourceTestResult.Text = string.Join(Environment.NewLine, displayLines);
+                    if (!string.IsNullOrWhiteSpace(result.Database?.Detail))
+                        sourceTestResult.Text += Environment.NewLine + "Database: " + result.Database.Detail;
                     sourceTestResult.ForeColor = result.Failures == 0 ? Color.ForestGreen : Color.Firebrick;
                     acceptedStamp = scannedStamp;
                     RememberNavigationSourceReadiness(prepared, input, result.Ready);
@@ -381,6 +395,7 @@ public sealed partial class WizardForm
                     InternalDiagnostics.Record(ex, "Source preflight background task");
                     if (!Current()) return;
                     // A failed inspection cannot permit generic deployment.
+                    view.SetTechnology(null);
                     sourceTestResult.Text = "FAIL — " + SecretRedactor.Redact(ex.Message);
                     sourceTestResult.ForeColor = Color.Firebrick;
                     RememberNavigationSourceReadiness(prepared, input, false);
@@ -504,14 +519,12 @@ public sealed partial class WizardForm
                 _profile.HostingRoot = UpdateAutoHostingRootForApplicationName(_profile.HostingRoot, previous, _profile.ApplicationName);
             UpdateNavigationState();
         };
-        site.TextChanged += (_, _) => { _profile.SiteName = site.Text.Trim(); UpdateNavigationState(); };
-        pool.TextChanged += (_, _) => { _profile.AppPoolName = pool.Text.Trim(); UpdateNavigationState(); };
         // Database name is only a detected, read-only summary on this page.
         void RefreshModeMeaning() => modeMeaning.Text = _profile.BuildMode switch
         {
             "Fast Local Test" => "Compile/test only. The IIS website is NOT updated, so the browser can still show the previously hosted version.",
-            "Fast IIS Update" => "Uses a verified successful staging artifact for unchanged inputs; frontend-only builds require an explicit independent frontend contract. Otherwise performs a fresh full publish. IIS, health and rollback checks remain mandatory.",
-            "Full IIS Deploy" => "Complete publish, IIS/database preparation, health check and rollback protection.",
+            "Fast IIS Update" => "Uses a verified successful staging artifact for unchanged inputs; frontend-only builds require an explicit independent frontend contract. Otherwise performs a fresh full publish. Health and rollback behavior follows the selected protection settings and deployment path.",
+            "Full IIS Deploy" => "Complete publish and IIS deployment. Health and rollback behavior follows the selected protection settings and deployment path.",
             "Prepared IIS Publish" => "Direct deploy of an already-built IIS publish. npm, frontend build, dotnet restore/build/publish and dependency sync are bypassed.",
             _ => "Uses the selected prepared-source/publish workflow."
         };

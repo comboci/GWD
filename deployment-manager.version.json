@@ -1,6 +1,6 @@
 {
-  "version": "347.0.0",
+  "version": "348.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V347 candidate: seven source-development stages and subsequent build/backup fixes committed. Runtime validation and final Windows acceptance pending — NOT ACCEPTED"
+  "commitNote": "V348 candidate: simplify Project Source, show technology and database summary, keep IIS editing on the IIS page. Runtime validation pending — NOT ACCEPTED"
 }

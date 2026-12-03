@@ -1,3 +1,4 @@
+using GenericWeb.DeploymentManager.Services;
 using static GenericWeb.DeploymentManager.UI.Controls.WizardLayout;
 
 namespace GenericWeb.DeploymentManager.UI.Pages;
@@ -8,11 +9,10 @@ internal sealed class DeploymentSourceView : UserControl
     internal Button Browse { get; }
     internal Button ImportZip { get; }
     internal CheckBox LockSource { get; }
-    internal Label DetectedRoot { get; }
+    private readonly Label _technologyMark;
+    private readonly Label _technologyName;
     internal ComboBox StartupProject { get; }
     internal TextBox App { get; }
-    internal TextBox SiteInput { get; }
-    internal TextBox ApplicationPool { get; }
     internal TextBox Database { get; }
     internal Button DatabaseSettings { get; }
     internal Label DatabaseStatus { get; }
@@ -34,8 +34,8 @@ internal sealed class DeploymentSourceView : UserControl
     internal Button PrepareVerifiedPackage { get; }
 
     internal DeploymentSourceView(string sourceFolder, bool sourceLocked, string applicationName,
-        string siteName, string databaseName, string selectedBuildMode, string selectedDependencyMode,
-        string readyPublishFolder, string repositoryFolder, string workspaceRoot, string targetModeValue = "Local Server", string appPoolName = "", string databaseMode = "Unknown")
+        string databaseName, string selectedBuildMode, string selectedDependencyMode,
+        string readyPublishFolder, string targetModeValue = "Local Server", string databaseMode = "Unknown")
     {
         Dock = DockStyle.Top;
         AutoSize = true;
@@ -52,12 +52,13 @@ internal sealed class DeploymentSourceView : UserControl
         sourceRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         sourceRow.Controls.Add(Source, 0, 0); sourceRow.Controls.Add(Browse, 1, 0); sourceRow.Controls.Add(ImportZip, 2, 0); sourceRow.Controls.Add(LockSource, 3, 0);
 
-        DetectedRoot = new Label { AutoSize = true, MaximumSize = new Size(850, 0), ForeColor = Color.DimGray };
         StartupProject = new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill,Enabled=false };
         App = new TextBox { Text = applicationName, Width = 260 };
-        SiteInput = new TextBox { Text = siteName, Width = 260, ReadOnly=true };
-        ApplicationPool = new TextBox { Text = appPoolName, Width = 260, ReadOnly=true };
-        Database = new TextBox { Text = databaseName, Width = 260, ReadOnly = true, TabStop = false };
+        _technologyMark = new Label { AutoSize = true, Text = "?", TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = Color.White, BackColor = Color.DimGray, Padding = new Padding(6, 3, 6, 3), AccessibleName = "Technology icon" };
+        _technologyName = new Label { AutoSize = true, Text = "Technology not detected", MaximumSize = new Size(460, 0),
+            Margin = new Padding(5, 5, 3, 3), AccessibleName = "Detected technology" };
+        Database = new TextBox { Text = databaseName, Width = 190, ReadOnly = true, TabStop = false, AccessibleName = "Database name or file" };
         DatabaseSettings = new Button { Text = "Review database settings", AutoSize = true, Visible = false };
         DatabaseStatus = new Label { Text = databaseMode, AutoSize = true, MaximumSize = new Size(800, 0) };
         BuildMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
@@ -81,14 +82,9 @@ internal sealed class DeploymentSourceView : UserControl
         OpenDependencies = new Button { Text = "Dependency settings...", AutoSize = true };
 
         AddRow(form, "Source folder", sourceRow);
-
-        AddRow(form, "Detected source root", DetectedRoot);
         AddRow(form, "Startup web project", StartupProject);
-        AddRow(form, "Application name", App);
-        AddRow(form, "Detected IIS site (edit in IIS)", SiteInput);
-        AddRow(form, "Detected application pool (edit in IIS)", ApplicationPool);
-        AddRow(form, "Detected database name", Database);
-        AddRow(form, "Detected database technology", Wrap(DatabaseStatus, DatabaseSettings));
+        AddRow(form, "Application name", Wrap(App, _technologyMark, _technologyName));
+        AddRow(form, "Database (name / type / status)", Wrap(Database, DatabaseStatus, DatabaseSettings));
         AddRow(form, "Deployment target", TargetMode);
         AddRow(form, "Build / deployment mode", BuildMode);
         AddRow(form, "Selected behavior", ModeMeaning);
@@ -107,6 +103,26 @@ internal sealed class DeploymentSourceView : UserControl
         AddRow(form, "Automatic source preflight", preflightPanel);
         Controls.Add(form);
         SetPreparedMode(string.Equals(selectedBuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Local technology symbols require no external image assets or network access.
+    internal void SetTechnology(WebTechnologyEvidence? evidence, bool prepared = false, bool checking = false)
+    {
+        var kind = evidence?.Kind ?? (prepared && !checking ? WebTechnologyKind.AspNetCore : WebTechnologyKind.Unknown);
+        var (symbol, color) = kind switch
+        {
+            WebTechnologyKind.AspNetCore or WebTechnologyKind.AspNetFramework or WebTechnologyKind.AspNetWebsite => (".NET", Color.FromArgb(81, 43, 212)),
+            WebTechnologyKind.BlazorWebAssembly => ("WASM", Color.FromArgb(81, 43, 212)),
+            WebTechnologyKind.StaticWeb => ("HTML", Color.FromArgb(179, 66, 26)),
+            WebTechnologyKind.JavaScriptFrontend or WebTechnologyKind.JavaScriptServer => ("JS", Color.FromArgb(116, 86, 0)),
+            WebTechnologyKind.PhpExcluded => ("PHP", Color.DimGray),
+            _ => ("?", Color.DimGray)
+        };
+        _technologyMark.Text = symbol;
+        _technologyMark.BackColor = color;
+        _technologyName.Text = checking ? "Detecting technology..." :
+            evidence?.Name ?? (prepared ? "ASP.NET Core (prepared publish)" : "Technology not detected");
+        _technologyMark.AccessibleName = _technologyName.Text;
     }
 
     internal void AddBuildCleanupSettings(GenericWeb.DeploymentManager.Models.DeploymentProfile profile, Action changed, Func<Task> showStatus)

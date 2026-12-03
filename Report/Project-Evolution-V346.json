@@ -15,14 +15,24 @@
   ],
   "validation": {
     "repositoryHead": "PASS",
-    "sourceGuards": "PASS_STATIC_ONLY (13 source assertions against candidate text; not compiled or runtime)",
+    "sourceGuards": {
+      "status": "PASS_STATIC_ONLY",
+      "passed": 36,
+      "total": 36,
+      "suites": {
+        "V345": 23,
+        "V346": 13
+      },
+      "testedSourceCommit": "b6c724ae26e560bb87405896072904f7624cda7f",
+      "method": "Both checked-in JavaScript assertion suites evaluated on exact committed UTF-8 blobs with equivalent read/app/section/ordered helpers and an assertion shim. No actual local Node checkout, compiled Windows suite, or runtime acceptance."
+    },
     "windowsBuild": "BLOCKED",
     "windowsSmoke": "NOT_RUN",
     "iis": "NOT_RUN",
     "sql": "NOT_RUN",
     "realPerformance": "NOT_RUN",
     "cleanupRuntime": "NOT_RUN",
-    "githubActions": "NOT_RUN"
+    "githubActions": "NOT_RUN (no push workflow runs returned for implementation commit)"
   },
   "limitations": [
     "Partial candidate, not full mission. Generic publish still uses established frontend, release integrity, staging, deployment, rollback, health and recovery contracts. Portfolio Git dependency and static browser package mirror remain. Stable workspace opt-in retains mandatory full workspace verification. Extended direct verification without Git may fail closed on generated files.",
@@ -33,5 +43,7 @@
     "Complete minimal Publish/Deploy, software settings for remaining protections, Portfolio no-Git without synthetic commit, HTML static direct path, single frontend owner during publish, standard dependency/cache policy.",
     "Implement single optional backup, ownership and expiry, background removal of expired application backups, no mandatory rollback/recovery for replaceable payloads while protecting unique data.",
     "Execute Windows Release, all regression suites, three target applications, no-Git/ZIP/dirty/offline/cold/warm tests, OFF/ON command logs, isolated IIS/SQL failure/retention tests and performance comparison."
-  ]
+  ],
+  "implementationCommit": "b6c724ae26e560bb87405896072904f7624cda7f",
+  "implementationCommitUtc": "2026-12-03T05:14:43Z"
 }

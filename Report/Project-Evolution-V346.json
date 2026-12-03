@@ -1,0 +1,37 @@
+{
+  "version": "V346.0.0",
+  "parent": "3abe5c1fa6a0894a0426dc9e908e9db070e57594",
+  "mission": "GWD-V346-MINIMAL-BUILD-DEPLOY-01",
+  "status": "CANDIDATE_PARTIAL_NOT_ACCEPTED",
+  "changes": [
+    "Software-level Git Verification, Stable Workspace Sync and Extended Source Verification default OFF for generic local ASP.NET Core; extended bypass currently Fast Local Test only. Revision-checked persistence.",
+    "Generic local ASP.NET Core direct build and publish bypass source mirror and verified workspace artifact proof; retain SQL credentials and connection session.",
+    "Minimal Fast Local Test uses standard incremental dotnet build and bypasses full GWD source SHA256 inventory and receipt. Explicit project-owned frontend or existing GWD owner. Neutral implicit restore; explicit dependency modes retain configured restore.",
+    "Source prefetch opt-in; local result uses a separate cleanup-owned operation receipt, not synthetic release provenance."
+  ],
+  "audit": [
+    "V345 direct checkout only covered Fast Local Test but still required Git and full input SHA256; ordinary generic publish required stable workspace and final fingerprints.",
+    "Portfolio source requires clean Git HEAD/archive. Static browser package uses workspace mirror. NSPOffice csproj BuildClientApp invokes npm run build:locked; the application script itself runs npm ci on every locked build. Do not equate this with GWD-imposed commands."
+  ],
+  "validation": {
+    "repositoryHead": "PASS",
+    "sourceGuards": "PASS_STATIC_ONLY (13 source assertions against candidate text; not compiled or runtime)",
+    "windowsBuild": "BLOCKED",
+    "windowsSmoke": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN",
+    "realPerformance": "NOT_RUN",
+    "cleanupRuntime": "NOT_RUN",
+    "githubActions": "NOT_RUN"
+  },
+  "limitations": [
+    "Partial candidate, not full mission. Generic publish still uses established frontend, release integrity, staging, deployment, rollback, health and recovery contracts. Portfolio Git dependency and static browser package mirror remain. Stable workspace opt-in retains mandatory full workspace verification. Extended direct verification without Git may fail closed on generated files.",
+    "No new automatic deletion or retention policy for backups. Existing safety behavior preserved.",
+    "No Windows or dotnet SDK in authoring environment; no performance or acceptance claim."
+  ],
+  "remaining": [
+    "Complete minimal Publish/Deploy, software settings for remaining protections, Portfolio no-Git without synthetic commit, HTML static direct path, single frontend owner during publish, standard dependency/cache policy.",
+    "Implement single optional backup, ownership and expiry, background removal of expired application backups, no mandatory rollback/recovery for replaceable payloads while protecting unique data.",
+    "Execute Windows Release, all regression suites, three target applications, no-Git/ZIP/dirty/offline/cold/warm tests, OFF/ON command logs, isolated IIS/SQL failure/retention tests and performance comparison."
+  ]
+}

@@ -1120,17 +1120,23 @@ public sealed partial class DeploymentService
         // Future Git updates must finish in Incoming before entering this pipeline.
         // Keep the workspace exclusively owned through verification and publish.
         // V74: validate source provenance before copying anything to the stable workspace.
-        if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(profile.GitSourceVerificationMode, "Strict", StringComparison.OrdinalIgnoreCase))
+        // V346: generic local ASP.NET Core uses software-level opt-ins.
+        var protection = profile.TargetMode == "Local Server" && profile.BuildMode != "Prepared IIS Publish"
+            ? _appData.GetSettings() : null;
+        var verifyGit = protection?.GitVerification ??
+            string.Equals(profile.GitSourceVerificationMode, "Strict", StringComparison.OrdinalIgnoreCase);
+        if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase) && verifyGit)
             trace.Measure("Git verification", () => VerifyIncomingGitProvenance(profile), "Strict incoming Git provenance verification.");
         else
         {
             trace.AddSkipped("Git verification", "Strict Git verification is disabled by the saved profile.");
-            _runner.Report("[SOURCE] Git verification OFF; source path and workspace SHA256 controls remain active.");
+            _runner.Report("[SOURCE] Git verification OFF; required path safety remains active.");
         }
-        var directCheckout = profile.BuildMode == "Fast Local Test" && profile.DirectCheckoutBuild;
+        var directCheckout = protection is not null
+            ? !protection.StableWorkspaceSync
+            : profile.BuildMode == "Fast Local Test" && profile.DirectCheckoutBuild;
         if (directCheckout) _sourceInventoryPrefetch.Cancel();
-        _runner.Report(directCheckout ? "[LOCAL] Direct checkout build writes generated build outputs to the selected source." : "[PREPARE] Acquiring stable workspace lease...");
+        _runner.Report(directCheckout ? "[SOURCE] Direct build/publish uses the selected source and its generated caches." : "[PREPARE] Acquiring stable workspace lease...");
         using var workspaceLease = directCheckout ? AcquireDirectCheckoutLease(profile) : AcquireWorkspaceLease(profile);
         if (directCheckout)
         {
@@ -1138,8 +1144,14 @@ public sealed partial class DeploymentService
                 ?? throw new IOException("Could not clone local build profile.");
             clone.SourceFolder = ResolveCanonicalSourceRoot(profile.SourceFolder, profile.ApiProjectPath);
             DeploymentPathSafety.Normalize(clone.SourceFolder);
+            clone.DirectCheckoutBuild = true;
+            clone.GitSourceVerificationMode = verifyGit ? "Strict" : "Off";
+            clone.SqlPassword = profile.SqlPassword;
+            clone.SqlCredentialConfigured = profile.SqlCredentialConfigured;
+            clone.RemotePassword = profile.RemotePassword;
+            _sql.Connections.ShareSession(profile, clone);
             profile = clone;
-            trace.AddSkipped("Stable workspace sync", "Direct checkout explicitly selected; compiler uses this checkout's incremental caches.");
+            trace.AddSkipped("Stable workspace sync", "Direct build selected; compiler uses the selected source incremental caches.");
         }
         else if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase))
         {
@@ -1148,6 +1160,8 @@ public sealed partial class DeploymentService
             var lockedWorkspace = Path.GetDirectoryName(workspaceLease!.Name) ?? throw new IOException("Workspace lease path missing.");
             var sync = trace.Measure("Stable workspace sync", () => PrepareStableWorkspaceCore(profile, ct, lockedWorkspace), "Synchronizes changed source files under the exact owned lease while preserving node_modules/bin/obj build caches.");
             profile = sync.Profile;
+            profile.DirectCheckoutBuild = false;
+            profile.GitSourceVerificationMode = verifyGit ? "Strict" : "Off";
             verifiedFastInputs = sync.VerifiedSourceFiles;
             _runner.CodeQuality?.BindVerifiedSourceFingerprint(sync.VerifiedSourceFiles);
             _runner.Report($"[WORKSPACE] Incoming source (read-only): {incoming}");
@@ -1166,7 +1180,8 @@ public sealed partial class DeploymentService
             Directory.CreateDirectory(localRoot);
             var localOutput = Path.Combine(localRoot, Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(localOutput);
-            await BuildFastLocalTestAsync(profile, localOutput, trace, ct, verifiedFastInputs);
+            await BuildFastLocalTestAsync(profile, localOutput, trace, ct, verifiedFastInputs,
+                minimalDirect: directCheckout && protection is { ExtendedSourceVerification: false });
             RegisterLocalTestCleanup(profile, localOutput);
             return localOutput;
         }
@@ -1195,8 +1210,9 @@ public sealed partial class DeploymentService
 
         // V296 uses only a verified pre-activation artifact, never a copy of
         // live hosted content. The older hosted-reuse branches remain disabled.
-        var fastProof = await trace.MeasureAsync("Fast artifact proof", () => TryCaptureFastProofAsync(incomingProfile, profile, verifiedFastInputs, ct),
+        var fastProof = directCheckout ? null : await trace.MeasureAsync("Fast artifact proof", () => TryCaptureFastProofAsync(incomingProfile, profile, verifiedFastInputs, ct),
             "Captures source, workspace and toolchain proof and records fallback reasons.");
+        if (directCheckout) trace.AddSkipped("Fast artifact proof", "Direct build does not use a verified workspace artifact.");
         if (profile.BuildMode == "Fast IIS Update" && fastProof is not null)
         {
             var reused = await TryPrepareFastArtifactAsync(profile, fastProof, output, trace, ct);
@@ -1787,13 +1803,19 @@ public sealed partial class DeploymentService
     }
 
     private async Task BuildFastLocalTestAsync(DeploymentProfile profile, string output, BuildPerformanceTrace trace, CancellationToken ct,
-        IReadOnlyDictionary<string, string>? verifiedSourceFiles = null)
+        IReadOnlyDictionary<string, string>? verifiedSourceFiles = null, bool minimalDirect = false)
     {
         if (!File.Exists(profile.ApiProjectPath))
             throw new FileNotFoundException("ASP.NET Core project was not found.", profile.ApiProjectPath);
 
         _runner.Report("[LOCAL] Fast Local Test: no dotnet publish, IIS staging/activation, file deployment, or rollback preparation will run.");
-        var directGit = profile.DirectCheckoutBuild
+        if (minimalDirect)
+        {
+            await BuildMinimalLocalTestAsync(profile, output, trace, ct);
+            return;
+        }
+        var verifyLocalGit = profile.DirectCheckoutBuild && string.Equals(profile.GitSourceVerificationMode, "Strict", StringComparison.OrdinalIgnoreCase);
+        var directGit = verifyLocalGit
             ? await trace.MeasureAsync("Direct checkout Git verification", () => ReadLocalGitEvidenceAsync(profile.SourceFolder, ct), "HEAD and relevant tracked/untracked inputs; never git clean.")
             : null;
         var directInputs = profile.DirectCheckoutBuild
@@ -1951,7 +1973,9 @@ public sealed partial class DeploymentService
         LocalCompilerInput[]? finalDirectInputs = null;
         if (directInputs is not null)
         {
-            var finalGit = await trace.MeasureAsync("Direct checkout final Git verification", () => ReadLocalGitEvidenceAsync(profile.SourceFolder, ct));
+            var finalGit = verifyLocalGit
+                ? await trace.MeasureAsync("Direct checkout final Git verification", () => ReadLocalGitEvidenceAsync(profile.SourceFolder, ct))
+                : null;
             finalDirectInputs = trace.Measure("Direct checkout final SHA256", () => CaptureLocalInputs(profile.SourceFolder, ct),
                 "Rejects source mutations during compilation except independently identified ignored frontend outputs.");
             var generated = clientFolder is null ? null : ResolveFrontendOutputFolder(clientFolder);

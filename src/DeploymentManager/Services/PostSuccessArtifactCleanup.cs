@@ -119,7 +119,7 @@ public static class PostSuccessArtifactCleanup
         {
             if (!string.Equals(root, DeploymentPathSafety.Normalize(Path.Combine(appRoot, "LocalTestResults")), StringComparison.OrdinalIgnoreCase)
                 || !Guid.TryParseExact(Path.GetFileName(folder), "N", out _)
-                || job.Entries.Length != 1 || job.Entries[0].Directory || job.Entries[0].RelativePath != ".smart-deploy-state.json")
+                || job.Entries.Length != 1 || job.Entries[0].Directory || job.Entries[0].RelativePath is not (".smart-deploy-state.json" or ".gwd-local-build.json"))
                 throw new CleanupRefusedException("Unqualified local test report.");
         }
         else if (job.Kind == "ConsumedStaging")

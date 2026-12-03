@@ -18,7 +18,8 @@ public sealed partial class DeploymentService
         if (!profile.BackgroundCleanupAfterSuccess || !profile.AutomaticallyCleanOldTestArtifacts) return;
         try
         {
-            var state = Path.Combine(output, ".smart-deploy-state.json");
+            var state = Path.Combine(output, ".gwd-local-build.json");
+            if (!File.Exists(state)) state = Path.Combine(output, ".smart-deploy-state.json");
             var entries = new[] { PostSuccessArtifactCleanup.Describe(output, state, false) };
             PostSuccessArtifactCleanup.Enqueue(_appData.Root, Path.Combine(_appData.Root, "LocalTestResults"), output,
                 "LocalTest", entries, CleanupProtectedPaths(profile), "", profile.TestArtifactRetentionDays);

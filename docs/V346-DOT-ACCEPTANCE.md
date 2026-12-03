@@ -1,0 +1,9 @@
+# V346 partial candidate verification
+Mission GWD-V346-MINIMAL-BUILD-DEPLOY-01. Base 3abe5c1fa6a0894a0426dc9e908e9db070e57594. CANDIDATE_PARTIAL_NOT_ACCEPTED. Do not mark accepted.
+
+1. Fetch exact main SHA, build Release on Windows with .NET SDK, Node/npm and Visual Studio. Run tests/verify-v346-minimal-build.cjs, tests/verify-v345-performance.cjs and existing regression guards/smoke suites. Report errors without editing source.
+2. On generic local ASP.NET Core confirm three software settings are OFF when missing from old settings.json; toggle and save each, restart and verify persistence. Test Direct default for Fast Local Test and Full IIS Deploy; check absence of source mirror/prefetch and automatic GWD Git commands, retention of bin/obj caches. Test Stable Workspace opt-in.
+3. Compare Fast Local Test to Visual Studio/MSBuild with the same NSPOffice source, configuration, SDK and cache, cold/warm/no-change. Test plain ASP.NET Core, explicit MSBuild-owned frontend and GWD-owned frontend. Distinguish application commands (NSPOffice build:locked invokes npm ci) from GWD. Test ZIP/no .git, dirty checkout, Offline Only with prepared dependencies, Neutral implicit restore. Extended direct verification ON without Git may reject generated source changes; record failures.
+4. Generic publish still uses legacy staging/release/activation verification. Verify direct publish on isolated test IIS only. Do not infer the final minimal deploy, runtime, backup retention or Portfolio no-Git path exists.
+5. Check receipt-only local result, eligible cleanup, protected paths and concurrent build lease. Existing backups remain untouched.
+6. Report PASS/FAIL/BLOCKED/NOT_RUN with real timings. No code change, operational IIS/SQL or DB modification. Do not accept until the remaining developer work in Project-Evolution-V346.json is implemented and independently tested.

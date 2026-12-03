@@ -149,7 +149,8 @@ public sealed class AppDataService
         UpdateSettings(settings => settings.ManagerReleaseRoot = Path.GetFullPath(folder));
     }
 
-    public void SaveManagerPaths(Guid expectedRevision, string? release, string? repository, string? workspace)
+    public void SaveManagerPaths(Guid expectedRevision, string? release, string? repository, string? workspace,
+        bool? gitVerification = null, bool? stableWorkspaceSync = null, bool? extendedSourceVerification = null)
     {
         WithSettingsWriter(() =>
         {
@@ -163,6 +164,9 @@ public sealed class AppDataService
                 current.InstallerCacheFolder = repository;
             }
             if (workspace is not null) current.WorkspaceRoot = workspace;
+            if (gitVerification is not null) current.GitVerification = gitVerification.Value;
+            if (stableWorkspaceSync is not null) current.StableWorkspaceSync = stableWorkspaceSync.Value;
+            if (extendedSourceVerification is not null) current.ExtendedSourceVerification = extendedSourceVerification.Value;
             SaveSettingsCore(current);
             if (repository is not null) MirrorInstallerCacheFolder(repository);
             return true;
@@ -721,6 +725,10 @@ public sealed class DeploymentManagerSettings
     public string DeploymentRepositoryFolder { get; set; } = string.Empty;
     public string WorkspaceRoot { get; set; } = string.Empty;
     public string ManagerReleaseRoot { get; set; } = string.Empty;
+    // V346: opt-ins for generic local ASP.NET Core. Missing legacy fields are OFF.
+    public bool GitVerification { get; set; } = false;
+    public bool StableWorkspaceSync { get; set; } = false;
+    public bool ExtendedSourceVerification { get; set; } = false;
     public string DefaultProjectFolder { get; set; } = string.Empty;
     public string DependencyResolutionMode { get; set; } = "Hybrid";
     public BuildDependencyModes? BuildDependencyModes { get; set; }

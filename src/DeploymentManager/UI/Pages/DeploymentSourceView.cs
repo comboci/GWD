@@ -120,7 +120,7 @@ internal sealed class DeploymentSourceView : UserControl
         config.SelectedItem = profile.LocalBuildConfiguration;
         config.SelectedIndexChanged += (_, _) => { profile.LocalBuildConfiguration = (string)config.SelectedItem!; changed(); };
         panel.Controls.Add(Wrap(new Label { Text = "Local Build Configuration", AutoSize = true }, config));
-        Toggle("Direct Checkout Build (writes build outputs to selected checkout)", profile.DirectCheckoutBuild, value => profile.DirectCheckoutBuild = value);
+        panel.Controls.Add(new Label { AutoSize = true, Text = "Generic local ASP.NET Core: direct build by default. Change Stable Workspace Sync in Software Settings." });
         Toggle("Automatically Clean Old Test Artifacts", profile.AutomaticallyCleanOldTestArtifacts, value => profile.AutomaticallyCleanOldTestArtifacts = value);
         var retention = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
         retention.Items.AddRange(new object[] { 2, 3, 7 });

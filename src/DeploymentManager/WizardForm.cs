@@ -1092,7 +1092,7 @@ public sealed partial class WizardForm : Form
         }
 
         if (string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase) &&
-            !_profile.DirectCheckoutBuild && string.IsNullOrWhiteSpace(_profile.WorkspaceRoot)) return false;
+            _appData.GetSettings().StableWorkspaceSync && string.IsNullOrWhiteSpace(_profile.WorkspaceRoot)) return false;
         return EnsureNavigationSourceReadiness();
     }
 
@@ -1602,8 +1602,8 @@ public sealed partial class WizardForm : Form
             _profile.TargetMode == "Remote IIS Server") return;
         // Start after accepted source preview, before the independent environment
         // prefetch de-duplication. No source/target writes or build commands.
-        if (UsesModernDotNet&&(_profile.BuildMode == "Fast IIS Update" ||
-            (_profile.BuildMode == "Fast Local Test" && !_profile.DirectCheckoutBuild)))
+        if (UsesModernDotNet && _appData.GetSettings().StableWorkspaceSync &&
+            (_profile.BuildMode == "Fast IIS Update" || _profile.BuildMode == "Fast Local Test" || _profile.BuildMode == "Full IIS Deploy"))
             _deployment.StartSourceInventoryPrefetch(_profile.SourceFolder, _profile.ApiProjectPath);
         else _deployment.CancelSourceInventoryPrefetch();
         var key = CurrentLaterKey();

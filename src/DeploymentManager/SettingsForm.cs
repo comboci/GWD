@@ -10,6 +10,9 @@ public sealed class SettingsForm : Form
     private readonly TextBox _releaseRoot = new() { Dock = DockStyle.Fill };
     private readonly TextBox _repository = new() { Dock = DockStyle.Fill };
     private readonly TextBox _workspace = new() { Dock = DockStyle.Fill };
+    private readonly CheckBox _gitVerification = new() { Text = "Git Verification (generic local ASP.NET Core)", AutoSize = true };
+    private readonly CheckBox _stableWorkspaceSync = new() { Text = "Stable Workspace Sync (includes workspace SHA256 verification)", AutoSize = true };
+    private readonly CheckBox _extendedSourceVerification = new() { Text = "Extended Source Verification (Fast Local Test only)", AutoSize = true };
 
     public SettingsForm(AppDataService appData)
     {
@@ -17,7 +20,7 @@ public sealed class SettingsForm : Form
         _appData = appData;
         Text = $"Deployment Manager Settings — {ProductInfo.DisplayVersion}";
         Width = 900;
-        Height = 460;
+        Height = 570;
         MinimumSize = new Size(560, 330);
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
@@ -29,6 +32,9 @@ public sealed class SettingsForm : Form
         _repository.Text = appData.GetDeploymentRepositoryFolder();
         _workspace.Text = appData.GetWorkspaceRoot();
         _initial = (_releaseRoot.Text, _repository.Text, _workspace.Text);
+        _gitVerification.Checked = _settings.GitVerification;
+        _stableWorkspaceSync.Checked = _settings.StableWorkspaceSync;
+        _extendedSourceVerification.Checked = _settings.ExtendedSourceVerification;
 
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(18), ColumnCount = 1, RowCount = 3 };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -49,6 +55,10 @@ public sealed class SettingsForm : Form
         AddPathRow(grid, "Manager release/output folder", _releaseRoot, BrowseContext.ReleaseOutput);
         AddPathRow(grid, "Shared dependency / deployment repository", _repository, BrowseContext.Repository);
         AddPathRow(grid, "Stable build workspace", _workspace, BrowseContext.Workspace);
+        AddFullRow(grid, new Label { Text = "Advanced Build & Deploy Protection — generic local ASP.NET Core", AutoSize = true, Padding = new Padding(0, 8, 0, 4) });
+        AddFullRow(grid, _gitVerification);
+        AddFullRow(grid, _stableWorkspaceSync);
+        AddFullRow(grid, _extendedSourceVerification);
         root.Controls.Add(grid, 0, 1);
         grid.Enabled = status.Warning is null && !_settings.IsReadOnlyFallback;
 
@@ -78,6 +88,14 @@ public sealed class SettingsForm : Form
         Controls.Add(root);
         GwdUi.StyleTree(this);
         GwdUi.ButtonStyle(save, primary: true);
+    }
+
+    private static void AddFullRow(TableLayoutPanel grid, Control control)
+    {
+        var row = grid.RowCount++;
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.Controls.Add(control, 0, row);
+        grid.SetColumnSpan(control, 3);
     }
 
     private void AddPathRow(TableLayoutPanel grid, string label, TextBox text, BrowseContext context)
@@ -112,8 +130,11 @@ public sealed class SettingsForm : Form
             var release = Changed(_releaseRoot.Text, _initial.Release);
             var repository = Changed(_repository.Text, _initial.Repository);
             var workspace = Changed(_workspace.Text, _initial.Workspace);
-            if (release is not null || repository is not null || workspace is not null)
-                _appData.SaveManagerPaths(_settings.Revision, release, repository, workspace);
+            bool? git = _gitVerification.Checked != _settings.GitVerification ? _gitVerification.Checked : null;
+            bool? sync = _stableWorkspaceSync.Checked != _settings.StableWorkspaceSync ? _stableWorkspaceSync.Checked : null;
+            bool? extended = _extendedSourceVerification.Checked != _settings.ExtendedSourceVerification ? _extendedSourceVerification.Checked : null;
+            if (release is not null || repository is not null || workspace is not null || git is not null || sync is not null || extended is not null)
+                _appData.SaveManagerPaths(_settings.Revision, release, repository, workspace, git, sync, extended);
             DialogResult = DialogResult.OK;
             Close();
         }

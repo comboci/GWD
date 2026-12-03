@@ -22,7 +22,7 @@ public sealed partial class WizardForm
             _profile.ReadyPublishFolder, _profile.DeploymentRepositoryFolder, _profile.WorkspaceRoot, _profile.TargetMode, _profile.AppPoolName, _profile.DatabaseMode);
         view.AddBuildCleanupSettings(_profile, () =>
         {
-            if (_profile.DirectCheckoutBuild) _deployment.CancelSourceInventoryPrefetch();
+            if (!_appData.GetSettings().StableWorkspaceSync) _deployment.CancelSourceInventoryPrefetch();
             UpdateNavigationState();
         }, async () =>
         {

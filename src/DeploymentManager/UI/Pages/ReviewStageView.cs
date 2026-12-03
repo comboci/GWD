@@ -2,11 +2,13 @@ namespace GenericWeb.DeploymentManager.UI.Pages;
 
 internal sealed record ReviewStageState(string BuildMode, string Summary, string Status,
     bool Backup, bool KeepPrevious, int KeepCount, bool OperationRunning,
-    bool CanOpenTarget, string Activity, string Elapsed, Color ElapsedColor, string LogMode, double SplitRatio);
+    bool CanOpenTarget, string Activity, string Elapsed, Color ElapsedColor, string LogMode, double SplitRatio,
+    int ApplicationBackupRetentionDays = 7, bool AutomaticallyCleanExpiredApplicationBackups = true);
 
 internal sealed record ReviewStageActions(Func<int, string> ChangeBuildMode,
     Action<bool?, bool?, int?> ChangeProtection, Action<string> ChangeLogMode,
-    Action<double> TrackSplitRatio, Action OpenSite, Action OpenFolder);
+    Action<double> TrackSplitRatio, Action OpenSite, Action OpenFolder,
+    Action<int?, bool?>? ChangeApplicationBackupRetention = null);
 
 internal sealed class ReviewStageView : UserControl
 {
@@ -56,7 +58,7 @@ internal sealed class ReviewStageView : UserControl
         top.Controls.Add(modeHelp);
 
         var protection = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Padding = new Padding(8, 2, 8, 2) };
-        var backup = new CheckBox { Text = "Backup application + selected database before deploy", AutoSize = true, Checked = state.Backup, Enabled = !state.OperationRunning };
+        var backup = new CheckBox { Text = "Backup application before deploy", AutoSize = true, Checked = state.Backup, Enabled = !state.OperationRunning };
         var keep = new CheckBox { Text = "Keep Previous Deployment for Rollback", AutoSize = true, Checked = state.KeepPrevious, Enabled = !state.OperationRunning };
         var count = new NumericUpDown { Minimum = 1, Maximum = 20, Value = Math.Clamp(state.KeepCount, 1, 20), Width = 55, Enabled = keep.Checked && !state.OperationRunning };
         protection.Controls.Add(backup);
@@ -66,6 +68,17 @@ internal sealed class ReviewStageView : UserControl
         protection.Controls.Add(new Label { Text = "File rollback does not restore database data. Recovery points are retained separately; restore drill creates a new copy.", AutoSize = true, MaximumSize = new Size(550, 0),
             ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : Color.DarkOrange });
         top.Controls.Add(protection);
+        var retention = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Padding = new Padding(8, 2, 8, 2) };
+        var retentionDays = new NumericUpDown { Minimum = 1, Maximum = 3650,
+            Value = Math.Clamp(state.ApplicationBackupRetentionDays, 1, 3650), Width = 75, Enabled = !state.OperationRunning };
+        var cleanExpiredBackups = new CheckBox { Text = "Automatically clean expired application backups", AutoSize = true,
+            Checked = state.AutomaticallyCleanExpiredApplicationBackups, Enabled = !state.OperationRunning };
+        retention.Controls.Add(new Label { Text = "Application backup retention (days):", AutoSize = true, Padding = new Padding(0, 4, 4, 0) });
+        retention.Controls.Add(retentionDays);
+        retention.Controls.Add(cleanExpiredBackups);
+        retention.Controls.Add(new Label { Text = "Cleanup runs after success. Database backups, recovery points and backups without verified ownership are retained.",
+            AutoSize = true, MaximumSize = new Size(650, 0), ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : Color.DimGray });
+        top.Controls.Add(retention);
         var recoveryActions=new FlowLayoutPanel {AutoSize=true,WrapContents=true,Padding=new Padding(8,0,8,2)};
         BackupNow=new Button{Name="BackupNow",Text="Create recovery point now",AutoSize=true,Enabled=!state.OperationRunning};
         OpenRecoveryPoints=new Button{Name="OpenRecoveryPoints",Text="Open recovery points",AutoSize=true,Enabled=!state.OperationRunning};
@@ -151,6 +164,8 @@ internal sealed class ReviewStageView : UserControl
             _actions?.ChangeProtection(null, keep.Checked, null);
         };
         count.ValueChanged += (_, _) => _actions?.ChangeProtection(null, null, (int)count.Value);
+        retentionDays.ValueChanged += (_, _) => _actions?.ChangeApplicationBackupRetention?.Invoke((int)retentionDays.Value, null);
+        cleanExpiredBackups.CheckedChanged += (_, _) => _actions?.ChangeApplicationBackupRetention?.Invoke(null, cleanExpiredBackups.Checked);
         modeFilter.SelectedIndexChanged += (_, _) =>
         {
             if (modeFilter.SelectedItem is string selected) _actions?.ChangeLogMode(selected);

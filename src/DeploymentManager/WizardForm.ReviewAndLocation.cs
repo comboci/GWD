@@ -48,7 +48,8 @@ public sealed partial class WizardForm
         var state = new ReviewStageState(_profile.BuildMode, DescribeReview(), _deploymentStatus,
             _profile.CreateBackupBeforeDeployment, _profile.KeepPreviousDeploymentForRollback,
             _profile.PreviousDeploymentRetentionCount, _operationRunning, deploymentReady,
-            _activity.Text, _deploymentElapsedText, ReviewElapsedColor(), _logViewMode.ToString(), _reviewSplitRatio);
+            _activity.Text, _deploymentElapsedText, ReviewElapsedColor(), _logViewMode.ToString(), _reviewSplitRatio,
+            _profile.ApplicationBackupRetentionDays, _profile.AutomaticallyCleanExpiredApplicationBackups);
         var view = new ReviewStageView(state, _log);
         _reviewView = view;
         _content.Controls.Add(view);
@@ -74,7 +75,13 @@ public sealed partial class WizardForm
             },
             ratio => _reviewSplitRatio = ratio,
             () => OpenSiteWithBrowser(siteUrl, new BrowserChoice("System Default", null)),
-            () => OpenTarget(folder!)));
+            () => OpenTarget(folder!),
+            (days, cleanExpired) =>
+            {
+                if (days.HasValue) _profile.ApplicationBackupRetentionDays = days.Value;
+                if (cleanExpired.HasValue) _profile.AutomaticallyCleanExpiredApplicationBackups = cleanExpired.Value;
+                UpdateNavigationState(); // The complete profile fingerprint includes retention settings.
+            }));
         var onlineAllowed=!BlocksGenericWorkflow&&!IsRemoteTarget&&!_profile.UseDefaultIisWebsite&&
             _profile.DatabaseMode==DatabaseContract.Local&&_profile.DatabaseProvider=="SQLite";
         view.SqliteOnlineBackup.Visible=onlineAllowed;

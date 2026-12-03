@@ -57,6 +57,9 @@ public sealed class DeploymentProfile
     public string DeploymentLayout { get; set; } = "Single Folder";
     public bool CleanupPreviousDeployments { get; set; } = true;
     public bool CreateBackupBeforeDeployment { get; set; } = false;
+    // Missing fields in older profiles retain the application-backup defaults.
+    public int ApplicationBackupRetentionDays { get; set; } = 7;
+    public bool AutomaticallyCleanExpiredApplicationBackups { get; set; } = true;
     public bool KeepPreviousDeploymentForRollback { get; set; } = false;
     public int PreviousDeploymentRetentionCount { get; set; } = 1;
     public bool UseDefaultIisWebsite { get; set; } = false;

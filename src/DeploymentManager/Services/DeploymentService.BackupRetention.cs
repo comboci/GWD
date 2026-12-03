@@ -1,0 +1,85 @@
+using System.Security.Cryptography;
+using System.Text;
+using GenericWeb.DeploymentManager.Models;
+
+namespace GenericWeb.DeploymentManager.Services;
+
+public sealed partial class DeploymentService
+{
+    private ApplicationPayloadProof? _applicationPublishProof;
+    private ApplicationPayloadProof? _previousApplicationPublishProof;
+    private string? _applicationPublishStage;
+
+    private string ApplicationPublishProofPath(DeploymentProfile profile)
+    {
+        var identity = System.Text.Json.JsonSerializer.Serialize(new[] {
+            profile.ApplicationName, profile.SiteName, profile.AppPoolName,
+            DeploymentPathSafety.Normalize(profile.HostingRoot) }.Select(x => x.ToUpperInvariant()));
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+        return DeploymentPathSafety.Normalize(Path.Combine(_appData.Root, "ApplicationPayloadProofs", key + ".json"));
+    }
+
+    private void CaptureApplicationPublishProof(DeploymentProfile profile, string staging, CancellationToken ct)
+    {
+        _applicationPublishProof = null;
+        _previousApplicationPublishProof = null;
+        _applicationPublishStage = null;
+        if (!profile.CreateBackupBeforeDeployment || profile.DeploymentLayout != "Single Folder" || _iisAttempt is null) return;
+        try
+        {
+            var path = ApplicationPublishProofPath(profile);
+            if (File.Exists(path))
+            {
+                using var receipt = RecoveryReceiptLease<ApplicationPayloadProof>.Open(path);
+                var previous = receipt.Value;
+                if (previous.Project == profile.ApplicationName && previous.Site == profile.SiteName &&
+                    previous.Pool == profile.AppPoolName && PathsEqual(previous.Target, profile.HostingRoot))
+                    _previousApplicationPublishProof = previous;
+            }
+            // Capture identities only. Inventory hashing and cleanup eligibility
+            // are evaluated by the worker after SUCCESS, never during deployment.
+            ct.ThrowIfCancellationRequested();
+            _applicationPublishStage = staging;
+            _applicationPublishProof = new(profile.ApplicationName, profile.SiteName, profile.AppPoolName,
+                DeploymentPathSafety.Normalize(profile.HostingRoot), _iisAttempt.Id, new(StringComparer.OrdinalIgnoreCase));
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            _runner.Report("[BACKUP RETENTION] Publish ownership evidence unavailable; backup will be retained: " + SecretRedactor.Redact(ex.Message));
+        }
+    }
+
+    private void RegisterSuccessfulApplicationBackupRetention(DeploymentProfile profile, string active)
+    {
+        if (_iisAttempt is not { IsDisposed: false, Resolved: true } ||
+            !_iisAttempt.RecoveryMarkersClearedForCleanup() || !PathsEqual(active, profile.HostingRoot)) return;
+        try
+        {
+            // Register only this attempt's backup. No age-based discovery of old,
+            // incomplete, recovery or database backup folders is permitted.
+            if (profile.BackgroundCleanupAfterSuccess && profile.AutomaticallyCleanExpiredApplicationBackups &&
+                _activeRollbackFolder is not null && _activeRollbackManifestSha is not null)
+                ApplicationBackupRetention.Enqueue(_appData.Root, profile, _activeRollbackFolder,
+                    _activeRollbackManifestSha, _iisAttempt.Id, _iisAttempt.ClearedRecoveryMarkerPathsForCleanup(),
+                    _previousApplicationPublishProof);
+        }
+        catch (Exception ex)
+        {
+            _runner.Report("[BACKUP RETENTION] Registration skipped; backup retained: " + SecretRedactor.Redact(ex.Message));
+        }
+        try
+        {
+            if (_applicationPublishProof is not { } proof || proof.AttemptId != _iisAttempt.Id) return;
+            if (!profile.BackgroundCleanupAfterSuccess || _applicationPublishStage is null ||
+                _v345StageEntries is null || _v345StageEntries.Count == 0) return;
+            ApplicationPayloadProofStore.Enqueue(_appData.Root, ApplicationPublishProofPath(profile), proof,
+                _applicationPublishStage, Path.Combine(profile.DeploymentRoot, "Staging"),
+                _v345StageEntries.ToArray(), _iisAttempt.ClearedRecoveryMarkerPathsForCleanup());
+        }
+        catch (Exception ex)
+        {
+            _runner.Report("[BACKUP RETENTION] Publish proof not saved; future backups remain protected: " + SecretRedactor.Redact(ex.Message));
+        }
+    }
+}

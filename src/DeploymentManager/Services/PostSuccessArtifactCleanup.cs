@@ -5,7 +5,8 @@ using System.Text.RegularExpressions;
 namespace GenericWeb.DeploymentManager.Services;
 
 // Only receipts created at a successful operation boundary authorize deletion.
-// No age-only directory discovery, no backup or displaced-release category.
+// No age-only directory discovery. Application-backup retention uses its own
+// external receipts; displaced releases never enter this disposable-artifact queue.
 public static class PostSuccessArtifactCleanup
 {
     internal sealed record Entry(string RelativePath, bool Directory, long Length, long LastWriteTicks);
@@ -52,6 +53,10 @@ public static class PostSuccessArtifactCleanup
     public static async Task<IDisposable> AcquireOperationLeaseAsync(string appRoot, CancellationToken ct)
     {
         var path = Path.Combine(QueueRoot(appRoot), "operation.lock");
+        // A live shared request handle lets the low-priority worker yield even
+        // before the next build has acquired the exclusive operation lease.
+        using var request = new FileStream(Path.Combine(QueueRoot(appRoot), "operation.request.lock"),
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
         var wait = Stopwatch.StartNew();
         while (true)
         {
@@ -62,6 +67,20 @@ public static class PostSuccessArtifactCleanup
                 throw new IOException("Another operation owns the cleanup/build lease, or the lease cannot be opened.");
             await Task.Delay(50, ct);
         }
+    }
+
+    internal static IDisposable? TryAcquireCleanupLease(string appRoot)
+    {
+        if (CleanupShouldYield(appRoot)) return null;
+        var lease = TryLease(Path.Combine(QueueRoot(appRoot), "operation.lock"));
+        if (lease is not null && CleanupShouldYield(appRoot)) { lease.Dispose(); return null; }
+        return lease;
+    }
+
+    internal static bool CleanupShouldYield(string appRoot)
+    {
+        using var probe = TryLease(Path.Combine(QueueRoot(appRoot), "operation.request.lock"));
+        return probe is null;
     }
 
     internal static Entry Describe(string root, string path, bool directory)
@@ -239,7 +258,11 @@ public static class PostSuccessArtifactCleanup
     public static string ReadStatus(string appRoot)
     {
         var queue = DeploymentPathSafety.Normalize(Path.Combine(appRoot, "PostSuccessCleanup"));
-        if (!Directory.Exists(queue)) return "No cleanup jobs recorded.";
+        if (!Directory.Exists(queue))
+        {
+            var backupStatus = ApplicationBackupRetention.ReadStatus(appRoot);
+            return string.IsNullOrWhiteSpace(backupStatus) ? "No cleanup jobs recorded." : backupStatus;
+        }
         var rows = new List<string>();
         foreach (var receipt in Directory.EnumerateFiles(queue, "*.json").OrderByDescending(File.GetLastWriteTimeUtc).Take(20))
         {
@@ -255,6 +278,8 @@ public static class PostSuccessArtifactCleanup
             }
             catch (Exception ex) { rows.Add("Receipt unavailable: " + SecretRedactor.Redact(ex.Message)); }
         }
+        var applicationBackups = ApplicationBackupRetention.ReadStatus(appRoot);
+        if (!string.IsNullOrWhiteSpace(applicationBackups)) rows.Add(applicationBackups);
         return rows.Count == 0 ? "No cleanup jobs recorded." : string.Join("\r\n\r\n", rows);
     }
 
@@ -263,7 +288,8 @@ public static class PostSuccessArtifactCleanup
         var queue = QueueRoot(appRoot);
         using var worker = TryLease(Path.Combine(queue, "worker.lock"));
         if (worker is null) { report("[CLEANUP] Skipped: another cleanup worker owns the queue."); return; }
-        var operation = Path.Combine(queue, "operation.lock");
+        await ApplicationPayloadProofStore.RunAsync(appRoot, report, ct);
+        await ApplicationBackupRetention.RunAsync(appRoot, report, ct);
         foreach (var receipt in Directory.EnumerateFiles(queue, "*.json", SearchOption.TopDirectoryOnly))
         {
             ct.ThrowIfCancellationRequested();
@@ -271,7 +297,7 @@ public static class PostSuccessArtifactCleanup
             var elapsed = Stopwatch.StartNew();
             try
             {
-                using (var lease = TryLease(operation))
+                using (var lease = TryAcquireCleanupLease(appRoot))
                 {
                     if (lease is null) { report("[CLEANUP] Pending: build/deploy lease is active."); return; }
                     DeploymentPathSafety.Normalize(receipt);
@@ -279,6 +305,8 @@ public static class PostSuccessArtifactCleanup
                     if (job is null || Path.GetFileName(receipt) != job.Id + ".json") throw new IOException("Invalid cleanup receipt.");
                     if (job.Status == "Completed" || job.DueUtc > DateTime.UtcNow) { job = null; continue; }
                     ValidateScope(appRoot, job);
+                    if (job.Kind == "ConsumedStaging" && ApplicationPayloadProofStore.HasPendingStage(appRoot, job.Folder))
+                        throw new CleanupRefusedException("Publish ownership proof is pending; staging retained for background verification.");
                     if (!Directory.Exists(job.Folder))
                     {
                         job.Status = "Completed"; job.Detail = "Folder already absent; recorded deletion counters may be partial.";
@@ -301,7 +329,7 @@ public static class PostSuccessArtifactCleanup
                 foreach (var entry in ordered)
                 {
                     ct.ThrowIfCancellationRequested();
-                    using (var lease = TryLease(operation))
+                    using (var lease = TryAcquireCleanupLease(appRoot))
                     {
                         if (lease is null) { job.Status = "Pending"; job.Detail = "Build/deploy lease active."; Save(receipt, job); return; }
                         CheckOwner(job); CheckRecovery(job);
@@ -329,7 +357,7 @@ public static class PostSuccessArtifactCleanup
                     }
                     await Task.Delay(15, ct); // cooperative low I/O duty cycle
                 }
-                using (var lease = TryLease(operation))
+                using (var lease = TryAcquireCleanupLease(appRoot))
                 {
                     if (lease is null) { job.Status = "Pending"; job.Detail = "Build/deploy lease active."; Save(receipt, job); return; }
                     CheckOwner(job); CheckRecovery(job);

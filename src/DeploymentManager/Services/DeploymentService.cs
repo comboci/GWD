@@ -43,6 +43,9 @@ public sealed partial class DeploymentService
         ValidateDeploymentPaths(profile);
         _activeRollbackFolder = null;
         _activeRollbackManifestSha = null;
+        _applicationPublishProof = null;
+        _previousApplicationPublishProof = null;
+        _applicationPublishStage = null;
         _activeDisplacedFolder = null;
         _activeDisplacedTarget = null;
         _filesChanged = false;
@@ -2692,6 +2695,7 @@ public sealed partial class DeploymentService
         DeploymentPathSafety.RequireSeparate(stagingFolder, target);
         foreach (var relative in profile.PreserveProductionFiles ?? Array.Empty<string>())
             if (!string.IsNullOrWhiteSpace(relative)) DeploymentPathSafety.RelativeFile(target, relative);
+        CaptureApplicationPublishProof(profile, stagingFolder, ct);
         // A browser release has a complete immutable asset inventory; no server
         // data or application configuration may be overlaid into that inventory.
         var persistentDirectories = browser||classic ? Array.Empty<string>() : GetPersistentDirectories(profile, target);
@@ -2752,7 +2756,7 @@ public sealed partial class DeploymentService
             // The sidecar is outside the payload. Incomplete copies never become active
             // rollback sources, even when their directory already exists.
             var manifest = new RecoveryBackup(_iisAttempt!.Id, Path.GetFullPath(target), inventory,
-                Guid.NewGuid().ToString("N"), profile.ApplicationName);
+                Guid.NewGuid().ToString("N"), profile.ApplicationName, DateTime.UtcNow);
             _activeRollbackManifestSha = RecoveryPointContract.WriteComplete(rollback + ".complete.json", manifest);
             _activeRollbackFolder = rollback;
             _iisAttempt.Observe($"BACKUP_COMPLETE path={rollback}; manifest={rollback}.complete.json");
@@ -3436,6 +3440,7 @@ public sealed partial class DeploymentService
 
     public void FinalizeSuccessfulDeployment(DeploymentProfile profile, string currentPublishFolder)
     {
+        RegisterSuccessfulApplicationBackupRetention(profile, currentPublishFolder);
         try
         {
             var statePath = Path.Combine(currentPublishFolder, ".smart-deploy-state.json");
@@ -4415,7 +4420,7 @@ public sealed partial class DeploymentService
     }
 
     private sealed record RecoveryBackup(string AttemptId, string Target, Dictionary<string, string> Inventory,
-        string? Id = null, string? Project = null);
+        string? Id = null, string? Project = null, DateTime? CreatedUtc = null);
 
     private RecoveryBackup RequireCompleteRollback(string rollback, string target)
     {

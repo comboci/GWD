@@ -48,6 +48,7 @@ public sealed partial class DeploymentService
         _automaticRecoveryBackupForAttempt = attemptSettings.AutomaticRecoveryBackup;
         _activeRollbackFolder = null;
         _activeRollbackManifestSha = null;
+        _directSourcePublishProof = null;
         _applicationPublishProof = null;
         _previousApplicationPublishProof = null;
         _applicationPublishStage = null;
@@ -1084,6 +1085,7 @@ public sealed partial class DeploymentService
         _v345CreatedStage = null;
         _v345DisposableStage = null;
         _v345StageEntries = null;
+        _directSourcePublishProof = null;
         profile.DependencyResolutionMode = NormalizeDependencyMode(profile.DependencyResolutionMode);
         profile.OfflineBuild = IsOfflineOnly(profile);
         var trace = new BuildPerformanceTrace(profile.BuildMode, profile.DependencyResolutionMode);
@@ -1131,6 +1133,8 @@ public sealed partial class DeploymentService
         // V346: generic local ASP.NET Core uses software-level opt-ins.
         var protection = profile.TargetMode == "Local Server" && profile.BuildMode != "Prepared IIS Publish"
             ? _appData.GetSettings() : null;
+        if (protection is { IsReadOnlyFallback: true })
+            throw new IOException("Build protection settings are unreadable. Review or recover settings before building.");
         var verifyGit = protection?.GitVerification ??
             string.Equals(profile.GitSourceVerificationMode, "Strict", StringComparison.OrdinalIgnoreCase);
         if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase) && verifyGit)
@@ -1658,10 +1662,20 @@ public sealed partial class DeploymentService
         }
         WriteConnectionString(output, profile);
         if(!profile.RequiresNode)WriteServerHostedReleaseManifest(profile,output);
-        var finalFrontendOutputHash = trace.Measure("Frontend output hash", () => HashDirectory(Path.Combine(output, "wwwroot")), "Hashes staged wwwroot for stale-UI protection.");
-        var finalState = trace.Measure("Final fingerprint scan", () => ComputeSmartState(profile, finalFrontendOutputHash) with { DependenciesValidated = fastDependenciesValidated || !profile.OfflineBuild }, "Recomputes source fingerprints for the successful staging output.");
-        trace.Measure("Write build state", () => WriteSmartState(output, finalState), "Writes staging Fast Build state manifest.");
-        if (fastProof is not null) RememberFastArtifactCandidate(profile, fastProof, output, ct);
+        if (CanUseDirectSourcePublish(profile, directCheckout, protection))
+        {
+            trace.AddSkipped("Final fingerprint scan", "Extended Source Verification OFF: standard successful publish does not create a full source fingerprint.");
+            trace.AddSkipped("Frontend output hash (duplicate)", "The fresh release manifest already contains the output hash.");
+            trace.Measure("Direct publish receipt", () => SealDirectSourcePublish(incomingProfile, profile, output),
+                "Current attempt and exact release manifest; no source digest or Fast Reuse evidence fabricated.");
+        }
+        else
+        {
+            var finalFrontendOutputHash = trace.Measure("Frontend output hash", () => HashDirectory(Path.Combine(output, "wwwroot")), "Hashes staged wwwroot for stale-UI protection.");
+            var finalState = trace.Measure("Final fingerprint scan", () => ComputeSmartState(profile, finalFrontendOutputHash) with { DependenciesValidated = fastDependenciesValidated || !profile.OfflineBuild }, "Recomputes source fingerprints for the successful staging output.");
+            trace.Measure("Write build state", () => WriteSmartState(output, finalState), "Writes staging Fast Build state manifest.");
+            if (fastProof is not null) RememberFastArtifactCandidate(profile, fastProof, output, ct);
+        }
         SealInitialStaging(output,ct);
         return output;
         }
@@ -2668,7 +2682,13 @@ public sealed partial class DeploymentService
             throw new IOException("Technology switch from a verified target requires an explicit migration and recovery plan.");
         // Validate the new staging payload and persistent paths before STOP.
         // Recovery never uses an incremental hosted baseline.
-        VerifyServerHostedStagingIfDeclared(stagingFolder,profile);
+        if (_directSourcePublishProof is not null)
+        {
+            if (!PathsEqual(_directSourcePublishProof.Stage, stagingFolder))
+                throw new IOException("Direct publish staging path differs from the current attempt.");
+            VerifyDirectSourcePublishedPayload(profile, stagingFolder);
+        }
+        else VerifyServerHostedStagingIfDeclared(stagingFolder,profile);
         if(profile.BuildMode=="Prepared IIS Publish")ValidatePreparedRecoveryIntegrity(stagingFolder);
         // A confirmed absent target must remain absent. Never fall through into
         // existing-target activation if an external IIS administrator creates it.
@@ -2835,7 +2855,9 @@ public sealed partial class DeploymentService
                     _runner.Report("[CONFIG] Preserved production file: " + relative);
                 }
                 if(!classic)PreparePersistentKeyringConfiguration(profile, preparedRelease);
-                VerifyServerHostedStagingIfDeclared(preparedRelease,profile);
+                if (_directSourcePublishProof is not null)
+                    VerifyDirectSourcePublishedPayload(profile, preparedRelease, intermediate: true);
+                else VerifyServerHostedStagingIfDeclared(preparedRelease,profile);
                 // Old data/configuration may not change executable or frontend
                 // release bytes. Revalidate the actual replacement before the swap.
                 if(browser)
@@ -2852,8 +2874,9 @@ public sealed partial class DeploymentService
                         WorkspaceSynchronizer.Hash(Path.Combine(preparedRelease,ClassicReleaseManifest))!=_classicActivation.ManifestSha)
                         throw new IOException("Classic replacement differs from verified staging; original live payload retained.");
                 }
-                else if (!string.Equals(HashPublishedApiPayload(stagingFolder), HashPublishedApiPayload(preparedRelease), StringComparison.Ordinal) ||
-                    !string.Equals(HashDirectory(Path.Combine(stagingFolder, "wwwroot")), HashDirectory(Path.Combine(preparedRelease, "wwwroot")), StringComparison.Ordinal))
+                else if (_directSourcePublishProof is null &&
+                    (!string.Equals(HashPublishedApiPayload(stagingFolder), HashPublishedApiPayload(preparedRelease), StringComparison.Ordinal) ||
+                    !string.Equals(HashDirectory(Path.Combine(stagingFolder, "wwwroot")), HashDirectory(Path.Combine(preparedRelease, "wwwroot")), StringComparison.Ordinal)))
                     throw new IOException("Preserved data overlaps executable/frontend integrity; original live payload retained.");
                 if (_iisAttempt is { RequiresFullRedeploy: true }) await RequireExclusivePhysicalTargetAsync(profile, ct);
                 if(_initialProvisionPending is { } newTarget)
@@ -3184,6 +3207,11 @@ public sealed partial class DeploymentService
     {
         try
         {
+            if (_directSourcePublishProof is not null)
+            {
+                VerifyDirectSourcePublishedPayload(profile, publishFolder);
+                return (true, "Current published release bytes and startup entry verified; extended source fingerprint NOT_PERFORMED.");
+            }
             if(_classicActivation is not null||File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
             {
                 RequireCurrentClassicRelease(profile,publishFolder,staging:false,CancellationToken.None);

@@ -4,7 +4,7 @@
   "currentReleaseVersion": "V346.0.0",
   "baseline": "006333db1f63ad6a46e82d7f408d468a48f431aa",
   "status": "IMPLEMENTATION_PARTIAL_NOT_ACCEPTED",
-  "stage": "04 — actual Advanced Health Check policy and runtime outcome separation",
+  "stage": "05 — direct publish without full source fingerprint",
   "implemented": [
     "Remove product-name-based rewriting from NormalizeAutoHostingRoot and UpdateAutoHostingRootForApplicationName; blank path derives from application name.",
     "Generic source discovery fills blank application/site/pool identity only; changing source/version cannot overwrite an existing identity.",
@@ -16,7 +16,8 @@
     "Imported existing Work changes as evidence, without repeating them: main already contains shared GUI/CLI application backup path, separate AutomaticRecoveryBackup setting, adapter retirement changes and generic SQLite resource split; checkpoint adds application backup retention UI, seven-day default, proof/queue and cleanup worker.",
     "Harden checkpoint retention: durable retirement marker before deletion, owner checked per delete, ordinary backup listing/verification/manual restore excludes partially retired backups; build request retry and cooperative yield during backup hashing. Add synthetic Windows regression checks and update three source guards to assert changed shared-owner and revision-checked settings contracts.",
     "Persist AdvancedHealthCheck (default OFF) through revision-checked Software Settings; snapshot it and AutomaticRecoveryBackup per IIS attempt. Ordinary existing local Single Folder Core deploy skips post-start HTTP, API/frontend live probes and fixed GUI warm-up delay; still requires current IIS owner, started states, selected path/binding, activated disk release and database structural checks. GUI/CLI record NOT_VERIFIED rather than false health PASS. CLI no longer duplicates the shared engine health request when ON. Initial install, recovery, strict version, prepared/versioned, classic/browser contracts and missing app-initialized database keep mandatory acceptance checks. Unreadable protection settings block IIS attempt.",
-    "Durable journal explicitly authorizes no-HTTP completion only with complete build/STOP/file/configure/start stages and current ownership; full recovery still requires actual HEALTH PASS. Retention accepts explicit completed no-HTTP policy only alongside all original inventory, ownership and recovery constraints. Persist last runtime outcome in UI state and CLI output. Do not rewrite an unchanged IIS physical path."
+    "Durable journal explicitly authorizes no-HTTP completion only with complete build/STOP/file/configure/start stages and current ownership; full recovery still requires actual HEALTH PASS. Retention accepts explicit completed no-HTTP policy only alongside all original inventory, ownership and recovery constraints. Persist last runtime outcome in UI state and CLI output. Do not rewrite an unchanged IIS physical path.",
+    "For an ordinary existing local Single Folder Core source deployment with Direct Checkout and Extended Source Verification OFF, skip final full source fingerprint and duplicate final wwwroot hash. Bind fresh output to an in-memory current-attempt/source/target/manifest receipt. No fake SmartDeployState or verified Fast Reuse baseline is generated. Validate actual disk payload and exact manifest before STOP, after preservation in the prepared sibling before live replacement, and after activation. Initial/recovery/strict/other paths retain their existing verification."
   ],
   "decisions": [
     "Preserve all nonempty hosting paths, including automatically suggested ones; further rename/path changes require explicit Location-stage edit.",
@@ -24,7 +25,8 @@
     "Version metadata remains V346 until the full V347 implementation is ready; this is not a V347 release.",
     "Unnamed legacy SQL profiles with multiple distinct keys must explicitly select the key before deployment; saved profile and both config files are unchanged on rejection. No provider conversion or database mutation is introduced.",
     "Keep Work checkpoint separate from main until Windows build, regression and deletion-safety tests; no destructive test or production change performed. Retirement marker is an external sidecar and is removed only after payload and completion receipt; interruption retains evidence.",
-    "Scope Advanced Health Check OFF to ordinary existing Core Single Folder deployment; retain stronger current contract requirements for first install, recovery, strict, browser/classic, prepared/versioned, app initialization. Background health monitor/manual health checks are separate. No claim that all optional release hashing was removed. CLI health attempt count is null if engine did not record it, never invented."
+    "Scope Advanced Health Check OFF to ordinary existing Core Single Folder deployment; retain stronger current contract requirements for first install, recovery, strict, browser/classic, prepared/versioned, app initialization. Background health monitor/manual health checks are separate. No claim that all optional release hashing was removed. CLI health attempt count is null if engine did not record it, never invented.",
+    "Preserve full release-byte integrity until Full SHA256/Extended Release Verification have independent safe implementations; this stage only removes the expensive full source fingerprint and duplicate final output scan. Ordinary direct source proof is in-memory and cannot be adopted after restart or as a historical cached artifact. Existing source metadata discovery remains."
   ],
   "validation": {
     "staticPatchChecks": {
@@ -138,6 +140,26 @@
         "synthetic policy/recovery tests"
       ],
       "method": "Unique exact source transformations and static predicates; Windows compilation and runtime validation NOT_RUN."
+    },
+    "stage05ProspectiveChecks": {
+      "status": "PASS_STATIC_ONLY",
+      "passed": 12,
+      "total": 12,
+      "checks": [
+        "direct default OFF uses actual policy",
+        "fresh attempt and exact staging identity",
+        "no fabricated smart state or source hashes",
+        "fingerprint bypass before legacy branch",
+        "fresh payload before STOP",
+        "prepared payload checked before moving live",
+        "no extra staging rehash in direct copy verification branch",
+        "actual disk checks preserved",
+        "current proof cannot be reused across attempts",
+        "runtime validation uses exact current proof",
+        "unreadable settings fail closed",
+        "synthetic payload and manifest tamper fixtures"
+      ],
+      "method": "Unique source context edits and static JS assertions; synthetic Windows fixtures added but not executed."
     }
   },
   "scope": [
@@ -174,7 +196,7 @@
     {
       "section": 7,
       "requirement": "Build and Publish carryover",
-      "state": "PARTIAL: Work selected project-owned frontend even offline; real no-network execution and command counts not validated"
+      "state": "PARTIAL: direct existing Core publish now bypasses final full source fingerprint with current-attempt receipt; output hashes, dependency/offline policies and source metadata discovery remain"
     },
     {
       "section": 8,
@@ -184,7 +206,7 @@
     {
       "section": 9,
       "requirement": "Software protection settings",
-      "state": "PARTIAL: real AdvancedHealthCheck OFF for ordinary existing Core and AutomaticRecoveryBackup snapshot implemented; remaining flags and specialized/initial/recovery contract scope pending"
+      "state": "PARTIAL: AdvancedHealthCheck and ExtendedSourceVerification actual OFF paths for ordinary Core; AutomaticRecoveryBackup snapshotted. Remaining protection options and other workflows pending"
     },
     {
       "section": 10,
@@ -199,7 +221,7 @@
     {
       "section": 12,
       "requirement": "Minimal Deploy",
-      "state": "PARTIAL: ordinary existing Core no-HTTP completion with runtime NOT_VERIFIED and shared policy; sibling swap, required recovery retry protection, other workflows and optional hashing pending"
+      "state": "PARTIAL: no-HTTP ordinary Core completion, direct publish no full source fingerprint, fresh payload checked before mutation. Extra sibling copy/swap and recovery policy still pending"
     },
     {
       "section": 13,
@@ -240,7 +262,7 @@
     "Existing WIP retention checks IIS inventory repeatedly under operation lease; real I/O duration, cancellation, first-run eligibility, ACL inheritance, crash boundaries and OFF/ON scenarios need isolated Windows tests. No automatic deletion has been executed.",
     "AdvancedHealthCheck OFF is not yet a universal skip: first installation, recovery, strict version, prepared/versioned and browser/classic releases and application-initialized missing file database retain required health acceptance. No actual Windows or IIS test performed."
   ],
-  "previousStageCommit": "750b50894b86e080ff648b9ddae0f292c0f554ea",
+  "previousStageCommit": "5d983fadb073ac5f2034a0982fe78144bf3f502f",
   "workCheckpoint": {
     "priorAssistantHead": "7965359cb24bc4b0cb4a472b8153c81c6edc36eb",
     "workMainCommit": "a501cab1227ef2a5c9ec87a575f3b855e3f08349",

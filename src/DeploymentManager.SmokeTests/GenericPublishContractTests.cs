@@ -43,7 +43,23 @@ internal static class GenericPublishContractTests
         Write(published,"appsettings.Production.json","{\"Runtime\":\"target-specific\"}");
         verify.Invoke(null,[published,manifest.RootElement]);
         Check(true,"Mutable production settings do not invalidate immutable resource digest");
+        // Current direct publish validates the exact produced manifest and
+        // actual disk bytes without a fabricated source-state fingerprint.
+        var readDigest=type.GetMethod("DirectReleaseManifestDigest",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var validateDirect=type.GetMethod("ValidateDirectPublishDisk",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var manifestDigest=(string)readDigest.Invoke(null,[File.ReadAllText(Path.Combine(published,"gwd-release-integrity.json"))])!;
+        validateDirect.Invoke(null,[published,false,manifestDigest]);
+        Check(!File.Exists(Path.Combine(published,".smart-deploy-state.json")),"Direct published payload validation does not require or generate a smart-state fingerprint");
+        var originalManifest=File.ReadAllText(Path.Combine(published,"gwd-release-integrity.json"));
+        Write(published,"gwd-release-integrity.json",originalManifest+" ");
+        bool manifestRejected=false;
+        try{validateDirect.Invoke(null,[published,false,manifestDigest]);}catch(TargetInvocationException ex) when(ex.InnerException is IOException){manifestRejected=true;}
+        Check(manifestRejected,"A changed release manifest is rejected even when its JSON content remains valid");
+        Write(published,"gwd-release-integrity.json",originalManifest);
         Write(published,"InternalViews/editor.html.in","unexpected changed resource");
+        bool directRejected=false;
+        try{validateDirect.Invoke(null,[published,false,manifestDigest]);}catch(TargetInvocationException ex) when(ex.InnerException is IOException){directRejected=true;}
+        Check(directRejected,"Direct source publish still rejects changed immutable payload bytes");
         bool rejected=false;
         try{verify.Invoke(null,[published,manifest.RootElement]);}catch(TargetInvocationException ex) when(ex.InnerException is IOException){rejected=true;}
         Check(rejected,"Server-served resources outside wwwroot are verified and tampering is blocked");

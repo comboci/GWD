@@ -28,20 +28,21 @@ public sealed partial class DeploymentService
         return true;
     }
 
-    private static bool HasIncompletePayload(string root)
+    private static bool HasIncompletePayload(string root) => ReadIncompletePayloadMarker(root) is not null;
+
+    // Legacy staging/folder-swap markers contain timestamps. Direct transfer
+    // writes its attempt ID instead. Neither format alone authorizes recovery.
+    private static string? ReadIncompletePayloadMarker(string root)
     {
         var marker = DeploymentPathSafety.Normalize(Path.Combine(root, ".deployment-incomplete"));
-        FileAttributes attributes;
-        try { attributes = File.GetAttributes(marker); }
-        catch (FileNotFoundException) { return false; }
-        catch (DirectoryNotFoundException) { return false; }
-        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
-            throw new IOException("Unsafe incomplete deployment marker: " + marker);
-        if (new FileInfo(marker).Length is < 1 or > 128 ||
-            !DateTimeOffset.TryParse(File.ReadAllText(marker).Trim(), System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.None, out _))
-            throw new IOException("Incomplete marker has unknown format. Original files retained: " + marker);
-        return true;
+        if (!SourceMetadata.OptionalFile(marker)) return null;
+        var value = SourceMetadata.ReadText(marker, 128).Trim();
+        if (Guid.TryParseExact(value, "N", out var attempt) && attempt != Guid.Empty)
+            return value;
+        if (value.Length > 0 && DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out _))
+            return value;
+        throw new IOException("Incomplete marker has unknown format. Original files retained: " + marker);
     }
 
     public static bool MatchesHttpBinding(string bindings, int port, string? host, string? ip = null)
@@ -501,7 +502,7 @@ public sealed partial class DeploymentService
 
     private bool PreserveExistingIisConfiguration(DeploymentProfile profile) =>
         profile.TargetMode == "Local Server" && profile.DeploymentLayout == "Single Folder" &&
-        profile.IisSiteSelection == "Existing" && _authorizedInitialTarget is null;
+        profile.IisSiteSelection is ("Existing" or "By name") && _authorizedInitialTarget is null;
 
     // Existing IIS configuration is owned by the independent utility. Detect a
     // missing keyring-related pool setting before STOP or hosted-file mutation.

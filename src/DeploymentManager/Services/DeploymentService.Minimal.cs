@@ -94,6 +94,10 @@ public sealed partial class DeploymentService
         if (!UsesMinimalTransfer(profile) || _iisAttempt is not { IsDisposed: false, Resolved: false }) return false;
         var pending = ReadMinimalTransfer(profile, "pending.json");
         if (pending is null || !_iisAttempt.InheritsRecoveryOwner(pending.RecoveryOwner)) return false;
+        var marker = ReadIncompletePayloadMarker(profile.HostingRoot);
+        if (marker is not null && Guid.TryParseExact(marker, "N", out _) &&
+            !string.Equals(marker, pending.AttemptId, StringComparison.Ordinal) &&
+            !_iisAttempt.InheritsRecoveryOwner(marker)) return false;
         var journal = DeploymentPathSafety.RelativeFile(Path.Combine(_appData.Root, "IisAttempts"), pending.AttemptId + ".json");
         using var receipt = RecoveryReceiptLease<MinimalAttemptJournal>.Open(journal);
         var previous = receipt.Value;
@@ -149,6 +153,30 @@ public sealed partial class DeploymentService
         ApplicationBackupRetention.ValidateSuccessfulAttempt(_appData.Root, proof);
         return proof.Inventory.Where(x => x.Key.StartsWith("F:", StringComparison.Ordinal))
             .ToDictionary(x => x.Key[2..], x => x.Value, StringComparer.OrdinalIgnoreCase);
+    }
+
+    // Ordinary Core publish always produces a fresh operation receipt. Detect
+    // this specific historical collision before npm/MSBuild, without granting
+    // permission to replace any existing file or inferring startup identity.
+    private void CheckExistingReleaseReceiptBeforePublish(DeploymentProfile profile, CancellationToken ct)
+    {
+        if (!PreserveExistingIisConfiguration(profile) ||
+            _iisAttempt is not { IsDisposed: false, Resolved: false, MutationStarted: false, RequiresFullRedeploy: false })
+            return;
+        ct.ThrowIfCancellationRequested();
+        const string relative = "gwd-release-integrity.json";
+        var file = DeploymentPathSafety.RelativeFile(profile.HostingRoot, relative);
+        if ((profile.PreserveProductionFiles ?? []).Contains(relative, StringComparer.OrdinalIgnoreCase) ||
+            MinimalProtected(profile, relative))
+            throw new IOException("The GWD operation receipt must not be configured as a preserved production file. Review the project before publishing.");
+        if (!ExistsRegularFile(file)) return;
+        var known = ReadMinimalPublishedFiles(profile);
+        if (known.TryGetValue(relative, out var previousHash) &&
+            string.Equals(WorkspaceSynchronizer.Hash(file), previousHash, StringComparison.Ordinal))
+            return;
+        if (Protection.ExtendedSourceVerification || FullSha256Enabled || ExtendedReleaseEnabled)
+            throw new IOException("The existing gwd-release-integrity.json has no matching ownership evidence under the selected verification policy. Resolve the ownership conflict before publishing; hosted files were not changed.");
+        _runner.Report("[PREFLIGHT] Existing release receipt lacks matching ownership evidence. A matching application and explicit approval of the actual collision scope are required at activation; no overwrite was authorized.");
     }
 
     private static bool MinimalMetadata(string relative) =>
@@ -243,8 +271,8 @@ public sealed partial class DeploymentService
         // replaced. No unmatched file is adopted or authorized for retirement.
         if (collisions.Count > 0)
         {
-            if (approveExistingOverlay is null || profile.IisSiteSelection != "Existing" ||
-                _authorizedInitialTarget is not null || _browserActivation is not null || _classicActivation is not null ||
+            if (approveExistingOverlay is null || !PreserveExistingIisConfiguration(profile) ||
+                _browserActivation is not null || _classicActivation is not null ||
                 _iisAttempt is not { IsDisposed: false, Resolved: false, MutationStarted: false, RequiresFullRedeploy: false } ||
                 Protection.ExtendedSourceVerification || FullSha256Enabled || ExtendedReleaseEnabled ||
                 _v345CreatedStage is null || !PathsEqual(_v345CreatedStage, staging) || !HasIncompletePayload(staging))

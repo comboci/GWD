@@ -100,11 +100,14 @@ public sealed partial class DeploymentService
             DeploymentPathSafety.Normalize(profile.HostingRoot), allowFullRedeployRecovery: allowFullRedeployRecovery);
         try
         {
-            if (allowFullRedeployRecovery && (HasIncompletePayload(profile.HostingRoot) || _iisAttempt.RequiresFullRedeploy))
+            var incompleteMarker = allowFullRedeployRecovery ? ReadIncompletePayloadMarker(profile.HostingRoot) : null;
+            if (allowFullRedeployRecovery && (incompleteMarker is not null || _iisAttempt.RequiresFullRedeploy))
             {
                 if (!string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) || !Directory.Exists(profile.HostingRoot))
                     throw new IOException("Automatic full recovery requires an existing, exclusively owned Single Folder target; ambiguous or missing payload retained.");
                 var minimalRecovery = CanResumeMinimalTransfer(profile);
+                if (!minimalRecovery && incompleteMarker is not null && Guid.TryParseExact(incompleteMarker, "N", out _))
+                    throw new IOException("Interrupted direct-transfer marker has no matching owned pending transfer and recovery journal. Manual recovery review required; no hosted files were changed.");
                 if (!minimalRecovery && (!profile.CreateBackupBeforeDeployment || !KeepPreviousDeploymentEnabled))
                     throw new IOException("RECOVERY_BACKUP_REQUIRED: explicitly enable Backup Previous Build and Keep Previous Deployment before retrying recovery; IIS was not changed.");
                 _iisAttempt.RequireFullRedeploy();
@@ -1343,6 +1346,12 @@ public sealed partial class DeploymentService
 
         if (!File.Exists(profile.ApiProjectPath))
             throw new FileNotFoundException("ASP.NET Core project was not found.", profile.ApiProjectPath);
+
+        // The current Core publish always writes a new GWD operation receipt.
+        // Reject a known strict-policy ownership blocker before expensive build
+        // commands; ordinary overlay approval still belongs to activation.
+        trace.Measure("Existing release receipt preflight",
+            () => CheckExistingReleaseReceiptBeforePublish(incomingProfile, ct));
 
         // Choose the sole owner before offline readiness; never preinstall
         // project-owned npm dependencies in GWD and then invoke the target.
@@ -3861,6 +3870,10 @@ public sealed partial class DeploymentService
                 ReadBrowserRelease(publishFolder,CancellationToken.None).OperationId!=browser.OperationId)
                 throw new IOException("Browser deployment success requires current attempt, disk and live HTTP release proof.");
         }
+        if (_minimalTransfer is { } transfer &&
+            (!PathsEqual(transfer.Target, publishFolder) || transfer.AttemptId != _iisAttempt.Id ||
+             !string.Equals(ReadIncompletePayloadMarker(publishFolder), transfer.AttemptId, StringComparison.Ordinal)))
+            throw new IOException("Direct-transfer completion marker does not identify the current owned attempt; recovery evidence retained.");
         if (_iisAttempt is { RequiresFullRedeploy: true })
         {
             if (!HasIncompletePayload(publishFolder))

@@ -23,7 +23,11 @@ public sealed partial class DeploymentService
         if (!ExistsRegularFile(file)) return false;
         if (expected.StartsWith("SIZE:", StringComparison.Ordinal))
             return long.TryParse(expected.AsSpan(5), out var length) && new FileInfo(file).Length == length;
-        return !FullSha256Enabled || WorkspaceSynchronizer.Hash(file) == expected;
+        // A declared legacy hash must remain valid even if the current
+        // operation chooses size-only receipts for newly generated packages.
+        // OFF does not turn malformed or already-declared evidence into PASS.
+        return expected.Length == 64 && expected.All(Uri.IsHexDigit) &&
+            string.Equals(WorkspaceSynchronizer.Hash(file), expected, StringComparison.OrdinalIgnoreCase);
     }
 
     private void VerifyExtendedSourceInputs(string root, IReadOnlyDictionary<string, string>? expected, CancellationToken ct)

@@ -16,6 +16,7 @@ public sealed class IisDeploymentAttempt : IDisposable
     public bool RequiresFullRedeploy { get; private set; }
     private bool _verifiedRedeploy;
     private bool _runtimeCompletionWithoutHttp;
+    private bool _minimalRecoveryCompletionWithoutHttp;
     private readonly bool _allowFullRedeployRecovery;
     public void RequireFullRedeploy()
     {
@@ -30,9 +31,10 @@ public sealed class IisDeploymentAttempt : IDisposable
         AssertOwnership();
         if (!RequiresFullRedeploy) return;
         if (!MutationStarted || !_states.TryGetValue("HEALTH", out var health) ||
-            !(health == "PASS" || health == "NOT_VERIFIED" && _runtimeCompletionWithoutHttp && HasCompletedDeploymentStages()) ||
+            !(health == "PASS" || health == "NOT_VERIFIED" && _runtimeCompletionWithoutHttp &&
+                _minimalRecoveryCompletionWithoutHttp && FilesChanged && HasCompletedDeploymentStages()) ||
             !_states.TryGetValue("COMMIT", out var commit) || commit != "PASS")
-            throw new IOException("Recovery completion requires successful health and release verification.");
+            throw new IOException("Recovery completion requires verified health or explicitly authorized minimal transfer completion.");
         _verifiedRedeploy = true;
     }
     public void RevokeVerifiedRedeploy() => _verifiedRedeploy = false;
@@ -498,13 +500,22 @@ public sealed class IisDeploymentAttempt : IDisposable
             .All(stage => _states.TryGetValue(stage, out var state) && state == "PASS");
 
     // This is an engine authorization, not a way to relabel failed health.
-    internal void AuthorizeUnverifiedRuntimeCompletion()
+    internal void AuthorizeUnverifiedRuntimeCompletion() => AuthorizeNoHttpCompletion(minimalRecovery: false);
+
+    // The engine invokes this only after checking the exact current transfer,
+    // inherited recovery owner, deployed files, database placement and IIS.
+    internal void AuthorizeUnverifiedMinimalRecoveryCompletion() => AuthorizeNoHttpCompletion(minimalRecovery: true);
+
+    private void AuthorizeNoHttpCompletion(bool minimalRecovery)
     {
         AssertOwnership();
-        if (Resolved || !MutationStarted || !FilesChanged || _contentRoot is null ||
+        if (Resolved || RequiresFullRedeploy != minimalRecovery || !MutationStarted || !FilesChanged || _contentRoot is null ||
             !HasCompletedDeploymentStages() || !_states.TryGetValue("HEALTH", out var health) || health != "RUNNING")
-            throw new IOException("Unverified runtime completion requires an ordinary, fully completed owned deployment.");
+            throw new IOException("Unverified runtime completion requires a fully completed owned deployment and matching recovery policy.");
+        if (minimalRecovery && _inheritedMarkers.Count == 0)
+            throw new IOException("Minimal recovery completion requires inherited recovery ownership.");
         _runtimeCompletionWithoutHttp = true;
+        _minimalRecoveryCompletionWithoutHttp = minimalRecovery;
         Save();
     }
 
@@ -513,7 +524,7 @@ public sealed class IisDeploymentAttempt : IDisposable
         AssertOwnership();
         var runtimeComplete = _states.TryGetValue("HEALTH", out var health) &&
             (health == "PASS" || (health == "NOT_VERIFIED" && _runtimeCompletionWithoutHttp &&
-                FilesChanged && HasCompletedDeploymentStages()));
+                (!RequiresFullRedeploy || _minimalRecoveryCompletionWithoutHttp) && FilesChanged && HasCompletedDeploymentStages()));
         if(Resolved||!MutationStarted||_contentRoot is null||
             !DeploymentPathSafety.Contains(_contentRoot,DeploymentPathSafety.Normalize(publishFolder))||
             !runtimeComplete||
@@ -539,7 +550,7 @@ public sealed class IisDeploymentAttempt : IDisposable
         var temporary = _journal + ".tmp";
         using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            JsonSerializer.Serialize(stream, new { AttemptId = Id, TargetKeys = _targetKeys, ContentRoot = _contentRoot, InheritedMarkers = _inheritedMarkers, RequiresFullRedeploy, RuntimeCompletionWithoutHttp = _runtimeCompletionWithoutHttp, UpdatedUtc = DateTime.UtcNow, MutationStarted, FilesChanged, Resolved, Recovery, Stages = _states, DurationMs = _durations, Observations = _observations });
+            JsonSerializer.Serialize(stream, new { AttemptId = Id, TargetKeys = _targetKeys, ContentRoot = _contentRoot, InheritedMarkers = _inheritedMarkers, RequiresFullRedeploy, RuntimeCompletionWithoutHttp = _runtimeCompletionWithoutHttp, MinimalRecoveryCompletionWithoutHttp = _minimalRecoveryCompletionWithoutHttp, UpdatedUtc = DateTime.UtcNow, MutationStarted, FilesChanged, Resolved, Recovery, Stages = _states, DurationMs = _durations, Observations = _observations });
             stream.Flush(flushToDisk: true);
         }
         File.Move(temporary, _journal, overwrite: true);

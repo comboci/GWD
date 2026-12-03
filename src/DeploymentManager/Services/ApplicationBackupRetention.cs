@@ -172,7 +172,7 @@ internal static class ApplicationBackupRetention
         if (journal.Stages is not { } stages || !stages.TryGetValue("HEALTH", out var health)) return false;
         if (health == "PASS") return true;
         return health == "NOT_VERIFIED" && journal.RuntimeCompletionWithoutHttp &&
-            !journal.RequiresFullRedeploy && journal.FilesChanged &&
+            (!journal.RequiresFullRedeploy || journal.MinimalRecoveryCompletionWithoutHttp) && journal.FilesChanged &&
             new[] { "PREFLIGHT", "BUILD", "STOP", "FILE_DEPLOY", "CONFIGURE", "START" }
                 .All(stage => stages.TryGetValue(stage, out var state) && state == "PASS");
     }
@@ -185,6 +185,7 @@ internal static class ApplicationBackupRetention
         public bool FilesChanged { get; set; }
         public bool RequiresFullRedeploy { get; set; }
         public bool RuntimeCompletionWithoutHttp { get; set; }
+        public bool MinimalRecoveryCompletionWithoutHttp { get; set; }
         public string? ContentRoot { get; set; }
         public string[]? TargetKeys { get; set; }
         public Dictionary<string, string>? Stages { get; set; }

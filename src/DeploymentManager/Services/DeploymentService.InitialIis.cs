@@ -274,7 +274,7 @@ public sealed partial class DeploymentService
             throw new IOException("Could not verify startup policy mutation.");
         await VerifyOwnedInitialTargetAsync(profile,plan,id,autostart:true,requireStopped:false,ct);
         _initialAutostartVerified=true;
-        _iisAttempt.Observe("INITIAL_TARGET_AUTOSTART_VERIFIED after successful health and release checks");
+        _iisAttempt.Observe("INITIAL_TARGET_AUTOSTART_VERIFIED after IIS identity, startup state and selected completion policy checks");
     }
 
     private async Task RetainInitialTargetForRecoveryAsync(DeploymentProfile profile)

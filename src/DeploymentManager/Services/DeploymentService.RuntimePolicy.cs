@@ -17,7 +17,17 @@ public sealed partial class DeploymentService
         RequireOwnedIisTarget(profile, requireMutation: true);
         if (_configuredPublishFolder is null || !PathsEqual(_configuredPublishFolder, publishFolder))
             throw new IOException("Runtime policy cannot be selected for an unconfigured release.");
-        return _advancedHealthCheckForAttempt;
+        // A verified, journal-bound minimal retry can complete on disk without
+        // asserting HTTP health. Other unresolved recovery contracts still need
+        // their original acceptance evidence. An app-initialized database may
+        // require a first request before its file can be verified.
+        var legacyRecovery = _iisAttempt!.RequiresFullRedeploy && _minimalTransfer is null;
+        var databaseInitialization = profile.DatabaseMode == DatabaseContract.Local &&
+            profile.DatabaseCreationPolicy == "Application initializes" &&
+            !File.Exists(DatabaseContract.RequireLocalFile(profile));
+        if (!_advancedHealthCheckForAttempt && (legacyRecovery || databaseInitialization))
+            _runner.Report("[RUNTIME] Required legacy recovery or database-initialization acceptance remains enabled.");
+        return _advancedHealthCheckForAttempt || legacyRecovery || databaseInitialization;
     }
 
     // Shared ordinary deployment completion. No application HTTP request,
@@ -30,7 +40,15 @@ public sealed partial class DeploymentService
             throw new IOException("Current deployment contract requires actual runtime verification.");
         await RequireObservedSiteIdentityAsync(profile, ct);
         await Iis().RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
-        await RequireExclusivePhysicalTargetAsync(profile, ct);
+        // Versioned layouts activate a verified child, not the hosting
+        // container. Check actual ownership of that child without changing the
+        // attempt's root identity or the saved profile.
+        if (!DeploymentPathSafety.Contains(DeploymentPathSafety.Normalize(profile.HostingRoot),
+                DeploymentPathSafety.Normalize(publishFolder)))
+            throw new IOException("Runtime completion target escapes the owned hosting root.");
+        var selectedRoot = profile.SnapshotForHealth();
+        selectedRoot.HostingRoot = publishFolder;
+        await RequireExclusivePhysicalTargetAsync(selectedRoot, ct);
         await RequireSelectedHttpBindingAsync(profile, ct);
         if (await Iis().ValidateAsync(profile.SiteName, profile.AppPoolName, ct) != ("Started", "Started"))
             throw new IOException("IIS site and application pool did not both reach Started.");
@@ -45,7 +63,15 @@ public sealed partial class DeploymentService
         ct.ThrowIfCancellationRequested();
         RequireOwnedIisTarget(profile, requireMutation: true);
         await RequireObservedSiteIdentityAsync(profile, ct);
-        _iisAttempt!.AuthorizeUnverifiedRuntimeCompletion();
+        await CompleteInitialIisTargetAsync(profile, ct);
+        if (_iisAttempt!.RequiresFullRedeploy)
+        {
+            if (_minimalTransfer is not { } transfer || transfer.AttemptId != _iisAttempt.Id ||
+                !_iisAttempt.InheritsRecoveryOwner(transfer.RecoveryOwner))
+                throw new IOException("No-HTTP recovery requires a verified current minimal transfer and inherited recovery owner.");
+            _iisAttempt.AuthorizeUnverifiedMinimalRecoveryCompletion();
+        }
+        else _iisAttempt.AuthorizeUnverifiedRuntimeCompletion();
         IisStage("HEALTH", "NOT_VERIFIED");
         RecordDeploymentHealth("NOT_VERIFIED; activated disk release and selected IIS Started states checked; application HTTP/live release probes were not run.");
     }

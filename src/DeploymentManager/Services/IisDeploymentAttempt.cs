@@ -48,6 +48,11 @@ public sealed class IisDeploymentAttempt : IDisposable
     public void Observe(string text) { if (IsDisposed) return; _observations.Add(text); Save(); }
     public void RecordRecovery(string result) { Recovery = result; Save(); }
     public string Id { get; }
+    internal bool InheritsRecoveryOwner(string owner)
+    {
+        AssertOwnership();
+        return _inheritedMarkers.Values.Contains(owner, StringComparer.Ordinal);
+    }
     private bool _filesChanged;
     public bool FilesChanged
     {

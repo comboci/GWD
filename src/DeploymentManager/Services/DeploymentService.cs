@@ -47,6 +47,8 @@ public sealed partial class DeploymentService
         _advancedHealthCheckForAttempt = attemptSettings.AdvancedHealthCheck;
         _automaticRecoveryBackupForAttempt = attemptSettings.AutomaticRecoveryBackup;
         _activeRollbackFolder = null;
+        _minimalTransfer = null;
+        _minimalStaging = null;
         _activeRollbackManifestSha = null;
         _directSourcePublishProof = null;
         _applicationPublishProof = null;
@@ -79,13 +81,16 @@ public sealed partial class DeploymentService
             {
                 if (!string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) || !Directory.Exists(profile.HostingRoot))
                     throw new IOException("Automatic full recovery requires an existing, exclusively owned Single Folder target; ambiguous or missing payload retained.");
-                if (!profile.CreateBackupBeforeDeployment || !profile.KeepPreviousDeploymentForRollback)
+                var minimalRecovery = CanResumeMinimalTransfer(profile);
+                if (!minimalRecovery && (!profile.CreateBackupBeforeDeployment || !profile.KeepPreviousDeploymentForRollback))
                     throw new IOException("RECOVERY_BACKUP_REQUIRED: explicitly enable Backup Previous Build and Keep Previous Deployment before retrying recovery; IIS was not changed.");
                 _iisAttempt.RequireFullRedeploy();
                 // Prepared publish already performs a complete replacement; it
                 // may not have a source project from which to rebuild.
                 if (profile.BuildMode != "Prepared IIS Publish") profile.BuildMode = "Full IIS Deploy";
-                _runner.Report("[RECOVERY] Previous incomplete deployment detected. Full replacement selected; verified backup and rollback retention mandatory.");
+                _runner.Report(minimalRecovery
+                    ? "[RECOVERY] Owned interrupted direct transfer detected. Fresh publish will replace only its recorded application files; no backup policy change is required."
+                    : "[RECOVERY] Previous incomplete deployment detected. Full replacement selected; verified backup and rollback retention mandatory.");
             }
         }
         catch { _iisAttempt.Dispose(); _iisAttempt = null; throw; }
@@ -2729,9 +2734,11 @@ public sealed partial class DeploymentService
         foreach (var relative in profile.PreserveProductionFiles ?? Array.Empty<string>())
             if (!string.IsNullOrWhiteSpace(relative)) DeploymentPathSafety.RelativeFile(target, relative);
         CaptureApplicationPublishProof(profile, stagingFolder, ct);
+        var minimal = UsesMinimalTransfer(profile);
+        var minimalPlan = minimal ? PlanMinimalTransfer(profile, stagingFolder, ct) : null;
         // A browser release has a complete immutable asset inventory; no server
         // data or application configuration may be overlaid into that inventory.
-        var persistentDirectories = browser||classic ? Array.Empty<string>() : GetPersistentDirectories(profile, target);
+        var persistentDirectories = browser||classic||minimal ? Array.Empty<string>() : GetPersistentDirectories(profile, target);
         if (persistentDirectories.Length > 0)
             RequireExplicitBackupForPersistentData(profile);
         var applicationBackupRequested = profile.CreateBackupBeforeDeployment &&
@@ -2836,6 +2843,11 @@ public sealed partial class DeploymentService
         {
             // A wait failure after stopping the site must enter the activation recovery handler.
             await WaitForAppPoolStoppedAsync(profile, ct);
+            if (minimalPlan is not null)
+            {
+                await TransferMinimalAsync(profile, stagingFolder, minimalPlan, ct);
+                return target;
+            }
             // Target deletion belongs to the guarded activation phase: a failed delete
             // must also trigger recovery instead of bypassing the catch block.
             // Copy the entire staged release to a sibling directory before touching the live folder.
@@ -3233,6 +3245,11 @@ public sealed partial class DeploymentService
     {
         try
         {
+            if (_minimalTransfer is not null && PathsEqual(profile.HostingRoot, publishFolder))
+            {
+                VerifyMinimalTransfer(profile);
+                return (true, "Current publish application files verified in place; unknown and persistent content retained.");
+            }
             if (_directSourcePublishProof is not null)
             {
                 VerifyDirectSourcePublishedPayload(profile, publishFolder);
@@ -3440,7 +3457,8 @@ public sealed partial class DeploymentService
             {
                 if(profile.RequiresNode||IsStrictUiVersionMode(profile))
                     return(false,"FRONTEND_RELEASE: Independent frontend identity is required but the package declares server-hosted rendering.");
-                RequireServerHostedIntegrity(publishFolder,root);
+                if (_minimalTransfer is not null) VerifyMinimalTransfer(profile);
+                else RequireServerHostedIntegrity(publishFolder,root);
                 _runner.Report("[FRONTEND_RELEASE] NOT_APPLICABLE: no separately built frontend; immutable server resources verified. Live API identity is checked independently.");
                 return(true,"No independent frontend release marker applies; server content integrity verified. Live API identity remains a separate check.");
             }
@@ -3486,7 +3504,8 @@ public sealed partial class DeploymentService
             }
             else
                 _runner.Report("[UI-VERSION] UNVERIFIED (Compatible): live UI version not asserted; HTTP release ID and activated asset hash are still checked.");
-            var deployedHash = HashDirectory(Path.Combine(publishFolder, "wwwroot"));
+            var deployedHash = _minimalTransfer is not null
+                ? MinimalFrontendHash(profile) : HashDirectory(Path.Combine(publishFolder, "wwwroot"));
             if (!string.Equals(hash.GetString(), deployedHash, StringComparison.Ordinal))
                 return (false, "FRONTEND_RELEASE: Activated frontend differs from staged release.");
             return (true, "FRONTEND_RELEASE: HTTP frontend release ID and activated asset hash verified.");
@@ -3499,6 +3518,8 @@ public sealed partial class DeploymentService
 
     public void FinalizeSuccessfulDeployment(DeploymentProfile profile, string currentPublishFolder)
     {
+        try { CommitMinimalTransfer(profile); }
+        catch (Exception ex) { _runner.Report("[DEPLOY] Ownership bookkeeping deferred; durable pending transfer retained: " + SecretRedactor.Redact(ex.Message)); }
         RegisterSuccessfulApplicationBackupRetention(profile, currentPublishFolder);
         try
         {
@@ -3552,6 +3573,7 @@ public sealed partial class DeploymentService
     public void ValidatePreviousPayloadBackupPolicy(DeploymentProfile profile, string? previousSitePath)
     {
         if (string.IsNullOrWhiteSpace(previousSitePath) || !Directory.Exists(previousSitePath)) return;
+        if (UsesMinimalTransfer(profile)) return; // mutable directories remain in place
         if (!profile.CreateBackupBeforeDeployment || !profile.KeepPreviousDeploymentForRollback)
         {
             if (GetPersistentDirectories(profile, previousSitePath).Length > 0)
@@ -3709,6 +3731,16 @@ public sealed partial class DeploymentService
         _iisAttempt?.RevokeVerifiedRedeploy();
         ReportDataRecoveryBoundary();
         await RetainInitialTargetForRecoveryAsync(profile);
+        if (_minimalTransfer is not null && _filesChanged && !profile.KeepPreviousDeploymentForRollback)
+        {
+            // A failed direct transfer has no displaced tree to restart. Keep
+            // IIS stopped and retain its exact per-file journal for a fresh retry.
+            await StopSiteForDeploymentAsync(profile, CancellationToken.None);
+            await WaitForAppPoolStoppedAsync(profile, CancellationToken.None);
+            _iisAttempt!.RecordRecovery("OWNED_DIRECT_TRANSFER_INCOMPLETE / FRESH_PUBLISH_RETRY_REQUIRED / PERSISTENT_DATA_RETAINED");
+            _runner.Report("[RECOVERY] IIS remains stopped. Retry deployment from a fresh publish; application backup is not required for the recorded replaceable files.");
+            return;
+        }
         // A null publish path is not evidence that no hosted files were changed.
         // For Single Folder deployments, a valid rollback backup still requires recovery.
         if (!_filesChanged)

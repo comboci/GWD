@@ -82,8 +82,6 @@ public sealed partial class DeploymentService
         else
         {
             if(!runtime.ActivationQualified)throw new IOException("IIS activation strategy is not qualified.");
-            if(!profile.CreateBackupBeforeDeployment||!profile.KeepPreviousDeploymentForRollback)
-                throw new IOException("Enable backup and automatic rollback before first installation.");
             if(package.IsBrowser)RequireBrowserProfile(profile);
             if(package.IsClassic)RequireClassicProfile(profile);
             if(source.Ready&&(source.FrameworkMajor!=profile.TargetFrameworkMajor||source.RequiresNode!=profile.RequiresNode))

@@ -217,10 +217,9 @@ public sealed partial class DeploymentService
         var actualPath = present; // Already established from the strict inventory above.
         if (string.IsNullOrWhiteSpace(actualPath)) throw new IOException("IIS physical path is unknown; deployment blocked.");
         if (string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) && !PathsEqual(actualPath, profile.HostingRoot))
-            throw new IOException("IIS physical path does not match the selected hosting folder; deployment blocked before backup.");
-        var actualPool = await Iis().CheckedAsync($"list app /app.name:\"{profile.SiteName}/\" /text:applicationPool", ct);
-        if (!string.Equals(actualPool.Output.Trim(), profile.AppPoolName, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("IIS application pool differs from the selected target; configuration was not changed.");
+            throw new IOException($"IIS_PROFILE_PATH_MISMATCH: site='{profile.SiteName}'; configured_path='{profile.HostingRoot}'; actual_path='{actualPath}'. Refresh the IIS page and select the existing hosting folder; deployment blocked before backup.");
+        // Recheck root identity after path validation, before exclusive-pool proof.
+        await Iis().RequireRootPoolAsync(profile.SiteName, profile.AppPoolName, ct);
         await Iis().RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
         await RequireSelectedHttpBindingAsync(profile, ct);
         await VerifyAuthenticationAsync(profile, ct);

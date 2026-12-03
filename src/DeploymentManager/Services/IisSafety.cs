@@ -15,6 +15,13 @@ public sealed class IisSafety
         return text is "Started" or "Stopped" or "Starting" or "Stopping" ? text : "Unknown";
     }
 
+    private sealed class IisCommandException : IOException
+    {
+        public bool CanCheckMissing { get; }
+        public IisCommandException(string message, bool canCheckMissing) : base(message)
+        { CanCheckMissing = canCheckMissing; }
+    }
+
     public async Task<CommandResult> CheckedAsync(string command, CancellationToken ct)
     {
         var started = DateTime.UtcNow;
@@ -28,7 +35,17 @@ public sealed class IisSafety
                 || text.Contains("bogus state", StringComparison.OrdinalIgnoreCase);
             _log($"[IIS] command={command}; exit={result.ExitCode}; HRESULT={hresult}; management_failure={managementFailure}; elapsed_ms={(DateTime.UtcNow-started).TotalMilliseconds:F0}; stdout={result.Output}; stderr={result.Error}");
             if (result.ExitCode != 0 || managementFailure || !string.IsNullOrWhiteSpace(result.Error))
-                throw new IOException($"IIS_MANAGEMENT_FAILURE: {command}; exit={result.ExitCode}; HRESULT={hresult}; {text}");
+            {
+                var denied = result.ExitCode == 5 || hresult.Equals("0x80070005", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("access denied", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("access is denied", StringComparison.OrdinalIgnoreCase);
+                var category = managementFailure ? "IIS_MANAGEMENT_FAILURE" : denied ? "IIS_ACCESS_DENIED" : "IIS_COMMAND_FAILED";
+                // AppCmd can return exit 1 with no output for an absent object.
+                // That exit alone is not proof of absence; verify via inventory.
+                var canCheckMissing = !managementFailure && !denied && result.ExitCode == 1 &&
+                    string.IsNullOrWhiteSpace(result.Output) && string.IsNullOrWhiteSpace(result.Error);
+                throw new IisCommandException($"{category}: {command}; exit={result.ExitCode}; HRESULT={hresult}; {text}", canCheckMissing);
+            }
             return result;
         }
         catch (Exception ex)
@@ -47,7 +64,24 @@ public sealed class IisSafety
 
     public async Task<string> StateAsync(string kind, string name, CancellationToken ct)
     {
-        var result = await CheckedAsync($"list {kind} /name:\"{Name(name)}\" /text:state", ct);
+        if (kind is not ("site" or "apppool")) throw new ArgumentException("Invalid IIS target kind.");
+        Name(name);
+        CommandResult result;
+        try
+        {
+            result = await CheckedAsync($"list {kind} /name:\"{name}\" /text:state", ct);
+        }
+        catch (IisCommandException ex) when (ex.CanCheckMissing)
+        {
+            var inventory = await CheckedAsync($"list {kind} /text:name", ct);
+            if (inventory.Output.Contains("[... earlier process output omitted", StringComparison.Ordinal))
+                throw new IOException("IIS_INVENTORY_INCOMPLETE: cannot establish target existence.", ex);
+            var names = inventory.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(x => x.Trim().Trim('"'));
+            if (!names.Any(x => x.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                throw new IOException($"IIS_TARGET_NOT_FOUND: {kind}='{name}'. Refresh the IIS page and select the correct target; no automatic creation or reset was performed.", ex);
+            throw;
+        }
         var state = ParseState(result);
         _log($"[IIS] {kind}={name}; state={state}");
         return state;
@@ -62,12 +96,28 @@ public sealed class IisSafety
         return id;
     }
 
+    public async Task RequireRootPoolAsync(string site, string pool, CancellationToken ct)
+    {
+        Name(pool);
+        var result = await CheckedAsync($"list app /app.name:\"{Name(site)}/\" /text:applicationPool", ct);
+        var actual = result.Output.Trim().Trim('"');
+        if (string.IsNullOrWhiteSpace(actual) || actual.IndexOfAny(new[] { '"', '\r', '\n' }) >= 0 ||
+            actual.Contains("[... earlier process output omitted", StringComparison.Ordinal))
+            throw new IOException($"IIS_ROOT_POOL_UNVERIFIED: cannot establish root application pool for site='{site}'. Refresh IIS inventory.");
+        if (!actual.Equals(pool, StringComparison.OrdinalIgnoreCase))
+            throw new IOException($"IIS_PROFILE_POOL_MISMATCH: site='{site}'; configured_pool='{pool}'; actual_pool='{actual}'. Refresh the IIS page and select the existing site and its actual pool. No IIS configuration was changed.");
+    }
+
     public async Task<(string Site, string Pool)> ValidateAsync(string site, string pool, CancellationToken ct)
     {
-        // Both observations are independent; a running pool cannot validate a site.
+        // Establish the root application's identity before querying the profile's
+        // pool. Never switch the deployment target implicitly under an acquired lease.
         var s = await StateAsync("site", site, ct);
+        if (s is not ("Started" or "Stopped"))
+            throw new IOException($"IIS_PREFLIGHT_FAILED: site={s}; apppool=NotChecked. Resolve IIS site state before deployment; no automatic IIS reset is permitted.");
+        await RequireRootPoolAsync(site, pool, ct);
         var p = await StateAsync("apppool", pool, ct);
-        if (s is not ("Started" or "Stopped") || p is not ("Started" or "Stopped"))
+        if (p is not ("Started" or "Stopped"))
             throw new IOException($"IIS_PREFLIGHT_FAILED: site={s}; apppool={p}. Deployment blocked before backup/file changes. Resolve IIS management/state manually, then retry. No automatic IIS reset or site recreation is permitted.");
         return (s, p);
     }

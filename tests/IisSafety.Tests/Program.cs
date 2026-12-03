@@ -3,9 +3,14 @@ using System.Text.Json;
 
 int passed = 0;
 void Check(bool condition, string name) { if (!condition) throw new Exception(name); Console.WriteLine("PASS " + name); passed++; }
-async Task Fails(Func<Task> operation, string name)
+async Task Fails(Func<Task> operation, string name, string? expected = null)
 {
-    try { await operation(); } catch (IOException) { Check(true, name); return; }
+    try { await operation(); }
+    catch (IOException ex)
+    {
+        Check(expected is null || ex.Message.Contains(expected, StringComparison.Ordinal), name);
+        return;
+    }
     throw new Exception("Expected failure: " + name);
 }
 IisSafety Fake(Func<string, CommandResult> response, List<string> calls, List<string>? logs = null) =>
@@ -14,17 +19,40 @@ CommandResult State(string s) => new(0, s, "");
 foreach (var state in new[] { "Started", "Stopped" })
 {
     var calls = new List<string>();
-    var actual = await Fake(_ => State(state), calls).ValidateAsync("site", "pool", default);
-    Check(actual.Site == state && actual.Pool == state && calls.Count == 2, "independent preflight " + state);
+    var actual = await Fake(c => State(c.StartsWith("list app ") ? "pool" : state), calls).ValidateAsync("site", "pool", default);
+    Check(actual.Site == state && actual.Pool == state && calls.Count == 3, "independent preflight " + state);
+    Check(calls[1].StartsWith("list app ") && calls[2].StartsWith("list apppool "), "root pool identity before configured pool state " + state);
 }
 foreach (var state in new[] { "Unknown", "Starting", "Stopping", "", "Started\nUnknown", "ERROR" })
     await Fails(() => Fake(c => State(c.Contains("list site") ? state : "Started"), new()).ValidateAsync("site", "pool", default), "block site " + state);
-await Fails(() => Fake(c => State(c.Contains("list apppool") ? "Unknown" : "Started"), new()).ValidateAsync("site", "pool", default), "block unknown pool with healthy site");
-await Fails(() => Fake(_ => new(5, "", "access denied"), new()).ValidateAsync("site", "pool", default), "nonzero exit blocks");
+await Fails(() => Fake(c => State(c.StartsWith("list app ") ? "pool" : c.Contains("list apppool") ? "Unknown" : "Started"), new()).ValidateAsync("site", "pool", default), "block unknown pool with healthy site", "apppool=Unknown");
+await Fails(() => Fake(_ => new(5, "", "access denied"), new()).ValidateAsync("site", "pool", default), "access denied blocks", "IIS_ACCESS_DENIED");
+{
+    var calls = new List<string>();
+    await Fails(() => Fake(c => State(c.StartsWith("list app ") ? "NSPOffice" : "Started"), calls)
+        .ValidateAsync("NSPOffice", "NSPOfficePool", default), "profile pool mismatch identifies actual pool", "actual_pool='NSPOffice'");
+    Check(calls.Count == 2 && calls.All(x => !x.StartsWith("list apppool ")), "stale configured pool never queried");
+}
+{
+    var calls = new List<string>();
+    await Fails(() => Fake(c => c == "list apppool /text:name" ? State("other") :
+        c.StartsWith("list apppool ") ? new(1, "", "") :
+        State(c.StartsWith("list app ") ? "pool" : "Started"), calls)
+        .ValidateAsync("site", "pool", default), "silent exit one requires inventory proof of missing pool", "IIS_TARGET_NOT_FOUND");
+    Check(calls.Count == 4 && calls.All(x => x.StartsWith("list ")), "missing pool classification is read-only");
+}
+await Fails(() => Fake(c => c == "list apppool /text:name" ? State("pool") : new(1, "", ""), new())
+    .StateAsync("apppool", "pool", default), "silent command failure with existing pool is not absence", "IIS_COMMAND_FAILED");
+await Fails(() => Fake(c => c == "list site /text:name" ? State("other") : new(1, "", ""), new())
+    .StateAsync("site", "site", default), "missing site classified using inventory", "IIS_TARGET_NOT_FOUND");
+await Fails(() => Fake(c => c == "list apppool /text:name" ? State("[... earlier process output omitted") : new(1, "", ""), new())
+    .StateAsync("apppool", "pool", default), "incomplete inventory never proves absence", "IIS_INVENTORY_INCOMPLETE");
+await Fails(() => Fake(c => State(c.StartsWith("list app ") ? "pool\nother" : "Started"), new())
+    .ValidateAsync("site", "pool", default), "ambiguous root pool output rejected", "IIS_ROOT_POOL_UNVERIFIED");
 foreach (var exit in new[] { 0, 1 })
 {
     var logs = new List<string>();
-    await Fails(() => Fake(_ => new(exit, "HRESULT 0x80010006", "bogus state"), new(), logs).ValidateAsync("site", "pool", default), "HRESULT blocks even zero exit " + exit);
+    await Fails(() => Fake(_ => new(exit, "HRESULT 0x80010006", "bogus state"), new(), logs).ValidateAsync("site", "pool", default), "HRESULT blocks even zero exit " + exit, "IIS_MANAGEMENT_FAILURE");
     Check(logs.Any(x => x.Contains("management_failure=True") && x.Contains("stdout=") && x.Contains("stderr=")), "command diagnostics retained");
 }
 {

@@ -234,6 +234,41 @@
       "runtime": "PENDING_USER",
       "evidence": "Owner conversation and V349 runtime screenshot, 2026-12-03.",
       "implementationNotes": "ReviewStageView is informational: mode and policy read-only, summary and shared log retained, status/elapsed/progress and adjustable split retained. Seven backup/recovery operations moved into top-level Backup menu with existing confirmation/action handlers; selected saved local profile and idle operation required, SQLite actions conditional. New Log menu contains Live Log (Ctrl+L) and checked Minimal/Normal/Verbose choices. Open deployed site/folder moved to View; lower Live Log button removed. Main navigation and Deploy remain. Source presence checked; Windows layout/menu and operation tests pending."
+    },
+    {
+      "id": "V349-COMP-01",
+      "title": "Strict minimal .NET Compile Only",
+      "request": "Owner requests a simple direct dotnet compilation without unrelated SQL, IIS, Git/PR, repeated prerequisite scans, deploy or recovery work.",
+      "status": "OPEN",
+      "acceptance": "For modern .NET Compile Only, source/project selection plus a single standard dotnet build with selected Debug/Release configuration; no deployment-related stages, SQL/IIS/HTTP checks or GWD source snapshot/Git verification; no independent frontend reification unless expressly required by the selected project build contract. Preserve source, user data and deployment modes. Respect cancellation, compiler output and actual exit code. Compare equivalent command/configuration/cache state with Visual Studio or CLI before acceptance. Do not silently skip a project's own required build targets.",
+      "evidence": "Owner-provided 2026-12-03 runtime log; GWD 349.0.0; attempt 62cdee7160e24d7cb8a82094ab44cda6.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "The reported run was Full IIS Deploy, not Compile Only. Current minimal build already invokes dotnet build, but the wider GUI/service and optional Git/workspace policies still exist. Project-owned MSBuild targets can run npm even when GWD executes only dotnet. No implementation or benchmark claimed."
+    },
+    {
+      "id": "V349-PERF-01",
+      "title": "Avoid repeated full publish and prerequisite/URLACL scans",
+      "request": "Investigate repeated compilation and repetitive read-only commands in the reported slow Full IIS Deploy.",
+      "status": "OPEN",
+      "acceptance": "Identify and fix stale static web assets before expensive publish where provably safe; retain bounded fallback and fail closed. Coalesce equivalent read-only navigation probes and reduce repetitive logs without dropping real errors or authoritative pre-mutation target validation. Benchmark and report actual cold/warm duration, frontend install/build counts and GWD overhead separately.",
+      "evidence": "Owner-provided 2026-12-03 runtime log; GWD 349.0.0; attempt 62cdee7160e24d7cb8a82094ab44cda6. First dotnet publish exit 1 after 264.4s due to missing prior hashed JS asset. GWD removed 14 generated metadata items and retried once; second publish exit 0 after 260.7s. Build pipeline total 525.780s. NSPOffice's project BuildClientApp target invokes npm run build:locked; its script intentionally invokes npm ci and npm run build:source for every invocation. Repeated site/app/vdir/URLACL queries observed.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "Product-specific frontend incremental-build contract is a separate NSPOffice issue, not permission to change that repository here. Never infer that a plain dotnet build bypasses an MSBuild-owned frontend."
+    },
+    {
+      "id": "V349-DEP-01",
+      "title": "Resolve release-integrity metadata ownership collision before expensive deploy",
+      "request": "Investigate the deployment failure after the successful retry publish.",
+      "status": "OPEN",
+      "acceptance": "Validate prior/current release ownership contract and handle genuinely GWD-owned release metadata safely; never overwrite unknown or foreign files based on filename alone. Where feasible detect existing ownership blockers before building. Verify no-mutation classification and preserve earlier recovery evidence; runtime acceptance remains pending.",
+      "evidence": "Owner-provided 2026-12-03 runtime log; GWD 349.0.0; attempt 62cdee7160e24d7cb8a82094ab44cda6. PlanMinimalTransfer rejected gwd-release-integrity.json at 16:00:25. Rollback explicitly skipped because hosted files were not changed. The actual prior ownership receipt and destination file contents were not supplied.",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER"
     }
   ],
   "validation": {
@@ -242,7 +277,17 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "Reviewed changed committed source and both version values. No compilation or Windows execution."
+    "staticReview": "Reviewed changed committed source and both version values. No compilation or Windows execution.",
+    "latestOwnerRuntimeEvidence": {
+      "date": "2026-12-03",
+      "mode": "Full IIS Deploy",
+      "version": "GWD 349.0.0 / NSPOffice 897.0.0 frontend",
+      "build": "PASS_AFTER_RETRY",
+      "deployment": "FAILED_BEFORE_HOSTED_FILE_CHANGE",
+      "acceptance": "NOT_ACCEPTED",
+      "elapsedBuildSeconds": 525.78,
+      "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
+    }
   },
   "latestSourceCommit": "28f8c3cbaa305fc481790c641deac2f9f4680a55",
   "limitations": [

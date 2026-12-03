@@ -55,18 +55,30 @@ public static class PostSuccessArtifactCleanup
         var path = Path.Combine(QueueRoot(appRoot), "operation.lock");
         // A live shared request handle lets the low-priority worker yield even
         // before the next build has acquired the exclusive operation lease.
-        using var request = new FileStream(Path.Combine(QueueRoot(appRoot), "operation.request.lock"),
-            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+        var requestPath = Path.Combine(QueueRoot(appRoot), "operation.request.lock");
         var wait = Stopwatch.StartNew();
-        while (true)
+        FileStream? request = null;
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            var lease = TryLease(path);
-            if (lease is not null) return lease;
-            if (wait.Elapsed > TimeSpan.FromSeconds(30))
-                throw new IOException("Another operation owns the cleanup/build lease, or the lease cannot be opened.");
-            await Task.Delay(50, ct);
+            // Cleanup's exclusive request probe can briefly race a new build.
+            // Treat a sharing violation as a bounded retry, not a build failure.
+            while (request is null)
+            {
+                ct.ThrowIfCancellationRequested();
+                try { request = new FileStream(requestPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite); }
+                catch (IOException) when (wait.Elapsed < TimeSpan.FromSeconds(30)) { await Task.Delay(50, ct); }
+            }
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                var lease = TryLease(path);
+                if (lease is not null) return lease;
+                if (wait.Elapsed > TimeSpan.FromSeconds(30))
+                    throw new IOException("Another operation owns the cleanup/build lease, or the lease cannot be opened.");
+                await Task.Delay(50, ct);
+            }
         }
+        finally { request?.Dispose(); }
     }
 
     internal static IDisposable? TryAcquireCleanupLease(string appRoot)

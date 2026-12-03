@@ -40,6 +40,7 @@ internal static class ApplicationBackupRetention
 
     private sealed record Manifest(string AttemptId, string Target, Dictionary<string, string> Inventory,
         string? Id = null, string? Project = null, DateTime? CreatedUtc = null);
+    private sealed record RetirementMarker(string JobId, string AttemptId, string ManifestSha);
     private sealed class RetainedException(string reason) : IOException(reason);
     private sealed class DeferredException(string reason) : IOException(reason);
     private sealed class FileLeases(List<FileStream> streams) : IDisposable
@@ -323,7 +324,28 @@ internal static class ApplicationBackupRetention
             DeploymentPathSafety.RequireSeparate(folder, Environment.ExpandEnvironmentVariables(physical));
     }
 
-    private static void RequireRemainingInventory(Job job, Manifest manifest, CancellationToken ct)
+    private static void ThrowIfBuildRequested(string appRoot, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (PostSuccessArtifactCleanup.CleanupShouldYield(appRoot))
+            throw new DeferredException("Build/deploy requested the shared operation lease.");
+    }
+
+    private static void RequireRetirementMarker(Job job, bool allowCreate)
+    {
+        var path = DeploymentPathSafety.Normalize(job.Folder + ".retiring.json");
+        var expected = new RetirementMarker(job.Id, job.AttemptId, job.ManifestSha);
+        if (!BackupIntegrity.IsRetiring(job.Folder))
+        {
+            if (!allowCreate) throw new RetainedException("Retirement marker is missing; backup retained.");
+            RecoveryPointContract.WriteComplete(path, expected);
+        }
+        using var marker = RecoveryReceiptLease<RetirementMarker>.Open(path);
+        if (marker.Value != expected)
+            throw new RetainedException("Retirement marker belongs to another job or backup; retained.");
+    }
+
+    private static void RequireRemainingInventory(string appRoot, Job job, Manifest manifest, CancellationToken ct)
     {
         var expected = manifest.Inventory;
         var observed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "D:." };
@@ -331,7 +353,7 @@ internal static class ApplicationBackupRetention
         {
             foreach (var path in Directory.EnumerateFileSystemEntries(directory))
             {
-                ct.ThrowIfCancellationRequested();
+                ThrowIfBuildRequested(appRoot, ct);
                 DeploymentPathSafety.Normalize(path);
                 var attributes = File.GetAttributes(path);
                 if ((attributes & FileAttributes.ReparsePoint) != 0) throw new RetainedException("Linked backup entries are retained.");
@@ -340,7 +362,7 @@ internal static class ApplicationBackupRetention
                 if (!expected.TryGetValue(key, out var hash)) throw new RetainedException("Backup contains unrecorded content: " + key);
                 observed.Add(key);
                 if (isDirectory) Visit(path);
-                else VerifyFile(path, hash, ct);
+                else VerifyFile(appRoot, path, hash, ct);
             }
         }
         Visit(job.Folder);
@@ -348,13 +370,17 @@ internal static class ApplicationBackupRetention
             throw new RetainedException("Application backup is incomplete; no retention deletion is authorized.");
     }
 
-    private static void VerifyFile(string path, string expectedHash, CancellationToken ct)
+    private static void VerifyFile(string appRoot, string path, string expectedHash, CancellationToken ct)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[128 * 1024];
         int read;
-        while ((read = file.Read(buffer, 0, buffer.Length)) != 0) { ct.ThrowIfCancellationRequested(); digest.AppendData(buffer, 0, read); }
+        while ((read = file.Read(buffer, 0, buffer.Length)) != 0)
+        {
+            ThrowIfBuildRequested(appRoot, ct);
+            digest.AppendData(buffer, 0, read);
+        }
         if (!Same(Convert.ToHexString(digest.GetHashAndReset()), expectedHash)) throw new RetainedException("Application backup file changed: " + path);
     }
 
@@ -422,9 +448,15 @@ internal static class ApplicationBackupRetention
                     job.FreeBytesBefore ??= FreeBytes(job.Folder);
                     if (!job.PayloadRemoved)
                     {
-                        RequireRemainingInventory(job, manifest, ct);
+                        RequireRemainingInventory(appRoot, job, manifest, ct);
+                        ThrowIfBuildRequested(appRoot, ct);
+                        // Preserve an external retirement marker through interruption.
+                        // Restore selection must stop treating this snapshot as complete
+                        // before the durable deletion-started state is committed.
+                        RequireRetirementMarker(job, allowCreate: true);
                         job.DeletionStarted = true;
                     }
+                    else RequireRetirementMarker(job, allowCreate: false);
                     job.Status = "Running"; job.Detail = "Only proven published output is eligible; counters may be lower bounds after interruption.";
                     Save(receiptPath, job);
                 }
@@ -449,6 +481,8 @@ internal static class ApplicationBackupRetention
                         job.DueUtc = manifest.CreatedUtc!.Value.AddDays(policy.Profile.ApplicationBackupRetentionDays);
                         if (job.DueUtc > DateTime.UtcNow || policy.Profile.KeepPreviousDeploymentForRollback)
                             throw new RetainedException("Current saved policy protects this application backup.");
+                        ThrowIfBuildRequested(appRoot, ct);
+                        RequireRetirementMarker(job, allowCreate: false);
                         var path = DeploymentPathSafety.RelativeFile(job.Folder, key[2..]);
                         FileAttributes attributes;
                         try { attributes = File.GetAttributes(path); }
@@ -463,7 +497,8 @@ internal static class ApplicationBackupRetention
                         else
                         {
                             if ((attributes & FileAttributes.Directory) != 0) throw new RetainedException("Backup entry type changed.");
-                            VerifyFile(path, manifest.Inventory[key], ct);
+                            VerifyFile(appRoot, path, manifest.Inventory[key], ct);
+                            ThrowIfBuildRequested(appRoot, ct);
                             var bytes = new FileInfo(path).Length;
                             File.Delete(path); job.FilesDeleted++; job.LogicalBytesDeleted += bytes;
                         }
@@ -482,12 +517,17 @@ internal static class ApplicationBackupRetention
                     RequireRecoveryClear(job);
                     if (manifest.CreatedUtc!.Value.AddDays(policy.Profile.ApplicationBackupRetentionDays) > DateTime.UtcNow || policy.Profile.KeepPreviousDeploymentForRollback)
                         throw new RetainedException("Current saved policy protects the remaining backup evidence.");
+                    ThrowIfBuildRequested(appRoot, ct);
+                    RequireRetirementMarker(job, allowCreate: false);
                     if (!job.PayloadRemoved)
                     {
                         Directory.Delete(job.Folder, false); job.DirectoriesDeleted++;
                         job.PayloadRemoved = true; Save(receiptPath, job);
                     }
                     File.Delete(job.Folder + ".complete.json");
+                    // Remove the marker last. Any interruption before this point
+                    // leaves a retired, never silently selectable backup.
+                    File.Delete(job.Folder + ".retiring.json");
                     job.Status = "Completed"; job.Detail = "Expired owned application backup removed; database backups, recovery points and unknown data were excluded.";
                 }
             }

@@ -7,7 +7,7 @@ const publish=section(d,'public async Task<string> PublishAsync','private static
 const local=section(d,'private async Task BuildFastLocalTestAsync','private static (bool Ok, string Detail) CheckFrontendDependenciesFast');
 const checks=[
  ['software opt-ins default OFF',['GitVerification','StableWorkspaceSync','ExtendedSourceVerification'].every(k=>s.includes(k+' { get; set; } = false'))],
- ['revision guarded settings persisted',['current.GitVerification = gitVerification.Value','current.StableWorkspaceSync = stableWorkspaceSync.Value','current.ExtendedSourceVerification = extendedSourceVerification.Value'].every(k=>s.includes(k))&&form.includes('SaveManagerPaths(_settings.Revision, release, repository, workspace, git, sync, extended)')],
+ ['revision guarded settings persisted',['current.GitVerification = gitVerification.Value','current.StableWorkspaceSync = stableWorkspaceSync.Value','current.ExtendedSourceVerification = extendedSourceVerification.Value','current.AutomaticRecoveryBackup = automaticRecoveryBackup.Value'].every(k=>s.includes(k))&&form.includes('SaveManagerPaths(_settings.Revision, release, repository, workspace, git, sync, extended, recovery)')],
  ['direct generic path and Git policy',publish.includes('!protection.StableWorkspaceSync')&&publish.includes('protection?.GitVerification')],
  ['preserve credentials/session',ordered(publish,'clone.SqlPassword = profile.SqlPassword','clone.SqlCredentialConfigured = profile.SqlCredentialConfigured','_sql.Connections.ShareSession(profile, clone)')],
  ['skip workspace proof',publish.includes('if (directCheckout) _sourceInventoryPrefetch.Cancel();')&&publish.includes('var fastProof = directCheckout ? null :')],

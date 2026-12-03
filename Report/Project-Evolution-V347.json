@@ -4,7 +4,7 @@
   "currentReleaseVersion": "V346.0.0",
   "baseline": "006333db1f63ad6a46e82d7f408d468a48f431aa",
   "status": "IMPLEMENTATION_PARTIAL_NOT_ACCEPTED",
-  "stage": "02 — generic declared database keys and regression guard registration",
+  "stage": "03 — Work checkpoint audit and retention safety hardening (WIP, not merged)",
   "implemented": [
     "Remove product-name-based rewriting from NormalizeAutoHostingRoot and UpdateAutoHostingRootForApplicationName; blank path derives from application name.",
     "Generic source discovery fills blank application/site/pool identity only; changing source/version cannot overwrite an existing identity.",
@@ -12,13 +12,16 @@
     "Add eight Windows profile path regression assertions and one new blank-profile backup assertion.",
     "Eliminate DefaultConnection/NSPOffice injection from generic publish configuration; use only declared key(s). Explicitly selected key is matched case-insensitively; unnamed legacy SQL profile requires one unique declared key across base/Production. No new sections or aliases. Ambiguity or missing key aborts before any write.",
     "Add eight synthetic JSON configuration assertions (no SQL or IIS).",
-    "Register V346 and V347 source guards in existing owner-triggered Windows workflow; add V347 generic profile/connection guard. Repair stale V310 guard to examine actual no-database empty-plan return, without weakening checks."
+    "Register V346 and V347 source guards in existing owner-triggered Windows workflow; add V347 generic profile/connection guard. Repair stale V310 guard to examine actual no-database empty-plan return, without weakening checks.",
+    "Imported existing Work changes as evidence, without repeating them: main already contains shared GUI/CLI application backup path, separate AutomaticRecoveryBackup setting, adapter retirement changes and generic SQLite resource split; checkpoint adds application backup retention UI, seven-day default, proof/queue and cleanup worker.",
+    "Harden checkpoint retention: durable retirement marker before deletion, owner checked per delete, ordinary backup listing/verification/manual restore excludes partially retired backups; build request retry and cooperative yield during backup hashing. Add synthetic Windows regression checks and update three source guards to assert changed shared-owner and revision-checked settings contracts."
   ],
   "decisions": [
     "Preserve all nonempty hosting paths, including automatically suggested ones; further rename/path changes require explicit Location-stage edit.",
     "New generic backup path on C: is editable and not created by this change.",
     "Version metadata remains V346 until the full V347 implementation is ready; this is not a V347 release.",
-    "Unnamed legacy SQL profiles with multiple distinct keys must explicitly select the key before deployment; saved profile and both config files are unchanged on rejection. No provider conversion or database mutation is introduced."
+    "Unnamed legacy SQL profiles with multiple distinct keys must explicitly select the key before deployment; saved profile and both config files are unchanged on rejection. No provider conversion or database mutation is introduced.",
+    "Keep Work checkpoint separate from main until Windows build, regression and deletion-safety tests; no destructive test or production change performed. Retirement marker is an external sidecar and is removed only after payload and completion receipt; interruption retains evidence."
   ],
   "validation": {
     "staticPatchChecks": {
@@ -81,6 +84,37 @@
       "passed": 10,
       "total": 10,
       "method": "New exact guard evaluated over committed stage 02 blobs plus proposed workflow registration. Post-commit execution and compiled acceptance remain separate."
+    },
+    "workInitialSourceGuards": {
+      "testedSourceCommit": "dd0667206616fb602b5ee249d937a9de8eab49c9",
+      "status": "FAIL_STATIC_ONLY",
+      "passed": 34,
+      "total": 36,
+      "suites": {
+        "V345": "22/23",
+        "V346": "12/13"
+      },
+      "failed": [
+        "CLI backup gated: expected removed CLI backup path",
+        "revision guarded settings persisted: expected previous signature"
+      ],
+      "method": "Equivalent source predicates evaluated on exact GitHub blobs; no Windows build"
+    },
+    "stage03ProspectiveChecks": {
+      "status": "PASS_STATIC_ONLY",
+      "passed": 8,
+      "total": 8,
+      "checks": [
+        "durable marker precedes deletion-started state",
+        "retirement ownership validated at each delete and finalization",
+        "marker removed after payload and completion sidecar",
+        "ordinary restore rejects retiring backups",
+        "build request checked inside hashing",
+        "build request acquisition retries sharing race",
+        "synthetic retirement/default tests added",
+        "retention does not delete database or recovery points"
+      ],
+      "method": "Unique source context edits and static JS assertions; compiled and actual filesystem/Windows tests NOT_RUN"
     }
   },
   "scope": [
@@ -92,7 +126,7 @@
     {
       "section": 2,
       "requirement": "Remove product engines and hardcoded contracts",
-      "state": "PARTIAL: product-name hosting rewrite and product-specific generic connection aliases removed; router, adapter, ABI and other defaults remain"
+      "state": "PARTIAL: Work disabled adapter registry and embedded product script execution on main; legacy code/DTOs and test expectations remain; product-independent safety boundary and compatibility still need review"
     },
     {
       "section": 3,
@@ -107,7 +141,7 @@
     {
       "section": 5,
       "requirement": "Independent storage roots, ACLs and path safety",
-      "state": "OPEN"
+      "state": "PARTIAL: shared application backup root set from selected BackupRoot, recovery storage not yet independently configurable; ACL validation needs Windows"
     },
     {
       "section": 6,
@@ -117,7 +151,7 @@
     {
       "section": 7,
       "requirement": "Build and Publish carryover",
-      "state": "OPEN; V346 direct path exists but extended scans and offline frontend ownership remain"
+      "state": "PARTIAL: Work selected project-owned frontend even offline; real no-network execution and command counts not validated"
     },
     {
       "section": 8,
@@ -127,27 +161,27 @@
     {
       "section": 9,
       "requirement": "Software protection settings",
-      "state": "OPEN"
+      "state": "PARTIAL: AutomaticRecoveryBackup OFF introduced on main; remaining protection toggles and actual bypasses pending"
     },
     {
       "section": 10,
       "requirement": "Project settings",
-      "state": "PARTIAL: neutral backup destination for new blank profile, retention and remaining paths pending"
+      "state": "PARTIAL: WIP adds seven-day retention and automatic expiry UI/persistence, uncompiled"
     },
     {
       "section": 11,
       "requirement": "Single optional backup and retention",
-      "state": "OPEN"
+      "state": "PARTIAL: Work main removes duplicate CLI backup and separates automatic recovery; WIP retention/proof/retirement safety uncompiled, no deletion authorized by audit"
     },
     {
       "section": 12,
       "requirement": "Minimal Deploy",
-      "state": "OPEN; recovery and activation invariants require coordinated work"
+      "state": "OPEN: staging sibling swap, mandatory recovery retry backup and runtime health remain"
     },
     {
       "section": 13,
       "requirement": "Post-success background cleanup",
-      "state": "OPEN; existing V345/V346 mechanisms retained, expiry and cleanup coverage incomplete"
+      "state": "PARTIAL: WIP adds retention queue, ownership proof, reporting, operation yield and retirement marker; Windows expiry/cancellation/locked-file tests still required"
     },
     {
       "section": 14,
@@ -178,7 +212,19 @@
   "limitations": [
     "No local checkout or dotnet SDK; no actual compiled or runtime results. Do not remove legacy guards until replacement is safe.",
     "Product-specific adapter paths still can override profile fields; this commit does not claim complete generic routing.",
-    "No destructive file, IIS, SQL, database, or product-repository operations performed."
+    "No destructive file, IIS, SQL, database, or product-repository operations performed.",
+    "Work main contains retired adapter paths and obsolete Portfolio smoke/workflow expectations; do not treat removal of a product guard as acceptance of legacy hosting migration. Remaining generic contract safety and regression migration must be implemented and verified.",
+    "Existing WIP retention checks IIS inventory repeatedly under operation lease; real I/O duration, cancellation, first-run eligibility, ACL inheritance, crash boundaries and OFF/ON scenarios need isolated Windows tests. No automatic deletion has been executed."
   ],
-  "previousStageCommit": "98ca945bef365891d6f696bbdbc944399a3f5ff6"
+  "previousStageCommit": "98ca945bef365891d6f696bbdbc944399a3f5ff6",
+  "workCheckpoint": {
+    "priorAssistantHead": "7965359cb24bc4b0cb4a472b8153c81c6edc36eb",
+    "workMainCommit": "a501cab1227ef2a5c9ec87a575f3b855e3f08349",
+    "workCheckpoint": "dd0667206616fb602b5ee249d937a9de8eab49c9",
+    "branch": "wip/v347-work-checkpoint",
+    "workCheckpointFiles": 9,
+    "workCheckpointAdditions": 820,
+    "workCheckpointDeletions": 14,
+    "mergeStatus": "NOT_MERGED"
+  }
 }

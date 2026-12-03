@@ -20,7 +20,9 @@ internal static class V345PerformanceTests
         Check(!profile.CreateBackupBeforeDeployment && !profile.KeepPreviousDeploymentForRollback
             && !profile.DirectCheckoutBuild && profile.LocalBuildConfiguration == "Debug"
             && profile.AutomaticallyCleanOldTestArtifacts && profile.BackgroundCleanupAfterSuccess
-            && profile.TestArtifactRetentionDays == 2, "Conservative defaults");
+            && profile.TestArtifactRetentionDays == 2
+            && profile.ApplicationBackupRetentionDays == 7 && profile.AutomaticallyCleanExpiredApplicationBackups,
+            "Conservative defaults and seven-day application backup retention");
         var type = typeof(DeploymentService);
         const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
         profile.BuildMode = "Fast IIS Update";
@@ -53,6 +55,35 @@ internal static class V345PerformanceTests
         Directory.CreateDirectory(backup);
         var protectedFile = Path.Combine(backup, "retain.txt");
         File.WriteAllText(protectedFile, "never delete");
+        // Synthetic backup only: retirement is visible before a worker deletes bytes.
+        var fixtureBackup = Path.Combine(root, "fixture-backup");
+        var fixtureTarget = Path.Combine(root, "fixture-target");
+        var fixtureRestore = Path.Combine(root, "fixture-restore");
+        Directory.CreateDirectory(fixtureBackup);
+        File.WriteAllText(Path.Combine(fixtureBackup, "app.dll"), "synthetic payload");
+        BackupIntegrity.Complete(fixtureBackup, "Fixture", fixtureTarget, BackupIntegrity.Capture(fixtureBackup));
+        Check(!BackupIntegrity.IsRetiring(fixtureBackup) &&
+            BackupIntegrity.Require(fixtureBackup, "Fixture", fixtureTarget).Project == "Fixture",
+            "Complete backup is selectable before retirement");
+        var retirementMarker = fixtureBackup + ".retiring.json";
+        File.WriteAllText(retirementMarker, "{}");
+        Check(BackupIntegrity.IsRetiring(fixtureBackup), "Unresolved retirement marker excludes backup selection");
+        try
+        {
+            BackupIntegrity.PrepareVerifiedCopy(fixtureBackup, fixtureRestore, "Fixture", fixtureTarget);
+            throw new InvalidOperationException("Retiring backup was selectable");
+        }
+        catch (IOException)
+        {
+            Check(!Directory.Exists(fixtureRestore) && File.Exists(Path.Combine(fixtureBackup, "app.dll")),
+                "Retiring backup cannot create a restore copy or change the payload");
+        }
+        try
+        {
+            BackupIntegrity.Require(fixtureBackup, "Fixture", fixtureTarget);
+            throw new InvalidOperationException("Retiring backup verified as restorable");
+        }
+        catch (IOException) { Check(true, "Retiring backup cannot pass ordinary verification"); }
         var cleanup = typeof(PostSuccessArtifactCleanup);
         var describe = cleanup.GetMethod("Describe", flags)!;
         var enqueue = cleanup.GetMethod("Enqueue", flags)!;

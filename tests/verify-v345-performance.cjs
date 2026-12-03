@@ -10,7 +10,7 @@ const publish=section(d,'public async Task<string> PublishAsync','private static
 const local=section(d,'private async Task BuildFastLocalTestAsync','private static (bool Ok, string Detail) CheckFrontendDependenciesFast');
 const checks=[
  ['local before staging',ordered(publish,'var localRoot = Path.Combine(_appData.Root, "LocalTestResults")','await BuildFastLocalTestAsync','return localOutput','var stagingRoot =')],
- ['CLI backup gated',ordered(c,'deployment.ValidatePreviousPayloadBackupPolicy(profile, previousSitePath)','if (profile.CreateBackupBeforeDeployment && !deployment.IsFullRedeployRecovery)','backup = CreateBackup(profile)')],
+ ['one shared application backup owner; CLI consumes verified result',ordered(c,'deployment.ValidatePreviousPayloadBackupPolicy(profile, previousSitePath)','target = await deployment.ActivateStagingAsync(profile, stage)','backup = deployment.CurrentVerifiedBackup ?? backup')&&!c.includes('CreateBackup(profile)')&&ordered(d,'public async Task<string> ActivateStagingAsync','if (profile.CreateBackupBeforeDeployment && string.Equals(profile.DeploymentLayout, "Single Folder"','BackupIntegrity.CopyNewTree(target, rollback, ct, RequirePrivateBackupDirectory)','_activeRollbackFolder = rollback')],
  ['staging not deleted during activation',!d.includes('else Directory.Delete(stagingFolder, recursive: true);')],
  ['local invocation is not marked skipped',!local.includes('trace.AddSkipped("dotnet incremental build"')],
  ['defaults explicit and conservative',m.includes('CreateBackupBeforeDeployment { get; set; } = false')&&m.includes('KeepPreviousDeploymentForRollback { get; set; } = false')&&m.includes('TestArtifactRetentionDays { get; set; } = 2')&&m.includes('BackgroundCleanupAfterSuccess { get; set; } = true')],

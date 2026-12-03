@@ -500,7 +500,7 @@ internal static class CliApplication
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Where(Directory.Exists).SelectMany(path => Directory.EnumerateDirectories(path))
             .Where(path => !Path.GetFileName(path).StartsWith(".incomplete-", StringComparison.OrdinalIgnoreCase)
-                && File.Exists(path + ".complete.json"))
+                && File.Exists(path + ".complete.json") && !BackupIntegrity.IsRetiring(path))
             .OrderByDescending(Directory.GetCreationTimeUtc);
     }
     private static string ProjectBackupRoot(DeploymentProfile p)

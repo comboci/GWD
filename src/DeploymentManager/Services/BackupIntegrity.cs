@@ -106,12 +106,36 @@ public static class BackupIntegrity
             throw new IOException("Backup ownership/completion metadata does not match the selected project and target.");
     }
 
+    // A retention worker writes this external marker before its first deletion.
+    // Even an interrupted or deferred retirement is not an ordinary restore candidate.
+    public static bool IsRetiring(string backup)
+    {
+        try
+        {
+            var marker = DeploymentPathSafety.Normalize(backup + ".retiring.json");
+            _ = File.GetAttributes(marker);
+            return true;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        catch (IOException) { return true; }
+        catch (UnauthorizedAccessException) { return true; }
+    }
+
+    private static void RequireNotRetiring(string backup)
+    {
+        if (IsRetiring(backup))
+            throw new IOException("Application backup retirement is in progress or unresolved; inspect retention evidence before manual recovery.");
+    }
+
     public static Manifest Require(string backup, string project, string target)
     {
+        RequireNotRetiring(backup);
         DeploymentPathSafety.RequireSeparate(backup, target);
         using var receipt=RecoveryReceiptLease<StoredManifest>.Open(backup+".complete.json");
         var manifest=ReadCompatibleManifest(receipt.Value,project,target);
         Verify(backup, manifest.Inventory);
+        RequireNotRetiring(backup);
         return manifest;
     }
 
@@ -119,6 +143,7 @@ public static class BackupIntegrity
     // No new baseline is inferred after the target is stopped or moved.
     public static Manifest PrepareVerifiedCopy(string backup,string prepared,string project,string target,CancellationToken ct=default)
     {
+        RequireNotRetiring(backup);
         DeploymentPathSafety.RequireSeparate(backup,target);
         DeploymentPathSafety.RequireSeparate(prepared,target);
         DeploymentPathSafety.RequireSeparate(prepared,backup);
@@ -128,6 +153,7 @@ public static class BackupIntegrity
         CopyNewTree(backup,prepared,ct);
         Verify(prepared,manifest.Inventory);
         Verify(backup,manifest.Inventory);
+        RequireNotRetiring(backup);
         ct.ThrowIfCancellationRequested();
         return manifest;
     }

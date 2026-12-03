@@ -36,6 +36,11 @@ public sealed partial class WizardForm
         var targetHost = view.TargetHost;
         var targetHealth = view.TargetHealth;
         var status = view.Status;
+        // Initialize captured state before registering handlers that call local functions.
+        CancellationTokenSource? portRequest=null;
+        IisPortSafety.Result? portEvidence=null;
+        bool blink=false;
+        CancellationTokenSource? inventoryRequest = null;
         view.EnableClassicFeatures.Visible=view.PrepareClassicTarget.Visible=ClassicWorkflow;
         view.EnableClassicFeatures.Enabled=view.PrepareClassicTarget.Enabled=ClassicWorkflow&&!IsRemoteTarget;
         view.EnableClassicFeatures.Click+=async(_,_)=>await BusyAsync(view.EnableClassicFeatures,async()=>
@@ -91,9 +96,6 @@ public sealed partial class WizardForm
         };
         var portTimer = new System.Windows.Forms.Timer { Interval=900 };
         var portPoll = new System.Windows.Forms.Timer { Interval=6000 };
-        CancellationTokenSource? portRequest=null;
-        IisPortSafety.Result? portEvidence=null;
-        bool blink=false;
         void RenderPort()
         {
             if(view.IsDisposed||status.IsDisposed||portEvidence is null)return;
@@ -154,7 +156,6 @@ public sealed partial class WizardForm
             UpdateNavigationState();
         }
 
-        CancellationTokenSource? inventoryRequest = null;
         grid.Disposed += (_, _) => inventoryRequest?.Cancel();
 
         async Task LoadSites()

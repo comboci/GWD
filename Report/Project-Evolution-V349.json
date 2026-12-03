@@ -207,6 +207,28 @@
       "runtime": "PENDING_USER",
       "evidence": "Owner clarification after Clean IIS implementation, 2026-12-03.",
       "implementationNotes": "Added scoped system-volume inetpub physical cleanup after verified zero IIS sites/pools. Both confirmations show irreversible file deletion; configuration-only backup explicitly distinguished. Existing inetpub root and recognized standard directory shells retained, all eligible content deleted individually, including orphaned files when configuration was already empty. Volume lease coordinates GWD deployment; no arbitrary IIS-configured paths, linked directories, outside volumes, database server operations or certificate deletion. Fail closed on recognized DB extensions or unresolved GWD marker inside inetpub, inaccessible/locked files and reparse points. Verify no residual files or unexpected folders and recheck empty IIS configuration before success. Actual Windows filesystem behavior and runtime are not tested."
+    },
+    {
+      "id": "V349-IIS-06",
+      "title": "Preserve detected IIS physical root when entering Deployment Location",
+      "request": "Repeated path mismatch: selected site NSPOffice actual C:\\inetpub\\wwwroot but validation used C:\\inetpub\\wwwroot\\NSP Office. User retry progressed. Remove automatic replacement of a selected existing root when opening the Location view.",
+      "acceptance": "Opening Location without a user edit preserves the selected physical root even when UseDefaultIisWebsite is false; fallback is applied only after explicitly leaving default-site mode. Snapshot validation must retain current target.",
+      "status": "OPEN",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER",
+      "evidence": "Owner conversation and V349 runtime screenshot, 2026-12-03."
+    },
+    {
+      "id": "V349-UX-01",
+      "title": "Simplify Review and Deploy; move backup and log commands to menus",
+      "request": "Move application backup/restore, recovery point creation/open/restore drill and equivalent actions from Review to top menus. Move Live Log footer button and Minimal/Normal/Verbose selectors into top-level Log menu. Review is informational.",
+      "acceptance": "Review contains read-only mode/policy, summary, log output, progress and elapsed status; no backup/restore or log mode controls. Menu commands retain existing confirmations, action guards, SQLite applicability and current-profile scope. Main navigation/deploy controls retained.",
+      "status": "OPEN",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "runtime": "PENDING_USER",
+      "evidence": "Owner conversation and V349 runtime screenshot, 2026-12-03."
     }
   ],
   "validation": {

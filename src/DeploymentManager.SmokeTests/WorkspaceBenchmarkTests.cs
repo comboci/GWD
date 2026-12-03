@@ -46,7 +46,7 @@ internal static class WorkspaceBenchmarkTests
                     (Action<string>)logs.Add, CancellationToken.None, null, inventory })!
                 : WorkspaceSynchronizer.Sync(source, workspace, logs.Add);
             elapsed.Stop();
-            var passes = logs.Select(line => Regex.Match(line, @"^\[WORKSPACE\] (?<phase>.+) completed: .*? files\. hashBytes=(?<bytes>\d+); elapsedMs=(?<ms>\d+)$"))
+            var passes = logs.Select(line => Regex.Match(line, @"^\[WORKSPACE\] (?<phase>.+) completed: .*? files\. hashBytes=(?<bytes>\d+); elapsedMs=(?<ms>\d+)(?:; utc=.+)?$"))
                 .Where(match => match.Success)
                 .Select(match => new { phase = match.Groups["phase"].Value,
                     bytes = long.Parse(match.Groups["bytes"].Value, CultureInfo.InvariantCulture),

@@ -128,10 +128,15 @@ public sealed class DeploymentHistoryService
                 BuildMode = performance.BuildMode,
                 DependencyMode = performance.DependencyMode,
                 TotalMilliseconds = performance.TotalElapsed.TotalMilliseconds,
+                OperationToSuccessMilliseconds = performance.OperationToSuccessMilliseconds,
+                OutsideBuildMilliseconds = performance.OutsideBuildMilliseconds,
+                CompileMilliseconds = performance.CompileMilliseconds,
+                IisStageMilliseconds = new Dictionary<string,double>(performance.IisStageMilliseconds),
                 Stages = performance.Stages.Select(x => new BuildPerformanceStageHistory
                 {
                     Name = x.Name,
                     ElapsedMilliseconds = x.Elapsed.TotalMilliseconds,
+                    StartedAtUtc = x.StartedAtUtc, EndedAtUtc = x.EndedAtUtc,
                     Status = x.Status,
                     Detail = x.Detail
                 }).ToList()

@@ -19,7 +19,7 @@ const checks=[
  ['new release identity and unchanged API bytes before success',ordered(reuse,'ReissueReusedReleaseEvidence(profile, output, ct)','HashPublishedApiPayload(output), apiHash','WriteSmartState(output, current)','VerifyActivatedDeployment(profile, output)')],
  ['failed cache cannot overlay full staging',publish.includes('Fallback staging path already exists.')&&publish.includes('Directory.EnumerateFileSystemEntries(output).Any')],
  ['cache only retained after successful commit',w.includes('ShouldRetainFastArtifact(stagingFolder)')&&commit.includes('Resolved: true')&&commit.includes('RecoveryMarkersClearedForCleanup()')&&ordered(commit,'candidate.InventoryHash != InventoryDigest','File.Move(temp, path, overwrite: true)')],
- ['recovery protection retained for fallback/reuse',w.includes('Previous payload and backup retained')&&!section(w,'public void CleanupCommittedAttempt(','private static void RequireExplicitBackupForPersistentData').includes('Directory.Delete(')],
+ ['recovery protection retained for fallback/reuse',w.includes('Previous payload and backup retained')&&!section(w,'public void CleanupCommittedAttempt','private static void RequireExplicitBackupForPersistentData').includes('Directory.Delete(')],
  ['release consistent',read('Directory.Build.props').includes('<DeploymentManagerVersion>'+JSON.parse(read('deployment-manager.version.json')).version+'</DeploymentManagerVersion>')]
 ];
 for(const [name,ok] of checks){assert(ok,name);console.log('PASS: '+name);}

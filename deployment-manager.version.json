@@ -2,5 +2,5 @@
   "version": "345.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V345 performance candidate (partial mission implementation; Windows build/acceptance NOT_RUN). No measured speedup claimed."
+  "commitNote": "V345 performance and post-success cleanup candidate; Windows acceptance pending — NOT ACCEPTED"
 }

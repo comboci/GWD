@@ -522,7 +522,10 @@ public sealed partial class DeploymentService
         return Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity)));
     }
 
-    private SmartDeployState ComputeSmartState(DeploymentProfile profile, string frontendOutputHash = "",
+    private SmartDeployState ComputeSmartState(DeploymentProfile profile, string frontendOutputHash = "")
+        => ComputeSmartStateFromInventory(profile, frontendOutputHash, null);
+
+    private SmartDeployState ComputeSmartStateFromInventory(DeploymentProfile profile, string frontendOutputHash = "",
         IReadOnlyDictionary<string, string>? verifiedSourceFiles = null)
     {
         // One fresh, pruned inventory supplies all source fingerprint groups.
@@ -636,11 +639,13 @@ public sealed partial class DeploymentService
     private string GetPersistentSmartStatePath(DeploymentProfile profile)
     {
         var repository = string.IsNullOrWhiteSpace(profile.DeploymentRepositoryFolder) ? profile.InstallerCacheFolder : profile.DeploymentRepositoryFolder;
-        var keySeed = $"{profile.ApplicationName}|{Path.GetFullPath(profile.SourceFolder).TrimEnd('\\')}|{Path.GetFileName(profile.ApiProjectPath)}";
+        var projectKey = profile.BuildMode == "Fast Local Test" ? Path.GetFullPath(profile.ApiProjectPath) : Path.GetFileName(profile.ApiProjectPath);
+        var keySeed = $"{profile.ApplicationName}|{Path.GetFullPath(profile.SourceFolder).TrimEnd('\\')}|{projectKey}";
         var key = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(keySeed)))[..20];
         var root = profile.BuildMode == "Fast Local Test"
             ? Path.Combine(_appData.Root, "LocalBuildState", profile.LocalBuildConfiguration)
             : Path.Combine(repository, "BuildState", SanitizeFolderName(profile.ApplicationName));
+        DeploymentPathSafety.Normalize(root);
         Directory.CreateDirectory(root);
         return Path.Combine(root, key + ".json");
     }
@@ -1075,12 +1080,13 @@ public sealed partial class DeploymentService
         profile.OfflineBuild = IsOfflineOnly(profile);
         var trace = new BuildPerformanceTrace(profile.BuildMode, profile.DependencyResolutionMode);
         LastPerformanceSnapshot = trace;
+        using var commandTrace = _runner.BeginPerformanceTrace(trace);
         try
         {
         if(profile.BuildMode!="Prepared IIS Publish")
         {
-            var source=trace.Measure("Source discovery", () => GenericSourceDiscovery.Inspect(profile.SourceFolder,profile.ApiProjectPath,ct),
-                "Rechecks selected source and actual project contract at execution boundary.");
+            var source=trace.Measure("Source Discovery", () => GenericSourceDiscovery.Inspect(profile.SourceFolder,profile.ApiProjectPath,ct),
+                "Fresh executable source contract qualification.");
             if(!source.Ready)
             {
                 var technology=GetTechnologyPackagePlan(source);
@@ -1123,6 +1129,7 @@ public sealed partial class DeploymentService
             _runner.Report("[SOURCE] Git verification OFF; source path and workspace SHA256 controls remain active.");
         }
         var directCheckout = profile.BuildMode == "Fast Local Test" && profile.DirectCheckoutBuild;
+        if (directCheckout) _sourceInventoryPrefetch.Cancel();
         _runner.Report(directCheckout ? "[LOCAL] Direct checkout build writes generated build outputs to the selected source." : "[PREPARE] Acquiring stable workspace lease...");
         using var workspaceLease = directCheckout ? AcquireDirectCheckoutLease(profile) : AcquireWorkspaceLease(profile);
         if (directCheckout)
@@ -1138,7 +1145,8 @@ public sealed partial class DeploymentService
         {
             var incoming = profile.SourceFolder;
             _runner.Report("[WORKSPACE] Starting required source/workspace verification. Completed advisory prefetch may supply the initial snapshot only.");
-            var sync = trace.Measure("Stable workspace sync", () => PrepareStableWorkspace(profile, ct), "Synchronizes changed source files for every source-based mode while preserving node_modules/bin/obj build caches.");
+            var lockedWorkspace = Path.GetDirectoryName(workspaceLease!.Name) ?? throw new IOException("Workspace lease path missing.");
+            var sync = trace.Measure("Stable workspace sync", () => PrepareStableWorkspaceCore(profile, ct, lockedWorkspace), "Synchronizes changed source files under the exact owned lease while preserving node_modules/bin/obj build caches.");
             profile = sync.Profile;
             verifiedFastInputs = sync.VerifiedSourceFiles;
             _runner.CodeQuality?.BindVerifiedSourceFingerprint(sync.VerifiedSourceFiles);
@@ -1181,7 +1189,7 @@ public sealed partial class DeploymentService
             _runner.Report("[FAST][V296] Verified successful staging artifact reuse is evaluated before building. Unknown or changed inputs use the full publish pipeline.");
         _runner.Report($"[BUILD] Dependency mode: {profile.DependencyResolutionMode}");
         _runner.Report($"[BUILD] Offline build: {(profile.OfflineBuild ? "ENABLED" : "DISABLED")}");
-        ReportDependencyCheck(profile);
+        trace.Measure("Dependency preflight", () => ReportDependencyCheck(profile), "Read-only dependency policy check.");
         if (profile.OfflineBuild)
             _runner.Report("[OFFLINE] Internet NuGet/npm dependency retrieval is disabled for build stages. Change-aware modes may skip restore/build when the fingerprint proves it safe.");
 
@@ -1358,6 +1366,7 @@ public sealed partial class DeploymentService
             return output;
         }
 
+        var frontendInstalledForPublish = false;
         if (profile.OfflineBuild && fastDependenciesValidated)
         {
             _runner.Report("[FAST] Dependency fingerprints are unchanged and the previous successful state is dependency-ready. Offline validation is skipped.");
@@ -1374,6 +1383,7 @@ public sealed partial class DeploymentService
                     "Offline Dependency Repository is not ready for this source. No Internet fallback was attempted. " +
                     validation.Detail + " Use 'Sync Missing Online Once' while Internet is available, then return to Offline Only.");
             }
+            frontendInstalledForPublish = validation.FrontendInstalledForBuild;
             fastDependenciesValidated = true;
         }
 
@@ -1388,52 +1398,11 @@ public sealed partial class DeploymentService
                 throw new InvalidOperationException("Node.js is required but no package.json was found under the selected source.");
 
             var npm = EnvironmentService.ResolveExecutable("npm.cmd", @"C:\Program Files\nodejs\npm.cmd");
-            var repaired = false;
-
             _runner.Report($"[FRONTEND] Client folder: {clientFolder}");
-            if (false && profile.BuildMode == "Fast IIS Update" && fastSkipFrontendBuild && Directory.Exists(profile.HostingRoot))
-            {
-                _runner.Report("[FAST] Frontend source and package files are unchanged. npm dependency validation and frontend compilation are skipped.");
-                trace.AddSkipped("Frontend build", "Frontend source and package files are unchanged.");
-                trace.AddSkipped("Frontend dependency check", "Frontend and dependency fingerprints unchanged; previous successful state reused.");
-                trace.AddSkipped("Frontend dependency repair", "Dependency fingerprint unchanged; no repair required.");
-            }
-            else
-            {
-                _runner.Report("[FRONTEND] Checking installed npm dependencies before build...");
-            }
-            var health = (Ok: true, Detail: "Skipped because the frontend/dependency fingerprint is unchanged.");
-            if (!(profile.BuildMode == "Fast IIS Update" && fastSkipFrontendBuild && fastDependenciesValidated && Directory.Exists(profile.HostingRoot)))
-            {
-                health = profile.BuildMode == "Fast IIS Update"
-                    ? trace.Measure("Frontend dependency check", () => CheckFrontendDependenciesFast(clientFolder), "Fast node_modules / local executable validation.")
-                    : await trace.MeasureAsync("Frontend dependency check", () => CheckFrontendDependenciesAsync(npm, clientFolder, ct), "npm dependency validation.");
-                _runner.Report("[FRONTEND] Dependency check: " + health.Detail);
-            }
-
-            if (false && profile.BuildMode == "Fast IIS Update" && fastSkipFrontendBuild && Directory.Exists(profile.HostingRoot))
-            {
-                // The hosted wwwroot is copied back after dotnet publish so stale source-tree frontend output cannot leak in.
-            }
-            else if (!health.Ok)
-            {
-                _runner.Report(profile.BuildMode == "Visual Studio prepared"
-                    ? "[FRONTEND] Visual Studio prepared mode was selected, but the dependency tree is incomplete. Repairing it automatically instead of failing."
-                    : "[FRONTEND] Frontend dependencies are missing/incomplete. Repairing them automatically.");
-                await trace.MeasureAsync("Frontend dependency repair", () => RepairFrontendDependenciesAsync(npm, clientFolder, profile, ct), "npm repair/restore for incomplete frontend dependencies.");
-                repaired = true;
-
-                health = await trace.MeasureAsync("Frontend post-repair check", () => CheckFrontendDependenciesAsync(npm, clientFolder, ct), "Validates frontend dependencies after repair.");
-                _runner.Report("[FRONTEND] Post-repair dependency check: " + health.Detail);
-                if (!health.Ok)
-                    throw new InvalidOperationException("npm dependency repair completed, but the frontend is still incomplete. " + health.Detail);
-            }
-            else
-            {
-                _runner.Report(profile.BuildMode == "Visual Studio prepared"
-                    ? "[FRONTEND] Visual Studio prepared mode: dependencies are healthy; npm install is not repeated."
-                    : "[FRONTEND] Dependencies are healthy; using the existing npm cache/node_modules without an unnecessary reinstall.");
-            }
+            var frontendToolchain = fastProof?.ToolchainHash ??
+                await trace.MeasureAsync("Frontend toolchain", () => FastToolchainHashAsync(profile, clientFolder, ct), "Actual SDK, Node, npm and environment.");
+            var repaired = await EnsureLockedFrontendDependenciesAsync(profile, clientFolder, npm, frontendToolchain,
+                frontendInstalledForPublish, trace, ct);
 
             if (!(profile.BuildMode == "Fast IIS Update" && fastSkipFrontendBuild && Directory.Exists(profile.HostingRoot)))
             {
@@ -1445,6 +1414,7 @@ public sealed partial class DeploymentService
                 {
                     _runner.Report("[FRONTEND] Build failed because a local build executable appears to be missing. Running one automatic npm repair, then retrying build once...");
                     await trace.MeasureAsync("Frontend dependency repair (retry)", () => RepairFrontendDependenciesAsync(npm, clientFolder, profile, ct), "One automatic repair after a missing local build tool.");
+                    WriteNpmDependencyReceipt(profile, clientFolder, frontendToolchain);
                     repaired = true;
                     build = await trace.MeasureAsync("Frontend build retry", () => _runner.RunAsync(npm, "run build --loglevel=error", clientFolder, ct), "One automatic build retry after dependency repair.");
                 }
@@ -1716,15 +1686,21 @@ public sealed partial class DeploymentService
         if (string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase)) return null;
         if (string.IsNullOrWhiteSpace(profile.WorkspaceRoot)) throw new InvalidOperationException("Choose a Stable Build Workspace folder.");
         var source = ResolveCanonicalSourceRoot(profile.SourceFolder, profile.ApiProjectPath);
-        var workspace = Path.GetFullPath(Path.Combine(profile.WorkspaceRoot, SanitizeFolderName(profile.ApplicationName))).TrimEnd(Path.DirectorySeparatorChar);
+        var workspace = ResolveOwnedWorkspacePath(profile, source);
         if (PathsEqual(source, workspace) || workspace.StartsWith(source + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
             || source.StartsWith(workspace + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Incoming and workspace must be separate, non-nested directories.");
         Directory.CreateDirectory(workspace);
-        return new FileStream(Path.Combine(workspace, ".gwd-workspace.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var lease = new FileStream(Path.Combine(workspace, ".gwd-workspace.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        try { RequireOrInitializeWorkspaceOwner(workspace, source); return lease; }
+        catch { lease.Dispose(); throw; }
     }
 
     private WorkspaceSyncResult PrepareStableWorkspace(DeploymentProfile sourceProfile, CancellationToken ct)
+        => PrepareStableWorkspaceCore(sourceProfile, ct, ResolveOwnedWorkspacePath(sourceProfile,
+            ResolveCanonicalSourceRoot(sourceProfile.SourceFolder, sourceProfile.ApiProjectPath)));
+
+    private WorkspaceSyncResult PrepareStableWorkspaceCore(DeploymentProfile sourceProfile, CancellationToken ct, string lockedWorkspace)
     {
         if (string.IsNullOrWhiteSpace(sourceProfile.WorkspaceRoot))
             throw new InvalidOperationException("Choose a Stable Build Workspace folder on the first page.");
@@ -1732,9 +1708,9 @@ public sealed partial class DeploymentService
             throw new DirectoryNotFoundException("Incoming source folder was not found: " + sourceProfile.SourceFolder);
 
         var sourceRoot = ResolveCanonicalSourceRoot(sourceProfile.SourceFolder, sourceProfile.ApiProjectPath);
-        var workspaceRoot = Path.GetFullPath(sourceProfile.WorkspaceRoot).TrimEnd(Path.DirectorySeparatorChar);
-        var workspace = Path.Combine(workspaceRoot, SanitizeFolderName(sourceProfile.ApplicationName));
-        var workspaceFull = Path.GetFullPath(workspace).TrimEnd(Path.DirectorySeparatorChar);
+        var workspaceFull = DeploymentPathSafety.Normalize(lockedWorkspace);
+        if (!DeploymentPathSafety.Contains(DeploymentPathSafety.Normalize(sourceProfile.WorkspaceRoot), workspaceFull))
+            throw new IOException("Workspace lease is outside its configured root.");
         if (PathsEqual(sourceRoot, workspaceFull) || workspaceFull.StartsWith(sourceRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Stable Build Workspace must be outside the incoming source folder.");
 
@@ -1747,6 +1723,7 @@ public sealed partial class DeploymentService
         // PublishAsync owns the workspace lease before reaching this point.
         // Consume a completed, same-source prefetch once; a direct engine call
         // or missing/stale/unfinished prefetch uses the ordinary full scan.
+        RequireOrInitializeWorkspaceOwner(workspaceFull, sourceRoot);
         var prefetched = _sourceInventoryPrefetch.Take(sourceProfile.SourceFolder, sourceProfile.ApiProjectPath);
         var sync = WorkspaceSynchronizer.SyncWithSourceInventory(sourceRoot, workspaceFull, _runner.Report, ct,
             (phase, done, total) => LastPerformanceSnapshot?.UpdateWork(phase, done, total), prefetched);
@@ -1816,16 +1793,29 @@ public sealed partial class DeploymentService
             throw new FileNotFoundException("ASP.NET Core project was not found.", profile.ApiProjectPath);
 
         _runner.Report("[LOCAL] Fast Local Test: no dotnet publish, IIS staging/activation, file deployment, or rollback preparation will run.");
-        var current = trace.Measure("Fast fingerprint scan", () => ComputeSmartState(profile, verifiedSourceFiles: verifiedSourceFiles),
-            "Uses the same-operation verified workspace inventory when complete; direct checkout hashes current source bytes.");
+        var directGit = profile.DirectCheckoutBuild
+            ? await trace.MeasureAsync("Direct checkout Git verification", () => ReadLocalGitEvidenceAsync(profile.SourceFolder, ct), "HEAD and relevant tracked/untracked inputs; never git clean.")
+            : null;
+        var directInputs = profile.DirectCheckoutBuild
+            ? trace.Measure("Direct checkout SHA256 inventory", () => CaptureLocalInputs(profile.SourceFolder, ct), "Actual source bytes plus compiler timestamp evidence.")
+            : null;
+        if (directInputs is not null)
+        {
+            verifiedSourceFiles = directInputs.ToDictionary(x => x.Path, x => x.Sha256, StringComparer.OrdinalIgnoreCase);
+            _runner.CodeQuality?.BindVerifiedSourceFingerprint(verifiedSourceFiles);
+        }
+        var current = trace.Measure("Fast fingerprint scan", () => ComputeSmartStateFromInventory(profile, verifiedSourceFiles: verifiedSourceFiles),
+            "Uses the same-operation verified SHA256 inventory; source bytes are not reread for fingerprint groups.");
         var clientFolder = profile.RequiresNode ? FindClientFolder(profile)
             ?? throw new IOException("Node.js is required but no associated frontend was found.") : null;
         var toolchain = clientFolder is not null
             ? await trace.MeasureAsync("Local toolchain validation", () => FastToolchainHashAsync(profile, clientFolder, ct), "Checks actual SDK, Node, npm and environment identity.")
             : (await _runner.RunCheckedAsync(EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe"),
                 "--version", profile.SourceFolder, ct)).Output.Trim();
-        current = current with { ConfigurationHash = FastDigest(new { current.ConfigurationHash, toolchain,
-            profile.LocalBuildConfiguration, profile.DirectCheckoutBuild, Fingerprint = "V345-local-v1" }) };
+        current = current with { ConfigurationHash = FastDigest(new { toolchain, profile.SourceFolder,
+            profile.ApiProjectPath, profile.TargetFrameworkMajor, profile.RequiresNode, profile.DependencyResolutionMode,
+            profile.DeploymentRepositoryFolder, profile.LocalBuildConfiguration, profile.DirectCheckoutBuild,
+            Fingerprint = "V345-local-v1" }) };
         string FrontendOutputEvidence()
         {
             if (clientFolder is null) return "";
@@ -1855,11 +1845,9 @@ public sealed partial class DeploymentService
         // Rebuild both components on any such input change instead of silently
         // trusting an unchanged ClientApp-only hash.
         var frontendOutput = FrontendOutputEvidence();
-        var frontendHealth = clientFolder is not null
-            ? trace.Measure("Frontend cache health", () => CheckFrontendDependenciesFast(clientFolder), "Required tools and local node_modules readiness.")
-            : (Ok: true, Detail: "No frontend.");
-        var frontendWorkRequired = frontendChanged || dependenciesChanged || backendChanged ||
-            (clientFolder is not null && (!frontendHealth.Ok || string.IsNullOrWhiteSpace(frontendOutput) ||
+        var independent = clientFolder is not null && HasIndependentLocalFrontend(profile, clientFolder);
+        var frontendWorkRequired = frontendChanged || dependenciesChanged || (backendChanged && !independent) ||
+            (clientFolder is not null && (string.IsNullOrWhiteSpace(frontendOutput) ||
                 !string.Equals(frontendOutput, previous?.FrontendOutputHash, StringComparison.Ordinal)));
         _runner.Report($"[LOCAL] Frontend changed: {frontendChanged}; Backend changed: {backendChanged}; Dependencies changed: {dependenciesChanged}");
 
@@ -1878,24 +1866,33 @@ public sealed partial class DeploymentService
             trace.AddSkipped("Offline dependency validation", profile.OfflineBuild ? "Dependency fingerprints unchanged and previous validation is trusted." : "Offline validation is not selected.");
         }
 
-        if (profile.RequiresNode && frontendWorkRequired)
+        if (clientFolder is not null)
         {
-            var client = clientFolder!;
             var npm = EnvironmentService.ResolveExecutable("npm.cmd", @"C:\Program Files\nodejs\npm.cmd");
-            var health = frontendInstalledDuringValidation
-                ? trace.Measure("Frontend dependency check", () => CheckFrontendDependenciesFast(client), "Checks actual locked install.")
-                : frontendHealth;
-            if (!health.Ok || (dependenciesChanged && !frontendInstalledDuringValidation))
-                await trace.MeasureAsync("Frontend dependency repair", () => RepairFrontendDependenciesAsync(npm, client, profile, ct), "Repairs only an incomplete or changed frontend dependency set.");
-            else if (frontendInstalledDuringValidation)
-                trace.AddSkipped("Frontend dependency repair", "Exact locked offline installation already completed in this build's validation stage; local tool check passed.");
-            var build = await trace.MeasureAsync("Frontend incremental build", () => _runner.RunAsync(npm, "run build --loglevel=error", client, ct), "Runs only when the frontend fingerprint changed.");
-            if (build.ExitCode != 0) ThrowBuildFailure(npm, build);
+            var installed = await EnsureLockedFrontendDependenciesAsync(profile, clientFolder, npm, toolchain,
+                frontendInstalledDuringValidation, trace, ct);
+            frontendWorkRequired |= installed;
+            if (frontendWorkRequired)
+            {
+                var build = await trace.MeasureAsync("Frontend incremental build",
+                    () => _runner.RunAsync(npm, "run build --loglevel=error", clientFolder, ct),
+                    "One frontend owner: GWD builds the project script; MSBuild receives SkipClientBuild=true.");
+                if (build.ExitCode != 0 && !installed && LooksLikeMissingBuildTool(build))
+                {
+                    await RepairFrontendDependenciesAsync(npm, clientFolder, profile, ct);
+                    WriteNpmDependencyReceipt(profile, clientFolder, toolchain);
+                    build = await trace.MeasureAsync("Frontend build retry",
+                        () => _runner.RunAsync(npm, "run build --loglevel=error", clientFolder, ct),
+                        "One bounded retry after locked dependency repair.");
+                }
+                if (build.ExitCode != 0) ThrowBuildFailure(npm, build);
+            }
+            else trace.AddSkipped("Frontend build", "Inputs, toolchain, locked dependency receipt and frontend output bytes match.");
         }
         else
         {
-            trace.AddSkipped("Frontend dependency check", profile.RequiresNode ? "Frontend and dependency fingerprints unchanged." : "Project does not require Node.js.");
-            trace.AddSkipped("Frontend build", profile.RequiresNode ? "Frontend and dependency fingerprints unchanged." : "Project does not require Node.js.");
+            trace.AddSkipped("Frontend dependency check", "Project does not require Node.js.");
+            trace.AddSkipped("Frontend build", "Project does not require Node.js.");
         }
 
         // Always invoke MSBuild. Fingerprint equality does not prove that the
@@ -1922,7 +1919,11 @@ public sealed partial class DeploymentService
             // Direct checkout does not get the synchronizer's updated-input
             // timestamps. A changed content fingerprint must defeat stale MSBuild
             // timestamp-based incremental results (even if length/time match).
-            if (profile.DirectCheckoutBuild && (backendChanged || frontendWorkRequired)) buildArguments += " --no-incremental";
+            if (directInputs is not null && RequiresForcedLocalBuild(profile, current.ConfigurationHash, directInputs))
+            {
+                _runner.Report("[LOCAL] Compiler timestamp proof is incomplete, an input was deleted or its content changed without a fresh timestamp. Force MSBuild rebuild.");
+                buildArguments += " --no-incremental";
+            }
             await trace.MeasureAsync("dotnet incremental build", async () =>
             {
                 var first = await _runner.RunAsync(dotnet, buildArguments, profile.SourceFolder, ct);
@@ -1947,8 +1948,20 @@ public sealed partial class DeploymentService
         var finalFrontendOutput = FrontendOutputEvidence();
         if (clientFolder is not null && string.IsNullOrWhiteSpace(finalFrontendOutput))
             throw new IOException("Frontend build output is missing or empty.");
-        var finalState = current with { DependenciesValidated = dependenciesReady || !profile.OfflineBuild,
-            FrontendOutputHash = finalFrontendOutput };
+        LocalCompilerInput[]? finalDirectInputs = null;
+        if (directInputs is not null)
+        {
+            var finalGit = await trace.MeasureAsync("Direct checkout final Git verification", () => ReadLocalGitEvidenceAsync(profile.SourceFolder, ct));
+            finalDirectInputs = trace.Measure("Direct checkout final SHA256", () => CaptureLocalInputs(profile.SourceFolder, ct),
+                "Rejects source mutations during compilation except independently identified ignored frontend outputs.");
+            var generated = clientFolder is null ? null : ResolveFrontendOutputFolder(clientFolder);
+            RequireUnchangedLocalInputs(profile.SourceFolder, directInputs, finalDirectInputs, directGit, finalGit, generated, clientFolder);
+            var finalInventory = finalDirectInputs.ToDictionary(x => x.Path, x => x.Sha256, StringComparer.OrdinalIgnoreCase);
+            current = ComputeSmartStateFromInventory(profile, verifiedSourceFiles: finalInventory) with { ConfigurationHash = current.ConfigurationHash };
+        }
+        var finalState = current with { CreatedAtUtc = DateTime.UtcNow,
+            DependenciesValidated = dependenciesReady || !profile.OfflineBuild, FrontendOutputHash = finalFrontendOutput };
+        if (finalDirectInputs is not null) WriteLocalCompilerReceipt(profile, finalState.ConfigurationHash, finalDirectInputs, finalState.CreatedAtUtc);
         trace.Measure("Write local build state", () => CommitPersistentSmartState(profile, finalState), "Commits fingerprints only after all required local builds succeed.");
         WriteSmartState(output, finalState);
         _runner.Report("[LOCAL] Fast Local Test completed successfully. Source compiled as required; no deployment was performed.");
@@ -1997,7 +2010,9 @@ public sealed partial class DeploymentService
         var mode = NormalizeDependencyMode(profile.DependencyResolutionMode);
         var command = File.Exists(Path.Combine(clientFolder, "package-lock.json")) ||
             File.Exists(Path.Combine(clientFolder, "npm-shrinkwrap.json")) ? "ci" : "install";
+        DeploymentPathSafety.Normalize(Path.Combine(clientFolder, "node_modules"));
         var arguments = BuildNpmInstallArguments(mode, cache, command, ignoreScripts: false);
+        if (command == "ci") arguments += " --include=dev --include=optional --include=peer";
         if (mode == "Offline Only")
         {
             _runner.Report($"[FRONTEND] Frontend Strategy: Offline Only. Shared npm cache: {cache}");
@@ -2056,7 +2071,11 @@ public sealed partial class DeploymentService
         foreach (var folder in new[] { Path.Combine(nodeModules, "esbuild"), Path.Combine(nodeModules, "@esbuild") })
         {
             if (!Directory.Exists(folder)) continue;
-            try { Directory.Delete(folder, recursive: true); }
+            try
+            {
+                DeploymentPathSafety.RequirePlainTree(folder);
+                Directory.Delete(folder, recursive: true);
+            }
             catch (Exception cleanupEx) { throw new InvalidOperationException("Could not remove the broken esbuild package from the stable workspace: " + folder + ". " + cleanupEx.Message, cleanupEx); }
         }
         try { await _runner.RunCheckedAsync(npm, arguments, clientFolder, ct, timeout); }
@@ -2444,7 +2463,8 @@ public sealed partial class DeploymentService
                 : new(false, "Offline frontend dependency validation failed from a clean temporary install. " + isolated.Error);
         }
         var timer = System.Diagnostics.Stopwatch.StartNew();
-        var args = BuildNpmInstallArguments("Offline Only", cache, "ci", ignoreScripts: false);
+        var args = BuildNpmInstallArguments("Offline Only", cache, "ci", ignoreScripts: false) +
+            " --include=dev --include=optional --include=peer";
         _runner.Report("[OFFLINE][COMBINED] Required clean locked npm installation in the verified build workspace; isolated duplicate extraction is skipped.");
         var install = await _runner.RunAsync(npm, args, client, ct, TimeSpan.FromMinutes(5));
         if (install.ExitCode != 0)
@@ -2492,6 +2512,11 @@ public sealed partial class DeploymentService
                     var combined = await InstallLockedOfflineFrontendForBuildAsync(npm, client, paths.NpmCache, ct);
                     if (!combined.Ok) return combined;
                     return combined with { Detail = $"Offline Package: READY. {combined.Detail} Local dependency root: {paths.Root}" };
+                }
+                if (installForBuild && profile.BuildMode is ("Full IIS Deploy" or "Fast Local Test"))
+                {
+                    _runner.Report("[OFFLINE][COMBINED] npm validation deferred to actual locked build dependency proof/installation; no temporary extraction.");
+                    return new(true, "Offline NuGet restore complete. Actual npm readiness is verified by the build pipeline.");
                 }
                 var install = await ValidateNpmOfflineCacheFromCleanInstallAsync(npm, client, paths.NpmCache, ct);
                 if (install.ExitCode != 0)
@@ -3393,20 +3418,21 @@ public sealed partial class DeploymentService
         // V345: backups and previous payloads are not automatic retention targets.
         // An unknown application may own unique data outside the declared paths.
         // Even when Keep Previous is OFF, retain an unqualified displaced tree.
-        _runner.Report("[DATA] Previous payload and backup retained; explicit reviewed cleanup only.");
+        _runner.Report($"[DATA] Previous payload and backup retained; explicit reviewed cleanup only. FastArtifactReused={_fastArtifactReused}; FullPublishFallback={_fastFullFallback}");
         if (_iisAttempt is null || !_iisAttempt.RecoveryMarkersClearedForCleanup()) return;
         var displaced = _activeDisplacedFolder;
         var target = _activeDisplacedTarget;
-        if (profile.KeepPreviousDeploymentForRollback &&
-            !string.IsNullOrWhiteSpace(displaced) && !string.IsNullOrWhiteSpace(target) &&
+        if (!string.IsNullOrWhiteSpace(displaced) && !string.IsNullOrWhiteSpace(target) &&
             Directory.Exists(displaced))
         {
             DeploymentPathSafety.RequireApplicationDirectory(target);
             DeploymentPathSafety.RequireSeparate(displaced, target);
             DeploymentPathSafety.Normalize(displaced);
             if (!Directory.Exists(target)) throw new IOException("Active IIS payload not verified.");
-            var marker = DeploymentPathSafety.RelativeFile(displaced, ".gwd-retained-by-manager");
-            if (!File.Exists(marker)) File.WriteAllText(marker, Path.GetFullPath(target));
+            var ownerMarker = DeploymentPathSafety.RelativeFile(displaced, ".gwd-retained-by-manager");
+            using var owner = new FileStream(ownerMarker, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            owner.Write(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(target)));
+            owner.Flush(true); // manual preview rechecks the full tree before any deletion
         }
     }
 

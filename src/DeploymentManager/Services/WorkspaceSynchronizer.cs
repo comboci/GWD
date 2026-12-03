@@ -51,7 +51,7 @@ public static class WorkspaceSynchronizer
     }
 
     public static bool IsExcluded(string relative) => relative.Replace('\\', '/').Split('/').SkipLast(1).Any(ExcludedDirectories.Contains)
-        || relative.Replace('\\', '/') is Manifest or ".gwd-workspace-manifest.json.tmp" or ".gwd-workspace.lock";
+        || relative.Replace('\\', '/') is Manifest or ".gwd-workspace-manifest.json.tmp" or ".gwd-workspace.lock" or ".gwd-workspace-owner.json";
 
     public static string Hash(string file) => Hash(file, CancellationToken.None);
 
@@ -94,15 +94,14 @@ public static class WorkspaceSynchronizer
         Dictionary<string, FileStamp>? capture = null, SourceInventory? prefetched = null)
     {
         ct.ThrowIfCancellationRequested();
-        if ((capture is not null || prefetched is not null) &&
-            (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
-            throw new StaleInventoryException("Prefetch cannot use a linked source root.");
+        if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
+            throw new StaleInventoryException("Workspace inventory cannot use a linked source or workspace root.");
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         var progress = System.Diagnostics.Stopwatch.StartNew();
         long hashedBytes = 0;
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        log("[WORKSPACE] " + phase + " started.");
+        log("[WORKSPACE] " + phase + " started. utc=" + DateTimeOffset.UtcNow.ToString("O"));
         reportProgress?.Invoke(phase, 0, null);
         var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(128 * 1024);
         void Visit(string directory)
@@ -151,7 +150,7 @@ public static class WorkspaceSynchronizer
         ct.ThrowIfCancellationRequested();
         if (prefetched is not null && files.Count != prefetched.Hashes.Count)
             throw new StaleInventoryException("Prefetched source inventory count changed.");
-        log($"[WORKSPACE] {phase} completed: {files.Count:N0} files. hashBytes={hashedBytes}; elapsedMs={elapsed.ElapsedMilliseconds}");
+        log($"[WORKSPACE] {phase} completed: {files.Count:N0} files. hashBytes={hashedBytes}; elapsedMs={elapsed.ElapsedMilliseconds}; utc={DateTimeOffset.UtcNow:O}");
         reportProgress?.Invoke(phase, files.Count, files.Count);
         return files;
     }
@@ -218,6 +217,7 @@ public static class WorkspaceSynchronizer
         Directory.CreateDirectory(workspace);
         var actual = Scan(workspace, ct, log, "Existing workspace scan", reportProgress);
         int added = 0, updated = 0, removed = 0, unchanged = 0;
+        long logicalCopyBytes = 0;
         var obsolete = actual.Keys.Where(k => !expected.ContainsKey(k)).ToArray();
         var total = checked(expected.Count + obsolete.Length);
         var processed = 0;
@@ -247,6 +247,7 @@ public static class WorkspaceSynchronizer
             var destination = Path.Combine(workspace, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             File.Copy(Path.Combine(source, relative), destination, true);
+            logicalCopyBytes = checked(logicalCopyBytes + new FileInfo(destination).Length);
             // Mark changed build inputs as newly written; an old/equal Incoming timestamp
             // must not let MSBuild reuse binaries compiled from the previous contents.
             File.SetLastWriteTimeUtc(destination, DateTime.UtcNow);
@@ -261,13 +262,13 @@ public static class WorkspaceSynchronizer
             removed++; log($"[WORKSPACE] Removed: {relative}");
             ReportSyncItem();
         }
-        log($"[WORKSPACE] Copy/remove completed: Added: {added}; Updated: {updated}; Removed: {removed}; Unchanged: {unchanged}; elapsedMs={syncElapsed.ElapsedMilliseconds}");
+        log($"[WORKSPACE] Copy/remove completed: Added: {added}; Updated: {updated}; Removed: {removed}; Unchanged: {unchanged}; elapsedMs={syncElapsed.ElapsedMilliseconds}; logicalReadBytes={logicalCopyBytes}; logicalWriteBytes={logicalCopyBytes}");
         var verified = Verify(source, workspace, log, ct, expected, reportProgress);
         ct.ThrowIfCancellationRequested();
         var manifestPath = Path.Combine(workspace, Manifest);
         File.WriteAllText(manifestPath + ".tmp", JsonSerializer.Serialize(new
         {
-            SchemaVersion = 2, UpdatedAtUtc = DateTime.UtcNow, SourceFiles = expected,
+            SchemaVersion = 2, SourceRoot = source, UpdatedAtUtc = DateTime.UtcNow, SourceFiles = expected,
             Verified = verified, HashAlgorithm = "SHA256"
         }, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(manifestPath + ".tmp", manifestPath, true);

@@ -256,7 +256,8 @@ internal sealed partial class PortfolioHttpContractAdapter : IProjectDeploymentA
 
     public ProjectPackagePreparation CapturePackagePreparation(DeploymentProfile profile) =>
         new(profile.WorkspaceRoot, profile.DeploymentRepositoryFolder, profile.DependencyResolutionMode,
-            profile.HostingRoot, profile.PortfolioAssetRoot, profile.BackupRoot, profile.DatabaseProvider);
+            profile.HostingRoot, profile.PortfolioAssetRoot, profile.BackupRoot, profile.DatabaseProvider,
+            profile.BackgroundCleanupAfterSuccess);
 
     public Task<string> PreparePackageAsync(ProjectDeploymentRoute route, ProjectPackagePreparation request,
         IProgress<string> progress, CancellationToken ct)
@@ -270,7 +271,7 @@ internal sealed partial class PortfolioHttpContractAdapter : IProjectDeploymentA
                 Operation = "Validate", Apply = false, HostingRoot = request.HostingRoot,
                 DataRoot = request.PersistentDataRoot, BackupRoot = request.BackupRoot,
                 DatabaseProvider = request.DatabaseProvider
-            }, progress, ct);
+            }, progress, ct, request.BackgroundCleanupAfterSuccess);
     }
 
 }

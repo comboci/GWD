@@ -31,6 +31,10 @@ public sealed class BuildPerformanceHistory
     public string BuildMode { get; set; } = string.Empty;
     public string DependencyMode { get; set; } = string.Empty;
     public double TotalMilliseconds { get; set; }
+    public double? OperationToSuccessMilliseconds { get; set; }
+    public double? OutsideBuildMilliseconds { get; set; }
+    public double? CompileMilliseconds { get; set; }
+    public Dictionary<string,double> IisStageMilliseconds { get; set; } = new();
     public List<BuildPerformanceStageHistory> Stages { get; set; } = new();
 }
 
@@ -38,6 +42,8 @@ public sealed class BuildPerformanceStageHistory
 {
     public string Name { get; set; } = string.Empty;
     public double ElapsedMilliseconds { get; set; }
+    public DateTimeOffset? StartedAtUtc { get; set; }
+    public DateTimeOffset? EndedAtUtc { get; set; }
     public string Status { get; set; } = string.Empty;
     public string Detail { get; set; } = string.Empty;
 }

@@ -27,6 +27,14 @@ internal static class CliApplication
                 Console.Out.WriteLine(HelpText());
                 return 0;
             }
+            if (parsed.Command == "cleanup-worker")
+            {
+                var app = new AppDataService();
+                var log = Path.Combine(app.Logs, "cleanup-" + Guid.NewGuid().ToString("N") + ".log");
+                using var output = new StreamWriter(log, append: false) { AutoFlush = true };
+                await PostSuccessArtifactCleanup.RunAsync(app.Root, line => output.WriteLine(Redact(line)), CancellationToken.None);
+                return 0;
+            }
             AppContext.SetSwitch("Switch.Microsoft.Data.SqlClient.UseManagedNetworkingOnWindows", true);
             result = await ExecuteAsync(parsed);
         }
@@ -50,13 +58,26 @@ internal static class CliApplication
         if (string.Equals(parsed?.Get("output"), "json", StringComparison.OrdinalIgnoreCase)) Console.Out.WriteLine(json);
         else Console.Out.WriteLine(result.Success ? $"SUCCESS: {result.Operation}" : $"FAILED ({result.ExitCode}): {string.Join("; ", result.Errors)}");
         // Output and measured operation duration have already been published.
-        // Headless processes cannot leave an in-process worker running after exit.
-        if (result.Success && parsed?.Command == "deploy" && !parsed.Has("dry-run"))
+        // A separate worker owns the durable queue; CLI does not wait for cleanup.
+        Console.Out.Flush();
+        if (result.Success && result.StartCleanup)
         {
-            try { await PostSuccessArtifactCleanup.RunAsync(new AppDataService().Root, Console.Error.WriteLine, CancellationToken.None); }
-            catch (Exception ex) { Console.Error.WriteLine("[CLEANUP] " + Redact(ex.Message)); }
+            try { StartDetachedCleanupWorker(); }
+            catch (Exception ex) { Console.Error.WriteLine("[CLEANUP] Pending (worker launch failed): " + Redact(ex.Message)); }
         }
         return result.ExitCode;
+    }
+
+    private static void StartDetachedCleanupWorker()
+    {
+        var exe = Environment.ProcessPath ?? throw new IOException("Current CLI executable path unavailable.");
+        var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true };
+        if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(typeof(CliApplication).Assembly.Location);
+        start.ArgumentList.Add("cleanup-worker");
+        using var child = Process.Start(start) ?? throw new IOException("Cleanup worker did not start.");
+        // The worker writes to its own file, not to the result pipe.
     }
 
     private static async Task<CliResult> ExecuteAsync(Arguments args)
@@ -91,6 +112,7 @@ internal static class CliApplication
         if (args.Command == "validate") return await ValidateResultAsync(profile, requireAdministrator: true, requireIisSite: true, "validate");
         if (args.Command is "publish" or "deploy" or "rollback")
         {
+            if (args.Command == "deploy" && args.Has("dry-run")) return await DeployAsync(profile, args);
             using var cleanupLease = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(appData.Root, CancellationToken.None);
             if (args.Command == "publish") return await PublishAsync(profile, args);
             if (args.Command == "deploy") return await DeployAsync(profile, args);
@@ -257,15 +279,21 @@ internal static class CliApplication
             deployment.ResolveIisAttempt();
             // Best-effort build-state/retention bookkeeping must not roll back a
             // verified healthy release after its recovery journal is resolved.
-            try { deployment.FinalizeSuccessfulDeployment(profile, target); }
+            try
+            {
+                deployment.FinalizeSuccessfulDeployment(profile, target);
+                deployment.CleanupCommittedAttempt(profile);
+            }
             catch (Exception cleanupEx) { runner.Report("[CLEANUP] Post-success bookkeeping warning: " + cleanupEx.Message); }
-            return CliResult.Ok("deploy", profile.ApplicationName, new()
+            var result = CliResult.Ok("deploy", profile.ApplicationName, new()
             {
                 ["mode"] = deployment.IsFullRedeployRecovery ? "full" : mode, ["sourcePath"] = profile.SourceFolder, ["publishPath"] = target,
                 ["targetPath"] = profile.HostingRoot, ["backupPath"] = backup,
                 ["previousVersion"] = previousVersion, ["deployedVersion"] = DetectVersion(target),
                 ["healthCheck"] = health, ["rolledBack"] = false
             });
+            result.StartCleanup = profile.BackgroundCleanupAfterSuccess;
+            return result;
         }
         catch (Exception ex)
         {
@@ -617,6 +645,8 @@ internal sealed class Arguments
 internal sealed class CliResult
 {
     public bool Success { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool StartCleanup { get; set; }
     public string Operation { get; set; } = "";
     public string? Project { get; set; }
     public int ExitCode { get; set; }

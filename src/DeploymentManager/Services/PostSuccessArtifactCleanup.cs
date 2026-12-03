@@ -17,6 +17,7 @@ public static class PostSuccessArtifactCleanup
         public string Root { get; set; } = "";
         public string Folder { get; set; } = "";
         public string ActiveTarget { get; set; } = "";
+        public string[] RecoveryMarkers { get; set; } = [];
         public string[] ProtectedPaths { get; set; } = [];
         public Entry[] Entries { get; set; } = [];
         public DateTime FinishedUtc { get; set; }
@@ -27,9 +28,12 @@ public static class PostSuccessArtifactCleanup
         public int DirectoriesDeleted { get; set; }
         public long LogicalBytesDeleted { get; set; }
         public long ElapsedMs { get; set; }
+        public long? ObservedFreeBytesBefore { get; set; }
+        public long? ObservedFreeBytesAfter { get; set; }
     }
 
     private const string Marker = ".gwd-v345-cleanup-owner";
+    private sealed class CleanupRefusedException(string reason) : IOException(reason) { }
     private static string QueueRoot(string appRoot)
     {
         var root = Path.Combine(appRoot, "PostSuccessCleanup");
@@ -81,14 +85,16 @@ public static class PostSuccessArtifactCleanup
     }
 
     internal static void Enqueue(string appRoot, string approvedRoot, string folder, string kind,
-        IEnumerable<Entry> entries, string[] protectedPaths, string activeTarget, int retentionDays)
+        IEnumerable<Entry> entries, string[] protectedPaths, string activeTarget, int retentionDays,
+        string[]? recoveryMarkers = null)
     {
         if (kind == "LocalTest" && retentionDays is not (2 or 3 or 7)) throw new IOException("Invalid retention policy.");
-        if (kind == "ConsumedStaging" && retentionDays != 0) throw new IOException("Invalid staging policy.");
+        if (kind is ("ConsumedStaging" or "PortfolioTemporary") && retentionDays != 0) throw new IOException("Invalid temporary artifact policy.");
         var now = DateTime.UtcNow;
         var job = new Job { Id = Guid.NewGuid().ToString("N"), Kind = kind, Root = approvedRoot,
             Folder = folder, Entries = entries.ToArray(), ProtectedPaths = protectedPaths,
-            ActiveTarget = activeTarget, FinishedUtc = now, DueUtc = now.AddDays(retentionDays) };
+            ActiveTarget = activeTarget, RecoveryMarkers = recoveryMarkers ?? [],
+            FinishedUtc = now, DueUtc = now.AddDays(retentionDays) };
         ValidateScope(appRoot, job);
         var queue = QueueRoot(appRoot);
         var receipt = Path.Combine(queue, job.Id + ".json");
@@ -104,27 +110,39 @@ public static class PostSuccessArtifactCleanup
 
     private static void ValidateScope(string appRoot, Job job)
     {
-        if (!Guid.TryParseExact(job.Id, "N", out _)) throw new IOException("Invalid cleanup identity.");
+        if (!Guid.TryParseExact(job.Id, "N", out _)) throw new CleanupRefusedException("Invalid cleanup identity.");
         var root = DeploymentPathSafety.RequireApplicationDirectory(job.Root);
         var folder = DeploymentPathSafety.RequireApplicationDirectory(job.Folder);
         if (!string.Equals(Path.GetDirectoryName(folder), root, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Cleanup folder is not a direct child of its approved root.");
+            throw new CleanupRefusedException("Cleanup folder is not a direct child of its approved root.");
         if (job.Kind == "LocalTest")
         {
             if (!string.Equals(root, DeploymentPathSafety.Normalize(Path.Combine(appRoot, "LocalTestResults")), StringComparison.OrdinalIgnoreCase)
                 || !Guid.TryParseExact(Path.GetFileName(folder), "N", out _)
                 || job.Entries.Length != 1 || job.Entries[0].Directory || job.Entries[0].RelativePath != ".smart-deploy-state.json")
-                throw new IOException("Unqualified local test report.");
+                throw new CleanupRefusedException("Unqualified local test report.");
         }
         else if (job.Kind == "ConsumedStaging")
         {
             if (!string.Equals(Path.GetFileName(root), "Staging", StringComparison.OrdinalIgnoreCase) ||
                 !Regex.IsMatch(Path.GetFileName(folder), @"\A[0-9]{8}-[0-9]{6}-[0-9a-f]{32}\z") ||
-                string.IsNullOrWhiteSpace(job.ActiveTarget) || job.Entries.Length == 0)
-                throw new IOException("Unqualified consumed staging.");
+                string.IsNullOrWhiteSpace(job.ActiveTarget) || job.Entries.Length == 0 ||
+                job.RecoveryMarkers.Length == 0)
+                throw new CleanupRefusedException("Unqualified consumed staging.");
             DeploymentPathSafety.RequireSeparate(folder, job.ActiveTarget);
         }
-        else throw new IOException("Cleanup category is not authorized.");
+        else if (job.Kind == "PortfolioTemporary")
+        {
+            if (Path.GetFileName(folder) != "source-inputs" ||
+                !Guid.TryParseExact(Path.GetFileName(root), "N", out _) ||
+                Path.GetFileName(Path.GetDirectoryName(root)) != "attempts" ||
+                !job.Entries.Any(x => !x.Directory && x.RelativePath == "source.zip") ||
+                !job.Entries.Any(x => x.Directory && x.RelativePath == "source") ||
+                job.Entries.Any(x => x.RelativePath != "source.zip" && x.RelativePath != "source" &&
+                    !x.RelativePath.StartsWith("source" + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
+                throw new CleanupRefusedException("Unqualified Portfolio temporary inputs.");
+        }
+        else throw new CleanupRefusedException("Cleanup category is not authorized.");
         foreach (var path in job.ProtectedPaths) DeploymentPathSafety.RequireSeparate(folder, path);
         DeploymentPathSafety.RequireSeparate(folder, QueueRoot(appRoot));
         // No deletion of a file not explicitly recorded by its generating/copying operation.
@@ -132,10 +150,10 @@ public static class PostSuccessArtifactCleanup
         foreach (var entry in job.Entries)
         {
             if (entry.RelativePath == Marker || !seen.Add(entry.RelativePath) || entry.Length < 0)
-                throw new IOException("Invalid or duplicate cleanup inventory entry.");
+                throw new CleanupRefusedException("Invalid or duplicate cleanup inventory entry.");
             var canonical = DeploymentPathSafety.RelativeFile(folder, entry.RelativePath);
             if (!string.Equals(Path.GetRelativePath(folder, canonical), entry.RelativePath, StringComparison.OrdinalIgnoreCase))
-                throw new IOException("Cleanup inventory path is not canonical.");
+                throw new CleanupRefusedException("Cleanup inventory path is not canonical.");
         }
     }
 
@@ -143,28 +161,34 @@ public static class PostSuccessArtifactCleanup
     {
         var marker = DeploymentPathSafety.RelativeFile(job.Folder, Marker);
         if (!File.Exists(marker) || File.ReadAllText(marker) != job.Id)
-            throw new IOException("Cleanup ownership marker missing or changed.");
+            throw new CleanupRefusedException("Cleanup ownership marker missing or changed.");
     }
 
     private static void CheckRecovery(Job job)
     {
         if (job.Kind != "ConsumedStaging") return;
         var target = DeploymentPathSafety.Normalize(job.ActiveTarget);
-        if (!File.Exists(Path.Combine(target, ".deployment-success")) ||
-            File.Exists(Path.Combine(target, ".deployment-incomplete")) ||
-            File.Exists(target + ".gwd.unresolved") ||
-            File.Exists(Path.Combine(Path.GetPathRoot(target)!, ".gwd-content.unresolved")))
-            throw new IOException("Current IIS success/recovery evidence is not clear; staging retained.");
+        var success = DeploymentPathSafety.RelativeFile(target, ".deployment-success");
+        if ((File.GetAttributes(success) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new CleanupRefusedException("IIS success marker is not a regular file.");
+        foreach (var marker in job.RecoveryMarkers.Concat(new[] { Path.Combine(target, ".deployment-incomplete"),
+            target + ".gwd.unresolved", Path.Combine(Path.GetPathRoot(target)!, ".gwd-content.unresolved") }).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var path = DeploymentPathSafety.Normalize(marker);
+            if (!Directory.Exists(Path.GetDirectoryName(path))) throw new CleanupRefusedException("Recovery marker parent unavailable.");
+            try { _ = File.GetAttributes(path); throw new CleanupRefusedException("Recovery evidence present; staging retained: " + path); }
+            catch (FileNotFoundException) { }
+        }
     }
 
     private static async Task CheckIisUnusedAsync(Job job, CancellationToken ct)
     {
         if (job.Kind != "ConsumedStaging") return;
         var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "inetsrv", "appcmd.exe");
-        if (!File.Exists(exe)) throw new IOException("IIS inventory is unavailable; staging retained.");
+        if (!File.Exists(exe)) throw new CleanupRefusedException("IIS inventory is unavailable; staging retained.");
         var info = new ProcessStartInfo(exe, "list vdir /xml")
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        using var process = Process.Start(info) ?? throw new IOException("Could not inspect IIS inventory.");
+        using var process = Process.Start(info) ?? throw new CleanupRefusedException("Could not inspect IIS inventory.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
@@ -173,9 +197,9 @@ public static class PostSuccessArtifactCleanup
         catch { try { process.Kill(true); } catch { } throw; }
         var xml = await stdout;
         _ = await stderr;
-        if (process.ExitCode != 0) throw new IOException("IIS inventory command failed.");
+        if (process.ExitCode != 0) throw new CleanupRefusedException("IIS inventory command failed.");
         var vdirs = IisInventoryParser.ParseVirtualDirectories(xml);
-        if (vdirs.Count == 0) throw new IOException("IIS inventory is empty; staging retained.");
+        if (vdirs.Count == 0) throw new CleanupRefusedException("IIS inventory is empty; staging retained.");
         foreach (var (_, path) in vdirs)
             DeploymentPathSafety.RequireSeparate(job.Folder, Environment.ExpandEnvironmentVariables(path));
     }
@@ -191,19 +215,47 @@ public static class PostSuccessArtifactCleanup
                 DeploymentPathSafety.Normalize(path);
                 var relative = Path.GetRelativePath(job.Folder, path);
                 if (relative == Marker) continue;
-                if (!entries.TryGetValue(relative, out var item)) throw new IOException("Unrecorded content; cleanup refused: " + relative);
+                if (!entries.TryGetValue(relative, out var item)) throw new CleanupRefusedException("Unrecorded content; cleanup refused: " + relative);
                 var isDirectory = Directory.Exists(path);
-                if (item.Directory != isDirectory) throw new IOException("Cleanup entry type changed.");
+                if (item.Directory != isDirectory) throw new CleanupRefusedException("Cleanup entry type changed.");
                 if (isDirectory) Walk(path);
                 else
                 {
                     var current = Describe(job.Folder, path, false);
                     if (current.Length != item.Length || current.LastWriteTicks != item.LastWriteTicks)
-                        throw new IOException("Cleanup entry changed; retained: " + relative);
+                        throw new CleanupRefusedException("Cleanup entry changed; retained: " + relative);
                 }
             }
         }
         Walk(job.Folder);
+    }
+
+    private static long? ObserveFreeBytes(string path)
+    {
+        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
+
+    public static string ReadStatus(string appRoot)
+    {
+        var queue = DeploymentPathSafety.Normalize(Path.Combine(appRoot, "PostSuccessCleanup"));
+        if (!Directory.Exists(queue)) return "No cleanup jobs recorded.";
+        var rows = new List<string>();
+        foreach (var receipt in Directory.EnumerateFiles(queue, "*.json").OrderByDescending(File.GetLastWriteTimeUtc).Take(20))
+        {
+            try
+            {
+                DeploymentPathSafety.Normalize(receipt);
+                var job = JsonSerializer.Deserialize<Job>(File.ReadAllText(receipt));
+                if (job is null) continue;
+                var freeDelta = job.ObservedFreeBytesAfter - job.ObservedFreeBytesBefore;
+                rows.Add($"{job.Status} | {job.Kind} | due {job.DueUtc:yyyy-MM-dd HH:mm} UTC\r\n" +
+                    $"{job.Folder}\r\nFiles={job.FilesDeleted}; folders={job.DirectoriesDeleted}; logical bytes={job.LogicalBytesDeleted}; " +
+                    $"observed free-space delta={freeDelta?.ToString() ?? "unavailable"}; elapsed={job.ElapsedMs} ms\r\n{job.Detail}");
+            }
+            catch (Exception ex) { rows.Add("Receipt unavailable: " + SecretRedactor.Redact(ex.Message)); }
+        }
+        return rows.Count == 0 ? "No cleanup jobs recorded." : string.Join("\r\n\r\n", rows);
     }
 
     public static async Task RunAsync(string appRoot, Action<string> report, CancellationToken ct)
@@ -225,7 +277,7 @@ public static class PostSuccessArtifactCleanup
                     DeploymentPathSafety.Normalize(receipt);
                     job = JsonSerializer.Deserialize<Job>(File.ReadAllText(receipt));
                     if (job is null || Path.GetFileName(receipt) != job.Id + ".json") throw new IOException("Invalid cleanup receipt.");
-                    if (job.Status is "Completed" or "Skipped" || job.DueUtc > DateTime.UtcNow) { job = null; continue; }
+                    if (job.Status == "Completed" || job.DueUtc > DateTime.UtcNow) { job = null; continue; }
                     ValidateScope(appRoot, job);
                     if (!Directory.Exists(job.Folder))
                     {
@@ -234,6 +286,7 @@ public static class PostSuccessArtifactCleanup
                     }
                     CheckOwner(job);
                     CheckRecovery(job);
+                    job.ObservedFreeBytesBefore ??= ObserveFreeBytes(job.Folder);
                     await CheckIisUnusedAsync(job, ct);
                     ValidateInventory(job, ct);
                     job.Status = "Running"; job.Detail = ""; Save(receipt, job);
@@ -264,6 +317,9 @@ public static class PostSuccessArtifactCleanup
                                 throw new IOException("Cleanup entry changed since approval.");
                             File.Delete(path); job.FilesDeleted++; job.LogicalBytesDeleted += entry.Length;
                         }
+                        // A durable checkpoint in bounded batches avoids writing a
+                        // large inventory after every file. After a process crash,
+                        // counters may be a lower bound; missing entries are safely skipped.
                         if (++changesSinceCheckpoint >= 128 || checkpoint.Elapsed >= TimeSpan.FromSeconds(5))
                         {
                             Save(receipt, job);
@@ -290,6 +346,11 @@ public static class PostSuccessArtifactCleanup
                 if (job is not null) { job.Status = "Pending"; job.Detail = "Interrupted; resume from durable receipt."; }
                 throw;
             }
+            catch (CleanupRefusedException ex)
+            {
+                if (job is not null) { job.Status = "Skipped"; job.Detail = SecretRedactor.Redact(ex.Message); }
+                report("[CLEANUP] Skipped/retained: " + SecretRedactor.Redact(ex.Message));
+            }
             catch (Exception ex)
             {
                 if (job is not null) { job.Status = "Failed"; job.Detail = SecretRedactor.Redact(ex.Message); }
@@ -297,12 +358,13 @@ public static class PostSuccessArtifactCleanup
             }
             finally
             {
-                if (job is not null && job.Status is not "Skipped" && job.DueUtc <= DateTime.UtcNow)
+                if (job is not null && job.DueUtc <= DateTime.UtcNow)
                 {
                     job.ElapsedMs += elapsed.ElapsedMilliseconds;
+                    job.ObservedFreeBytesAfter = ObserveFreeBytes(job.Folder);
                     try { Save(receipt, job); }
                     catch (Exception ex) { report("[CLEANUP] Receipt write warning: " + SecretRedactor.Redact(ex.Message)); }
-                    report($"[CLEANUP] {job.Status}: files={job.FilesDeleted}; folders={job.DirectoriesDeleted}; logicalBytes={job.LogicalBytesDeleted}; elapsedMs={job.ElapsedMs}; {job.Detail}");
+                    report($"[CLEANUP] {job.Status}: files={job.FilesDeleted}; folders={job.DirectoriesDeleted}; logicalBytes={job.LogicalBytesDeleted}; observedFreeSpaceDelta={job.ObservedFreeBytesAfter-job.ObservedFreeBytesBefore}; elapsedMs={job.ElapsedMs}; {job.Detail}");
                 }
             }
         }

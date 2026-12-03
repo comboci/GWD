@@ -6,11 +6,26 @@ namespace GenericWeb.DeploymentManager.Services;
 public sealed class CommandRunner
 {
     public CodeQualitySession? CodeQuality { get; set; }
+    private readonly AsyncLocal<BuildPerformanceTrace?> _performance = new();
+    internal IDisposable BeginPerformanceTrace(BuildPerformanceTrace trace)
+    {
+        var previous = _performance.Value;
+        _performance.Value = trace;
+        return new PerformanceScope(() => _performance.Value = previous);
+    }
+    private sealed class PerformanceScope(Action release) : IDisposable
+    {
+        public void Dispose() => release();
+    }
     public event Action<string>? Output;
     public void Report(string message) => Output?.Invoke(SecretRedactor.Redact(message));
 
     public async Task<CommandResult> RunAsync(string fileName, string arguments, string? workingDirectory = null, CancellationToken ct = default, TimeSpan? timeout = null, IReadOnlyDictionary<string, string?>? environment = null)
     {
+        var performance = _performance.Value;
+        var stage = performance?.CurrentWork?.Stage ?? "Unclassified";
+        var startedAtUtc = DateTimeOffset.UtcNow;
+        var performanceWatch = Stopwatch.StartNew();
         var quality = CodeQuality;
         var qualityStage = quality?.Begin(fileName, arguments);
         int? qualityExitCode = null;
@@ -153,7 +168,14 @@ public sealed class CommandRunner
         qualityStatus = "Completed";
         return new CommandResult(process.ExitCode, stdout.ToString(), stderr.ToString());
         }
-        finally { quality?.End(qualityStage, qualityExitCode, qualityStatus); }
+        finally
+        {
+            performanceWatch.Stop();
+            performance?.RecordCommand(new BuildCommandInvocation(stage, SecretRedactor.Redact(fileName),
+                SecretRedactor.Redact(arguments), SecretRedactor.Redact(workingDirectory ?? Environment.CurrentDirectory),
+                startedAtUtc, DateTimeOffset.UtcNow, performanceWatch.Elapsed.TotalMilliseconds, qualityExitCode, qualityStatus));
+            quality?.End(qualityStage, qualityExitCode, qualityStatus);
+        }
     }
 
     private static void StopUnexpectedProcess(Process process)

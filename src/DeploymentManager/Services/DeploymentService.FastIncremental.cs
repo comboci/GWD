@@ -204,9 +204,17 @@ public sealed partial class DeploymentService
             var path = FastReceiptPath(proof.ScopeHash);
             if (!File.Exists(path)) { _runner.Report("[FAST][BASELINE] First run: no verified successful artifact receipt."); return false; }
             var info = new FileInfo(DeploymentPathSafety.Normalize(path));
-            if (info.Length is < 2 or > 1048576) return false;
+            if (info.Length is < 2 or > 1048576)
+            {
+                _runner.Report("[FAST][FALLBACK] Artifact receipt size is invalid.");
+                return false;
+            }
             var receipt = JsonSerializer.Deserialize<FastReceipt>(File.ReadAllText(path));
-            if (receipt is null || receipt.Schema != 1 || receipt.ScopeHash != proof.ScopeHash) return false;
+            if (receipt is null || receipt.Schema != 1 || receipt.ScopeHash != proof.ScopeHash)
+            {
+                _runner.Report("[FAST][FALLBACK] Artifact receipt schema or scope is invalid.");
+                return false;
+            }
             var plan = ChooseFastPlan(receipt.Proof, proof);
             if (plan == 0) { _runner.Report("[FAST][PLAN] Backend, dependencies, version, configuration, toolchain or independence proof changed; full publish required."); return false; }
             RequireFastHostedReusePreMutationLease(profile);

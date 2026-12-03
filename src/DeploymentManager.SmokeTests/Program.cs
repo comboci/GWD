@@ -114,6 +114,11 @@ internal static class Program
                 WorkspaceBenchmarkTests.Run(testRoot);
                 return 0;
             }
+            if (args.Contains("--v345-performance"))
+            {
+                V345PerformanceTests.Run(testRoot).GetAwaiter().GetResult();
+                return 0;
+            }
             if (args.Contains("--workspace-sync"))
             {
                 WorkspaceSyncTests.Run(testRoot);

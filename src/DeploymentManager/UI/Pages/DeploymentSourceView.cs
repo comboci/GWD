@@ -106,7 +106,7 @@ internal sealed class DeploymentSourceView : UserControl
         SetPreparedMode(string.Equals(selectedBuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase));
     }
 
-    internal void AddBuildCleanupSettings(GenericWeb.DeploymentManager.Models.DeploymentProfile profile, Action changed)
+    internal void AddBuildCleanupSettings(GenericWeb.DeploymentManager.Models.DeploymentProfile profile, Action changed, Func<Task> showStatus)
     {
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         void Toggle(string text, bool initial, Action<bool> set)
@@ -131,6 +131,9 @@ internal sealed class DeploymentSourceView : UserControl
         Toggle("Backup Previous Build", profile.CreateBackupBeforeDeployment, value => profile.CreateBackupBeforeDeployment = value);
         Toggle("Keep Previous Deployment", profile.KeepPreviousDeploymentForRollback, value => profile.KeepPreviousDeploymentForRollback = value);
         panel.Controls.Add(new Label { AutoSize = true, Text = "Backup Cleanup: Manual Only — Save Project to persist these settings." });
+        var status = new Button { AutoSize = true, Text = "Cleanup status..." };
+        status.Click += async (_, _) => await showStatus();
+        panel.Controls.Add(status);
         AddRow(_form, "Build & Cleanup Settings", panel);
     }
 

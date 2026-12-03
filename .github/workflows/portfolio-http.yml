@@ -35,7 +35,7 @@ jobs:
       - name: Workspace and performance regression
         shell: pwsh
         run: |
-          foreach($guard in @('verify-v296-fast-artifact.cjs','verify-v297-startup.cjs','verify-v300-source-exclusions.cjs','verify-v301-workspace-performance.cjs','verify-v302-fingerprint.cjs','verify-v303-release-metadata.cjs','verify-v305-source-prefetch.cjs','verify-v306-dependencies.cjs','verify-v307-restore-build.cjs','verify-v308-audit.cjs','verify-v309-contract-routing.cjs','verify-v310-workflow.cjs','verify-v311-profile-catalog.cjs')){
+          foreach($guard in @('verify-v296-fast-artifact.cjs','verify-v297-startup.cjs','verify-v300-source-exclusions.cjs','verify-v301-workspace-performance.cjs','verify-v302-fingerprint.cjs','verify-v303-release-metadata.cjs','verify-v305-source-prefetch.cjs','verify-v306-dependencies.cjs','verify-v307-restore-build.cjs','verify-v308-audit.cjs','verify-v309-contract-routing.cjs','verify-v310-workflow.cjs','verify-v311-profile-catalog.cjs','verify-v345-performance.cjs')){
             node "tests/$guard"
             if($LASTEXITCODE -ne 0){throw "Source guard failed: $guard"}
           }
@@ -49,6 +49,8 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'V310 workflow regression failed'}
           dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --v311-profile-catalog
           if($LASTEXITCODE -ne 0){throw 'V311 profile catalog regression failed'}
+          dotnet run --project src/DeploymentManager.SmokeTests -c Release --no-build -- --v345-performance
+          if($LASTEXITCODE -ne 0){throw 'V345 performance safety regression failed'}
       - name: Isolated recovery and journal regression (no live IIS or SQL)
         shell: powershell
         run: |

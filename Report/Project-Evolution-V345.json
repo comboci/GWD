@@ -1,13 +1,52 @@
 {
+  "version": "V345.0.0",
+  "parent": "a831dc1b81e7d3ca8b533ff3558e179bf0c2c09a",
+  "status": "CANDIDATE_NOT_ACCEPTED",
+  "changes": [
+    "Optional direct checkout and Debug/Release local MSBuild without IIS staging; owned workspace and same-operation fingerprint evidence.",
+    "Locked npm installation receipt and one frontend owner; conservative independence declaration.",
+    "Backup flags decoupled from artifact eligibility; explicit recovery/persistent-data refusal; retain backups and displaced releases.",
+    "Durable post-success cleanup with ownership, protected paths, leases, status and real counters; GUI modeless success and CLI separate worker.",
+    "Portfolio committed-workspace reuse with full verification and fallback; source temporary cleanup; timing and command instrumentation."
+  ],
+  "validation": {
+    "windowsBuild": "BLOCKED",
+    "windowsSmoke": "NOT_RUN",
+    "iis": "NOT_RUN",
+    "sql": "NOT_RUN",
+    "realPerformance": "NOT_RUN",
+    "realCleanup": "NOT_RUN",
+    "githubActions": "NOT_RUN",
+    "sourceGuards": {
+      "status": "PASS",
+      "passed": 117,
+      "total": 117,
+      "method": "Evaluated exact JavaScript guard expressions on candidate Git file contents using equivalent read/section/ordered helpers; not a full local Node checkout or compiled Windows suite. V345 guards rerun after overlap integration; other 94 guards evaluated before integration (only trace timestamp aliases, additional recovery marker checks, and documentation/new guard additions changed afterward).",
+      "suites": {
+        "V293": "18/18",
+        "V296": "14/14",
+        "V297": "14/14",
+        "V305": "12/12",
+        "V306": "12/12",
+        "V307": "12/12",
+        "V308": "12/12",
+        "V345": "23/23"
+      }
+    }
+  },
+  "limitations": [
+    "No real Windows build/test environment available. No claimed time savings.",
+    "Final stable-workspace verification remains mandatory; legacy unowned workspace may cold-build in a new scoped path.",
+    "Backup ON duplicate-copy reduction is incomplete; unknown displaced releases retained; no indiscriminate historical cleanup.",
+    "Per-stage I/O instrumentation and full dependency corruption detection are incomplete; NSPOffice frontend independence is not asserted."
+  ],
   "mission": "GWD-V345-PERFORMANCE-OPTIMIZATION-01",
-  "version": "345.0.0",
   "baseline": "a831dc1b81e7d3ca8b533ff3558e179bf0c2c09a",
   "verifiedMainHeads": {
     "GWD": "a831dc1b81e7d3ca8b533ff3558e179bf0c2c09a",
     "NSPOffice": "9d5e6e94b11f24f7f3fea62feac93eaec4b5de7d",
     "NSP-Portfolio-Builder": "f4fe846fb246cca59d1c1af32aa66f8119a37015"
   },
-  "status": "CANDIDATE_PARTIAL_NOT_ACCEPTED",
   "historicalEvidence": {
     "version": "V298",
     "buildSeconds": 965.25,
@@ -16,39 +55,25 @@
     "sharePercent": 59.7,
     "notV344Benchmark": true
   },
-  "changes": [
-    "separate local test reporting, explicit configuration and opt-in checkout build",
-    "always invoke MSBuild, preserve current restore evidence, validate frontend output/tool readiness",
-    "same-operation verified inventory for local fingerprints",
-    "independent artifact eligibility and backup policy",
-    "explicit recovery and persistent-data protection",
-    "durable scoped post-success cleanup receipts and cooperative worker; backup and retained releases protected",
-    "first-page profile settings and stage timing"
-  ],
-  "staticCandidateGuards": {
-    "passed": 18,
-    "total": 18,
-    "method": "JavaScript source assertions against candidate blobs; not compilation or runtime tests"
+  "integratedPriorCandidate": {
+    "commit": "f138f3f297fdea67efe336f97dd45e322ed75c56",
+    "status": "CANDIDATE_PARTIAL_NOT_ACCEPTED",
+    "staticCandidateGuards": {
+      "passed": 18,
+      "total": 18,
+      "method": "JavaScript source assertions against candidate blobs; not compilation or runtime tests"
+    },
+    "remaining": [
+      "prerequisite page cache integration, full workspace scan reduction, full npm lock/toolchain attestation and offline validation deduplication",
+      "independent frontend graph optimization for backend-only changes",
+      "CLI legacy backup overlap and shared recovery point copy",
+      "PortfolioSourceBuilder performance and scratch cleanup",
+      "displaced release deletion only with positive unique-data and rollback proof",
+      "full per-command I/O instrumentation and SUCCESS timing validation",
+      "manual cleanup preview integration for new receipt jobs and end-to-end recovery/concurrency tests"
+    ]
   },
-  "blocked": [
-    "Windows/.NET SDK/MSBuild/IIS benchmark and runtime acceptance unavailable",
-    "local Git clone unavailable (DNS); GitHub connector used"
-  ],
-  "notRun": [
-    "Windows build",
-    "GUI/CLI operational tests",
-    "before/after timings and disk cleanup measurements",
-    "complete repository test suite"
-  ],
-  "remaining": [
-    "prerequisite page cache integration, full workspace scan reduction, full npm lock/toolchain attestation and offline validation deduplication",
-    "independent frontend graph optimization for backend-only changes",
-    "CLI legacy backup overlap and shared recovery point copy",
-    "PortfolioSourceBuilder performance and scratch cleanup",
-    "displaced release deletion only with positive unique-data and rollback proof",
-    "full per-command I/O instrumentation and SUCCESS timing validation",
-    "manual cleanup preview integration for new receipt jobs and end-to-end recovery/concurrency tests"
-  ],
+  "integration": "Reviewed overlapping changes in prior candidate; preserve policies and history, extend their implementations. Merge commit uses current main as first parent, no force.",
   "safeLimits": [
     "No production IIS/SQL operations or data modifications",
     "No automatic deletion of existing backups, retained releases, unqualified staging, delivered packages, prior unresolved attempts or old Fast Reuse artifacts",

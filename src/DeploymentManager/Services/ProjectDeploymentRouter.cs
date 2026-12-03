@@ -11,7 +11,8 @@ internal sealed record ProjectDeploymentRoute(string AdapterId, string Root,
 // A UI-neutral, immutable snapshot of the inputs needed for a verified package build.
 // No product identity, modal form, IIS mutation or database creation is implied.
 internal sealed record ProjectPackagePreparation(string WorkspaceRoot, string RepositoryRoot, string DependencyMode,
-    string HostingRoot, string PersistentDataRoot, string BackupRoot, string DatabaseProvider);
+    string HostingRoot, string PersistentDataRoot, string BackupRoot, string DatabaseProvider,
+    bool BackgroundCleanupAfterSuccess = true);
 
 internal interface IProjectDeploymentAdapter
 {

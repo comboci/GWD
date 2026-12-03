@@ -36,16 +36,16 @@ public sealed partial class DeploymentService
         return (path,id,state.Site,state.Pool);
     }
 
-    private static string NewPrivateOnlineFolder(string root)
+    private static string NewPrivateOnlineFolder(string root, System.Security.Principal.SecurityIdentifier pool)
     {
         Directory.CreateDirectory(root);
-        RequirePrivateRecoveryDirectory(root);
+        RequirePrivateRecoveryDirectory(root,pool);
         var folder=DeploymentPathSafety.RelativeFile(root,Guid.NewGuid().ToString("N"));
         try{_=File.GetAttributes(folder);throw new IOException("SQLite backup/drill directory already exists.");}
         catch(FileNotFoundException){}
         catch(DirectoryNotFoundException){}
         Directory.CreateDirectory(folder);
-        RequirePrivateRecoveryDirectory(folder);
+        RequirePrivateRecoveryDirectory(folder,pool);
         return folder;
     }
 
@@ -80,7 +80,7 @@ public sealed partial class DeploymentService
             catch(FileNotFoundException){}
         }
         DeploymentCapacityGuard.Check(root,estimated,null,0);
-        var folder=NewPrivateOnlineFolder(root);
+        var folder=NewPrivateOnlineFolder(root, await ResolvePoolSidAsync(profile,ct));
         var snapshot=DeploymentPathSafety.RelativeFile(folder,SqliteOnlineBackupContract.SnapshotName);
         lease.Observe("SQLITE_DATABASE_ONLY_ONLINE_INTENT "+folder);
         // Product-independent native SQLite Backup API.
@@ -142,7 +142,7 @@ public sealed partial class DeploymentService
         DeploymentPathSafety.RequireSeparate(root,SqliteOnlineBackupContract.Root(profile));
         await RequireRecoveryRootOutsideIisAsync(root,ct);
         DeploymentCapacityGuard.Check(root,manifest.Bytes,null,0);
-        var drill=NewPrivateOnlineFolder(root);
+        var drill=NewPrivateOnlineFolder(root, await ResolvePoolSidAsync(profile,ct));
         var original=DeploymentPathSafety.RelativeFile(folder,SqliteOnlineBackupContract.SnapshotName);
         var copy=DeploymentPathSafety.RelativeFile(drill,SqliteOnlineBackupContract.SnapshotName);
         lease.Observe("SQLITE_DATABASE_ONLY_DRILL_INTENT "+drill);

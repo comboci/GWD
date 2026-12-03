@@ -51,6 +51,7 @@ public static class DiagnosticResetService
         // diagnostic store. Include saved project profiles and global paths.
         IEnumerable<string?> ProtectedPaths(DeploymentProfile p) =>
             [p.SourceFolder, p.ReadyPublishFolder, p.HostingRoot, p.DeploymentRoot, p.BackupRoot,
+             p.PersistentDataRoot, p.RecoveryBackupRoot, p.DatabaseBackupRoot, p.ApplicationBackupRoot,
              p.WorkspaceRoot, p.DeploymentRepositoryFolder, p.InstallerCacheFolder, p.DataProtectionKeyRingPath,
              p.DatabaseFilePath, p.DatabaseCreationDirectory, p.PortfolioAssetRoot];
         var protectedPaths = new[]

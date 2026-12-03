@@ -17,7 +17,7 @@ public sealed partial class DeploymentService
 
     // No implicit ACL grants: a recovery point may contain production settings,
     // uploaded files and database contents. Reject obvious public/web identities.
-    private static void RequirePrivateRecoveryDirectory(string path)
+    private static void RequirePrivateRecoveryDirectory(string path, SecurityIdentifier? pool = null)
     {
         DeploymentPathSafety.Normalize(path);
         var acl=new DirectoryInfo(path).GetAccessControl(AccessControlSections.Access);
@@ -26,7 +26,7 @@ public sealed partial class DeploymentService
         foreach(FileSystemAccessRule rule in acl.GetAccessRules(true,true,typeof(SecurityIdentifier)))
         {
             if(rule.IdentityReference is not SecurityIdentifier sid||rule.AccessControlType!=AccessControlType.Allow)continue;
-            if((broad.Contains(sid.Value)||sid.Value.StartsWith("S-1-5-82-",StringComparison.Ordinal))&&
+            if((sid.Equals(pool)||broad.Contains(sid.Value)||sid.Value.StartsWith("S-1-5-82-",StringComparison.Ordinal))&&
                (rule.FileSystemRights&(FileSystemRights.ReadData|FileSystemRights.WriteData|FileSystemRights.AppendData|
                  FileSystemRights.Delete|FileSystemRights.ChangePermissions|FileSystemRights.TakeOwnership))!=0)
                 throw new IOException("Recovery directory has broad public or IIS application-pool access. Choose a private backup root and review ACLs independently.");
@@ -41,7 +41,7 @@ public sealed partial class DeploymentService
         RecoveryPointContract.RequireSeparateFromProject(profile,root);
         await RequireRecoveryRootOutsideIisAsync(root,ct);
         Directory.CreateDirectory(root);
-        RequirePrivateRecoveryDirectory(root);
+        RequirePrivateRecoveryDirectory(root, await ResolvePoolSidAsync(profile, ct));
     }
 
     public static void RequirePrivateBackupDirectory(string path)=>RequirePrivateRecoveryDirectory(path);
@@ -128,18 +128,19 @@ public sealed partial class DeploymentService
         RecoveryPointContract.RequireSeparateFromProject(profile,root);
         DeploymentPathSafety.RequireSeparate(root,source);
         await RequireRecoveryRootOutsideIisAsync(root,ct);
+        var poolSid = await ResolvePoolSidAsync(profile,ct);
         // Create the scoped root without copying sensitive content; then check ACLs.
         Directory.CreateDirectory(root);
-        RequirePrivateRecoveryDirectory(root);
+        RequirePrivateRecoveryDirectory(root,poolSid);
         var id=Guid.NewGuid().ToString("N");
         var folder=Path.Combine(root,id);
         DeploymentPathSafety.Normalize(folder);
         if(Directory.Exists(folder)||File.Exists(folder))throw new IOException("Recovery point directory collision.");
         Directory.CreateDirectory(folder);
-        RequirePrivateRecoveryDirectory(folder);
+        RequirePrivateRecoveryDirectory(folder,poolSid);
         var payload=Path.Combine(folder,RecoveryPointContract.PayloadName);
         Directory.CreateDirectory(payload);
-        RequirePrivateRecoveryDirectory(payload);
+        RequirePrivateRecoveryDirectory(payload,poolSid);
         var app=Path.Combine(payload,"application");
         _iisAttempt!.Observe("RECOVERY_POINT_INTENT "+folder);
         DeploymentCapacityGuard.Check(folder,DeploymentCapacityGuard.EstimateCopyBytes(source,ct),null,0);
@@ -147,7 +148,19 @@ public sealed partial class DeploymentService
         BackupIntegrity.CopyNewTree(source,app,ct);
         VerifyRecoveryInventory(app,original,ct);
         VerifyRecoveryInventory(source,original,ct);
-        var database=await CaptureRecoveryDatabaseAsync(profile,payload,ct);
+        var splitDatabase = !string.IsNullOrWhiteSpace(profile.DatabaseBackupRoot) && profile.DatabaseMode != DatabaseContract.None;
+        var dbPayload = payload;
+        if (splitDatabase)
+        {
+            dbPayload = RecoveryPointContract.ExternalDatabaseFolder(profile, id);
+            RecoveryPointContract.RequireSeparateFromProject(profile, dbPayload);
+            DeploymentPathSafety.RequireSeparate(root, dbPayload);
+            await RequireRecoveryRootOutsideIisAsync(dbPayload, ct);
+            if (Directory.Exists(dbPayload) || File.Exists(dbPayload)) throw new IOException("Database backup directory collision.");
+            Directory.CreateDirectory(dbPayload);
+            RequirePrivateRecoveryDirectory(dbPayload,poolSid);
+        }
+        var database=await CaptureRecoveryDatabaseAsync(profile,dbPayload,ct);
         // Same IIS attempt and same stopped previous application. SQL backups
         // are transactionally consistent on SQL Server, not a distributed
         // snapshot across arbitrary external writers and web files.
@@ -156,8 +169,11 @@ public sealed partial class DeploymentService
         VerifyRecoveryInventory(source,original,ct);
         VerifyRecoveryInventory(app,original,ct);
         var inventory=CaptureRecoveryInventory(payload,ct);
-        var manifest=new RecoveryPointManifest(1,id,_iisAttempt.Id,DateTimeOffset.UtcNow,profile.ApplicationName,profile.SiteName,
-            profile.AppPoolName,DeploymentPathSafety.Normalize(profile.HostingRoot),source,RecoveryPointContract.DatabaseBinding(profile),database,inventory);
+        var manifest=new RecoveryPointManifest(splitDatabase ? 2 : 1,id,_iisAttempt.Id,DateTimeOffset.UtcNow,profile.ApplicationName,profile.SiteName,
+            profile.AppPoolName,DeploymentPathSafety.Normalize(profile.HostingRoot),source,RecoveryPointContract.DatabaseBinding(profile),database,inventory)
+        {
+            DatabaseInventory = splitDatabase ? CaptureRecoveryInventory(dbPayload, ct) : null
+        };
         var receipt=Path.Combine(folder,RecoveryPointContract.ManifestName);
         RecoveryPointContract.VerifyIdentity(profile,folder,manifest);
         ct.ThrowIfCancellationRequested();
@@ -193,6 +209,12 @@ public sealed partial class DeploymentService
         var payload=DeploymentPathSafety.RelativeFile(folder,RecoveryPointContract.PayloadName);
         RequirePrivateRecoveryDirectory(payload);
         VerifyRecoveryInventory(payload,manifest.Inventory,ct);
+        if (manifest.DatabaseInventory is { } dbInventory)
+        {
+            var databaseFolder = RecoveryPointContract.ExternalDatabaseFolder(profile, manifest.Id);
+            RequirePrivateRecoveryDirectory(databaseFolder);
+            VerifyRecoveryInventory(databaseFolder, dbInventory, ct);
+        }
     }
 
     private async Task RequireDeploymentRecoveryPointAsync(DeploymentProfile profile,CancellationToken ct)
@@ -206,7 +228,7 @@ public sealed partial class DeploymentService
         if(manifest.Attempt!=_iisAttempt.Id)
             throw new IOException("Current attempt recovery point identity changed.");
         VerifyRecoveryPointPayload(profile,point,manifest,ct);
-        var payload=Path.Combine(point,RecoveryPointContract.PayloadName);
+        var payload=RecoveryPointContract.DatabasePayload(profile,point,manifest);
         if(DatabaseContract.NeedsSql(profile))await RequireRecoverySqlIdentityAsync(profile,manifest.Database,payload,ct);
         else if(profile.DatabaseMode==DatabaseContract.Local)
         {
@@ -299,12 +321,15 @@ public sealed partial class DeploymentService
         var profile=selection.SnapshotForHealth();
         if(profile.TargetMode!="Local Server"||!new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost))
             throw new IOException("Recovery drill requires a local project target.");
+        ProjectStorage.Validate(profile);
         folder=RecoveryPointContract.RequirePointFolder(profile,folder);
         await RequireRecoveryRootOutsideIisAsync(folder,ct);
         using var receipt=OpenRecoveryPoint(profile,folder,expectedManifestSha);
         var manifest=receipt.Value;
         VerifyRecoveryPointPayload(profile,folder,manifest,ct);
         var payload=DeploymentPathSafety.RelativeFile(folder,RecoveryPointContract.PayloadName);
+        var dbPayload = RecoveryPointContract.DatabasePayload(profile,folder,manifest);
+        if (manifest.SchemaVersion == 2) await RequireRecoveryRootOutsideIisAsync(dbPayload,ct);
         var root=RecoveryPointContract.DrillRoot(profile);
         RecoveryPointContract.RequireSeparateFromProject(profile,root);
         DeploymentPathSafety.RequireSeparate(root,RecoveryPointContract.Root(profile));
@@ -328,7 +353,8 @@ public sealed partial class DeploymentService
         string databaseFile="",sqlDatabase="";
         if(manifest.Database.State=="File")
         {
-            var original=DeploymentPathSafety.RelativeFile(payload,manifest.Database.File);
+            var original=DeploymentPathSafety.RelativeFile(dbPayload,manifest.Database.File);
+            DeploymentCapacityGuard.Check(drill,new FileInfo(original).Length,null,0);
             var target=Path.Combine(drill,"database");Directory.CreateDirectory(target);
             databaseFile=Path.Combine(target,Path.GetFileName(original));
             RecoveryPointContract.CopyExclusiveFileDatabase(original,databaseFile,manifest.Database.Provider,ct);
@@ -336,7 +362,7 @@ public sealed partial class DeploymentService
                 throw new IOException("Restored file database differs from completed recovery point.");
         }
         else if(manifest.Database.State=="SqlServer")
-            sqlDatabase=await RestoreSqlDrillAsync(profile,manifest.Database,payload,drill,RecoveryPointContract.DatabaseArtifactHash(manifest),ct);
+            sqlDatabase=await RestoreSqlDrillAsync(profile,manifest.Database,dbPayload,drill,RecoveryPointContract.DatabaseArtifactHash(manifest),ct);
         VerifyRecoveryPointPayload(profile,folder,manifest,ct);
         VerifyRecoveryInventory(app,appInventory,ct);
         await RequireRecoveryRootOutsideIisAsync(folder,ct);

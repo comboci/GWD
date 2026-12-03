@@ -10,7 +10,10 @@ namespace GenericWeb.DeploymentManager.Services;
 public sealed record RecoveryDatabaseSnapshot(string State,string Provider,string File,string SqlServer,string Database,string BackupSetId,string DatabaseGuid);
 public sealed record RecoveryPointManifest(int SchemaVersion,string Id,string Attempt,DateTimeOffset CreatedUtc,
     string Project,string Site,string Pool,string HostingRoot,string PreviousPhysicalPath,string DatabaseBinding,
-    RecoveryDatabaseSnapshot Database,Dictionary<string,string> Inventory);
+    RecoveryDatabaseSnapshot Database,Dictionary<string,string> Inventory)
+{
+    public Dictionary<string,string>? DatabaseInventory { get; init; }
+}
 public sealed record RecoveryDrillResult(string Folder,string ApplicationFolder,string DatabaseFile,string RestoredSqlDatabase,string Detail);
 public sealed record RecoveryPointInspection(RecoveryPointManifest Manifest,string ManifestSha256);
 
@@ -31,21 +34,32 @@ public static class RecoveryPointContract
             profile.SqlInstance,profile.DatabaseName,profile.DatabaseFilePath});
     }
 
-    private static string ProjectKey(DeploymentProfile p)=>Digest(new[]{p.ApplicationName,p.SiteName,p.AppPoolName,
+    internal static string ProjectKey(DeploymentProfile p)=>Digest(new[]{p.ApplicationName,p.SiteName,p.AppPoolName,
         DeploymentPathSafety.Normalize(p.HostingRoot)}.Select(x=>x.ToUpperInvariant()));
 
     public static string Root(DeploymentProfile p)=>DeploymentPathSafety.Normalize(Path.Combine(
-        DeploymentPathSafety.RequireExclusiveLocalTarget(p.BackupRoot),"GWD-RecoveryPoints",ProjectKey(p)));
+        DeploymentPathSafety.RequireExclusiveLocalTarget(ProjectStorage.RecoveryBase(p)),"GWD-RecoveryPoints",ProjectKey(p)));
 
     public static string DrillRoot(DeploymentProfile p)=>DeploymentPathSafety.Normalize(Path.Combine(
-        DeploymentPathSafety.RequireExclusiveLocalTarget(p.BackupRoot),"GWD-RestoreDrills",ProjectKey(p)));
+        DeploymentPathSafety.RequireExclusiveLocalTarget(ProjectStorage.RecoveryBase(p)),"GWD-RestoreDrills",ProjectKey(p)));
+
+    internal static string ExternalDatabaseFolder(DeploymentProfile p, string id)
+    {
+        if (string.IsNullOrWhiteSpace(p.DatabaseBackupRoot) || !Guid.TryParseExact(id, "N", out _))
+            throw new IOException("Select the database backup root for this recovery point.");
+        return DeploymentPathSafety.Normalize(Path.Combine(DeploymentPathSafety.RequireExclusiveLocalTarget(p.DatabaseBackupRoot),
+            "GWD-RecoveryDatabases", ProjectKey(p), id));
+    }
+
+    internal static string DatabasePayload(DeploymentProfile p, string point, RecoveryPointManifest manifest) =>
+        manifest.SchemaVersion == 2 ? ExternalDatabaseFolder(p, manifest.Id) : DeploymentPathSafety.RelativeFile(point, PayloadName);
 
     public static void RequireSeparateFromProject(DeploymentProfile p,string root)
     {
         foreach(var path in new[]{p.HostingRoot,p.SourceFolder,p.ReadyPublishFolder,p.WorkspaceRoot,p.DeploymentRepositoryFolder,
             p.InstallerCacheFolder,p.DatabaseCreationDirectory,p.DataProtectionKeyRingPath,
             Path.Combine(p.DeploymentRoot,"Staging"),Path.Combine(p.DeploymentRoot,"BuildPackages"),
-            Path.Combine(p.DeploymentRoot,"Backups"),Path.Combine(p.DeploymentRoot,"Data")}
+            Path.Combine(p.DeploymentRoot,"Backups"),ProjectStorage.Data(p)}
             .Where(x=>!string.IsNullOrWhiteSpace(x)))
             DeploymentPathSafety.RequireSeparate(root,path);
         if(p.DatabaseMode==DatabaseContract.Local&&!string.IsNullOrWhiteSpace(p.DatabaseFilePath))
@@ -83,7 +97,7 @@ public static class RecoveryPointContract
     internal static void VerifyIdentity(DeploymentProfile p,string folder,RecoveryPointManifest m)
     {
         var full=RequirePointFolder(p,folder);
-        if(m.SchemaVersion!=1||m.Id!=Path.GetFileName(full)||string.IsNullOrWhiteSpace(m.Attempt)||
+        if(m.SchemaVersion is not (1 or 2) || (m.SchemaVersion == 2) != (m.DatabaseInventory is not null) ||m.Id!=Path.GetFileName(full)||string.IsNullOrWhiteSpace(m.Attempt)||
             !Paths.Equals(m.Project,p.ApplicationName)||!Paths.Equals(m.Site,p.SiteName)||!Paths.Equals(m.Pool,p.AppPoolName)||
             !Paths.Equals(DeploymentPathSafety.Normalize(m.HostingRoot),DeploymentPathSafety.Normalize(p.HostingRoot))||
             m.DatabaseBinding!=DatabaseBinding(p)||m.Database is null||m.Inventory is null)
@@ -107,7 +121,7 @@ public static class RecoveryPointContract
             throw new IOException("Recovery point previous payload is outside the project hosting root.");
         if(!m.Inventory.ContainsKey("D:application")||!m.Inventory.TryGetValue("D:.",out var rootHash)||rootHash!="")
             throw new IOException("Recovery point application inventory is missing.");
-        if(db.File.Length>0&&!m.Inventory.Keys.Any(x=>Paths.Equals(x,"F:"+db.File.Replace('/',Path.DirectorySeparatorChar))))
+        if(db.File.Length>0&&!(m.DatabaseInventory ?? m.Inventory).Keys.Any(x=>Paths.Equals(x,"F:"+db.File.Replace('/',Path.DirectorySeparatorChar))))
             throw new IOException("Recovery point database artifact is missing.");
     }
 
@@ -126,7 +140,7 @@ public static class RecoveryPointContract
     internal static string DatabaseArtifactHash(RecoveryPointManifest manifest)
     {
         var key="F:"+manifest.Database.File.Replace('/',Path.DirectorySeparatorChar);
-        var matches=manifest.Inventory.Where(x=>Paths.Equals(x.Key,key)).ToArray();
+        var matches=(manifest.DatabaseInventory ?? manifest.Inventory).Where(x=>Paths.Equals(x.Key,key)).ToArray();
         if(matches.Length!=1)throw new IOException("Recovery database artifact SHA256 is missing or ambiguous.");
         return matches[0].Value;
     }

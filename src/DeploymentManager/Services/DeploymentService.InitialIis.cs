@@ -260,7 +260,8 @@ public sealed partial class DeploymentService
         if(!_initialProvisionVerified||_initialProvisionSiteId is not long id||!PathsEqual(publishFolder,plan.Root))
             throw new IOException("Cannot grant access to an unverified initial IIS target.");
         await VerifyOwnedInitialTargetAsync(profile,plan,id,autostart:false,requireStopped:true,ct);
-        await _runner.RunCheckedAsync("icacls.exe",$"\"{plan.Root}\" /grant \"IIS AppPool\\{plan.Pool}:(OI)(CI)RX\"",ct:ct);
+        var sid = await ResolvePoolSidAsync(profile, ct);
+        await _runner.RunCheckedAsync("icacls.exe",$"\"{plan.Root}\" /grant \"*{sid.Value}:(OI)(CI)RX\"",ct:ct);
     }
 
     internal async Task CompleteInitialIisTargetAsync(DeploymentProfile profile,CancellationToken ct=default)

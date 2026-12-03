@@ -57,6 +57,10 @@ public sealed partial class WizardForm
                 {
                     if (V310OptionalProfileFields.Contains(property.Name) ||
                         property.Name is nameof(DeploymentProfile.DirectCheckoutBuild)
+                            or nameof(DeploymentProfile.PersistentDataRoot)
+                            or nameof(DeploymentProfile.ApplicationBackupRoot)
+                            or nameof(DeploymentProfile.RecoveryBackupRoot)
+                            or nameof(DeploymentProfile.DatabaseBackupRoot)
                             or nameof(DeploymentProfile.IisBindingIp)
                             or nameof(DeploymentProfile.IisAuthenticationMode)
                             or nameof(DeploymentProfile.IisSiteSelection)

@@ -39,7 +39,7 @@ public sealed class DeploymentProfile
 
     public string InstallerCacheFolder { get; set; } = DefaultRepositoryRoot();
     public string DeploymentRepositoryFolder { get; set; } = DefaultRepositoryRoot();
-    public string WorkspaceRoot { get; set; } = Path.Combine(DefaultRepositoryRoot(), "Workspaces");
+    public string WorkspaceRoot { get; set; } = DefaultWorkspaceRoot();
     public string HostingBundleInstallerPath { get; set; } = string.Empty;
     public string DotNetSdkInstallerPath { get; set; } = string.Empty;
     public string NodeInstallerPath { get; set; } = string.Empty;
@@ -47,6 +47,11 @@ public sealed class DeploymentProfile
 
     public string DeploymentRoot { get; set; } = @"C:\WebDeployments"; // persistent Data/Logs/backup root
     public string BackupRoot { get; set; } = @"C:\WebDeploymentBackups";
+    // Empty overrides retain the location of existing project data and receipts.
+    public string PersistentDataRoot { get; set; } = "";
+    public string ApplicationBackupRoot { get; set; } = "";
+    public string RecoveryBackupRoot { get; set; } = "";
+    public string DatabaseBackupRoot { get; set; } = "";
     public string[] PreserveProductionFiles { get; set; } = ["appsettings.json", "appsettings.Production.json"];
     // Literal relative data directories; conventional top-level data folders
     // are also detected. Prefer storage outside the replaceable payload.
@@ -101,11 +106,8 @@ public sealed class DeploymentProfile
     private string _sqlPassword = "";
     [JsonIgnore]
     public bool SqlCredentialConfigured { get; set; } // session-only suggestion/user input; never persist
-    private static string DefaultRepositoryRoot()
-    {
-        try { if (Directory.Exists(@"D:\")) return @"D:\Developer-Packages"; } catch (Exception ex) { GenericWeb.DeploymentManager.Services.InternalDiagnostics.Record(ex, "Resolve default repository root from DeploymentProfile"); }
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GenericWebDeploymentManager", "Repository");
-    }
+    internal static string DefaultRepositoryRoot() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GenericWebDeploymentManager", "Repository");
+    internal static string DefaultWorkspaceRoot() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GenericWebDeploymentManager", "Workspaces");
 
     // The health consumer reads only scalar fields and never gets the UI profile.
     internal DeploymentProfile SnapshotForHealth()

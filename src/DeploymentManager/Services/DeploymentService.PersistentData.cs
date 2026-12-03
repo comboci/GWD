@@ -347,6 +347,7 @@ public sealed partial class DeploymentService
         foreach (var root in new[] { profile.HostingRoot, Path.Combine(profile.DeploymentRoot, "Staging"),
             string.IsNullOrWhiteSpace(profile.BackupRoot) ? null : profile.BackupRoot,
             Path.Combine(profile.DeploymentRoot, "Backups", SanitizeFolderName(profile.ApplicationName)),
+            profile.ApplicationBackupRoot, profile.DatabaseBackupRoot, profile.RecoveryBackupRoot,
             profile.SourceFolder, profile.ReadyPublishFolder, profile.WorkspaceRoot }.Where(x => !string.IsNullOrWhiteSpace(x)))
             DeploymentPathSafety.RequireSeparate(root!, keyring);
         return keyring;
@@ -427,6 +428,38 @@ public sealed partial class DeploymentService
             throw new IOException("Required keyring AppPool Modify ACL could not be verified.");
     }
 
+    private async Task<SecurityIdentifier> ResolvePoolSidAsync(DeploymentProfile profile, CancellationToken ct)
+    {
+        var iis = Iis();
+        await iis.RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
+        var query = $"list apppool /name:\"{profile.AppPoolName}\" /text:processModel.";
+        var identity = (await iis.CheckedAsync(query + "identityType", ct)).Output.Trim();
+        switch (identity)
+        {
+            case "0": case "LocalSystem": return new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            case "1": case "LocalService": return new SecurityIdentifier(WellKnownSidType.LocalServiceSid, null);
+            case "2": case "NetworkService": return new SecurityIdentifier(WellKnownSidType.NetworkServiceSid, null);
+            case "3": case "SpecificUser":
+                var user = (await iis.CheckedAsync(query + "userName", ct)).Output.Trim();
+                if (user.StartsWith(@".\", StringComparison.Ordinal)) user = Environment.MachineName + user[1..];
+                if (string.IsNullOrWhiteSpace(user)) throw new IOException("IIS pool account is unavailable.");
+                return (SecurityIdentifier)new NTAccount(user).Translate(typeof(SecurityIdentifier));
+            case "4": case "ApplicationPoolIdentity":
+                return (SecurityIdentifier)new NTAccount("IIS AppPool", profile.AppPoolName).Translate(typeof(SecurityIdentifier));
+            default: throw new IOException("Unsupported IIS pool identity: " + identity);
+        }
+    }
+
+    private async Task GrantPersistentDataAccessAsync(DeploymentProfile profile, CancellationToken ct)
+    {
+        var data = DeploymentPathSafety.RequireExclusiveLocalTarget(ProjectStorage.Data(profile));
+        await RequireRecoveryRootOutsideIisAsync(data, ct);
+        var sid = await ResolvePoolSidAsync(profile, ct);
+        Directory.CreateDirectory(data);
+        DeploymentPathSafety.Normalize(data);
+        await _runner.RunCheckedAsync("icacls.exe", $"\"{data}\" /grant \"*{sid.Value}:(OI)(CI)M\"", ct: ct);
+    }
+
     private async Task ProvisionPersistentKeyringAsync(DeploymentProfile profile, string publishFolder, CancellationToken ct)
     {
         var settings = ReadKeyringSettings(publishFolder);
@@ -436,10 +469,7 @@ public sealed partial class DeploymentService
         if (settings.Path is not null && !PathsEqual(path, NormalizeKeyringPath(profile, settings.Path)))
             throw new IOException("Active configuration does not match the retained keyring.");
         var iis = Iis();
-        var identity = await iis.CheckedAsync($"list apppool /name:\"{profile.AppPoolName}\" /text:processModel.identityType", ct);
-        if (identity.Output.Trim() is not ("ApplicationPoolIdentity" or "4"))
-            throw new IOException("Keyring provisioning requires a verified ApplicationPoolIdentity. The existing custom service identity was not changed.");
-        var pool = (SecurityIdentifier)new NTAccount("IIS AppPool", profile.AppPoolName).Translate(typeof(SecurityIdentifier));
+        var pool = await ResolvePoolSidAsync(profile, ct);
         var inheritance = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
         var directory = new DirectoryInfo(path);
         bool exists;

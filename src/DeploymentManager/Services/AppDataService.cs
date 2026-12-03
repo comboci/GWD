@@ -116,7 +116,7 @@ public sealed class AppDataService
         try
         {
             Directory.CreateDirectory(folder);
-            foreach (var relative in new[] { "NuGet\\packages", "NuGet\\feed", "DotNet", "Node\\npm-cache", "Tools", "Installers", "Cache", "Scripts", "Config", "Projects", "BuildState", "Workspaces" })
+            foreach (var relative in new[] { "NuGet\\packages", "NuGet\\feed", "DotNet", "Node\\npm-cache", "Tools", "Installers", "Cache", "Scripts", "Config", "Projects", "BuildState" })
                 Directory.CreateDirectory(Path.Combine(folder, relative));
         }
         catch (Exception ex) { InternalDiagnostics.Record(ex, "Create deployment repository structure"); }
@@ -125,7 +125,7 @@ public sealed class AppDataService
     public string GetWorkspaceRoot()
     {
         var settings = LoadSettings();
-        return !string.IsNullOrWhiteSpace(settings.WorkspaceRoot) ? settings.WorkspaceRoot : Path.Combine(GetDeploymentRepositoryFolder(), "Workspaces");
+        return !string.IsNullOrWhiteSpace(settings.WorkspaceRoot) ? settings.WorkspaceRoot : DeploymentProfile.DefaultWorkspaceRoot();
     }
 
     public void SaveWorkspaceRoot(string folder)
@@ -384,12 +384,7 @@ public sealed class AppDataService
         UpdateSettings(settings => settings.DependencyResolutionMode = mode);
     }
 
-    private static string GetDefaultRepositoryFolder()
-    {
-        try { if (Directory.Exists(@"D:\")) return @"D:\Developer-Packages"; }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Resolve default repository root"); }
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GenericWebDeploymentManager", "Repository");
-    }
+    private static string GetDefaultRepositoryFolder() => DeploymentProfile.DefaultRepositoryRoot();
 
     public (string HostingRoot, string DeploymentLayout, bool CleanupPreviousDeployments, bool UseDefaultIisWebsite) GetHostingSettings() =>
         ReadHostingSettings(strict: false);
@@ -550,8 +545,7 @@ public sealed class AppDataService
             OfflineBuild = string.Equals(GetDependencyResolutionMode(), "Offline Only", StringComparison.OrdinalIgnoreCase),
             HttpPort = hosting.UseDefaultIisWebsite ? 80 : 8080,
             HostHeader = "",
-            HealthPath = "/api/v1/health",
-            BackupRoot = @"D:\NSPBackups"
+            HealthPath = "/api/v1/health"
         };
     }
 

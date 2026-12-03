@@ -195,8 +195,16 @@ public sealed partial class WizardForm
         Summary("Application (Project Source)",_profile.ApplicationName);
         Summary("IIS site (IIS stage)",_profile.SiteName);Summary("App pool (IIS stage)",_profile.AppPoolName);
         Summary("HTTP port (IIS stage)",_profile.HttpPort.ToString());Summary("Host header (IIS stage)",_profile.HostHeader);Summary("Health endpoint (IIS stage)",_profile.HealthPath);
+        Summary("Source folder (Project Source)",_profile.SourceFolder);
         Summary("Hosting folder (Location stage)",_profile.HostingRoot);
-        var deployment=Add("Persistent deployment root",_profile.DeploymentRoot);var backup=Add("Backup root",_profile.BackupRoot);
+        var deployment=Add("Deployment work root",_profile.DeploymentRoot);
+        var backup=Add("Legacy backup base",_profile.BackupRoot);
+        var data=Add("Persistent data root",_profile.PersistentDataRoot);
+        data.PlaceholderText=ProjectStorage.Data(_profile);
+        var application=Add("Application backup root",_profile.ApplicationBackupRoot);
+        var recovery=Add("Recovery backup root",_profile.RecoveryBackupRoot);
+        var databaseBackup=Add("Database backup root",_profile.DatabaseBackupRoot);
+        foreach (var box in new[] { application, recovery, databaseBackup }) box.PlaceholderText="Use legacy backup base";
         var repo=Add("Dependency repository",_profile.DeploymentRepositoryFolder);var work=Add("Build workspace",_profile.WorkspaceRoot);
         var n=grid.RowCount++;grid.Controls.Add(new Label{Text="Dependency policy (Project Source)",AutoSize=true},0,n);grid.Controls.Add(new Label{Text=NormalizeDependencyMode(_profile.DependencyResolutionMode),AutoSize=true},1,n);
         var database=new Button{Text="Database / Connection Settings...",AutoSize=true};
@@ -207,7 +215,33 @@ public sealed partial class WizardForm
         var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=50,FlowDirection=FlowDirection.RightToLeft};
         var ok=new Button{Text="Apply to project",AutoSize=true,DialogResult=DialogResult.OK};var cancel=new Button{Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel};
         buttons.Controls.AddRange([cancel,ok]);form.Controls.Add(buttons);form.CancelButton=cancel;
+        form.FormClosing += (_, e) =>
+        {
+            if (form.DialogResult != DialogResult.OK) return;
+            try
+            {
+                staged.DeploymentRoot = deployment.Text.Trim();
+                staged.BackupRoot = backup.Text.Trim();
+                staged.PersistentDataRoot = data.Text.Trim();
+                staged.ApplicationBackupRoot = application.Text.Trim();
+                staged.RecoveryBackupRoot = recovery.Text.Trim();
+                staged.DatabaseBackupRoot = databaseBackup.Text.Trim();
+                staged.DeploymentRepositoryFolder = repo.Text.Trim();
+                staged.WorkspaceRoot = work.Text.Trim();
+                staged.InstallerCacheFolder = Path.Combine(staged.DeploymentRepositoryFolder, "Installers");
+                ProjectStorage.Validate(staged);
+            }
+            catch (Exception ex)
+            {
+                e.Cancel = true;
+                MessageBox.Show(form, ex.Message, "Storage paths", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
         if(form.ShowDialog(this)!=DialogResult.OK)return;
+        _profile.PersistentDataRoot=staged.PersistentDataRoot;
+        _profile.ApplicationBackupRoot=staged.ApplicationBackupRoot;
+        _profile.RecoveryBackupRoot=staged.RecoveryBackupRoot;
+        _profile.DatabaseBackupRoot=staged.DatabaseBackupRoot;
         _profile.DeploymentRoot=deployment.Text.Trim();_profile.BackupRoot=backup.Text.Trim();
         _profile.DeploymentRepositoryFolder=repo.Text.Trim();_profile.WorkspaceRoot=work.Text.Trim();_profile.InstallerCacheFolder=Path.Combine(_profile.DeploymentRepositoryFolder,"Installers");
         DatabaseContract.CopySelection(staged,_profile);

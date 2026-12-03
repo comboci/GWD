@@ -159,6 +159,8 @@ public sealed class SettingsForm : Form
             var release = Changed(_releaseRoot.Text, _initial.Release);
             var repository = Changed(_repository.Text, _initial.Repository);
             var workspace = Changed(_workspace.Text, _initial.Workspace);
+            if (repository is not null || workspace is not null)
+                DeploymentPathSafety.RequireSeparate(repository ?? _initial.Repository, workspace ?? _initial.Workspace);
             bool? git = _gitVerification.Checked != _settings.GitVerification ? _gitVerification.Checked : null;
             bool? sync = _stableWorkspaceSync.Checked != _settings.StableWorkspaceSync ? _stableWorkspaceSync.Checked : null;
             bool? extended = _extendedSourceVerification.Checked != _settings.ExtendedSourceVerification ? _extendedSourceVerification.Checked : null;

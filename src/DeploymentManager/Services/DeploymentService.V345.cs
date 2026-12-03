@@ -10,6 +10,7 @@ public sealed partial class DeploymentService
     private static string[] CleanupProtectedPaths(DeploymentProfile profile) =>
         new[] { profile.SourceFolder, profile.ApiProjectPath, profile.WorkspaceRoot, profile.DeploymentRepositoryFolder,
             profile.InstallerCacheFolder, profile.HostingRoot, profile.BackupRoot, profile.DatabaseFilePath,
+            ProjectStorage.Data(profile), profile.ApplicationBackupRoot, profile.RecoveryBackupRoot, profile.DatabaseBackupRoot,
             profile.DatabaseCreationDirectory, profile.DataProtectionKeyRingPath, profile.ReadyPublishFolder }
         .Where(x => !string.IsNullOrWhiteSpace(x)).ToArray();
 

@@ -62,7 +62,8 @@ public sealed partial class DeploymentService
         var source = DeploymentPathSafety.Normalize(selected.SourceFolder);
         var root = DeploymentPathSafety.Normalize(Path.Combine(_appData.Root, "SourceSnapshots", Guid.NewGuid().ToString("N"), "source"));
         DeploymentPathSafety.RequireSeparate(source, root);
-        foreach (var path in new[] { selected.HostingRoot, selected.DeploymentRepositoryFolder, selected.DatabaseFilePath }
+        foreach (var path in new[] { selected.HostingRoot, selected.DeploymentRepositoryFolder, selected.DatabaseFilePath, ProjectStorage.Data(selected),
+            selected.ApplicationBackupRoot, selected.RecoveryBackupRoot, selected.DatabaseBackupRoot }
             .Where(x => !string.IsNullOrWhiteSpace(x))) DeploymentPathSafety.RequireSeparate(root, path);
         void Copy(string from, string to)
         {

@@ -79,6 +79,7 @@ LEFT JOIN sys.database_recovery_status r ON r.database_id=d.database_id;
                     foreach(var protectedTree in new[]{profile.HostingRoot,profile.SourceFolder,profile.ReadyPublishFolder,profile.WorkspaceRoot,
                         profile.DeploymentRepositoryFolder,Path.Combine(profile.DeploymentRoot,"Staging"),
                         Path.Combine(profile.DeploymentRoot,"BuildPackages"),Path.Combine(profile.DeploymentRoot,"Backups"),
+                        profile.ApplicationBackupRoot,profile.DatabaseBackupRoot,profile.RecoveryBackupRoot,
                         RecoveryPointContract.Root(profile),RecoveryPointContract.DrillRoot(profile)}
                         .Where(x=>!string.IsNullOrWhiteSpace(x)))
                         DeploymentPathSafety.RequireSeparate(protectedTree,physical);

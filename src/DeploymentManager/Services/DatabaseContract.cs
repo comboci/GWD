@@ -347,7 +347,7 @@ public static class DatabaseContract
     {
         var full=DeploymentPathSafety.RequireExclusiveLocalTarget(directory);
         if(!Directory.Exists(full))throw new IOException("Choose an existing dedicated database directory. Grant the appropriate SQL service or application identity access; GWD will not grant broad permissions.");
-        foreach(var other in new[]{p.SourceFolder,p.ReadyPublishFolder,p.WorkspaceRoot,p.DeploymentRepositoryFolder,p.HostingRoot,p.BackupRoot}.Where(x=>!string.IsNullOrWhiteSpace(x)))
+        foreach(var other in new[]{p.SourceFolder,p.ReadyPublishFolder,p.WorkspaceRoot,p.DeploymentRepositoryFolder,p.HostingRoot,p.BackupRoot,p.ApplicationBackupRoot,p.RecoveryBackupRoot,p.DatabaseBackupRoot}.Where(x=>!string.IsNullOrWhiteSpace(x)))
             DeploymentPathSafety.RequireSeparate(full,other);
         return full;
     }

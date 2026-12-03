@@ -16,6 +16,7 @@ public sealed partial class DeploymentService
 
     public async Task<string> PrepareTechnologyPackageAsync(DeploymentProfile selection,CancellationToken ct=default)
     {
+        ProjectStorage.Validate(selection);
         var previous = _buildProtection;
         _buildProtection = Protection;
         try { return await PrepareTechnologyPackageCoreAsync(selection, ct); }

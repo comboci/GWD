@@ -27,8 +27,8 @@ public static class SqliteOnlineBackupContract
     private static string ScopedRoot(DeploymentProfile profile,string kind)
     {
         _=RequireSelection(profile);
-        var key=Path.GetFileName(RecoveryPointContract.Root(profile));
-        var root=DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(profile.BackupRoot,kind,key));
+        var key=RecoveryPointContract.ProjectKey(profile);
+        var root=DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(ProjectStorage.DatabaseBase(profile),kind,key));
         RecoveryPointContract.RequireSeparateFromProject(profile,root);
         DeploymentPathSafety.RequireSeparate(root,RecoveryPointContract.Root(profile));
         DeploymentPathSafety.RequireSeparate(root,RecoveryPointContract.DrillRoot(profile));

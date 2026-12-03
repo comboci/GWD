@@ -120,10 +120,11 @@ public sealed partial class WizardForm : Form
     private LocationCheckKey? _verifiedLocation;
     private sealed record LocationCheckKey(string Application, string Hosting, string Deployment, string Backup,
         string Source, string Prepared, string BuildMode, string TargetMode, string Site, string Pool, int Port,
-        string HostHeader, string Layout, bool DefaultSite, string BindingIp, string Authentication, string SiteSelection);
+        string HostHeader, string Layout, bool DefaultSite, string BindingIp, string Authentication, string SiteSelection, string DataRoot, string AppBackup, string RecoveryBackup, string DbBackup, string Repository, string Workspace);
     private LocationCheckKey CurrentLocationKey() => new(_profile.ApplicationName, _profile.HostingRoot, _profile.DeploymentRoot,
         _profile.BackupRoot, _profile.SourceFolder, _profile.ReadyPublishFolder, _profile.BuildMode, _profile.TargetMode,
-        _profile.SiteName, _profile.AppPoolName, _profile.HttpPort, _profile.HostHeader, _profile.DeploymentLayout, _profile.UseDefaultIisWebsite, _profile.IisBindingIp, _profile.IisAuthenticationMode, _profile.IisSiteSelection);
+        _profile.SiteName, _profile.AppPoolName, _profile.HttpPort, _profile.HostHeader, _profile.DeploymentLayout, _profile.UseDefaultIisWebsite, _profile.IisBindingIp, _profile.IisAuthenticationMode, _profile.IisSiteSelection,
+        _profile.PersistentDataRoot, _profile.ApplicationBackupRoot, _profile.RecoveryBackupRoot, _profile.DatabaseBackupRoot, _profile.DeploymentRepositoryFolder, _profile.WorkspaceRoot);
     private sealed record LaterCheckKey(DeploymentProfile Owner, EnvironmentCheckKey Environment, LocationCheckKey Location,
         string SqlFingerprint, string InstallerRoot, string SqlVersion);
     private LaterCheckKey CurrentLaterKey() => new(_profile, CurrentEnvironmentKey(), CurrentLocationKey(),

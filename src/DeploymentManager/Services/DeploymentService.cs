@@ -1091,6 +1091,7 @@ public sealed partial class DeploymentService
 
     public async Task<string> PublishAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
+        ProjectStorage.Validate(profile);
         _buildProtection = _iisAttempt is { IsDisposed: false } && _attemptProtection is not null ? _attemptProtection : ReadProtection();
         _operationManifestDigest = null;
         _v345CreatedStage = null;
@@ -1217,7 +1218,7 @@ public sealed partial class DeploymentService
         var output = Path.Combine(stagingRoot, version);
         trace.Measure("Staging cleanup / create", () =>
         {
-            ValidateDeploymentPaths(profile);
+            ValidateDeploymentPaths(incomingProfile);
             DeploymentPathSafety.Normalize(stagingRoot);
             Directory.CreateDirectory(stagingRoot);
             if (Directory.Exists(output)) throw new IOException("Unique staging path already exists; no content was removed.");
@@ -2365,6 +2366,7 @@ public sealed partial class DeploymentService
 
     public async Task<OfflinePackageValidation> PrepareOfflinePackageAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
+        ProjectStorage.Validate(profile);
         if (NormalizeDependencyMode(profile.DependencyResolutionMode) == "Online")
             return new(true, "Online mode: offline repository preparation skipped.");
         if (NormalizeDependencyMode(profile.DependencyResolutionMode) == "Neutral")
@@ -2753,7 +2755,8 @@ public sealed partial class DeploymentService
         {
             await PrepareLegacyFileBackupRootAsync(profile, GetRollbackRoot(profile), ct);
             var inventory = CaptureRecoveryInventory(target, ct);
-            BackupIntegrity.CopyNewTree(target, rollback, ct, RequirePrivateBackupDirectory);
+            var poolSid = await ResolvePoolSidAsync(profile, ct);
+            BackupIntegrity.CopyNewTree(target, rollback, ct, folder => RequirePrivateRecoveryDirectory(folder, poolSid));
             VerifyRecoveryInventory(rollback, inventory, ct);
             VerifyRecoveryInventory(target, inventory, ct);
             // The sidecar is outside the payload. Incomplete copies never become active
@@ -3560,10 +3563,14 @@ public sealed partial class DeploymentService
     private static string GetRollbackRoot(DeploymentProfile profile)
         => GetApplicationBackupRoot(profile);
 
+    internal static string ApplicationBackupPath(DeploymentProfile profile) =>
+        Path.Combine(ProjectStorage.ApplicationBase(profile), SanitizeFolderName(profile.ApplicationName), "ApplicationBackups");
+
     public static string GetApplicationBackupRoot(DeploymentProfile profile)
-        => DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(
-            DeploymentPathSafety.RequireExclusiveLocalTarget(profile.BackupRoot),
-            SanitizeFolderName(profile.ApplicationName), "ApplicationBackups"));
+    {
+        DeploymentPathSafety.RequireExclusiveLocalTarget(ProjectStorage.ApplicationBase(profile));
+        return DeploymentPathSafety.RequireExclusiveLocalTarget(ApplicationBackupPath(profile));
+    }
 
     private static string CreateUniqueRollbackFolder(DeploymentProfile profile)
     {
@@ -3607,6 +3614,7 @@ public sealed partial class DeploymentService
             var active=await GetSitePhysicalPathAsync(profile,ct);
             if(string.IsNullOrWhiteSpace(active)||!PathsEqual(active,publishFolder))
                 throw new IOException("Classic IIS path changed; no binding or pool reconfiguration permitted.");
+            if (!string.IsNullOrWhiteSpace(profile.PersistentDataRoot)) await GrantPersistentDataAccessAsync(profile, ct);
             _configuredPublishFolder=folder;
             _runner.Report("[IIS] Compatible CLR v4 x64 Integrated pool retained; no Core keyring or database ACL mutation.");
             return;
@@ -3635,12 +3643,7 @@ public sealed partial class DeploymentService
         }
         else
             _runner.Report("[IIS] Existing physical path matches the selected release; no IIS path rewrite.");
-        var dataFolder = Path.Combine(profile.DeploymentRoot, "Data");
-        DeploymentPathSafety.RequireSeparate(profile.HostingRoot, dataFolder);
-        Directory.CreateDirectory(dataFolder);
-        // Do not recursively rewrite ACLs on potentially separate protected
-        // keyrings or other projects' data; use the existing inheritable root grant.
-        await _runner.RunCheckedAsync("icacls.exe", $"\"{dataFolder}\" /grant \"IIS AppPool\\{profile.AppPoolName}:(OI)(CI)M\"", ct: ct);
+        await GrantPersistentDataAccessAsync(profile, ct);
         await ProvisionPersistentKeyringAsync(profile, publishFolder, ct);
         await RequireObservedSiteIdentityAsync(profile,ct);
         var configuredPath=await GetSitePhysicalPathAsync(profile,ct);
@@ -4593,10 +4596,11 @@ public sealed partial class DeploymentService
 
     private static void ValidateDeploymentPaths(DeploymentProfile profile)
     {
+        ProjectStorage.Validate(profile);
         DeploymentPathSafety.RequireApplicationDirectory(profile.HostingRoot);
         var staging = Path.Combine(DeploymentPathSafety.RequireApplicationDirectory(profile.DeploymentRoot), "Staging");
         DeploymentPathSafety.RequireSeparate(profile.HostingRoot, staging);
-        DeploymentPathSafety.RequireSeparate(profile.HostingRoot, Path.Combine(profile.DeploymentRoot, "Data"));
+        DeploymentPathSafety.RequireSeparate(profile.HostingRoot, ProjectStorage.Data(profile));
         // Protect configured and historical backup paths from overlap even
         // when disabled. Check an actual backup volume only when needed.
         var backup = profile.CreateBackupBeforeDeployment &&
@@ -4735,6 +4739,7 @@ public sealed partial class DeploymentService
         var hosting = Path.GetFullPath(profile.HostingRoot);
         var parent = Path.GetDirectoryName(hosting) ?? throw new IOException("Hosting parent is unknown.");
         var baseName = Path.GetFileName(hosting.TrimEnd(Path.DirectorySeparatorChar));
+        ProjectStorage.Validate(profile);
         var candidates = new List<(string Path, string Kind)>();
         if (Directory.Exists(parent))
         {
@@ -4778,7 +4783,13 @@ public sealed partial class DeploymentService
                 "Application backup" => File.Exists(path + ".complete.json"),
                 _ => false
             };
-            bool protectedCandidate = isActive || !verifiedOwnership ||
+            var retainedRoots = new[] { ProjectStorage.Data(profile), profile.SourceFolder, profile.ReadyPublishFolder,
+                profile.WorkspaceRoot, profile.DeploymentRepositoryFolder, profile.InstallerCacheFolder,
+                profile.DataProtectionKeyRingPath, profile.DatabaseFilePath, profile.DatabaseCreationDirectory,
+                profile.DatabaseBackupRoot, profile.RecoveryBackupRoot };
+            bool overlapsData = retainedRoots.Where(x => !string.IsNullOrWhiteSpace(x)).Select(DeploymentPathSafety.Normalize)
+                .Any(root => DeploymentPathSafety.Contains(path, root) || DeploymentPathSafety.Contains(root, path));
+            bool protectedCandidate = overlapsData || isActive || !verifiedOwnership ||
                 item.Kind is "Recovery point (retained)" or "Restore drill (retained)";
             long size = 0;
             if (!isActive)

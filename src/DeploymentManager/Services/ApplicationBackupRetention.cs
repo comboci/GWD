@@ -69,7 +69,7 @@ internal static class ApplicationBackupRetention
         foreach (var ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '-');
         name = name.Trim();
         if (string.IsNullOrWhiteSpace(name) || name is "." or "..") throw new RetainedException("Invalid application backup identity.");
-        return DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(profile.BackupRoot, name, "ApplicationBackups"));
+        return DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(ProjectStorage.ApplicationBase(profile), name, "ApplicationBackups"));
     }
 
     // Called after successful resolution. This only records the request; it does
@@ -275,7 +275,7 @@ internal static class ApplicationBackupRetention
                 foreach (var protectedPath in new[] { profile.SourceFolder, profile.ApiProjectPath, profile.ReadyPublishFolder,
                     profile.HostingRoot, profile.WorkspaceRoot, profile.DeploymentRepositoryFolder, profile.InstallerCacheFolder,
                     profile.DatabaseFilePath, profile.DatabaseCreationDirectory, profile.DataProtectionKeyRingPath,
-                    Path.Combine(profile.DeploymentRoot, "Data") }.Where(x => !string.IsNullOrWhiteSpace(x)))
+                    ProjectStorage.Data(profile), profile.RecoveryBackupRoot, profile.DatabaseBackupRoot }.Where(x => !string.IsNullOrWhiteSpace(x)))
                     DeploymentPathSafety.RequireSeparate(job.Folder, protectedPath);
                 if (Same(profile.ApplicationName, job.Project) && Same(profile.SiteName, job.Site) && Same(profile.AppPoolName, job.Pool) &&
                     profile.TargetMode == "Local Server" && SamePath(profile.HostingRoot, job.Target)) matches.Add(profile);

@@ -414,8 +414,9 @@ internal static class CliApplication
     private static async Task<Validation> ValidateAsync(DeploymentProfile profile, bool requireAdministrator, bool requireIisSite)
     {
         var errors = new List<string>();
-        var data = new Dictionary<string, object?> { ["sourcePath"] = profile.SourceFolder, ["apiProjectPath"] = profile.ApiProjectPath, ["targetPath"] = profile.HostingRoot, ["siteName"] = profile.SiteName, ["backupRoot"] = profile.BackupRoot };
+        var data = new Dictionary<string, object?> { ["sourcePath"] = profile.SourceFolder, ["apiProjectPath"] = profile.ApiProjectPath, ["targetPath"] = profile.HostingRoot, ["siteName"] = profile.SiteName, ["backupRoot"] = ProjectStorage.ApplicationBase(profile) };
         if (requireAdministrator && !IsAdministrator()) return new(false, 8, ["Administrator access is required."], data);
+        try { ProjectStorage.Validate(profile); } catch (Exception ex) { errors.Add(ex.Message); }
         if (!Directory.Exists(profile.SourceFolder)) errors.Add("Source folder was not found.");
         if (!File.Exists(profile.ApiProjectPath)) errors.Add("Backend project file was not found.");
         var appcmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "inetsrv", "appcmd.exe");
@@ -443,9 +444,9 @@ internal static class CliApplication
         }
         data["sourceFreeBytes"] = FreeBytes(profile.SourceFolder);
         data["targetFreeBytes"] = FreeBytes(Path.GetPathRoot(profile.HostingRoot) ?? profile.HostingRoot);
-        data["backupFreeBytes"] = FreeBytes(Path.GetPathRoot(profile.BackupRoot) ?? profile.BackupRoot);
+        data["backupFreeBytes"] = FreeBytes(ProjectStorage.ApplicationBase(profile));
         if ((long)data["targetFreeBytes"]! < 1_073_741_824L) errors.Add("Less than 1 GB is free on the target drive.");
-        if ((long)data["backupFreeBytes"]! < 1_073_741_824L) errors.Add("Less than 1 GB is free on the backup drive.");
+        if (profile.CreateBackupBeforeDeployment && (long)data["backupFreeBytes"]! < 1_073_741_824L) errors.Add("Less than 1 GB is free on the backup drive.");
         if (errors.Count == 0) return new(true, 0, errors, data);
         var notFound = errors.Any(x => x.Contains("not found", StringComparison.OrdinalIgnoreCase));
         return new(false, notFound ? 9 : 2, errors, data);
@@ -503,7 +504,7 @@ internal static class CliApplication
     {
         // Include valid historical CLI backups alongside shared-engine backups.
         // Neither recovery points nor database backups are application releases.
-        var root = ProjectBackupRoot(profile);
+        var root = string.IsNullOrWhiteSpace(profile.BackupRoot) ? string.Empty : ProjectBackupRoot(profile);
         var previousEngineRoot = Path.Combine(profile.DeploymentRoot, "Backups", SafeName(profile.ApplicationName));
         return new[] { root, DeploymentService.GetApplicationBackupRoot(profile), previousEngineRoot }
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -569,7 +570,7 @@ internal static class CliApplication
     private static string SafeName(string value) { foreach (var c in Path.GetInvalidFileNameChars()) value = value.Replace(c, '-'); return value.Trim(); }
     private static string? DetectVersion(string folder) { try { var state = Path.Combine(folder, ".smart-deploy-state.json"); if (File.Exists(state)) { using var doc = JsonDocument.Parse(File.ReadAllText(state)); if (doc.RootElement.TryGetProperty("SourceVersion", out var v)) return v.GetString(); if (doc.RootElement.TryGetProperty("sourceVersion", out v)) return v.GetString(); } var dll = Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*.dll", SearchOption.TopDirectoryOnly).FirstOrDefault() : null; return dll is null ? null : FileVersionInfo.GetVersionInfo(dll).FileVersion; } catch { return null; } }
     private static string Redact(string text) => SecretRedactor.Redact(text);
-    private static Dictionary<string, object?> PublicProfile(DeploymentProfile p) => new() { ["name"] = p.ApplicationName, ["sourcePath"] = p.SourceFolder, ["apiProjectPath"] = p.ApiProjectPath, ["siteName"] = p.SiteName, ["appPoolName"] = p.AppPoolName, ["targetPath"] = p.HostingRoot, ["bindingIp"] = p.IisBindingIp, ["hostHeader"] = p.HostHeader, ["authentication"] = p.IisAuthenticationMode, ["healthUrl"] = $"http://{IisEndpoint.DisplayHost(p)}:{p.HttpPort}/{p.HealthPath.TrimStart('/')}", ["backupRoot"] = p.BackupRoot, ["dependencyMode"] = p.DependencyResolutionMode, ["workspaceRoot"] = p.WorkspaceRoot, ["preserveProductionFiles"] = p.PreserveProductionFiles };
+    private static Dictionary<string, object?> PublicProfile(DeploymentProfile p) => new() { ["name"] = p.ApplicationName, ["sourcePath"] = p.SourceFolder, ["apiProjectPath"] = p.ApiProjectPath, ["siteName"] = p.SiteName, ["appPoolName"] = p.AppPoolName, ["targetPath"] = p.HostingRoot, ["bindingIp"] = p.IisBindingIp, ["hostHeader"] = p.HostHeader, ["authentication"] = p.IisAuthenticationMode, ["healthUrl"] = $"http://{IisEndpoint.DisplayHost(p)}:{p.HttpPort}/{p.HealthPath.TrimStart('/')}", ["backupRoot"] = ProjectStorage.ApplicationBase(p), ["persistentDataRoot"] = ProjectStorage.Data(p), ["recoveryBackupRoot"] = ProjectStorage.RecoveryBase(p), ["databaseBackupRoot"] = ProjectStorage.DatabaseBase(p), ["dependencyMode"] = p.DependencyResolutionMode, ["workspaceRoot"] = p.WorkspaceRoot, ["preserveProductionFiles"] = p.PreserveProductionFiles };
 
     private static string HelpText() => """
 Deployment Manager CLI V{VERSION}

@@ -79,7 +79,7 @@ public sealed partial class WizardForm
                     "",
                     "Active project: " + (scope.Project is null ? "Not selected" : Value(_profile.ApplicationName)),
                     "GWD version: " + ProductInfo.DisplayVersion,
-                    "Build mode: " + Value(_profile.BuildMode),
+                    "Build mode: " + Value(GenericWeb.DeploymentManager.Models.BuildDependencyModes.DisplayMode(_profile.BuildMode)),
                     "Target: " + Value(scope.Mode) + (string.IsNullOrWhiteSpace(scope.Host) ? "" : " / " + Value(scope.Host)),
                     "",
                     "IIS: " + (health?.IisCheckedAt is null ? "Not Verified" :

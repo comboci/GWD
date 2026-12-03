@@ -45,10 +45,9 @@ public sealed partial class WizardForm
             AddRow(grid, caption, choice);
             return choice;
         }
-        var local = Pick("Fast Local Test", _dependencyModes.FastLocalTest);
+        var local = Pick("Compile Only", _dependencyModes.FastLocalTest);
         var fast = Pick("Fast IIS Update", _dependencyModes.FastIisUpdate);
         var full = Pick("Full IIS Deploy", _dependencyModes.FullIisDeploy);
-        var visual = Pick("Visual Studio Prepared", _dependencyModes.VisualStudioPrepared);
         AddRow(grid, "Prepared IIS Publish", new Label { Text = "Not applicable — no restore/build", AutoSize = true });
         AddRow(grid, "Behavior", new Label { AutoSize = true, MaximumSize = new Size(460, 0),
             Text = "Offline Only: no Internet restore. Hybrid: cache first, Internet if needed. Online: standard restore. Neutral: project/toolchain settings, no forced GWD cache or feed. Fast artifact reuse still requires Offline Only." });
@@ -58,7 +57,7 @@ public sealed partial class WizardForm
         var save = new Button { Text = "Save policies", AutoSize = true, DialogResult = DialogResult.OK };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
         var defaults = new Button { Text = "Restore defaults", AutoSize = true };
-        defaults.Click += (_, _) => { var factory = new BuildDependencyModes(); local.SelectedItem = factory.FastLocalTest; fast.SelectedItem = factory.FastIisUpdate; full.SelectedItem = factory.FullIisDeploy; visual.SelectedItem = factory.VisualStudioPrepared; };
+        defaults.Click += (_, _) => { var factory = new BuildDependencyModes(); local.SelectedItem = factory.FastLocalTest; fast.SelectedItem = factory.FastIisUpdate; full.SelectedItem = factory.FullIisDeploy; };
         actions.Controls.AddRange(new Control[] { save, cancel, defaults });
         layout.Controls.Add(scroll, 0, 0);
         layout.Controls.Add(actions, 0, 1);
@@ -66,7 +65,7 @@ public sealed partial class WizardForm
         form.AcceptButton = save; form.CancelButton = cancel;
         GwdUi.StyleTree(form);
         if (form.ShowDialog(this) != DialogResult.OK || !CanNavigateInteractively()) return;
-        var selected = new BuildDependencyModes(local.Text, fast.Text, full.Text, visual.Text).Normalized();
+        var selected = new BuildDependencyModes(local.Text, fast.Text, full.Text, _dependencyModes.VisualStudioPrepared).Normalized();
         _pageActionRunning = true;
         try
         {
@@ -162,7 +161,7 @@ public sealed partial class WizardForm
         var initialMode = _profile.DependencyResolutionMode;
         CancellationTokenSource? active = null;
         AddRow(grid, "Selected source", source);
-        AddRow(grid, "Build mode", new Label { Text = _profile.BuildMode, AutoSize = true });
+        AddRow(grid, "Build mode", new Label { Text = BuildDependencyModes.DisplayMode(_profile.BuildMode), AutoSize = true });
         AddRow(grid, "Dependency mode", mode);
         AddRow(grid, "Mode policy", new Label { AutoSize = true, MaximumSize = new Size(640, 0),
             Text = "Read-only project policy. Edit the override on Project Source and defaults in File > Settings. Offline Only never falls back to the Internet." });

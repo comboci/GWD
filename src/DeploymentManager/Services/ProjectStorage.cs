@@ -38,55 +38,79 @@ public static class ProjectStorage
         }
     }
 
+    private static bool IsSeparateWorkspaceInRepository(string repository, string workspace)
+    {
+        if (string.Equals(repository, workspace, StringComparison.OrdinalIgnoreCase) ||
+            !DeploymentPathSafety.Contains(repository, workspace)) return false;
+        var first = Path.GetRelativePath(repository, workspace).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
+        // Keep in sync with AppDataService repository layout and build/dependency cache writers.
+        if (new[] { "NuGet", "DotNet", "Node", "Tools", "Installers", "Cache", "Scripts", "Config", "Projects", "BuildState" }
+            .Contains(first, StringComparer.OrdinalIgnoreCase)) return false;
+        return !first.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+            !first.EndsWith(".msi", StringComparison.OrdinalIgnoreCase) &&
+            !first.StartsWith(".gwd-download-", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static void Validate(DeploymentProfile p)
     {
-        if (string.IsNullOrWhiteSpace(p.DeploymentRoot) || string.IsNullOrWhiteSpace(p.DeploymentRepositoryFolder) ||
-            string.IsNullOrWhiteSpace(p.WorkspaceRoot))
-            throw new IOException("Choose a deployment work root, dependency repository and stable workspace.");
+        if (string.IsNullOrWhiteSpace(p.DeploymentRoot) || string.IsNullOrWhiteSpace(p.DeploymentRepositoryFolder))
+            throw new IOException("Choose a deployment work root and dependency repository.");
+        // A workspace is required by the workspace lease only when synchronization is actually selected.
         // Only requested backups require a configured destination. Existing
         // configured paths stay reserved below, even when automatic backup is OFF.
-        if (p.CreateBackupBeforeDeployment && string.IsNullOrWhiteSpace(ApplicationBase(p)))
+        if (p.BuildMode != "Fast Local Test" && p.CreateBackupBeforeDeployment && string.IsNullOrWhiteSpace(ApplicationBase(p)))
             throw new IOException("Choose an application backup root before enabling application backup.");
-        var roots = new List<string>();
-        void Reserve(string path)
+        var roots = new List<(string Role, string Path)>();
+        void Reserve(string path, string role)
         {
             if (string.IsNullOrWhiteSpace(path)) return;
             var full = DeploymentPathSafety.RequireApplicationDirectory(path);
             foreach (var other in roots)
-                if (DeploymentPathSafety.Contains(other, full) || DeploymentPathSafety.Contains(full, other))
-                    throw new IOException($"Storage folders overlap: {full} and {other}. Choose separate directories in Project Settings.");
-            roots.Add(full);
+            {
+                if (!DeploymentPathSafety.Contains(other.Path, full) && !DeploymentPathSafety.Contains(full, other.Path)) continue;
+                // The repository is a container for independent owned cache subtrees.
+                // A dedicated workspace below it is allowed only outside all reserved cache folders.
+                if (role == "Stable workspace" && other.Role == "Dependency repository" &&
+                    IsSeparateWorkspaceInRepository(other.Path, full)) continue;
+                throw new IOException($"Storage folders overlap: {role} ({full}) and {other.Role} ({other.Path}). Choose separate directories in Project Settings.");
+            }
+            roots.Add((role, full));
         }
-        Reserve(p.SourceFolder);
-        Reserve(p.HostingRoot);
-        Reserve(p.DeploymentRepositoryFolder);
-        Reserve(p.WorkspaceRoot);
-        Reserve(Data(p));
-        foreach (var path in BackupLocations(p)) Reserve(path);
+        Reserve(p.SourceFolder, "Source");
+        Reserve(p.HostingRoot, "Hosting");
+        Reserve(p.DeploymentRepositoryFolder, "Dependency repository");
+        Reserve(p.WorkspaceRoot, "Stable workspace");
+        Reserve(Data(p), "Persistent data");
+        foreach (var path in BackupLocations(p)) Reserve(path, "Backup storage");
         var packages = Path.Combine(p.DeploymentRoot, "BuildPackages");
         var ready = p.ReadyPublishFolder;
         if (!string.IsNullOrWhiteSpace(ready))
         {
             foreach (var root in roots)
             {
-                if (!string.IsNullOrWhiteSpace(p.SourceFolder) &&
-                    root.Equals(DeploymentPathSafety.Normalize(p.SourceFolder), StringComparison.OrdinalIgnoreCase)) continue;
-                DeploymentPathSafety.RequireSeparate(root, ready);
+                if (root.Role == "Source") continue;
+                DeploymentPathSafety.RequireSeparate(root.Path, ready);
             }
             DeploymentPathSafety.RequireSeparate(Path.Combine(p.DeploymentRoot, "Staging"), ready);
             DeploymentPathSafety.RequireSeparate(Path.Combine(p.DeploymentRoot, "Backups"), ready);
         }
-        Reserve(Path.Combine(p.DeploymentRoot, "Staging"));
-        Reserve(packages);
-        Reserve(Path.Combine(p.DeploymentRoot, "PreviousDeployments"));
-        Reserve(Path.Combine(p.DeploymentRoot, "Backups"));
+        Reserve(Path.Combine(p.DeploymentRoot, "Staging"), "Staging");
+        Reserve(packages, "Build packages");
+        Reserve(Path.Combine(p.DeploymentRoot, "PreviousDeployments"), "Previous deployments");
+        Reserve(Path.Combine(p.DeploymentRoot, "Backups"), "Deployment backups");
         if (!string.IsNullOrWhiteSpace(p.InstallerCacheFolder))
         {
             var cache = DeploymentPathSafety.RequireApplicationDirectory(p.InstallerCacheFolder);
             var repo = string.IsNullOrWhiteSpace(p.DeploymentRepositoryFolder) ? null : DeploymentPathSafety.Normalize(p.DeploymentRepositoryFolder);
             foreach (var root in roots)
-                if (!root.Equals(repo, StringComparison.OrdinalIgnoreCase) || !DeploymentPathSafety.Contains(root, cache))
-                    DeploymentPathSafety.RequireSeparate(root, cache);
+            {
+                if (root.Role == "Dependency repository" && DeploymentPathSafety.Contains(root.Path, cache)) continue;
+                // Legacy installer cache at the repository root writes named top-level installer files,
+                // not workspace subdirectories; the dedicated-workspace predicate excludes those names.
+                if (root.Role == "Stable workspace" && string.Equals(cache, repo, StringComparison.OrdinalIgnoreCase) &&
+                    IsSeparateWorkspaceInRepository(cache, root.Path)) continue;
+                DeploymentPathSafety.RequireSeparate(root.Path, cache);
+            }
         }
         foreach (var backup in BackupLocations(p))
             foreach (var path in new[] { p.DatabaseFilePath, p.DatabaseCreationDirectory, p.DataProtectionKeyRingPath, p.InstallerCacheFolder })

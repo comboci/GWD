@@ -29,7 +29,9 @@ public sealed partial class WizardForm
         !_dependencySyncRunning && !_navigationInProgress && !_pageActionRunning;
 
     private bool IsRemoteTarget => string.Equals(_profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase);
-    private bool StageApplicable(int index) => (index != 1 || IsRemoteTarget) &&
+    private bool StageApplicable(int index) =>
+        (_profile.BuildMode != "Fast Local Test" || index is not (1 or 3 or 5 or 6)) &&
+        (index != 1 || IsRemoteTarget) &&
         (index != 5 || _databaseStageRequested || _pageIndex == 5 || _profile.DatabaseMode != Services.DatabaseContract.None);
     private int VisibleStageCount => StageOrder.Count(StageApplicable);
     private int VisibleStageNumber(int index) => StageOrder.Take(StagePosition(index)+1).Count(StageApplicable);
@@ -42,7 +44,7 @@ public sealed partial class WizardForm
 
     private void OpenDatabaseStage()
     {
-        if (!CanNavigateInteractively() || !EnsureNavigationSourceReadiness()) return;
+        if (_profile.BuildMode == "Fast Local Test" || !CanNavigateInteractively() || !EnsureNavigationSourceReadiness()) return;
         _databaseStageRequested = true;
         ShowPage(5);
     }

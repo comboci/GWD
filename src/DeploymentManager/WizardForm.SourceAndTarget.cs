@@ -16,7 +16,7 @@ public sealed partial class WizardForm
     private void BuildProjectSourcePage()
     {
         _pageTitle.Text = "Select project source";
-        _pageDescription.Text = "Choose the incoming source and build mode. Source preflight runs automatically. Persistent repository, workspace and offline actions are in the Dependencies menu." ;
+        _pageDescription.Text = "Choose the incoming source and build mode. Project detection runs automatically. Persistent repository, workspace and offline actions are in the Dependencies menu." ;
         var view = new UI.Pages.DeploymentSourceView(_profile.SourceFolder, _sourceLocked, _profile.ApplicationName,
             _profile.DatabaseName, _profile.BuildMode, NormalizeDependencyMode(_profile.DependencyResolutionMode),
             _profile.ReadyPublishFolder, _profile.TargetMode, _profile.DatabaseMode);
@@ -99,8 +99,6 @@ public sealed partial class WizardForm
         var preparedPublish = view.PreparedPublish;
         var browsePreparedPublish = view.BrowsePreparedPublish;
         var preparedValidation = view.PreparedValidation;
-        var sourceTestResult = view.SourceTestResult;
-        var recheckSource = view.RecheckSource;
         _lockSourceAction = lockSource;
         _content.Controls.Add(view);
         view.OpenDependencies.Click += (_, _) => OpenDependencyCenter();
@@ -277,7 +275,6 @@ public sealed partial class WizardForm
             if (acceptedStamp != Interlocked.Read(ref changeStamp)) InvalidateNavigationSourceReadiness();
         };
 
-        TechnologyPackagePlan? acceptedPackagePlan = null;
         void RunSourcePreflight(bool preserveIdentity = true, bool followWithEnvironment = true)
         {
             StopSourcePreflight();
@@ -290,9 +287,7 @@ public sealed partial class WizardForm
             if(prepared||!preserveIdentity)SetStartupChoices(null);
             var input = prepared ? selectedPrepared : selectedSource;
             targetMode.Enabled=true;
-            acceptedPackagePlan = null;
             _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
-            view.PrepareVerifiedPackage.Enabled = false;
             var expected = (App: app.Text, Site: _profile.SiteName, Pool: _profile.AppPoolName);
             preparedPublish.Enabled = browsePreparedPublish.Enabled = prepared;
             view.SetPreparedMode(prepared);
@@ -317,15 +312,11 @@ public sealed partial class WizardForm
             if (input.Length == 0)
             {
                 view.SetTechnology(null);
-                sourceTestResult.Text = "Waiting for a source or prepared publish folder...";
-                sourceTestResult.ForeColor = Color.DimGray;
                 return;
             }
             var request = new CancellationTokenSource();
             sourcePreflightCts = request;
             var generation = sourcePreflightGeneration;
-            sourceTestResult.Text = "Running source preflight checks...";
-            sourceTestResult.ForeColor = Color.RoyalBlue;
             _ = RunSourceTestsAsync();
 
             bool Current() => !request.IsCancellationRequested && generation == sourcePreflightGeneration &&
@@ -380,20 +371,14 @@ public sealed partial class WizardForm
                         if (_profile.AppPoolName == expected.Pool && string.IsNullOrWhiteSpace(_profile.AppPoolName)) _profile.AppPoolName = simple + "Pool";
                         // A database name must come from an actual connection/manifest or user selection, not the app name.
                     }
-                    // Preserve preflight findings and readiness, but don't duplicate the source,
-                    // startup and technology fields. Database evidence remains available on its row.
-                    var displayLines = result.Lines.Where(line =>
-                        !line.StartsWith("Detected application root:", StringComparison.OrdinalIgnoreCase) &&
-                        !line.StartsWith("Detected source root:", StringComparison.OrdinalIgnoreCase) &&
-                        !line.StartsWith("Detected web project:", StringComparison.OrdinalIgnoreCase) &&
-                        !line.StartsWith("Detected technology:", StringComparison.OrdinalIgnoreCase) &&
-                        !line.StartsWith("Technology:", StringComparison.OrdinalIgnoreCase));
-                    sourceTestResult.Text = string.Join(Environment.NewLine, displayLines);
-                    sourceTestResult.ForeColor = result.Failures == 0 ? Color.ForestGreen : Color.Firebrick;
+                    if (!result.Ready)
+                    {
+                        var issue = SecretRedactor.Redact(result.Detail);
+                        view.SetSourceIssue(issue);
+                        AppendLog("[SOURCE] " + issue);
+                    }
                     acceptedStamp = scannedStamp;
                     RememberNavigationSourceReadiness(prepared, input, result.Ready);
-                    if(!prepared)acceptedPackagePlan=result.PackagePlan;
-                    view.PrepareVerifiedPackage.Enabled=acceptedPackagePlan?.CanPrepare==true;
                     UpdateNavigationState();
                     if (!prepared) AppendLog($"Source preflight completed: {Math.Max(0, result.Lines.Length - result.Failures)} passed, {result.Failures} failed.");
                     if (followWithEnvironment && result.Ready && Current())
@@ -407,8 +392,8 @@ public sealed partial class WizardForm
                     // A failed inspection cannot permit generic deployment.
                     view.SetTechnology(null);
                     ShowDatabaseStatus("Source preflight failed; database selection is not verified.", "Detection failed — not verified");
-                    sourceTestResult.Text = "FAIL — " + SecretRedactor.Redact(ex.Message);
-                    sourceTestResult.ForeColor = Color.Firebrick;
+                    view.SetSourceIssue(SecretRedactor.Redact(ex.Message));
+                    AppendLog("[SOURCE] Detection failed: " + SecretRedactor.Redact(ex.Message));
                     RememberNavigationSourceReadiness(prepared, input, false);
                     UpdateNavigationState();
                 }
@@ -533,11 +518,11 @@ public sealed partial class WizardForm
         // Database name is only a detected, read-only summary on this page.
         void RefreshModeMeaning() => modeMeaning.Text = _profile.BuildMode switch
         {
-            "Fast Local Test" => "Compile/test only. The IIS website is NOT updated, so the browser can still show the previously hosted version.",
+            "Fast Local Test" => "Compile Only: standard build without Publish, IIS deployment or database preparation.",
             "Fast IIS Update" => "Uses a verified successful staging artifact for unchanged inputs; frontend-only builds require an explicit independent frontend contract. Otherwise performs a fresh full publish. Health and rollback behavior follows the selected protection settings and deployment path.",
             "Full IIS Deploy" => "Complete publish and IIS deployment. Health and rollback behavior follows the selected protection settings and deployment path.",
             "Prepared IIS Publish" => "Direct deploy of an already-built IIS publish. npm, frontend build, dotnet restore/build/publish and dependency sync are bypassed.",
-            _ => "Uses the selected prepared-source/publish workflow."
+            _ => "Choose a supported build mode."
         };
         targetMode.SelectedIndexChanged += (_, _) =>
         {
@@ -552,42 +537,14 @@ public sealed partial class WizardForm
             _sql.Connections.Invalidate(_profile, "Deployment target changed");
             UpdateNavigationState();
         };
-        buildMode.SelectedIndexChanged += (_, _) => { SelectBuildMode(buildMode.SelectedItem?.ToString() ?? "Fast Local Test"); InvalidateEnvironmentEvidence(); RefreshModeMeaning(); InvalidateDependencyReadiness("Build mode changed; dependency readiness must be rechecked if required."); if (_profile.BuildMode == "Prepared IIS Publish") CommitAndValidatePreparedPublish(); else RunSourcePreflight(); };
-        // Package preparation belongs to Project Source. Only trusted, fresh source
-        // evidence enables it. A verified package is not a successful deployment.
-        view.PrepareVerifiedPackage.Click += async (_, _) =>
+        buildMode.SelectedIndexChanged += (_, _) =>
         {
-            if (!CanNavigateInteractively() || !presenterFresh() || _profile.BuildMode == "Prepared IIS Publish" ||
-                acceptedPackagePlan?.CanPrepare != true) return;
-            if (MessageBox.Show(this,
-                "Prepare a technology package from the selected source using the current dependency policy? Project build scripts run with your account permissions. IIS and databases are not deployed.",
-                "Confirm source build", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            var key = NavigationSourceKey();
-            var owner = _profile;
-            var snapshot = owner.SnapshotForHealth();
-            _v345CleanupCancellation?.Cancel();
-            var prepared = false;
-            await BusyAsync(view.PrepareVerifiedPackage, async () =>
-            {
-                using var operation = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, CancellationToken.None);
-                var package = await Task.Run(() => _deployment.PrepareTechnologyPackageAsync(snapshot));
-                if (IsDisposed || Disposing) return;
-                prepared = true;
-                AppendLog("[SOURCE][PACKAGE] Technology package prepared (not deployed): " + package);
-                if (view.IsDisposed || view.Disposing || !ReferenceEquals(owner, _profile) || key != NavigationSourceKey() || !presenterFresh()) return;
-                sourceTestResult.Text = "Package prepared (NOT DEPLOYED): " + package;
-                sourceTestResult.ForeColor = Color.ForestGreen;
-            });
-            if (!view.IsDisposed && !view.Disposing)
-                view.PrepareVerifiedPackage.Enabled = presenterFresh() && acceptedPackagePlan?.CanPrepare == true;
-            if (prepared) QueueCleanupAfterSuccess();
-        };
-        recheckSource.Click += (_, _) =>
-        {
-            if (!CanNavigateInteractively()) return;
-            InvalidateNavigationSourceReadiness();
+            if (buildMode.SelectedItem is not string selected || !BuildDependencyModes.IsSelectableMode(selected)) return;
+            SelectBuildMode(selected);
             InvalidateEnvironmentEvidence();
-            RunSourcePreflight();
+            RefreshModeMeaning();
+            InvalidateDependencyReadiness("Build mode changed; dependency readiness must be rechecked if required.");
+            if (_profile.BuildMode == "Prepared IIS Publish") CommitAndValidatePreparedPublish(); else RunSourcePreflight();
         };
         RefreshModeMeaning();
         RefreshDependencySummary();

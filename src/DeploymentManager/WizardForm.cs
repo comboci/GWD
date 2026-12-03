@@ -76,9 +76,8 @@ public sealed partial class WizardForm : Form
     private bool BrowserWorkflow => _standardBuildStrategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild;
     private bool ClassicWorkflow => _standardBuildStrategy is TechnologyBuildStrategy.ClassicMsBuild or TechnologyBuildStrategy.ClassicWebSiteCompiler;
     private bool UsesModernDotNet => !BrowserWorkflow&&!ClassicWorkflow;
-    private bool StandardModeAllowed => UsesModernDotNet||
-        (BrowserWorkflow&&_profile.BuildMode is ("Fast Local Test" or "Full IIS Deploy" or "Fast IIS Update"))||
-        (ClassicWorkflow&&_profile.BuildMode is ("Fast Local Test" or "Full IIS Deploy" or "Fast IIS Update"));
+    private bool StandardModeAllowed => BuildDependencyModes.IsSelectableMode(_profile.BuildMode) &&
+        (UsesModernDotNet || _profile.BuildMode is ("Fast Local Test" or "Full IIS Deploy" or "Fast IIS Update"));
     private bool BrowserDatabaseAllowed => !BrowserWorkflow||_profile.BuildMode=="Fast Local Test"||_profile.DatabaseMode==DatabaseContract.None;
     private bool ClassicDatabaseAllowed => !ClassicWorkflow||_profile.BuildMode=="Fast Local Test"||
         !DatabaseContract.NeedsSql(_profile)||(_profile.UseWindowsAuthentication&&SqlServerService.LocalSaRecoveryInstance(_profile.SqlInstance) is not null);
@@ -1038,7 +1037,7 @@ public sealed partial class WizardForm : Form
         {
             var cancelling = _deploymentCts?.IsCancellationRequested == true;
             _next.Enabled = !cancelling && !_deploymentCancelConfirmationOpen;
-            _next.Text = cancelling ? "Cancelling..." : "Cancel Deploy";
+            _next.Text = cancelling ? "Cancelling..." : localOnly ? "Cancel Compile" : "Cancel Deploy";
         }
         else
         {
@@ -1057,7 +1056,7 @@ public sealed partial class WizardForm : Form
         if (_pageIndex == _steps.Length - 1 && !_operationRunning && !_autoDeployRunning)
         {
             _next.Enabled = CanNavigateInteractively();
-            _next.Text = ProjectProfileSaved ? "Deploy" : "Save Project Profile";
+            _next.Text = ProjectProfileSaved ? (localOnly ? "Compile" : "Deploy") : "Save Project Profile";
         }
         var canNavigate = CanNavigateInteractively();
         // The active operation owns the mutable profile. Freeze page inputs,
@@ -1091,7 +1090,7 @@ public sealed partial class WizardForm : Form
         return EnsureNavigationSourceReadiness();
     }
 
-    private bool CanAutoDeployStart() => StandardModeAllowed && TechnologyDatabaseAllowed && _profile.DatabaseMode != DatabaseContract.Unknown && EnsureNavigationSourceReadiness();
+    private bool CanAutoDeployStart() => StandardModeAllowed && TechnologyDatabaseAllowed && (_profile.BuildMode == "Fast Local Test" || _profile.DatabaseMode != DatabaseContract.Unknown) && EnsureNavigationSourceReadiness();
 
     private static string NormalizeDependencyMode(string? mode)
     {
@@ -1472,7 +1471,7 @@ public sealed partial class WizardForm : Form
             (_profile.BuildMode == "Prepared IIS Publish" || !UsesModernDotNet || !string.IsNullOrWhiteSpace(_profile.ApiProjectPath)))
         {
             ValidateSourceIdentity();
-            if (!IsRemoteTarget) ValidateTargetIdentity();
+            if (!IsRemoteTarget && _profile.BuildMode != "Fast Local Test") ValidateTargetIdentity();
             AppendLog("[AUTO-VERIFY][REUSE] Current source preview accepted for navigation.");
             return;
         }
@@ -1488,6 +1487,7 @@ public sealed partial class WizardForm : Form
     private void ValidateSourceIdentity()
     {
         if (string.IsNullOrWhiteSpace(_profile.ApplicationName)) throw new InvalidOperationException("Application name is required.");
+        if (_profile.BuildMode == "Fast Local Test") return;
         if (string.IsNullOrWhiteSpace(_profile.SiteName)) throw new InvalidOperationException("IIS site name is required.");
         if (string.IsNullOrWhiteSpace(_profile.AppPoolName)) throw new InvalidOperationException("Application pool name is required.");
         // Project identity belongs to the project profile, never global defaults.
@@ -1498,9 +1498,10 @@ public sealed partial class WizardForm : Form
 
     private async Task ValidateTargetPageCore(CancellationToken ct, bool validateTarget, bool requireDatabase)
     {
-        if (requireDatabase) ValidateProjectIdentity(); else ValidateSourceIdentity();
-        if (validateTarget) ValidateTargetIdentity();
         var mode = _profile.BuildMode;
+        if (!BuildDependencyModes.IsSelectableMode(mode)) throw new InvalidOperationException("Choose a supported build mode on Project Source.");
+        if (requireDatabase && mode != "Fast Local Test") ValidateProjectIdentity(); else ValidateSourceIdentity();
+        if (validateTarget && mode != "Fast Local Test") ValidateTargetIdentity();
         var source = _profile.SourceFolder;
         var publish = _profile.ReadyPublishFolder;
         var validated = await Task.Run(() =>
@@ -2134,17 +2135,15 @@ public sealed partial class WizardForm : Form
         if(!StandardModeAllowed||!TechnologyDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible. Classic SQL requires existing local Windows Authentication.");
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
-        if (!isFastLocalTest && (_profile.UseDefaultIisWebsite ||
-            !_profile.CreateBackupBeforeDeployment || !(_appData.GetSettings().KeepPreviousDeployment || _profile.KeepPreviousDeploymentForRollback)))
+        // Optional protections being OFF are an accepted project choice, not a reason to interrupt Deploy.
+        // Validate storage before recording an attempted deployment or entering recovery handling.
+        var storageProfile = _profile.SnapshotForHealth();
+        await Task.Run(() => ProjectStorage.Validate(storageProfile));
+        if (!isFastLocalTest && _profile.UseDefaultIisWebsite)
         {
-            var settings = _appData.GetSettings();
-            var recovery = settings.IsReadOnlyFallback ? "UNKNOWN (settings unreadable)" : settings.AutomaticRecoveryBackup ? "ENABLED" : "DISABLED";
-            var protection = $"Application backup: {(_profile.CreateBackupBeforeDeployment ? "ENABLED" : "DISABLED")}; Automatic recovery backup (application/database): {recovery}; Keep previous deployment: {(settings.KeepPreviousDeployment || _profile.KeepPreviousDeploymentForRollback ? "ENABLED" : "DISABLED")}; Automatic rollback: {(settings.AutomaticRollback ? "ENABLED" : "DISABLED")}. Database data is never overwritten automatically. ";
-            if (!settings.AutomaticRollback) protection += "Without automatic rollback, a failed deployment may require manual recovery. ";
-            if (_profile.UseDefaultIisWebsite) protection += "\r\n\r\n" +
-                @"Default website: C:\inetpub\wwwroot, port 80. Confirm that the folder is dedicated to this application. Other site bindings are not taken over automatically. Persistent database/data are not deleted.";
-            if (MessageBox.Show(this, protection + "\r\n\r\nContinue with this deployment?", "Confirm deployment",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (MessageBox.Show(this,
+                @"Default website: C:\inetpub\wwwroot, port 80. Confirm that the folder is dedicated to this application. Other site bindings are not taken over automatically. Persistent database/data are not deleted.",
+                "Confirm default IIS target", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         }
         if(!isFastLocalTest&&ClassicWorkflow&&_profile.DatabaseMode!=DatabaseContract.None)
         {
@@ -2253,7 +2252,7 @@ public sealed partial class WizardForm : Form
                 previousSitePath = await Task.Run(() => _deployment.GetSitePhysicalPathAsync(_profile, ct));
                 await Task.Run(() => _deployment.ValidatePreviousPayloadBackupPolicy(_profile, previousSitePath), ct);
             }
-            AppendLog($"Starting deployment. Target mode: {_profile.TargetMode}; Build mode: {_profile.BuildMode}; Dependency mode: {_profile.DependencyResolutionMode}; Offline build: {_profile.OfflineBuild}");
+            AppendLog($"Starting deployment. Target mode: {_profile.TargetMode}; Build mode: {BuildDependencyModes.DisplayMode(_profile.BuildMode)}; Dependency mode: {_profile.DependencyResolutionMode}; Offline build: {_profile.OfflineBuild}");
             if (!isFastLocalTest && !isRemote && DatabaseContract.NeedsSql(_profile))
             {
                 SetDeploymentWork("SQL connectivity");
@@ -2320,7 +2319,7 @@ public sealed partial class WizardForm : Form
                 if (initialTarget is not null) _profile.IisSiteSelection = "Existing";
                 _lastSuccessfulPublishPath = publish;
             }
-            _deploymentStatus = isFastLocalTest ? "FAST LOCAL TEST PASSED — HOSTED IIS UNCHANGED" : "DEPLOYMENT SUCCESSFUL — Runtime: " + runtimeStatus;
+            _deploymentStatus = isFastLocalTest ? "COMPILE ONLY PASSED — HOSTED IIS UNCHANGED" : "DEPLOYMENT SUCCESSFUL — Runtime: " + runtimeStatus;
             _persistentState.LastResult = "Successful";
             _persistentState.LastRuntimeVerification = runtimeStatus;
             UpdateDeploymentIndicator();
@@ -2335,8 +2334,8 @@ public sealed partial class WizardForm : Form
             deploymentStopwatch.Stop();
             _deployment.RecordOperationToSuccess(deploymentStopwatch.Elapsed);
             elapsedTimer.Stop();
-            v345SuccessMessage = isFastLocalTest ? "Fast Local Test successful.\r\n\r\nRequired incremental builds completed; IIS and hosted files were not changed." : $"Deployment successful.\r\nRuntime: {runtimeStatus}\r\n\r\n{successUrl}";
-            v345SuccessTitle = isFastLocalTest ? "Fast Local Test successful" : "Deployment successful";
+            v345SuccessMessage = isFastLocalTest ? "Compile Only successful.\r\n\r\nRequired incremental builds completed; IIS and hosted files were not changed." : $"Deployment successful.\r\nRuntime: {runtimeStatus}\r\n\r\n{successUrl}";
+            v345SuccessTitle = isFastLocalTest ? "Compile Only successful" : "Deployment successful";
             // Capture the immutable message inputs now; notification I/O is not
             // on the successful operation's critical path.
             _ = NotifyDeploymentOutcomeAsync(isFastLocalTest, historyAttempt?.ApplicationVersion, historyAttempt?.AttemptId, deploymentStopwatch.Elapsed, isFastLocalTest ? null : successUrl);
@@ -2541,7 +2540,7 @@ public sealed partial class WizardForm : Form
             var result = _persistentState.LastResult;
             var settings = EmailNotificationService.Load();
             if (!settings.ShouldNotify(result)) return;
-            var operation = fastLocalTest ? "Fast Local Test (no IIS deployment)" : "Deployment";
+            var operation = fastLocalTest ? "Compile Only (no IIS deployment)" : "Deployment";
             var project = EmailNotificationService.SingleLine(_profile.ApplicationName);
             var release = EmailNotificationService.SingleLine(version ?? "Unknown");
             var subject = $"[GWD] {project} {release} - {operation}: {result}";
@@ -2630,7 +2629,7 @@ public sealed partial class WizardForm : Form
         sb.AppendLine("Generic Web Deployment Manager " + ProductInfo.DisplayVersion + " — Diagnostic Error Report");
         sb.AppendLine($"Time: {DateTime.Now:O}");
         sb.AppendLine($"Stage: {_steps[Math.Clamp(_pageIndex, 0, _steps.Length - 1)]}");
-        sb.AppendLine($"Build mode: {_profile.BuildMode}");
+        sb.AppendLine($"Build mode: {BuildDependencyModes.DisplayMode(_profile.BuildMode)}");
         sb.AppendLine($"Target: {_profile.TargetHost}");
         sb.AppendLine($"Source: {_profile.SourceFolder}");
         sb.AppendLine($"API project: {_profile.ApiProjectPath}");

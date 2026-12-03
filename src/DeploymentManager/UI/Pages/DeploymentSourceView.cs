@@ -1,3 +1,4 @@
+using GenericWeb.DeploymentManager.Models;
 using GenericWeb.DeploymentManager.Services;
 using static GenericWeb.DeploymentManager.UI.Controls.WizardLayout;
 
@@ -30,9 +31,6 @@ internal sealed class DeploymentSourceView : UserControl
     private readonly int _preparedFolderRow;
     private readonly int _preparedValidationRow;
     private bool? _preparedModeVisible;
-    internal Label SourceTestResult { get; }
-    internal Button RecheckSource { get; }
-    internal Button PrepareVerifiedPackage { get; }
 
     internal DeploymentSourceView(string sourceFolder, bool sourceLocked, string applicationName,
         string databaseName, string selectedBuildMode, string selectedDependencyMode,
@@ -63,9 +61,11 @@ internal sealed class DeploymentSourceView : UserControl
         DatabaseSettings = new Button { Text = "Review database settings", AutoSize = true, Visible = false };
         DatabaseStatus = new Label { Text = databaseMode, AutoSize = true, MaximumSize = new Size(800, 0), Margin = new Padding(3, 7, 3, 3) };
         Disposed += (_, _) => _databaseDetail.Dispose();
-        BuildMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
-        BuildMode.Items.AddRange(new object[] { "Fast Local Test", "Fast IIS Update", "Full IIS Deploy", "Visual Studio prepared", "Prepared IIS Publish" });
-        BuildMode.SelectedItem = BuildMode.Items.Cast<object>().FirstOrDefault(x => string.Equals(x.ToString(), selectedBuildMode, StringComparison.OrdinalIgnoreCase)) ?? BuildMode.Items[0];
+        BuildMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300, FormattingEnabled = true };
+        BuildMode.Format += (_, e) => { if (e.ListItem is string mode) e.Value = BuildDependencyModes.DisplayMode(mode); };
+        BuildMode.Items.AddRange(new object[] { "Fast Local Test", "Fast IIS Update", "Full IIS Deploy", "Prepared IIS Publish" });
+        // Retired/unknown saved modes require an explicit choice, not a hidden fallback.
+        BuildMode.SelectedItem = BuildMode.Items.Cast<object>().FirstOrDefault(x => string.Equals(x.ToString(), selectedBuildMode, StringComparison.OrdinalIgnoreCase));
         TargetMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
         TargetMode.Items.AddRange(new object[] { "Local Server", "Remote IIS Server" });
         TargetMode.SelectedItem = targetModeValue == "Remote IIS Server" ? "Remote IIS Server" : "Local Server";
@@ -95,14 +95,6 @@ internal sealed class DeploymentSourceView : UserControl
         _preparedValidationRow = form.RowCount;
         AddRow(form, "Prepared publish validation", PreparedValidation);
         AddRow(form, "Dependency policy", Wrap(DependencyPolicy, DependencySummary, OpenDependencies));
-        SourceTestResult = new Label { AutoSize = true, MaximumSize = new Size(800, 0), ForeColor = Color.DimGray, Text = "Automatic source preflight starts as soon as a valid source folder is selected." };
-        RecheckSource = new Button { Text = "Re-check source / publish", AutoSize = true };
-        var preflightPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        PrepareVerifiedPackage = new Button { Text = "Prepare technology package", AutoSize = true, Enabled = false };
-        preflightPanel.Controls.Add(RecheckSource);
-        preflightPanel.Controls.Add(PrepareVerifiedPackage);
-        preflightPanel.Controls.Add(SourceTestResult);
-        AddRow(form, "Automatic source preflight", preflightPanel);
         Controls.Add(form);
         SetPreparedMode(string.Equals(selectedBuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase));
     }
@@ -127,6 +119,14 @@ internal sealed class DeploymentSourceView : UserControl
             evidence is not null ? evidence.Name + (evidence.Frameworks.Length == 0 ? "" : " — " + string.Join(", ", evidence.Frameworks)) :
             (prepared ? "ASP.NET Core (prepared publish)" : "Technology not detected");
         _technologyMark.AccessibleName = _technologyName.Text;
+    }
+
+    internal void SetSourceIssue(string detail)
+    {
+        if (string.IsNullOrWhiteSpace(detail)) return;
+        // Keep blocking discovery feedback next to the detected technology, without a second preflight section.
+        _technologyName.Text += " — " + detail;
+        _technologyName.AccessibleDescription = detail;
     }
 
     internal void SetDatabaseDetail(string detail)

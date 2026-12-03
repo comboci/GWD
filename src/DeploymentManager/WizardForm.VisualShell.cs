@@ -66,7 +66,7 @@ public sealed partial class WizardForm
         if (IsDisposed || Disposing || _visualResourcesStopped) return;
         var name = (string.IsNullOrWhiteSpace(_profile.SourceFolder) && string.IsNullOrWhiteSpace(_profile.ReadyPublishFolder)) ||
             string.IsNullOrWhiteSpace(_profile.ApplicationName) ? "No project selected" : SecretRedactor.Redact(_profile.ApplicationName);
-        var mode = string.IsNullOrWhiteSpace(_profile.BuildMode) ? "Not selected" : _profile.BuildMode;
+        var mode = GenericWeb.DeploymentManager.Models.BuildDependencyModes.DisplayMode(_profile.BuildMode);
         var operation = _operationRunning ? "Operation running" : _autoDeployRunning ? "Auto Deploy running" :
             _dependencySyncRunning ? "Dependency sync" : _pageActionRunning || _navigationInProgress ? "Checking..." :
             _backgroundVerifyCts is not null || _environmentScanCts is not null ? "Background checks" : "Idle";

@@ -46,12 +46,12 @@ internal sealed class ReviewStageView : UserControl
         var mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, Enabled = sourceMode && !state.OperationRunning };
         if (sourceMode)
         {
-            mode.Items.AddRange(new object[] { "Fast Local Test (Default)", "Fast IIS Update", "Full IIS Deploy" });
+            mode.Items.AddRange(new object[] { "Compile Only (Default)", "Fast IIS Update", "Full IIS Deploy" });
             mode.SelectedIndex = state.BuildMode == "Full IIS Deploy" ? 2 : state.BuildMode == "Fast IIS Update" ? 1 : 0;
         }
         else
         {
-            mode.Items.Add(state.BuildMode);
+            mode.Items.Add(GenericWeb.DeploymentManager.Models.BuildDependencyModes.DisplayMode(state.BuildMode));
             mode.SelectedIndex = 0;
         }
         var modeHelp = new Label { AutoSize = true, MaximumSize = new Size(720, 0), Padding = new Padding(12, 8, 0, 0),
@@ -219,7 +219,7 @@ internal sealed class ReviewStageView : UserControl
     private static string BuildModeHelp(int index) => index switch
     {
         1 => "Verified Fast IIS Update: reuse requires Offline Only, local Single Folder, backup and rollback retention, and a valid previous artifact. Otherwise a fresh Full IIS publish runs automatically. IIS and recovery checks always apply.",
-        2 => "Complete Release publish, IIS activation, database preparation, health check, and rollback protection.",
+        2 => "Complete Release publish and IIS deployment. Optional health and rollback behavior follows the selected protection settings.",
         _ => "Incremental local compile only. No dotnet publish, IIS activation, hosted-file changes, or rollback preparation."
     };
 }

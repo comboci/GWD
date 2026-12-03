@@ -5,6 +5,18 @@ public sealed record BuildDependencyModes(string FastLocalTest = "Hybrid", strin
     string FullIisDeploy = "Hybrid", string VisualStudioPrepared = "Hybrid")
 {
     public static readonly string[] Choices=["Offline Only","Hybrid","Online","Neutral"];
+
+    // Preserve the existing stored/CLI mode identifier; the GUI uses the owner-facing name.
+    public static string DisplayMode(string? mode) => mode switch
+    {
+        "Fast Local Test" => "Compile Only",
+        "Visual Studio prepared" => "Select a supported mode",
+        null or "" => "Not selected",
+        _ => mode
+    };
+
+    public static bool IsSelectableMode(string? mode) =>
+        mode is "Fast Local Test" or "Fast IIS Update" or "Full IIS Deploy" or "Prepared IIS Publish";
     // Neutral leaves package-source and cache selection to the project's normal tools.
     private static string Valid(string? value, string fallback)
     {

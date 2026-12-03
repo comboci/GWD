@@ -406,6 +406,8 @@ public sealed partial class WizardForm
 
     private async Task<bool> EnsureDatabasePlacementAsync(CancellationToken ct=default)
     {
+        ct.ThrowIfCancellationRequested();
+        if (_profile.BuildMode == "Fast Local Test") return true;
         // Review uses the same provider placement validation as CLI, with no
         // duplicate settings dialog. A result for stale profile data is rejected.
         var owner=_profile;

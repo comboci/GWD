@@ -26,30 +26,19 @@ public sealed partial class DeploymentService
         manifest.TryGetProperty("frontendMode",out var mode)&&mode.ValueKind==JsonValueKind.String&&
         mode.GetString()==ServerHostedFrontendMode;
 
-    private void WriteServerHostedReleaseManifest(DeploymentProfile profile,string output)
-    {
-        if(profile.RequiresNode)throw new InvalidOperationException("Independent frontend cannot use the server-hosted integrity contract.");
-        if(IsStrictUiVersionMode(profile))
-            throw new InvalidOperationException("Strict independent UI identity requires an app-owned independent frontend contract.");
-        var published=PublishedWebApplication.Inspect(output);
-        var version=TryReadSourceVersion(profile);
-        var operationId=RequirePublishOperationId();
-        var manifest=new
-        {
-            schemaVersion=1,releaseId=operationId,operationId,identityKind="GwdOperation",frontendMode=ServerHostedFrontendMode,
-            sourceRoot=Path.GetFullPath(profile.SourceFolder),apiProject=Path.GetRelativePath(profile.SourceFolder,profile.ApiProjectPath),
-            sourceVersion=version,applicationBinary=published.ApplicationBinary,
-            frontendSha256=HashDirectory(Path.Combine(output,"wwwroot")),apiPayloadSha256=HashPublishedApiPayload(output),
-            serverContentSha256=HashServerHostedPayload(output),uiVersionVerified=false,verifiedAtUtc=DateTime.UtcNow
-        };
-        File.WriteAllText(Path.Combine(output,"gwd-release-integrity.json"),
-            JsonSerializer.Serialize(manifest,new JsonSerializerOptions{WriteIndented=true}));
-    }
+    private void WriteServerHostedReleaseManifest(DeploymentProfile profile,string output) => WriteSelectedPublishEvidence(profile, output);
 
-    private static void RequireServerHostedIntegrity(string folder,JsonElement manifest)
+    private void RequireServerHostedIntegrity(string folder,JsonElement manifest)
     {
         string Read(string name)=>manifest.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.String?value.GetString()??"":"";
         var entry=PublishedWebApplication.Inspect(folder);
+        if (!FullSha256Enabled)
+        {
+            if (!IsServerHostedRelease(manifest) || string.IsNullOrWhiteSpace(Read("releaseId")) ||
+                !string.Equals(Read("applicationBinary"), entry.ApplicationBinary, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Published application startup declaration is invalid.");
+            return; // optional full payload SHA256 scan is genuinely OFF
+        }
         if(!IsServerHostedRelease(manifest)||string.IsNullOrWhiteSpace(Read("releaseId"))||
             !string.Equals(Read("applicationBinary"),entry.ApplicationBinary,StringComparison.OrdinalIgnoreCase)||
             !string.Equals(Read("frontendSha256"),HashDirectory(Path.Combine(folder,"wwwroot")),StringComparison.Ordinal)||
@@ -58,7 +47,7 @@ public sealed partial class DeploymentService
             throw new IOException("SERVER_HOSTED_INTEGRITY: Published startup entry or immutable server content does not match the release manifest.");
     }
 
-    private static void VerifyServerHostedStagingIfDeclared(string folder,DeploymentProfile profile)
+    private void VerifyServerHostedStagingIfDeclared(string folder,DeploymentProfile profile)
     {
         var file=Path.Combine(folder,"gwd-release-integrity.json");
         if(!File.Exists(file))return;

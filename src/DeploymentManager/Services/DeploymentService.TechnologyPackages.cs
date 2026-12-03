@@ -16,15 +16,24 @@ public sealed partial class DeploymentService
 
     public async Task<string> PrepareTechnologyPackageAsync(DeploymentProfile selection,CancellationToken ct=default)
     {
+        var previous = _buildProtection;
+        _buildProtection = Protection;
+        try { return await PrepareTechnologyPackageCoreAsync(selection, ct); }
+        finally { _buildProtection = previous; }
+    }
+
+    private async Task<string> PrepareTechnologyPackageCoreAsync(DeploymentProfile selection,CancellationToken ct)
+    {
         // Explicit package preparation never writes deployment settings or uses
         // SQL credentials. The established Deploy/fast-artifact pipeline stays unchanged.
         var profile=selection.SnapshotForHealth();
         profile.SqlPassword="";profile.SqlCredentialConfigured=false;
         profile.BuildMode="Full IIS Deploy";
-        var protection = _appData.GetSettings();
+        var protection = Protection;
         if (protection.IsReadOnlyFallback) throw new IOException("Build protection settings are unreadable.");
         profile.GitSourceVerificationMode = protection.GitVerification ? "Strict" : "Off";
         if (protection.GitVerification) VerifyIncomingGitProvenance(profile);
+        if (protection.SourceSnapshot) profile = CreateSourceSnapshot(profile, ct);
         var root=DeploymentPathSafety.Normalize(Path.GetFullPath(profile.SourceFolder));
         var incoming=GenericSourceDiscovery.Inspect(root,string.IsNullOrWhiteSpace(profile.ApiProjectPath)?null:profile.ApiProjectPath,ct);
         var plan=TechnologyPackagePlan.Inspect(incoming);
@@ -35,9 +44,10 @@ public sealed partial class DeploymentService
         LastPerformanceSnapshot=trace;
         try
         {
-            if (plan.Strategy == TechnologyBuildStrategy.StaticCopy && !_appData.GetSettings().StableWorkspaceSync)
+            if (plan.Strategy == TechnologyBuildStrategy.StaticCopy && (!protection.StableWorkspaceSync || protection.SourceSnapshot))
                 return PrepareDirectStaticPackage(profile, root, plan, trace, ct);
-            var workspaceBase=DeploymentPathSafety.RequireExclusiveLocalTarget(profile.WorkspaceRoot);
+            var useWorkspace = protection.StableWorkspaceSync && !protection.SourceSnapshot;
+            var workspaceBase=DeploymentPathSafety.RequireExclusiveLocalTarget(useWorkspace ? profile.WorkspaceRoot : Path.Combine(_appData.Root, "PackageOperations"));
             var packageBase=DeploymentPathSafety.RequireExclusiveLocalTarget(profile.DeploymentRoot);
             var workRoot=DeploymentPathSafety.Normalize(Path.Combine(workspaceBase,"TechnologyPackages"));
             var packageRoot=DeploymentPathSafety.Normalize(Path.Combine(packageBase,"BuildPackages"));
@@ -74,15 +84,19 @@ public sealed partial class DeploymentService
             if(Directory.Exists(attempt)||Directory.Exists(finalAttempt))throw new IOException("Package attempt directory collision.");
             Directory.CreateDirectory(attempt);
             using var lease=new FileStream(Path.Combine(attempt,".gwd-package.lock"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None);
-            var work=Path.Combine(attempt,"source");
+            var work=useWorkspace ? Path.Combine(attempt,"source") : root;
             var generated=Path.Combine(attempt,"generated");
             Directory.CreateDirectory(generated);
             _runner.Report("[PACKAGE] "+plan.Strategy+" — "+plan.Detail);
             _runner.Report("[PACKAGE] Verified isolated workspace; source scripts run only after explicit package request. This is not a process sandbox.");
-            var sync=trace.Measure("Verified package source mirror",
-                ()=>WorkspaceSynchronizer.Sync(root,work,_runner.Report,ct,(phase,done,total)=>trace.UpdateWork(phase,done,total)),
-                "Fresh attempt: no stale bin, obj, node_modules or previous output reused.");
-            _runner.CodeQuality?.BindVerifiedSourceFingerprint(sync.VerifiedSourceFiles);
+            if (useWorkspace)
+            {
+                var sync=trace.Measure("Verified package source mirror",
+                    ()=>WorkspaceSynchronizer.Sync(root,work,_runner.Report,ct,(phase,done,total)=>trace.UpdateWork(phase,done,total)),
+                    "Explicit Stable Workspace Sync; source-copy safety verification.");
+                _runner.CodeQuality?.BindVerifiedSourceFingerprint(sync.VerifiedSourceFiles);
+            }
+            else trace.AddSkipped("Package source mirror", "Stable Workspace Sync OFF: compile directly from the selected source or explicitly requested snapshot.");
             var workspaceProject=plan.ProjectRelative.Length==0?null:MapInput(work,plan.ProjectRelative);
             var workDiscovery=GenericSourceDiscovery.Inspect(work,workspaceProject,ct);
             var confirmed=TechnologyPackagePlan.Inspect(workDiscovery);
@@ -92,6 +106,8 @@ public sealed partial class DeploymentService
             profile.ApiProjectPath=workspaceProject??"";
             profile.RequiresNode=plan.RequiresNode;
             if(plan.FrameworkMajor>0)profile.TargetFrameworkMajor=plan.FrameworkMajor;
+            var extendedInputs = protection.ExtendedSourceVerification
+                ? WorkspaceSynchronizer.Scan(work, ct, _runner.Report, "Extended package source verification") : null;
             var entry=MapInput(work,plan.EntryRelative);
             string? nodeOutput=null;
             if(plan.RequiresNode)
@@ -119,7 +135,7 @@ public sealed partial class DeploymentService
                             Directory.Delete(wwwroot,true); // generated attempt output only
                         }
                         CopyDirectory(nodeOutput,wwwroot,ct);
-                        if(HashDirectory(nodeOutput)!=HashDirectory(wwwroot))throw new IOException("Fresh frontend overlay differs from generated browser output.");
+                        if(FullSha256Enabled && HashDirectory(nodeOutput)!=HashDirectory(wwwroot))throw new IOException("Fresh frontend overlay differs from generated browser output.");
                     }
                     break;
                 }
@@ -154,6 +170,7 @@ public sealed partial class DeploymentService
             }
             ct.ThrowIfCancellationRequested();
             trace.Measure("Validate technology package",()=>ValidateTechnologyPayload(plan.Strategy,generated,ct));
+            VerifyExtendedSourceInputs(work, extendedInputs, ct);
             // No package visible as complete until copied bytes and inventory match.
             var inventory=PackageInventory(generated,ct);
             Directory.CreateDirectory(finalAttempt);
@@ -171,7 +188,7 @@ public sealed partial class DeploymentService
                 schemaVersion=1,strategy=plan.Strategy.ToString(),state="PACKAGE_PREPARED_NOT_DEPLOYED",
                 source=plan.ProjectRelative,entry=plan.EntryRelative,frontend=plan.FrontendRelative,
                 createdUtc=DateTimeOffset.UtcNow,files=inventory,
-                sourceVerification="SHA256 workspace mirror",dependencyMode=profile.DependencyResolutionMode,
+                sourceVerification=useWorkspace ? "Verified workspace mirror" : "DIRECT_SOURCE",dependencyMode=profile.DependencyResolutionMode,
                 deploymentAuthorized=false
             };
             File.WriteAllText(Path.Combine(finalAttempt,"gwd-package-receipt.json"),JsonSerializer.Serialize(receipt,new JsonSerializerOptions{WriteIndented=true}));
@@ -427,7 +444,7 @@ public sealed partial class DeploymentService
         foreach(var file in files)RequireBrowserAsset(file);
     }
 
-    private static Dictionary<string,string> PackageInventory(string root,CancellationToken ct,bool allowIncompleteMarker=false)
+    private Dictionary<string,string> PackageInventory(string root,CancellationToken ct,bool allowIncompleteMarker=false)
     {
         DeploymentPathSafety.RequirePlainTree(root);
         var result=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -436,7 +453,7 @@ public sealed partial class DeploymentService
             ct.ThrowIfCancellationRequested();
             var name=Path.GetRelativePath(root,file);
             if(allowIncompleteMarker&&(name==PackageIncompleteMarker||name==TechnologyPackageOnlyMarker))continue;
-            if(!result.TryAdd(name.Replace('\\','/'),WorkspaceSynchronizer.Hash(file)))throw new IOException("Duplicate package file identity.");
+            if(!result.TryAdd(name.Replace('\\','/'),PackageFileProof(file)))throw new IOException("Duplicate package file identity.");
         }
         return result;
     }

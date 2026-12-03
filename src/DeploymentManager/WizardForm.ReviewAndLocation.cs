@@ -46,7 +46,7 @@ public sealed partial class WizardForm
         var siteUrl = _profile.HttpPort == 80 ? $"http://{host}" : $"http://{host}:{_profile.HttpPort}";
         var folder = string.IsNullOrWhiteSpace(_lastSuccessfulPublishPath) ? _profile.HostingRoot : _lastSuccessfulPublishPath;
         var state = new ReviewStageState(_profile.BuildMode, DescribeReview(), _deploymentStatus,
-            _profile.CreateBackupBeforeDeployment, _profile.KeepPreviousDeploymentForRollback,
+            _profile.CreateBackupBeforeDeployment, _appData.GetSettings().KeepPreviousDeployment,
             _profile.PreviousDeploymentRetentionCount, _operationRunning, deploymentReady,
             _activity.Text, _deploymentElapsedText, ReviewElapsedColor(), _logViewMode.ToString(), _reviewSplitRatio,
             _profile.ApplicationBackupRetentionDays, _profile.AutomaticallyCleanExpiredApplicationBackups);
@@ -65,7 +65,6 @@ public sealed partial class WizardForm
             (backup, keep, count) =>
             {
                 if (backup.HasValue) _profile.CreateBackupBeforeDeployment = backup.Value;
-                if (keep.HasValue) _profile.KeepPreviousDeploymentForRollback = keep.Value;
                 if (count.HasValue) _profile.PreviousDeploymentRetentionCount = count.Value;
                 UpdateNavigationState(); // Changing recovery policy makes the selected profile dirty.
             },

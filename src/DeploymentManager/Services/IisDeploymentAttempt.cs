@@ -29,7 +29,8 @@ public sealed class IisDeploymentAttempt : IDisposable
     {
         AssertOwnership();
         if (!RequiresFullRedeploy) return;
-        if (!MutationStarted || !_states.TryGetValue("HEALTH", out var health) || health != "PASS" ||
+        if (!MutationStarted || !_states.TryGetValue("HEALTH", out var health) ||
+            !(health == "PASS" || health == "NOT_VERIFIED" && _runtimeCompletionWithoutHttp && HasCompletedDeploymentStages()) ||
             !_states.TryGetValue("COMMIT", out var commit) || commit != "PASS")
             throw new IOException("Recovery completion requires successful health and release verification.");
         _verifiedRedeploy = true;
@@ -500,7 +501,7 @@ public sealed class IisDeploymentAttempt : IDisposable
     internal void AuthorizeUnverifiedRuntimeCompletion()
     {
         AssertOwnership();
-        if (Resolved || RequiresFullRedeploy || !MutationStarted || !FilesChanged || _contentRoot is null ||
+        if (Resolved || !MutationStarted || !FilesChanged || _contentRoot is null ||
             !HasCompletedDeploymentStages() || !_states.TryGetValue("HEALTH", out var health) || health != "RUNNING")
             throw new IOException("Unverified runtime completion requires an ordinary, fully completed owned deployment.");
         _runtimeCompletionWithoutHttp = true;
@@ -512,7 +513,7 @@ public sealed class IisDeploymentAttempt : IDisposable
         AssertOwnership();
         var runtimeComplete = _states.TryGetValue("HEALTH", out var health) &&
             (health == "PASS" || (health == "NOT_VERIFIED" && _runtimeCompletionWithoutHttp &&
-                !RequiresFullRedeploy && FilesChanged && HasCompletedDeploymentStages()));
+                FilesChanged && HasCompletedDeploymentStages()));
         if(Resolved||!MutationStarted||_contentRoot is null||
             !DeploymentPathSafety.Contains(_contentRoot,DeploymentPathSafety.Normalize(publishFolder))||
             !runtimeComplete||

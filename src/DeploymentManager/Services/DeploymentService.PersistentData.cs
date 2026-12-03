@@ -92,8 +92,14 @@ public sealed partial class DeploymentService
         }
     }
 
-    private static void ValidatePreparedRecoveryIntegrity(string staging)
+    private void ValidatePreparedRecoveryIntegrity(string staging)
     {
+        if (!FullSha256Enabled)
+        {
+            var validation = ValidatePreparedPublish(staging);
+            if (!validation.Ok) throw new IOException(validation.Detail);
+            return;
+        }
         var file = Path.Combine(staging, "gwd-release-integrity.json");
         if (!ExistsRegularFile(file)) throw new IOException("Prepared recovery requires a release integrity manifest.");
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));

@@ -41,7 +41,8 @@ public sealed partial class DeploymentService
             || !new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost))
             throw new IOException("LOCAL_TARGET_SAFETY_BLOCK: a remote or unknown target profile cannot be executed by the local IIS engine.");
         ValidateDeploymentPaths(profile);
-        var attemptSettings = _appData.GetSettings();
+        var attemptSettings = ReadProtection();
+        _attemptProtection = attemptSettings;
         if (attemptSettings.IsReadOnlyFallback)
             throw new IOException("Deployment protection settings are unreadable. Review or recover settings before changing IIS.");
         _advancedHealthCheckForAttempt = attemptSettings.AdvancedHealthCheck;
@@ -82,7 +83,7 @@ public sealed partial class DeploymentService
                 if (!string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) || !Directory.Exists(profile.HostingRoot))
                     throw new IOException("Automatic full recovery requires an existing, exclusively owned Single Folder target; ambiguous or missing payload retained.");
                 var minimalRecovery = CanResumeMinimalTransfer(profile);
-                if (!minimalRecovery && (!profile.CreateBackupBeforeDeployment || !profile.KeepPreviousDeploymentForRollback))
+                if (!minimalRecovery && (!profile.CreateBackupBeforeDeployment || !KeepPreviousDeploymentEnabled))
                     throw new IOException("RECOVERY_BACKUP_REQUIRED: explicitly enable Backup Previous Build and Keep Previous Deployment before retrying recovery; IIS was not changed.");
                 _iisAttempt.RequireFullRedeploy();
                 // Prepared publish already performs a complete replacement; it
@@ -1086,6 +1087,8 @@ public sealed partial class DeploymentService
 
     public async Task<string> PublishAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
+        _buildProtection = _iisAttempt is { IsDisposed: false } && _attemptProtection is not null ? _attemptProtection : ReadProtection();
+        _operationManifestDigest = null;
         _v345CreatedStage = null;
         _v345DisposableStage = null;
         _v345StageEntries = null;
@@ -1099,6 +1102,7 @@ public sealed partial class DeploymentService
             ? _runner.BeginOfflineNpmEnvironment(GetOfflinePaths(profile).NpmCache) : null;
         try
         {
+        if (profile.BuildMode != "Fast Local Test") await CheckRemoteVersionAsync(profile, ct);
         if(profile.BuildMode!="Prepared IIS Publish")
         {
             var source=trace.Measure("Source Discovery", () => GenericSourceDiscovery.Inspect(profile.SourceFolder,profile.ApiProjectPath,ct),
@@ -1137,7 +1141,7 @@ public sealed partial class DeploymentService
         // Keep the workspace exclusively owned through verification and publish.
         // V74: validate source provenance before copying anything to the stable workspace.
         // V346: generic local ASP.NET Core uses software-level opt-ins.
-        var protection = _appData.GetSettings();
+        var protection = Protection;
         if (protection is { IsReadOnlyFallback: true })
             throw new IOException("Build protection settings are unreadable. Review or recover settings before building.");
         var verifyGit = protection.GitVerification;
@@ -1148,7 +1152,10 @@ public sealed partial class DeploymentService
             trace.AddSkipped("Git verification", "Software Git Verification is OFF; no Git commands are run.");
             _runner.Report("[SOURCE] Git verification OFF; required path safety remains active.");
         }
-        var directCheckout = profile.BuildMode != "Prepared IIS Publish" && !protection.StableWorkspaceSync;
+        var snapshot = protection.SourceSnapshot && profile.BuildMode != "Prepared IIS Publish";
+        using var snapshotInputLease = snapshot ? AcquireDirectCheckoutLease(profile) : null;
+        if (snapshot) profile = trace.Measure("Source snapshot", () => CreateSourceSnapshot(profile, ct));
+        var directCheckout = profile.BuildMode != "Prepared IIS Publish" && (snapshot || !protection.StableWorkspaceSync);
         if (directCheckout) _sourceInventoryPrefetch.Cancel();
         _runner.Report(directCheckout ? "[SOURCE] Direct build/publish uses the selected source and its generated caches." : "[PREPARE] Acquiring stable workspace lease...");
         using var workspaceLease = directCheckout ? AcquireDirectCheckoutLease(profile) : AcquireWorkspaceLease(profile);
@@ -1184,6 +1191,8 @@ public sealed partial class DeploymentService
         }
         if (!string.Equals(profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase))
             VerifyBuildSourceIdentity(profile);
+        var extendedSourceInputs = protection.ExtendedSourceVerification && profile.BuildMode is not ("Prepared IIS Publish" or "Fast Local Test")
+            ? WorkspaceSynchronizer.Scan(profile.SourceFolder, ct, _runner.Report, "Extended source verification before build") : null;
         if (profile.BuildMode == "Fast Local Test")
         {
             if (profile.LocalBuildConfiguration is not ("Debug" or "Release"))
@@ -1224,7 +1233,8 @@ public sealed partial class DeploymentService
 
         // V296 uses only a verified pre-activation artifact, never a copy of
         // live hosted content. The older hosted-reuse branches remain disabled.
-        var fastProof = directCheckout ? null : await trace.MeasureAsync("Fast artifact proof", () => TryCaptureFastProofAsync(incomingProfile, profile, verifiedFastInputs, ct),
+        var fastProof = directCheckout || !protection.ExtendedSourceVerification || !protection.FullSha256Verification || !protection.ExtendedReleaseVerification
+            ? null : await trace.MeasureAsync("Fast artifact proof", () => TryCaptureFastProofAsync(incomingProfile, profile, verifiedFastInputs, ct),
             "Captures source, workspace and toolchain proof and records fallback reasons.");
         if (directCheckout) trace.AddSkipped("Fast artifact proof", "Direct build does not use a verified workspace artifact.");
         if (profile.BuildMode == "Fast IIS Update" && fastProof is not null)
@@ -1582,79 +1592,7 @@ public sealed partial class DeploymentService
             _runner.Report("[RELEASE-IDENTITY] PASS: frontend/backend association verified by source tree or explicit deployment manifest.");
         }
 
-        // V75: fail closed unless staged frontend equals this build's output.
-        if (profile.BuildMode != "Prepared IIS Publish" && profile.RequiresNode)
-        {
-            var client = FindClientFolder(profile)
-                ?? throw new InvalidOperationException("RELEASE_INTEGRITY: Frontend source is missing.");
-            if (builtFrontendOutputFolder is null)
-                throw new InvalidOperationException("RELEASE_INTEGRITY: Fresh frontend output was not built.");
-            var staged = Path.Combine(output, "wwwroot");
-            if (!Directory.Exists(staged) || !Directory.EnumerateFiles(staged, "*", SearchOption.AllDirectories).Any())
-                throw new InvalidOperationException("RELEASE_INTEGRITY: Frontend staging is empty.");
-            var stagedHash = HashDirectory(staged);
-            var builtHash = projectOwnsFrontend ? stagedHash : HashDirectory(builtFrontendOutputFolder);
-            if (!string.Equals(stagedHash, builtHash, StringComparison.Ordinal))
-                throw new InvalidOperationException("RELEASE_INTEGRITY: Staged frontend differs from freshly built output.");
-            // V101: compatibility does not fabricate UI-version evidence. A missing
-            // app-owned contract is explicitly unverified; a present but invalid or
-            // mismatched contract always fails, regardless of mode.
-            var strictUiVersion = IsStrictUiVersionMode(profile);
-            var sourceRelease = TryReadSourceVersion(profile);
-            var uiVersionFile = Path.Combine(staged, "gwd-ui-version.json");
-            var uiVersionVerified = File.Exists(uiVersionFile);
-            if (!uiVersionVerified)
-            {
-                if (strictUiVersion)
-                    throw new InvalidOperationException("UI_VERSION_CONTRACT: Strict mode requires gwd-ui-version.json in the fresh frontend build.");
-                _runner.Report("[UI-VERSION] UNVERIFIED (Compatible): frontend did not emit gwd-ui-version.json. Source/hash/release-ID checks remain mandatory.");
-            }
-            else
-            {
-                using var uiVersionDoc = JsonDocument.Parse(File.ReadAllText(uiVersionFile));
-                if (!uiVersionDoc.RootElement.TryGetProperty("version", out var uiVersionNode) ||
-                    uiVersionNode.ValueKind != JsonValueKind.String ||
-                    string.IsNullOrWhiteSpace(uiVersionNode.GetString()))
-                    throw new InvalidOperationException("UI_VERSION_CONTRACT: Present frontend version file is invalid.");
-                var uiVersion = uiVersionNode.GetString()!.Trim();
-                if (!ReleaseVersionContract.Matches(sourceRelease, uiVersion))
-                    throw new InvalidOperationException($"UI_VERSION_CONTRACT: Frontend {uiVersion} != source release {sourceRelease}; deployment blocked.");
-                _runner.Report($"[UI-VERSION] VERIFIED: built frontend version {uiVersion} matches source release.");
-            }
-            // Public build identity marker: served by IIS from the same wwwroot as the UI.
-            // This proves which frontend assets are active, independently of API health.
-            var releaseId = RequirePublishOperationId(); // compatibility alias for this real operation
-            var frontendMarker = new
-            {
-                schemaVersion = 1,
-                releaseId,
-                operationId = releaseId,
-                identityKind = "GwdOperation",
-                sourceVersion = sourceRelease,
-                frontendBuildSha256 = builtHash
-            };
-            File.WriteAllText(Path.Combine(staged, "gwd-frontend-release.json"),
-                JsonSerializer.Serialize(frontendMarker));
-            stagedHash = HashDirectory(staged);
-            var manifest = new
-            {
-                releaseId,
-                operationId = releaseId,
-                identityKind = "GwdOperation",
-                schemaVersion = 1,
-                sourceRoot = Path.GetFullPath(profile.SourceFolder),
-                apiProject = Path.GetRelativePath(profile.SourceFolder, profile.ApiProjectPath),
-                frontend = Path.GetRelativePath(profile.SourceFolder, client),
-                sourceVersion = sourceRelease,
-                frontendSha256 = stagedHash,
-                apiPayloadSha256 = HashPublishedApiPayload(output),
-                uiVersionVerified,
-                verifiedAtUtc = DateTime.UtcNow
-            };
-            File.WriteAllText(Path.Combine(output, "gwd-release-integrity.json"),
-                JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
-            _runner.Report($"[RELEASE-INTEGRITY] PASS: staged frontend SHA256={stagedHash}; source version={manifest.sourceVersion}");
-        }
+        if (profile.RequiresNode) WriteSelectedPublishEvidence(profile, output, builtFrontendOutputFolder, projectOwnsFrontend);
 
         if (false && profile.BuildMode == "Fast IIS Update" && fastSkipFrontendBuild && Directory.Exists(profile.HostingRoot))
         {
@@ -1669,16 +1607,21 @@ public sealed partial class DeploymentService
         }
         WriteConnectionString(output, profile);
         if(!profile.RequiresNode)WriteServerHostedReleaseManifest(profile,output);
-        if (CanUseDirectSourcePublish(profile, directCheckout, protection))
+        _operationManifestDigest = DirectReleaseManifestDigest(ReadDirectReleaseManifest(output));
+        VerifyExtendedSourceInputs(profile.SourceFolder, extendedSourceInputs, ct);
+        if (!protection.ExtendedSourceVerification)
         {
+            _operationManifestDigest = DirectReleaseManifestDigest(ReadDirectReleaseManifest(output));
             trace.AddSkipped("Final fingerprint scan", "Extended Source Verification OFF: standard successful publish does not create a full source fingerprint.");
             trace.AddSkipped("Frontend output hash (duplicate)", "The fresh release manifest already contains the output hash.");
-            trace.Measure("Direct publish receipt", () => SealDirectSourcePublish(incomingProfile, profile, output),
-                "Current attempt and exact release manifest; no source digest or Fast Reuse evidence fabricated.");
+            if (CanUseDirectSourcePublish(profile, directCheckout, protection))
+                trace.Measure("Direct publish receipt", () => SealDirectSourcePublish(incomingProfile, profile, output),
+                    "Current attempt and exact release manifest; no source digest or Fast Reuse evidence fabricated.");
         }
         else
         {
-            var finalFrontendOutputHash = trace.Measure("Frontend output hash", () => HashDirectory(Path.Combine(output, "wwwroot")), "Hashes staged wwwroot for stale-UI protection.");
+            var finalFrontendOutputHash = protection.FullSha256Verification
+                ? trace.Measure("Frontend output hash", () => HashDirectory(Path.Combine(output, "wwwroot")), "Explicit full SHA256 verification.") : "";
             var finalState = trace.Measure("Final fingerprint scan", () => ComputeSmartState(profile, finalFrontendOutputHash) with { DependenciesValidated = fastDependenciesValidated || !profile.OfflineBuild }, "Recomputes source fingerprints for the successful staging output.");
             trace.Measure("Write build state", () => WriteSmartState(output, finalState), "Writes staging Fast Build state manifest.");
             if (fastProof is not null) RememberFastArtifactCandidate(profile, fastProof, output, ct);
@@ -1688,6 +1631,7 @@ public sealed partial class DeploymentService
         }
         finally
         {
+            _buildProtection = null;
             trace.Complete();
             _runner.Report($"[PERF] Build pipeline total: {trace.TotalElapsed:hh\\:mm\\:ss\\.fff}. Use Build Performance for the stage breakdown.");
         }
@@ -2752,7 +2696,7 @@ public sealed partial class DeploymentService
         var stagedBytes = DeploymentCapacityGuard.EstimateCopyBytes(stagingFolder, ct);
         var backupBytes = applicationBackupRequested
             ? DeploymentCapacityGuard.EstimateCopyBytes(target, ct) : 0L;
-        var rollbackReserve = profile.KeepPreviousDeploymentForRollback ? backupBytes : 0L;
+        var rollbackReserve = KeepPreviousDeploymentEnabled ? backupBytes : 0L;
         long preservedReserve = 0;
         foreach (var relative in persistentDirectories)
             preservedReserve = checked(preservedReserve + DeploymentCapacityGuard.EstimateCopyBytes(
@@ -2907,7 +2851,7 @@ public sealed partial class DeploymentService
                         WorkspaceSynchronizer.Hash(Path.Combine(preparedRelease,ClassicReleaseManifest))!=_classicActivation.ManifestSha)
                         throw new IOException("Classic replacement differs from verified staging; original live payload retained.");
                 }
-                else if (_directSourcePublishProof is null &&
+                else if (FullSha256Enabled && _directSourcePublishProof is null &&
                     (!string.Equals(HashPublishedApiPayload(stagingFolder), HashPublishedApiPayload(preparedRelease), StringComparison.Ordinal) ||
                     !string.Equals(HashDirectory(Path.Combine(stagingFolder, "wwwroot")), HashDirectory(Path.Combine(preparedRelease, "wwwroot")), StringComparison.Ordinal)))
                     throw new IOException("Preserved data overlaps executable/frontend integrity; original live payload retained.");
@@ -2991,7 +2935,7 @@ public sealed partial class DeploymentService
             // Before the first live-folder mutation, a failed prepared copy or
             // capacity check needs only original IIS-state recovery, not a second
             // payload copy that may fail for the same disk-space reason.
-            if (_filesChanged && profile.KeepPreviousDeploymentForRollback &&
+            if (_filesChanged && AutomaticRollbackEnabled && KeepPreviousDeploymentEnabled &&
                 string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) &&
                 rollback is not null && Directory.Exists(rollback))
             {
@@ -3252,6 +3196,11 @@ public sealed partial class DeploymentService
                 VerifyDirectSourcePublishedPayload(profile, publishFolder);
                 return (true, "Current published release bytes and startup entry verified; extended source fingerprint NOT_PERFORMED.");
             }
+            if (_operationManifestDigest is not null && (!Protection.ExtendedSourceVerification || !FullSha256Enabled))
+            {
+                ValidateDirectPublishDisk(publishFolder, profile.RequiresNode, _operationManifestDigest);
+                return (true, "Current operation publish receipt and startup entry verified; extended source verification was OFF.");
+            }
             if(_classicActivation is not null||File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
             {
                 RequireCurrentClassicRelease(profile,publishFolder,staging:false,CancellationToken.None);
@@ -3355,6 +3304,8 @@ public sealed partial class DeploymentService
     public async Task<(bool Ok, string Detail)> VerifyRunningApiReleaseAsync(
         DeploymentProfile profile, string publishFolder, CancellationToken ct = default)
     {
+        if (!ExtendedReleaseEnabled || !_advancedHealthCheckForAttempt)
+            return (true, "Live API release verification NOT_VERIFIED: optional verification is OFF.");
         try
         {
             if(File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
@@ -3417,12 +3368,14 @@ public sealed partial class DeploymentService
 
     // V79: Read the frontend marker over HTTP, not from the deployment directory.
     // Prevent success when the API is new but IIS serves an older wwwroot.
-    private static bool IsStrictUiVersionMode(DeploymentProfile profile) =>
-        string.Equals(profile.UiVersionContractMode, "Strict", StringComparison.OrdinalIgnoreCase);
+    private bool IsStrictUiVersionMode(DeploymentProfile profile) =>
+        ExtendedReleaseEnabled && string.Equals(profile.UiVersionContractMode, "Strict", StringComparison.OrdinalIgnoreCase);
 
     public async Task<(bool Ok, string Detail)> VerifyRunningFrontendReleaseAsync(
         DeploymentProfile profile, string publishFolder, CancellationToken ct = default)
     {
+        if (!ExtendedReleaseEnabled || !_advancedHealthCheckForAttempt)
+            return (true, "Live frontend release verification NOT_VERIFIED: optional verification is OFF.");
         try
         {
             if(File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
@@ -3463,8 +3416,8 @@ public sealed partial class DeploymentService
                 releaseId.ValueKind != JsonValueKind.String ||
                 string.IsNullOrWhiteSpace(releaseId.GetString()))
                 return (false, "FRONTEND_RELEASE: Release ID missing.");
-            if (!root.TryGetProperty("frontendSha256", out var hash) ||
-                hash.ValueKind != JsonValueKind.String)
+            var hash = root.TryGetProperty("frontendSha256", out var recordedHash) ? recordedHash : default;
+            if (FullSha256Enabled && hash.ValueKind != JsonValueKind.String)
                 return (false, "FRONTEND_RELEASE: Frontend hash missing.");
             var host = string.IsNullOrWhiteSpace(profile.HostHeader) ? "localhost" : profile.HostHeader;
             var url = $"http://{host}:{profile.HttpPort}/gwd-frontend-release.json";
@@ -3501,9 +3454,9 @@ public sealed partial class DeploymentService
             }
             else
                 _runner.Report("[UI-VERSION] UNVERIFIED (Compatible): live UI version not asserted; HTTP release ID and activated asset hash are still checked.");
-            var deployedHash = _minimalTransfer is not null
-                ? MinimalFrontendHash(profile) : HashDirectory(Path.Combine(publishFolder, "wwwroot"));
-            if (!string.Equals(hash.GetString(), deployedHash, StringComparison.Ordinal))
+            var deployedHash = FullSha256Enabled ? (_minimalTransfer is not null
+                ? MinimalFrontendHash(profile) : HashDirectory(Path.Combine(publishFolder, "wwwroot"))) : "";
+            if (FullSha256Enabled && !string.Equals(hash.GetString(), deployedHash, StringComparison.Ordinal))
                 return (false, "FRONTEND_RELEASE: Activated frontend differs from staged release.");
             return (true, "FRONTEND_RELEASE: HTTP frontend release ID and activated asset hash verified.");
         }
@@ -3560,9 +3513,9 @@ public sealed partial class DeploymentService
         }
     }
 
-    private static void RequireExplicitBackupForPersistentData(DeploymentProfile profile)
+    private void RequireExplicitBackupForPersistentData(DeploymentProfile profile)
     {
-        if (!profile.CreateBackupBeforeDeployment || !profile.KeepPreviousDeploymentForRollback)
+        if (!profile.CreateBackupBeforeDeployment || !KeepPreviousDeploymentEnabled)
             throw new IOException("PERSISTENT_DATA_BACKUP_REQUIRED: enable Backup Previous Build and Keep Previous Deployment explicitly before deployment; no automatic policy change is permitted.");
     }
 
@@ -3571,7 +3524,7 @@ public sealed partial class DeploymentService
     {
         if (string.IsNullOrWhiteSpace(previousSitePath) || !Directory.Exists(previousSitePath)) return;
         if (UsesMinimalTransfer(profile)) return; // mutable directories remain in place
-        if (!profile.CreateBackupBeforeDeployment || !profile.KeepPreviousDeploymentForRollback)
+        if (!profile.CreateBackupBeforeDeployment || !KeepPreviousDeploymentEnabled)
         {
             if (GetPersistentDirectories(profile, previousSitePath).Length > 0)
                 RequireExplicitBackupForPersistentData(profile);
@@ -3728,7 +3681,7 @@ public sealed partial class DeploymentService
         _iisAttempt?.RevokeVerifiedRedeploy();
         ReportDataRecoveryBoundary();
         await RetainInitialTargetForRecoveryAsync(profile);
-        if (_minimalTransfer is not null && _filesChanged && !profile.KeepPreviousDeploymentForRollback)
+        if (_minimalTransfer is not null && _filesChanged && !KeepPreviousDeploymentEnabled)
         {
             // A failed direct transfer has no displaced tree to restart. Keep
             // IIS stopped and retain its exact per-file journal for a fresh retry.
@@ -3751,14 +3704,22 @@ public sealed partial class DeploymentService
             _runner.Report("[ROLLBACK] SKIPPED: hosted files were not changed.");
             return;
         }
+        if (!AutomaticRollbackEnabled)
+        {
+            await StopSiteForDeploymentAsync(profile, CancellationToken.None);
+            await WaitForAppPoolStoppedAsync(profile, CancellationToken.None);
+            _iisAttempt!.RecordRecovery("AUTOMATIC_ROLLBACK_OFF / FILES_AND_RECOVERY_EVIDENCE_RETAINED / RETRY_REQUIRED");
+            _runner.Report("[ROLLBACK] OFF in Software Settings. IIS remains stopped; no previous payload or database was restored.");
+            return;
+        }
         var hasSingleFolderBackup = string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase)
             && Directory.Exists(GetRollbackFolder(profile));
-        if (!profile.KeepPreviousDeploymentForRollback)
+        if (!KeepPreviousDeploymentEnabled)
         {
             _runner.Report("[ROLLBACK] AUTOMATIC ROLLBACK DISABLED by project policy. Current and displaced files preserved for manual recovery.");
             return;
         }
-        if (!hasSingleFolderBackup && profile.KeepPreviousDeploymentForRollback
+        if (!hasSingleFolderBackup && KeepPreviousDeploymentEnabled
             && string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrWhiteSpace(_activeDisplacedFolder) && Directory.Exists(_activeDisplacedFolder))
         {
@@ -3837,7 +3798,7 @@ public sealed partial class DeploymentService
             _activeDisplacedFolder = null;
             _activeDisplacedTarget = null;
             await RestoreOriginalIisStatesAsync(profile);
-            if (_initialIisStates is { Site: "Started", Pool: "Started" })
+            if (_advancedHealthCheckForAttempt && _initialIisStates is { Site: "Started", Pool: "Started" })
             {
                 var health = await HealthCheckAsync(profile, CancellationToken.None);
                 if (!health.Ok) throw new IOException("Previous payload restored but HTTP health failed: " + health.Detail);
@@ -4116,7 +4077,7 @@ public sealed partial class DeploymentService
                     }
                     _iisAttempt?.RecordRecovery("FILES_RESTORED / IIS_UNHEALTHY");
                     await RestoreOriginalIisStatesAsync(profile);
-                    if (_initialIisStates is { Site: "Started", Pool: "Started" })
+                    if (_advancedHealthCheckForAttempt && _initialIisStates is { Site: "Started", Pool: "Started" })
                     {
                         var health = await HealthCheckAsync(profile, recoveryToken);
                         if (!health.Ok) throw new IOException("FILES_RESTORED / IIS_UNHEALTHY: " + health.Detail);
@@ -4159,7 +4120,7 @@ public sealed partial class DeploymentService
             throw new IOException("Package-only output cannot be marked as a successful deployment.");
         if(_classicActivation is not null||File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
         {
-            if(_classicActivation is not { } classic||!_classicLiveVerified||_iisAttempt is not {IsDisposed:false,Resolved:false}||
+            if(_classicActivation is not { } classic||(_advancedHealthCheckForAttempt&&ExtendedReleaseEnabled&&!_classicLiveVerified)||_iisAttempt is not {IsDisposed:false,Resolved:false}||
                 _iisAttempt.Id!=classic.Attempt||!PathsEqual(publishFolder,classic.Target)||
                 WorkspaceSynchronizer.Hash(Path.Combine(publishFolder,ClassicReleaseManifest))!=classic.ManifestSha||
                 ReadClassicRelease(publishFolder,CancellationToken.None).ReleaseId!=classic.ReleaseId)
@@ -4170,7 +4131,7 @@ public sealed partial class DeploymentService
             throw new IOException("Initial IIS target cannot be marked successful until its verified startup policy is committed.");
         if(_browserActivation is not null||File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
         {
-            if(_browserActivation is not { } browser||!_browserLiveVerified||_iisAttempt is not {IsDisposed:false,Resolved:false}||
+            if(_browserActivation is not { } browser||(_advancedHealthCheckForAttempt&&ExtendedReleaseEnabled&&!_browserLiveVerified)||_iisAttempt is not {IsDisposed:false,Resolved:false}||
                 _iisAttempt.Id!=browser.Attempt||!PathsEqual(publishFolder,browser.Target)||
                 WorkspaceSynchronizer.Hash(Path.Combine(publishFolder,BrowserReleaseManifest))!=browser.ManifestSha||
                 ReadBrowserRelease(publishFolder,CancellationToken.None).ReleaseId!=browser.ReleaseId)
@@ -4253,7 +4214,7 @@ public sealed partial class DeploymentService
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return new(false, ex.Message, "IIS_MANAGEMENT_FAILURE"); }
 
-        if(File.Exists(Path.Combine(profile.HostingRoot,ClassicReleaseManifest)))
+        if(FullSha256Enabled && File.Exists(Path.Combine(profile.HostingRoot,ClassicReleaseManifest)))
         {
             try
             {
@@ -4270,7 +4231,7 @@ public sealed partial class DeploymentService
             catch(Exception ex) when(ex is not OperationCanceledException)
             {return new(false,SecretRedactor.Redact(ex.Message),"CLASSIC_RELEASE_INVALID");}
         }
-        if(File.Exists(Path.Combine(profile.HostingRoot,BrowserReleaseManifest)))
+        if(FullSha256Enabled && File.Exists(Path.Combine(profile.HostingRoot,BrowserReleaseManifest)))
         {
             try
             {

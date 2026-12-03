@@ -2,6 +2,7 @@ namespace GenericWeb.DeploymentManager.Services;
 
 public sealed partial class DeploymentService
 {
+    private string? _operationManifestDigest;
     // Integrity receipts correlate actual GWD operations. They never supply a
     // missing application's commit, release version or product release manifest.
     private string RequirePublishOperationId()

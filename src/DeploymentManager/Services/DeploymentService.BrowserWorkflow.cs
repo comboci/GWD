@@ -90,13 +90,13 @@ public sealed partial class DeploymentService
             var to=DeploymentPathSafety.RelativeFile(stage,relative);
             Directory.CreateDirectory(Path.GetDirectoryName(to)!);
             File.Copy(from,to,overwrite:false);
-            if(WorkspaceSynchronizer.Hash(to)!=sha)throw new IOException("Browser package copy hash mismatch.");
+            if(!MatchesPackageFile(to,sha))throw new IOException("Browser package copy hash mismatch.");
         }
         // Only a literal default-document config is generated. Existing custom
         // web.config, URL Rewrite / SSR and server modules need separate review.
         var config=Path.Combine(stage,"web.config");
         File.WriteAllText(config,BrowserWebConfig(entry),new UTF8Encoding(false));
-        inventory.Add("web.config",WorkspaceSynchronizer.Hash(config));
+        inventory.Add("web.config",PackageFileProof(config));
         var release=new BrowserRelease(1,RequirePublishOperationId(),plan.Strategy.ToString(),entry,inventory,"GwdOperation");
         var manifest=Path.Combine(stage,BrowserReleaseManifest);
         File.WriteAllText(manifest,JsonSerializer.Serialize(release,new JsonSerializerOptions{WriteIndented=true}),new UTF8Encoding(false));
@@ -130,7 +130,7 @@ public sealed partial class DeploymentService
         var entry=SelectBrowserEntry(inventory.Keys);
         var config=Path.Combine(stage,"web.config");
         File.WriteAllText(config,BrowserWebConfig(entry),new UTF8Encoding(false));
-        inventory.Add("web.config",WorkspaceSynchronizer.Hash(config));
+        inventory.Add("web.config",PackageFileProof(config));
         var release=new BrowserRelease(1,RequirePublishOperationId(),plan.Strategy.ToString(),entry,inventory,"GwdOperation");
         var manifest=Path.Combine(stage,BrowserReleaseManifest);
         File.WriteAllText(manifest,JsonSerializer.Serialize(release,new JsonSerializerOptions{WriteIndented=true}),new UTF8Encoding(false));
@@ -172,11 +172,11 @@ public sealed partial class DeploymentService
             new XElement("directoryBrowse",new XAttribute("enabled","false")))).ToString(SaveOptions.DisableFormatting);
     }
 
-    private static void RequireBrowserProfile(DeploymentProfile profile)
+    private void RequireBrowserProfile(DeploymentProfile profile)
     {
         if(profile.TargetMode!="Local Server"||!string.Equals(profile.DeploymentLayout,"Single Folder",StringComparison.OrdinalIgnoreCase)||
             profile.UseDefaultIisWebsite||profile.DatabaseMode!=DatabaseContract.None||
-            string.Equals(profile.ApiVersionContractMode,"Strict",StringComparison.OrdinalIgnoreCase)||string.Equals(profile.UiVersionContractMode,"Strict",StringComparison.OrdinalIgnoreCase)||
+            ExtendedReleaseEnabled&&(string.Equals(profile.ApiVersionContractMode,"Strict",StringComparison.OrdinalIgnoreCase)||string.Equals(profile.UiVersionContractMode,"Strict",StringComparison.OrdinalIgnoreCase))||
             !string.IsNullOrWhiteSpace(profile.DataProtectionKeyRingPath)||profile.DataProtectionRequiresUserProfile||
             (profile.PreserveProductionDirectories??[]).Any(x=>!string.IsNullOrWhiteSpace(x))||
             (profile.PreserveProductionFiles??[]).Any(x=>!string.IsNullOrWhiteSpace(x)&&
@@ -273,7 +273,7 @@ public sealed partial class DeploymentService
         }
     }
 
-    private static BrowserRelease ReadBrowserRelease(string root,CancellationToken ct)
+    private BrowserRelease ReadBrowserRelease(string root,CancellationToken ct)
     {
         DeploymentPathSafety.RequirePlainTree(root);
         if(Directory.EnumerateDirectories(root,"*",SearchOption.AllDirectories).Any(x=>
@@ -300,7 +300,9 @@ public sealed partial class DeploymentService
                     throw new IOException("Unexpected browser release path.");
                 RequireBrowserAsset(file);
             }
-            actual.Add(relative,WorkspaceSynchronizer.Hash(file));
+            if (!release.Files.TryGetValue(relative, out var expected) || !MatchesPackageFile(file, expected))
+                throw new IOException("Browser file differs from its declared inventory.");
+            actual.Add(relative,expected);
         }
         if(actual.Count!=release.Files.Count||actual.Any(x=>!release.Files.TryGetValue(x.Key,out var hash)||hash!=x.Value)||
             !actual.ContainsKey(release.Entry)||!actual.ContainsKey("web.config")||
@@ -324,6 +326,7 @@ public sealed partial class DeploymentService
 
     private async Task<HealthCheckResult> VerifyBrowserHttpAsync(DeploymentProfile profile,string folder,BrowserRelease release,CancellationToken ct)
     {
+        if (!FullSha256Enabled) return await VerifySpecializedIdentityAsync(profile, BrowserReleaseManifest, release.ReleaseId, ct);
         var url=new UriBuilder("http","127.0.0.1",profile.HttpPort,"/").Uri;
         try
         {

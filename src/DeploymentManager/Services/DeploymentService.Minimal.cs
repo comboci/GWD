@@ -16,9 +16,9 @@ public sealed partial class DeploymentService
     private string? _minimalStaging;
     private sealed record MinimalTransferCursor(string AttemptId, string? Writing);
 
-    private static bool UsesMinimalTransfer(DeploymentProfile profile) =>
+    private bool UsesMinimalTransfer(DeploymentProfile profile) =>
         profile.TargetMode == "Local Server" && profile.DeploymentLayout == "Single Folder" &&
-        !profile.UseDefaultIisWebsite && !profile.KeepPreviousDeploymentForRollback;
+        !profile.UseDefaultIisWebsite && !KeepPreviousDeploymentEnabled;
 
     private string MinimalTransferPath(DeploymentProfile profile, string file)
     {

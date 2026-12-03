@@ -10,11 +10,17 @@ public sealed class SettingsForm : Form
     private readonly TextBox _releaseRoot = new() { Dock = DockStyle.Fill };
     private readonly TextBox _repository = new() { Dock = DockStyle.Fill };
     private readonly TextBox _workspace = new() { Dock = DockStyle.Fill };
-    private readonly CheckBox _gitVerification = new() { Text = "Git Verification (generic local ASP.NET Core)", AutoSize = true };
+    private readonly CheckBox _gitVerification = new() { Text = "Git Verification", AutoSize = true };
     private readonly CheckBox _stableWorkspaceSync = new() { Text = "Stable Workspace Sync (includes workspace SHA256 verification)", AutoSize = true };
-    private readonly CheckBox _extendedSourceVerification = new() { Text = "Extended Source Verification (Fast Local Test only)", AutoSize = true };
+    private readonly CheckBox _extendedSourceVerification = new() { Text = "Extended Source Verification", AutoSize = true };
     private readonly CheckBox _automaticRecoveryBackup = new() { Text = "Automatic Recovery Backup (application and database)", AutoSize = true };
     private readonly CheckBox _advancedHealthCheck = new() { Text = "Advanced Health Check (HTTP and live release probes after ordinary deploy)", AutoSize = true };
+    private readonly CheckBox _remoteVersionCheck = new() { Text = "Remote Version Check (selected application's current version)", AutoSize = true };
+    private readonly CheckBox _sourceSnapshot = new() { Text = "Source Snapshot (isolated copy before build)", AutoSize = true };
+    private readonly CheckBox _fullSha256Verification = new() { Text = "Full SHA256 Verification", AutoSize = true };
+    private readonly CheckBox _extendedReleaseVerification = new() { Text = "Extended Release Verification", AutoSize = true };
+    private readonly CheckBox _keepPreviousDeployment = new() { Text = "Keep Previous Deployment", AutoSize = true };
+    private readonly CheckBox _automaticRollback = new() { Text = "Automatic Rollback", AutoSize = true };
 
     public SettingsForm(AppDataService appData)
     {
@@ -39,6 +45,16 @@ public sealed class SettingsForm : Form
         _extendedSourceVerification.Checked = _settings.ExtendedSourceVerification;
         _automaticRecoveryBackup.Checked = _settings.AutomaticRecoveryBackup;
         _advancedHealthCheck.Checked = _settings.AdvancedHealthCheck;
+        _remoteVersionCheck.Checked = _settings.RemoteVersionCheck;
+        _sourceSnapshot.Checked = _settings.SourceSnapshot;
+        _fullSha256Verification.Checked = _settings.FullSha256Verification;
+        _extendedReleaseVerification.Checked = _settings.ExtendedReleaseVerification;
+        _keepPreviousDeployment.Checked = _settings.KeepPreviousDeployment;
+        _automaticRollback.Checked = _settings.AutomaticRollback;
+        _automaticRollback.CheckedChanged += (_, _) => { if (_automaticRollback.Checked) _keepPreviousDeployment.Checked = true; };
+        _keepPreviousDeployment.CheckedChanged += (_, _) => { if (!_keepPreviousDeployment.Checked) _automaticRollback.Checked = false; };
+        _sourceSnapshot.CheckedChanged += (_, _) => { if (_sourceSnapshot.Checked) _stableWorkspaceSync.Checked = false; };
+        _stableWorkspaceSync.CheckedChanged += (_, _) => { if (_stableWorkspaceSync.Checked) _sourceSnapshot.Checked = false; };
 
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(18), ColumnCount = 1, RowCount = 3 };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -59,13 +75,19 @@ public sealed class SettingsForm : Form
         AddPathRow(grid, "Manager release/output folder", _releaseRoot, BrowseContext.ReleaseOutput);
         AddPathRow(grid, "Shared dependency / deployment repository", _repository, BrowseContext.Repository);
         AddPathRow(grid, "Stable build workspace", _workspace, BrowseContext.Workspace);
-        AddFullRow(grid, new Label { Text = "Advanced Build & Deploy Protection — generic local ASP.NET Core", AutoSize = true, Padding = new Padding(0, 8, 0, 4) });
+        AddFullRow(grid, new Label { Text = "Advanced Build & Deploy Protection", AutoSize = true, Padding = new Padding(0, 8, 0, 4) });
         AddFullRow(grid, _gitVerification);
+        AddFullRow(grid, _remoteVersionCheck);
         AddFullRow(grid, _stableWorkspaceSync);
         AddFullRow(grid, _extendedSourceVerification);
+        AddFullRow(grid, _sourceSnapshot);
+        AddFullRow(grid, _fullSha256Verification);
+        AddFullRow(grid, _extendedReleaseVerification);
+        AddFullRow(grid, _keepPreviousDeployment);
+        AddFullRow(grid, _automaticRollback);
         AddFullRow(grid, _automaticRecoveryBackup);
         AddFullRow(grid, _advancedHealthCheck);
-        AddFullRow(grid, new Label { Text = "OFF: ordinary existing Core deployments report runtime NOT_VERIFIED. Recovery, first installation, strict and specialized release contracts retain required acceptance checks.", AutoSize = true, MaximumSize = new Size(770, 0), ForeColor = Color.DimGray });
+        AddFullRow(grid, new Label { Text = "Advanced Health Check OFF reports runtime NOT_VERIFIED. Path safety, operation ownership, command success and protection of persistent data always apply. Automatic Rollback requires Keep Previous Deployment.", AutoSize = true, MaximumSize = new Size(770, 0), ForeColor = Color.DimGray });
         root.Controls.Add(grid, 0, 1);
         grid.Enabled = status.Warning is null && !_settings.IsReadOnlyFallback;
 
@@ -142,8 +164,15 @@ public sealed class SettingsForm : Form
             bool? extended = _extendedSourceVerification.Checked != _settings.ExtendedSourceVerification ? _extendedSourceVerification.Checked : null;
             bool? recovery = _automaticRecoveryBackup.Checked != _settings.AutomaticRecoveryBackup ? _automaticRecoveryBackup.Checked : null;
             bool? health = _advancedHealthCheck.Checked != _settings.AdvancedHealthCheck ? _advancedHealthCheck.Checked : null;
-            if (release is not null || repository is not null || workspace is not null || git is not null || sync is not null || extended is not null || recovery is not null || health is not null)
-                _appData.SaveManagerPaths(_settings.Revision, release, repository, workspace, git, sync, extended, recovery, health);
+            bool? remote = _remoteVersionCheck.Checked != _settings.RemoteVersionCheck ? _remoteVersionCheck.Checked : null;
+            bool? snapshot = _sourceSnapshot.Checked != _settings.SourceSnapshot ? _sourceSnapshot.Checked : null;
+            bool? sha = _fullSha256Verification.Checked != _settings.FullSha256Verification ? _fullSha256Verification.Checked : null;
+            bool? releaseVerification = _extendedReleaseVerification.Checked != _settings.ExtendedReleaseVerification ? _extendedReleaseVerification.Checked : null;
+            bool? keep = _keepPreviousDeployment.Checked != _settings.KeepPreviousDeployment ? _keepPreviousDeployment.Checked : null;
+            bool? rollback = _automaticRollback.Checked != _settings.AutomaticRollback ? _automaticRollback.Checked : null;
+            if (release is not null || repository is not null || workspace is not null || git is not null || sync is not null || extended is not null || recovery is not null || health is not null || remote is not null || snapshot is not null || sha is not null || releaseVerification is not null || keep is not null || rollback is not null)
+                _appData.SaveManagerPaths(_settings.Revision, release, repository, workspace, git, sync, extended, recovery, health,
+                    remote, snapshot, sha, releaseVerification, keep, rollback);
             DialogResult = DialogResult.OK;
             Close();
         }

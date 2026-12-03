@@ -59,8 +59,8 @@ internal sealed class ReviewStageView : UserControl
 
         var protection = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Padding = new Padding(8, 2, 8, 2) };
         var backup = new CheckBox { Text = "Backup application before deploy", AutoSize = true, Checked = state.Backup, Enabled = !state.OperationRunning };
-        var keep = new CheckBox { Text = "Keep Previous Deployment for Rollback", AutoSize = true, Checked = state.KeepPrevious, Enabled = !state.OperationRunning };
-        var count = new NumericUpDown { Minimum = 1, Maximum = 20, Value = Math.Clamp(state.KeepCount, 1, 20), Width = 55, Enabled = keep.Checked && !state.OperationRunning };
+        var keep = new Label { Text = "Keep Previous Deployment (Software Settings): " + (state.KeepPrevious ? "ON" : "OFF"), AutoSize = true, Padding = new Padding(0, 4, 0, 0) };
+        var count = new NumericUpDown { Minimum = 1, Maximum = 20, Value = Math.Clamp(state.KeepCount, 1, 20), Width = 55, Enabled = state.KeepPrevious && !state.OperationRunning };
         protection.Controls.Add(backup);
         protection.Controls.Add(keep);
         protection.Controls.Add(new Label { Text = "Keep count:", AutoSize = true, Padding = new Padding(8, 4, 0, 0) });
@@ -158,11 +158,6 @@ internal sealed class ReviewStageView : UserControl
             modeHelp.Text = BuildModeHelp(mode.SelectedIndex);
         };
         backup.CheckedChanged += (_, _) => _actions?.ChangeProtection(backup.Checked, null, null);
-        keep.CheckedChanged += (_, _) =>
-        {
-            count.Enabled = keep.Checked && !state.OperationRunning;
-            _actions?.ChangeProtection(null, keep.Checked, null);
-        };
         count.ValueChanged += (_, _) => _actions?.ChangeProtection(null, null, (int)count.Value);
         retentionDays.ValueChanged += (_, _) => _actions?.ChangeApplicationBackupRetention?.Invoke((int)retentionDays.Value, null);
         cleanExpiredBackups.CheckedChanged += (_, _) => _actions?.ChangeApplicationBackupRetention?.Invoke(null, cleanExpiredBackups.Checked);

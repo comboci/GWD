@@ -17,20 +17,7 @@ public sealed partial class DeploymentService
         RequireOwnedIisTarget(profile, requireMutation: true);
         if (_configuredPublishFolder is null || !PathsEqual(_configuredPublishFolder, publishFolder))
             throw new IOException("Runtime policy cannot be selected for an unconfigured release.");
-        var specialized = _browserActivation is not null || _classicActivation is not null ||
-            File.Exists(Path.Combine(publishFolder, BrowserReleaseManifest)) ||
-            File.Exists(Path.Combine(publishFolder, ClassicReleaseManifest)) ||
-            profile.BuildMode == "Prepared IIS Publish" || profile.DeploymentLayout != "Single Folder";
-        var strict = IsStrictUiVersionMode(profile) ||
-            string.Equals(profile.ApiVersionContractMode, "Strict", StringComparison.OrdinalIgnoreCase);
-        var databaseInitialization = profile.DatabaseMode == DatabaseContract.Local &&
-            profile.DatabaseCreationPolicy == "Application initializes" &&
-            !File.Exists(DatabaseContract.RequireLocalFile(profile));
-        var required = ShouldVerifyRuntime(_advancedHealthCheckForAttempt, _iisAttempt!.RequiresFullRedeploy,
-            _initialProvisionPending is not null, specialized, strict, databaseInitialization);
-        if (required && !_advancedHealthCheckForAttempt)
-            _runner.Report("[RUNTIME] Advanced Health Check is OFF; required recovery, first-install, strict, database-init or specialized release acceptance still applies.");
-        return required;
+        return _advancedHealthCheckForAttempt;
     }
 
     // Shared ordinary deployment completion. No application HTTP request,

@@ -36,15 +36,15 @@ public sealed partial class DeploymentService
             p.DatabaseMode,p.DatabaseProvider,p.ConnectionStringName,p.SqlInstance,p.DatabaseName,p.DatabaseFilePath,
             p.UseWindowsAuthentication?"Windows":"Other"}))));
 
-    private static void RequireClassicProfile(DeploymentProfile profile)
+    private void RequireClassicProfile(DeploymentProfile profile)
     {
         DatabaseContract.RequireSelection(profile);
         IisHostingContract.ValidateNewIdentity(profile.SiteName,profile.AppPoolName,profile.HttpPort,profile.HostHeader);
         _=ValidateClassicHealthPath(profile.HealthPath);
         if(profile.TargetMode!="Local Server"||!new EnvironmentService(new CommandRunner()).IsLocalTarget(profile.TargetHost)||
             profile.DeploymentLayout!="Single Folder"||profile.UseDefaultIisWebsite||
-            !string.Equals(profile.ApiVersionContractMode,"Compatible",StringComparison.OrdinalIgnoreCase)||
-            !string.Equals(profile.UiVersionContractMode,"Compatible",StringComparison.OrdinalIgnoreCase)||
+            ExtendedReleaseEnabled&&(!string.Equals(profile.ApiVersionContractMode,"Compatible",StringComparison.OrdinalIgnoreCase)||
+            !string.Equals(profile.UiVersionContractMode,"Compatible",StringComparison.OrdinalIgnoreCase))||
             !string.IsNullOrWhiteSpace(profile.DataProtectionKeyRingPath)||profile.DataProtectionRequiresUserProfile||
             (profile.PreserveProductionDirectories??[]).Any(x=>!string.IsNullOrWhiteSpace(x))||
             (profile.PreserveProductionFiles??[]).Any(x=>!string.IsNullOrWhiteSpace(x)&&
@@ -198,13 +198,13 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')),DB_N
             var to=DeploymentPathSafety.RelativeFile(stage,relative);
             Directory.CreateDirectory(Path.GetDirectoryName(to)!);
             File.Copy(from,to,overwrite:false);
-            if(WorkspaceSynchronizer.Hash(to)!=sha)throw new IOException("Classic staging copy differs from package.");
+            if(!MatchesPackageFile(to,sha))throw new IOException("Classic staging copy differs from package.");
         }
         // Explicit named XML connection binding before any IIS mutation.
         var config=Path.Combine(stage,"web.config");
         var bound=ClassicDatabaseConfiguration.Bind(config,profile);
         File.WriteAllText(config,bound,new UTF8Encoding(false));
-        inventory["web.config"]=WorkspaceSynchronizer.Hash(config);
+        inventory["web.config"]=PackageFileProof(config);
         var health=ValidateClassicHealthPath(profile.HealthPath);
         ValidateClassicHealthAsset(health,inventory.Keys);
         var release=new ClassicRelease(1,RequirePublishOperationId(),plan.Strategy.ToString(),health,ClassicDatabaseBinding(profile),inventory,"GwdOperation");
@@ -252,7 +252,7 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')),DB_N
         }
     }
 
-    private static ClassicRelease ReadClassicRelease(string root,CancellationToken ct)
+    private ClassicRelease ReadClassicRelease(string root,CancellationToken ct)
     {
         RequireClassicImmutableTree(root,ct);
         var manifest=DeploymentPathSafety.RelativeFile(root,ClassicReleaseManifest);
@@ -272,7 +272,9 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')),DB_N
             ct.ThrowIfCancellationRequested();
             var relative=Path.GetRelativePath(root,file).Replace('\\','/');
             if(relative is ClassicReleaseManifest or ".deployment-incomplete" or ".deployment-success")continue;
-            actual.Add(relative,WorkspaceSynchronizer.Hash(file));
+            if (!release.Files.TryGetValue(relative, out var expected) || !MatchesPackageFile(file, expected))
+                throw new IOException("Classic file differs from its declared inventory.");
+            actual.Add(relative,expected);
         }
         if(actual.Count!=release.Files.Count||actual.Any(x=>!release.Files.TryGetValue(x.Key,out var hash)||hash!=x.Value)||
             !actual.ContainsKey("web.config")||!actual.Keys.Any(x=>x.StartsWith("bin/",StringComparison.OrdinalIgnoreCase)&&x.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)))
@@ -295,6 +297,7 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')),DB_N
 
     private async Task<HealthCheckResult> VerifyClassicHttpAsync(DeploymentProfile profile,string folder,ClassicRelease release,CancellationToken ct)
     {
+        if (!FullSha256Enabled) return await VerifySpecializedIdentityAsync(profile, ClassicReleaseManifest, release.ReleaseId, ct);
         var url=new UriBuilder("http","127.0.0.1",profile.HttpPort,"/").Uri;
         try
         {

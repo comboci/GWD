@@ -18,7 +18,7 @@ public sealed partial class DeploymentService
         profile.TargetMode == "Local Server" && profile.DeploymentLayout == "Single Folder" &&
         profile.BuildMode is ("Full IIS Deploy" or "Fast IIS Update") &&
         !IsStrictUiVersionMode(profile) &&
-        !string.Equals(profile.ApiVersionContractMode, "Strict", StringComparison.OrdinalIgnoreCase) &&
+        (!ExtendedReleaseEnabled || !string.Equals(profile.ApiVersionContractMode, "Strict", StringComparison.OrdinalIgnoreCase)) &&
         _authorizedInitialTarget is null &&
         _iisAttempt is { IsDisposed: false, Resolved: false, MutationStarted: false, RequiresFullRedeploy: false };
 
@@ -61,7 +61,7 @@ public sealed partial class DeploymentService
         _runner.Report("[SOURCE] Extended source fingerprint OFF. Fresh publish receipt recorded; full source provenance is not asserted.");
     }
 
-    private static void ValidateDirectPublishDisk(string folder, bool requiresNode, string expectedManifestDigest)
+    private void ValidateDirectPublishDisk(string folder, bool requiresNode, string expectedManifestDigest)
     {
         RejectForeignDirectState(folder);
         var json = ReadDirectReleaseManifest(folder);
@@ -78,8 +78,8 @@ public sealed partial class DeploymentService
         var wwwroot = Path.Combine(folder, "wwwroot");
         if (IsServerHostedRelease(manifest) || !Directory.Exists(wwwroot) ||
             !Directory.EnumerateFiles(wwwroot, "*", SearchOption.AllDirectories).Any() ||
-            !string.Equals(ManifestString(manifest, "frontendSha256"), HashDirectory(wwwroot), StringComparison.Ordinal) ||
-            !string.Equals(ManifestString(manifest, "apiPayloadSha256"), HashPublishedApiPayload(folder), StringComparison.Ordinal))
+            FullSha256Enabled && (!string.Equals(ManifestString(manifest, "frontendSha256"), HashDirectory(wwwroot), StringComparison.Ordinal) ||
+            !string.Equals(ManifestString(manifest, "apiPayloadSha256"), HashPublishedApiPayload(folder), StringComparison.Ordinal)))
             throw new IOException("Direct published API or frontend payload differs from the produced release.");
     }
 

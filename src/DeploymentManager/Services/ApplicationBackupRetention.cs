@@ -458,7 +458,7 @@ internal static class ApplicationBackupRetention
                     // Keep Previous is an explicit rollback policy. Until a newer
                     // independently verified rollback copy can be established,
                     // retain this copy even when its ordinary retention expires.
-                    if (policy.Profile.KeepPreviousDeploymentForRollback)
+                    if (new AppDataService().GetSettings().KeepPreviousDeployment)
                         throw new RetainedException("Keep Previous Deployment is enabled; rollback backup retained for explicit review.");
                     job.FreeBytesBefore ??= FreeBytes(job.Folder);
                     if (!job.PayloadRemoved)
@@ -494,7 +494,7 @@ internal static class ApplicationBackupRetention
                         var manifest = RequireEvidence(appRoot, job);
                         RequireRecoveryClear(job);
                         job.DueUtc = manifest.CreatedUtc!.Value.AddDays(policy.Profile.ApplicationBackupRetentionDays);
-                        if (job.DueUtc > DateTime.UtcNow || policy.Profile.KeepPreviousDeploymentForRollback)
+                        if (job.DueUtc > DateTime.UtcNow || new AppDataService().GetSettings().KeepPreviousDeployment)
                             throw new RetainedException("Current saved policy protects this application backup.");
                         ThrowIfBuildRequested(appRoot, ct);
                         RequireRetirementMarker(job, allowCreate: false);
@@ -530,7 +530,7 @@ internal static class ApplicationBackupRetention
                     using var policy = CurrentPolicy(appRoot, job);
                     var manifest = RequireEvidence(appRoot, job);
                     RequireRecoveryClear(job);
-                    if (manifest.CreatedUtc!.Value.AddDays(policy.Profile.ApplicationBackupRetentionDays) > DateTime.UtcNow || policy.Profile.KeepPreviousDeploymentForRollback)
+                    if (manifest.CreatedUtc!.Value.AddDays(policy.Profile.ApplicationBackupRetentionDays) > DateTime.UtcNow || new AppDataService().GetSettings().KeepPreviousDeployment)
                         throw new RetainedException("Current saved policy protects the remaining backup evidence.");
                     ThrowIfBuildRequested(appRoot, ct);
                     RequireRetirementMarker(job, allowCreate: false);

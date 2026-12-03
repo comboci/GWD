@@ -1,0 +1,119 @@
+using System.Text.Json;
+using GenericWeb.DeploymentManager.Models;
+
+namespace GenericWeb.DeploymentManager.Services;
+
+public sealed partial class DeploymentService
+{
+    private DeploymentManagerSettings? _attemptProtection;
+    private DeploymentManagerSettings? _buildProtection;
+    private DeploymentManagerSettings Protection => _iisAttempt is { IsDisposed: false } && _attemptProtection is not null
+        ? _attemptProtection : _buildProtection ?? ReadProtection();
+    public bool KeepPreviousDeploymentEnabled => Protection.KeepPreviousDeployment;
+    private bool AutomaticRollbackEnabled => Protection.AutomaticRollback;
+    private bool FullSha256Enabled => Protection.FullSha256Verification;
+    private bool ExtendedReleaseEnabled => Protection.ExtendedReleaseVerification;
+
+    private string PackageFileProof(string file) => FullSha256Enabled
+        ? WorkspaceSynchronizer.Hash(file) : "SIZE:" + new FileInfo(file).Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private bool MatchesPackageFile(string file, string expected)
+    {
+        DeploymentPathSafety.Normalize(file);
+        if (!ExistsRegularFile(file)) return false;
+        if (expected.StartsWith("SIZE:", StringComparison.Ordinal))
+            return long.TryParse(expected.AsSpan(5), out var length) && new FileInfo(file).Length == length;
+        return !FullSha256Enabled || WorkspaceSynchronizer.Hash(file) == expected;
+    }
+
+    private void VerifyExtendedSourceInputs(string root, IReadOnlyDictionary<string, string>? expected, CancellationToken ct)
+    {
+        if (expected is null) return;
+        var current = WorkspaceSynchronizer.Scan(root, ct, _runner.Report, "Extended source verification after build");
+        if (current.Count != expected.Count || current.Any(x => !expected.TryGetValue(x.Key, out var hash) || hash != x.Value))
+            throw new IOException("Selected source changed during the build; Extended Source Verification rejected the output.");
+    }
+
+    private DeploymentManagerSettings ReadProtection()
+    {
+        var saved = _appData.GetSettings();
+        if (saved.IsReadOnlyFallback) throw new IOException("Protection settings are unreadable; operation was not started.");
+        if (saved.AutomaticRollback && !saved.KeepPreviousDeployment)
+            throw new IOException("Automatic Rollback requires Keep Previous Deployment in Software Settings.");
+        if (saved.SourceSnapshot && saved.StableWorkspaceSync)
+            throw new IOException("Choose either Source Snapshot or Stable Workspace Sync in Software Settings.");
+        return new()
+        {
+            GitVerification = saved.GitVerification, RemoteVersionCheck = saved.RemoteVersionCheck,
+            ExtendedSourceVerification = saved.ExtendedSourceVerification, StableWorkspaceSync = saved.StableWorkspaceSync,
+            SourceSnapshot = saved.SourceSnapshot, FullSha256Verification = saved.FullSha256Verification,
+            ExtendedReleaseVerification = saved.ExtendedReleaseVerification, KeepPreviousDeployment = saved.KeepPreviousDeployment,
+            AutomaticRollback = saved.AutomaticRollback, AdvancedHealthCheck = saved.AdvancedHealthCheck,
+            AutomaticRecoveryBackup = saved.AutomaticRecoveryBackup
+        };
+    }
+
+    private DeploymentProfile CreateSourceSnapshot(DeploymentProfile selected, CancellationToken ct)
+    {
+        var source = DeploymentPathSafety.Normalize(selected.SourceFolder);
+        var root = DeploymentPathSafety.Normalize(Path.Combine(_appData.Root, "SourceSnapshots", Guid.NewGuid().ToString("N"), "source"));
+        DeploymentPathSafety.RequireSeparate(source, root);
+        foreach (var path in new[] { selected.HostingRoot, selected.DeploymentRepositoryFolder, selected.DatabaseFilePath }
+            .Where(x => !string.IsNullOrWhiteSpace(x))) DeploymentPathSafety.RequireSeparate(root, path);
+        void Copy(string from, string to)
+        {
+            ct.ThrowIfCancellationRequested();
+            DeploymentPathSafety.Normalize(from);
+            Directory.CreateDirectory(to);
+            foreach (var file in Directory.EnumerateFiles(from))
+            {
+                ct.ThrowIfCancellationRequested();
+                var relative = Path.GetRelativePath(source, file);
+                if (WorkspaceSynchronizer.IsExcluded(relative)) continue;
+                DeploymentPathSafety.Normalize(file);
+                File.Copy(file, DeploymentPathSafety.RelativeFile(root, relative), overwrite: false);
+            }
+            foreach (var child in Directory.EnumerateDirectories(from))
+            {
+                if (WorkspaceSynchronizer.IsExcludedDirectoryName(Path.GetFileName(child))) continue;
+                Copy(child, DeploymentPathSafety.RelativeFile(root, Path.GetRelativePath(source, child)));
+            }
+        }
+        Copy(source, root);
+        var copy = JsonSerializer.Deserialize<DeploymentProfile>(JsonSerializer.Serialize(selected))
+            ?? throw new IOException("Could not capture source snapshot settings.");
+        copy.SourceFolder = root;
+        if (!string.IsNullOrWhiteSpace(selected.ApiProjectPath))
+            copy.ApiProjectPath = DeploymentPathSafety.RelativeFile(root, Path.GetRelativePath(source, selected.ApiProjectPath));
+        copy.GitSourceVerificationMode = "Off"; // optional Git verification applies to selected source before copying
+        copy.SqlPassword = selected.SqlPassword;
+        copy.SqlCredentialConfigured = selected.SqlCredentialConfigured;
+        copy.RemotePassword = selected.RemotePassword;
+        _sql.Connections.ShareSession(selected, copy);
+        _runner.Report("[SOURCE SNAPSHOT] Explicitly enabled; isolated source retained at " + root);
+        return copy;
+    }
+
+    private async Task CheckRemoteVersionAsync(DeploymentProfile profile, CancellationToken ct)
+    {
+        if (!Protection.RemoteVersionCheck) return;
+        if (_authorizedInitialTarget is not null) { _runner.Report("[REMOTE VERSION] New target; no previous runtime version exists."); return; }
+        var host = string.IsNullOrWhiteSpace(profile.HostHeader)
+            ? profile.TargetMode == "Local Server" ? "localhost" : profile.TargetHost : profile.HostHeader;
+        var url = new UriBuilder("http", host, profile.HttpPort, string.IsNullOrWhiteSpace(profile.HealthPath) ? "/" : profile.HealthPath).Uri;
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
+        using var response = await http.GetAsync(url, ct);
+        response.EnsureSuccessStatusCode();
+        var json = await response.Content.ReadAsStringAsync(ct);
+        if (json.Length > 65536) throw new IOException("Remote version response exceeds the supported size.");
+        using var document = JsonDocument.Parse(json);
+        if (!document.RootElement.TryGetProperty("version", out var observed) || observed.ValueKind != JsonValueKind.String)
+            throw new IOException("Remote Version Check is enabled, but the selected endpoint declares no version.");
+        var expected = TryReadSourceVersion(profile);
+        var actual = observed.GetString() ?? "";
+        if (Version.TryParse(actual.TrimStart('v', 'V'), out var remote) &&
+            Version.TryParse(expected.TrimStart('v', 'V'), out var sourceVersion) && remote > sourceVersion)
+            throw new IOException("Remote Version Check blocked a downgrade from " + actual + " to " + expected + ".");
+        _runner.Report("[REMOTE VERSION] Observed " + actual + "; selected source " + expected + ". No source or server settings were changed.");
+    }
+}

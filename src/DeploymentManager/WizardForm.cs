@@ -2112,12 +2112,12 @@ public sealed partial class WizardForm : Form
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         if (!isFastLocalTest && (_profile.UseDefaultIisWebsite ||
-            !_profile.CreateBackupBeforeDeployment || !_profile.KeepPreviousDeploymentForRollback))
+            !_profile.CreateBackupBeforeDeployment || !_appData.GetSettings().KeepPreviousDeployment))
         {
             var settings = _appData.GetSettings();
             var recovery = settings.IsReadOnlyFallback ? "UNKNOWN (settings unreadable)" : settings.AutomaticRecoveryBackup ? "ENABLED" : "DISABLED";
-            var protection = $"Application backup: {(_profile.CreateBackupBeforeDeployment ? "ENABLED" : "DISABLED")}; Automatic recovery backup (application/database): {recovery}; Keep previous release for file rollback: {(_profile.KeepPreviousDeploymentForRollback ? "ENABLED" : "DISABLED")}. Database data is never overwritten automatically. ";
-            if (!_profile.KeepPreviousDeploymentForRollback) protection += "Without rollback, a failed deployment may require manual recovery. ";
+            var protection = $"Application backup: {(_profile.CreateBackupBeforeDeployment ? "ENABLED" : "DISABLED")}; Automatic recovery backup (application/database): {recovery}; Keep previous release for file rollback: {(_appData.GetSettings().KeepPreviousDeployment ? "ENABLED" : "DISABLED")}. Database data is never overwritten automatically. ";
+            if (!_appData.GetSettings().KeepPreviousDeployment) protection += "Without rollback, a failed deployment may require manual recovery. ";
             if (_profile.UseDefaultIisWebsite) protection += "\r\n\r\n" +
                 @"Default website: C:\inetpub\wwwroot, port 80. Confirm that the folder is dedicated to this application. Other site bindings are not taken over automatically. Persistent database/data are not deleted.";
             if (MessageBox.Show(this, protection + "\r\n\r\nContinue with this deployment?", "Confirm deployment",

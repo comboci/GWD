@@ -151,7 +151,9 @@ public sealed class AppDataService
 
     public void SaveManagerPaths(Guid expectedRevision, string? release, string? repository, string? workspace,
         bool? gitVerification = null, bool? stableWorkspaceSync = null, bool? extendedSourceVerification = null,
-        bool? automaticRecoveryBackup = null, bool? advancedHealthCheck = null)
+        bool? automaticRecoveryBackup = null, bool? advancedHealthCheck = null,
+        bool? remoteVersionCheck = null, bool? sourceSnapshot = null, bool? fullSha256Verification = null,
+        bool? extendedReleaseVerification = null, bool? keepPreviousDeployment = null, bool? automaticRollback = null)
     {
         WithSettingsWriter(() =>
         {
@@ -170,6 +172,16 @@ public sealed class AppDataService
             if (extendedSourceVerification is not null) current.ExtendedSourceVerification = extendedSourceVerification.Value;
             if (automaticRecoveryBackup is not null) current.AutomaticRecoveryBackup = automaticRecoveryBackup.Value;
             if (advancedHealthCheck is not null) current.AdvancedHealthCheck = advancedHealthCheck.Value;
+            if (remoteVersionCheck is not null) current.RemoteVersionCheck = remoteVersionCheck.Value;
+            if (sourceSnapshot is not null) current.SourceSnapshot = sourceSnapshot.Value;
+            if (fullSha256Verification is not null) current.FullSha256Verification = fullSha256Verification.Value;
+            if (extendedReleaseVerification is not null) current.ExtendedReleaseVerification = extendedReleaseVerification.Value;
+            if (keepPreviousDeployment is not null) current.KeepPreviousDeployment = keepPreviousDeployment.Value;
+            if (automaticRollback is not null) current.AutomaticRollback = automaticRollback.Value;
+            if (current.AutomaticRollback && !current.KeepPreviousDeployment)
+                throw new InvalidOperationException("Automatic Rollback requires Keep Previous Deployment.");
+            if (current.SourceSnapshot && current.StableWorkspaceSync)
+                throw new InvalidOperationException("Choose either Source Snapshot or Stable Workspace Sync.");
             SaveSettingsCore(current);
             if (repository is not null) MirrorInstallerCacheFolder(repository);
             return true;
@@ -736,6 +748,12 @@ public sealed class DeploymentManagerSettings
     public bool ExtendedSourceVerification { get; set; } = false;
     public bool AutomaticRecoveryBackup { get; set; } = false;
     public bool AdvancedHealthCheck { get; set; } = false;
+    public bool RemoteVersionCheck { get; set; } = false;
+    public bool SourceSnapshot { get; set; } = false;
+    public bool FullSha256Verification { get; set; } = false;
+    public bool ExtendedReleaseVerification { get; set; } = false;
+    public bool KeepPreviousDeployment { get; set; } = false;
+    public bool AutomaticRollback { get; set; } = false;
     public string DefaultProjectFolder { get; set; } = string.Empty;
     public string DependencyResolutionMode { get; set; } = "Hybrid";
     public BuildDependencyModes? BuildDependencyModes { get; set; }

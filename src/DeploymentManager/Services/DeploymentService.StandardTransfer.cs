@@ -28,7 +28,7 @@ public sealed partial class DeploymentService
         try
         {
             await RunStandardDotNetAsync(profile, temporary, options ?? new(), ct);
-            result = await CopyStandardIisFilesAsync(profile, temporary, "SUCCESS", ct, changedOnly);
+            result = await CopyStandardIisFilesAsync(profile, temporary, prepared: false, ct, changedOnly);
         }
         catch (Exception ex) { primary = ex; throw; }
         finally
@@ -62,7 +62,7 @@ public sealed partial class DeploymentService
         var profile = selected.SnapshotForHealth();
         RequireStandardLocalTarget(profile);
         using var operation = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, ct);
-        return await CopyStandardIisFilesAsync(profile, folder, "NOT_RUN", ct);
+        return await CopyStandardIisFilesAsync(profile, folder, prepared: true, ct);
     }
 
     private static void RequireStandardLocalTarget(DeploymentProfile profile)
@@ -134,8 +134,9 @@ public sealed partial class DeploymentService
     }
 
     private async Task<StandardTransferResult> CopyStandardIisFilesAsync(DeploymentProfile profile, string folder,
-        string publishStatus, CancellationToken ct, bool changedOnly = false)
+        bool prepared, CancellationToken ct, bool changedOnly = false)
     {
+        var publishStatus = prepared ? "NOT_RUN" : "SUCCESS";
         int copied = 0, preserved = 0, unchanged = 0;
         long bytes = 0;
         var target = profile.HostingRoot;
@@ -177,6 +178,11 @@ public sealed partial class DeploymentService
             // binding/port/SQL scans, provisioning, stop, start or recycle.
             await RequireExclusivePhysicalTargetAsync(profile, ct, compareLocalVolumes: true);
             var application = PublishedWebApplication.Inspect(source);
+            if (prepared)
+            {
+                var validation = ValidatePreparedApplication(source, application);
+                if (!validation.Ok) throw new InvalidDataException(validation.Detail);
+            }
             var existingConfig = DeploymentPathSafety.RelativeFile(target, "web.config");
             if (ExistsRegularFile(existingConfig))
             {

@@ -4,7 +4,8 @@ const root=path.join(__dirname,'..','src','DeploymentManager');
 const read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const copy=read('Services/DeploymentService.StandardTransfer.cs'), gui=read('WizardForm.StandardFolderPublish.cs'), cli=read('../DeploymentManager.Cli/Program.cs');
 const prepared=copy.slice(copy.indexOf('public async Task<StandardTransferResult> PreparedIisCopyAsync'),copy.indexOf('private static void RequireStandardLocalTarget'));
-assert(prepared.includes('CopyStandardIisFilesAsync(profile, folder, "NOT_RUN", ct)') && !prepared.includes('RunStandardDotNetAsync') && !prepared.includes('DeleteStandardPublishDirectory'));
+assert(prepared.includes('CopyStandardIisFilesAsync(profile, folder, prepared: true, ct)') && !prepared.includes('RunStandardDotNetAsync') && !prepared.includes('DeleteStandardPublishDirectory'));
+assert(copy.includes('ValidatePreparedApplication(source, application)'));
 for(const forbidden of ['ActivateStagingAsync(', 'BeginIisAttempt(', 'StopSiteForDeploymentAsync(', 'RestartAppAsync(', 'ConfigureIisAsync(', 'PrepareDatabaseForActivationAsync(', 'WorkspaceSynchronizer.Hash('])
     assert(!copy.includes(forbidden), forbidden);
 assert(copy.includes('RequireExclusivePhysicalTargetAsync(profile, ct, compareLocalVolumes: true)') && copy.includes('MinimalProtected(profile, relative)'));

@@ -275,19 +275,7 @@ public sealed partial class DeploymentService
         {
             if(File.Exists(Path.Combine(folder,TechnologyPackageOnlyMarker)))
                 return new(false,"Package-only output is not authorized for the current IIS activation engine.");
-            var entry=PublishedWebApplication.Inspect(folder);
-            var metadata=Path.Combine(folder,"BUILD-METADATA.json");
-            if(File.Exists(metadata))
-            {
-                if(new FileInfo(metadata).Length>1024*1024)return new(false,"Prepared Publish: INVALID — build metadata is oversized.");
-                using var doc=JsonDocument.Parse(File.ReadAllText(metadata));
-                foreach(var key in new[]{"build","publish","iis_validation"})
-                    if(!doc.RootElement.TryGetProperty(key,out var value)||value.ValueKind!=JsonValueKind.String||
-                        !string.Equals(value.GetString(),"PASS",StringComparison.OrdinalIgnoreCase))
-                        return new(false,"Prepared Publish: INVALID — BUILD-METADATA.json requires "+key+"=PASS.",entry.ApplicationBinary,true,entry.FrameworkMajor);
-            }
-            return new(true,$"Prepared Publish: VALID — Application: {entry.ApplicationBinary}; Runtime: {(entry.FrameworkMajor>0?".NET "+entry.FrameworkMajor:"self-contained / not independently established")}; Static root: {(entry.HasStaticRoot?"present":"not required by ANCM")}; Source Build Required: NO; Frontend Build Required: NO; .NET Publish Required: NO; Metadata: {(File.Exists(metadata)?"PASS":"not present")}",
-                entry.ApplicationBinary,File.Exists(metadata),entry.FrameworkMajor);
+            return ValidatePreparedApplication(folder, PublishedWebApplication.Inspect(folder));
         }
         catch(Exception ex) when(ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or JsonException or System.Xml.XmlException)
         {
@@ -295,6 +283,29 @@ public sealed partial class DeploymentService
         }
     }
 
+
+    private static PreparedPublishValidation ValidatePreparedApplication(string folder, PublishedWebApplication entry)
+    {
+        var metadata = Path.Combine(folder, "BUILD-METADATA.json");
+        var present = SourceMetadata.OptionalFile(metadata);
+        if (present)
+        {
+            using var stream = File.OpenRead(metadata);
+            if (stream.Length > 1024 * 1024)
+                return new(false, "Prepared Publish: INVALID — build metadata is oversized.");
+            using var doc = JsonDocument.Parse(stream);
+            foreach (var key in new[] { "build", "publish", "iis_validation" })
+            {
+                if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                    !doc.RootElement.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.String ||
+                    !string.Equals(value.GetString(), "PASS", StringComparison.OrdinalIgnoreCase))
+                    return new(false, "Prepared Publish: INVALID — BUILD-METADATA.json requires " + key + "=PASS.",
+                        entry.ApplicationBinary, true, entry.FrameworkMajor);
+            }
+        }
+        return new(true, $"Prepared Publish: VALID — Application: {entry.ApplicationBinary}; Runtime: {(entry.FrameworkMajor > 0 ? ".NET " + entry.FrameworkMajor : "self-contained / not independently established")}; Static root: {(entry.HasStaticRoot ? "present" : "not required by ANCM")}; Source Build Required: NO; Frontend Build Required: NO; .NET Publish Required: NO; Metadata: {(present ? "PASS" : "not present")}",
+            entry.ApplicationBinary, present, entry.FrameworkMajor);
+    }
 
     private sealed record SmartDeployState(
         string FrontendHash,

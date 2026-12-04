@@ -19,6 +19,14 @@ public sealed partial class DeploymentService
     {
         var profile = selected.SnapshotForHealth();
         RequireStandardLocalTarget(profile);
+        // An explicit caller option wins. With no override, Fast follows the
+        // saved Fast profile policy (or the configured Fast mode default when
+        // selecting Fast from another mode), exactly as mode selection in GUI.
+        var effectiveOptions = options ?? new StandardDotNetOptions(changedOnly
+            ? profile.BuildMode == "Fast IIS Update"
+                ? NormalizeDependencyMode(profile.DependencyResolutionMode)
+                : _appData.GetBuildDependencyModes().ForBuild("Fast IIS Update")
+            : "Neutral");
         using var operation = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, ct);
         var temporary = DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(_appData.Root, "StandardPublishTemp"));
         RequireSeparateStandardOutput(profile, temporary);
@@ -27,7 +35,10 @@ public sealed partial class DeploymentService
         Exception? primary = null;
         try
         {
-            await RunStandardDotNetAsync(profile, temporary, options ?? new(), ct);
+            if (changedOnly)
+                _runner.Report("[FAST][PLAN] STANDARD_PUBLISH: pre-build input/target proof not yet established; dependency policy=" +
+                    StandardDependencyMode(effectiveOptions.DependencyMode) + ". No compiler skip claimed.");
+            await RunStandardDotNetAsync(profile, temporary, effectiveOptions, ct);
             result = await CopyStandardIisFilesAsync(profile, temporary, prepared: false, ct, changedOnly);
         }
         catch (Exception ex) { primary = ex; throw; }

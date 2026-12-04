@@ -419,7 +419,8 @@
       "runtime": "PENDING_USER",
       "sourceStatus": "IMPLEMENTED_PENDING_VALIDATION",
       "implementationCommit": "573a4cf1c7319434e6f7cf0abb43b6f71d7c8790",
-      "implementationNotes": "GUI and CLI Fast use the same standard temporary native publish. Eligible incoming files are compared by length and bytes against the current destination under existing operation leases. Missing or different files are copied through the existing per-file temporary move. Identical files are counted separately from protected files. NO_CHANGES means zero payload writes during transfer. Protected and target-only files are preserved, including old names after rename. No cross-run publish skip or retained output. Comparison/read failures are reported. Runtime, ZIP/timestamp, rename/delete, cancellation, locked files and benchmarks await Windows validation."
+      "implementationNotes": "GUI and CLI Fast use the same standard temporary native publish. Eligible incoming files are compared by length and bytes against the current destination under existing operation leases. Missing or different files are copied through the existing per-file temporary move. Identical files are counted separately from protected files. NO_CHANGES means zero payload writes during transfer. Protected and target-only files are preserved, including old names after rename. No cross-run publish skip or retained output. Comparison/read failures are reported. Runtime, ZIP/timestamp, rename/delete, cancellation, locked files and benchmarks await Windows validation.",
+      "remainingFollowup": "GWD-AUD-60R"
     },
     {
       "id": "GWD-AUD-70",
@@ -468,6 +469,19 @@
       "runtime": "PENDING_USER",
       "acceptance": "No GWD-owned Publish payload or retry archive remains after standard operation; no generation/receipt store. Actual cleanup under success/failure/cancellation/lock and legacy integration pending.",
       "implementationNotes": "Implemented together with AUD-40; replaces both earlier AUD-30 and AUD-30R output retention designs. No actual deletion in development."
+    },
+    {
+      "id": "GWD-AUD-60R",
+      "title": "Fast IIS Update pre-build decision — stage 1: shared effective dependency policy",
+      "request": "Reopen AUD-60 remaining scope: decide before dotnet/npm, use evidence-based no-op and independent static/Frontend paths, delegate project compilation to incremental MSBuild, retain no publish payload. Preserve other modes.",
+      "status": "PARTIAL",
+      "sourceStatus": "SOURCE_IMPLEMENTED_PENDING_VALIDATION (stage 1 only: policy parity)",
+      "build": "NOT_RUN",
+      "test": "NOT_RUN",
+      "runtime": "PENDING_USER",
+      "baseline": "197f86ce25e4c092713fc6032473880916e9ca99",
+      "implementationNotes": "Stage 1 only: DirectIisPublishAsync resolves an omitted Fast dependency option from the saved Fast profile or configured Fast mode default; explicit caller override wins, Direct default remains Neutral. CLI passes null for omitted dependency override; GUI existing explicit selected policy remains honored. Shared Fast route reports STANDARD_PUBLISH before invoking dotnet because a pre-build source/toolchain/native-cache/destination proof is not implemented yet. Existing byte-differential copy, protection, locks, cleanup and other modes remain unchanged. No new publish payload storage. No claim that warm Fast skips Build, Publish, npm, or that frontend-only/static-only paths are implemented.",
+      "outstanding": "Implement trustworthy pre-build evidence and invalidation, no-op, independently mapped static transfer, backend timestamp/content handling and frontend-only contract. Verify delete/rename, destination drift, partial transfers and cleanup. NSPOffice's own BuildClientApp target and npm ci require independent NSP-BUILD-01 work; product not modified. No Windows validation performed."
     }
   ],
   "validation": {
@@ -507,7 +521,8 @@
     "GWD-AUD-30: stable scoped namespace, not warm output-file reuse. Always fresh generation because evaluated publish output list/custom targets and stale intermediates remain unproven. Ordinary receipt is metadata-only and cannot establish equal-metadata byte changes. Strong byte proof remains explicit Full SHA256 opt-in; GWD locks do not prevent arbitrary external writers. Publish first adapter requires local fixed-volume source/store; local drive-qualified configured hosting must be safely separable (mapped/SUBST/reparse paths may block). All generations are retained, so disk growth must be managed later. No runtime or speed claim.",
     "GWD-AUD-30R supersedes the earlier AUD-30 limitation/decision to retain all generations. Current-only policy is implemented in new standard store, not yet integrated into legacy Full/Fast/Prepared or unproved AUD-20 directories. A locked, modified, corrupt or unowned generation is not silently removed; cleanup can be blocked and must be reported. One global current output serializes new standard Publish/transfer and makes prior reference unavailable after supersession. No measured performance or actual deletion evidence.",
     "GWD-AUD-40 supersedes prior retained-generation and single-current-retention decisions. Normal Direct intends no saved payload even on transfer failure; later retry must publish again. OS lock/crash can block/interfere with cleanup; report it and retry only owned scratch cleanup on next Direct. Explicit folder-only output and Prepared user input are intentionally not GWD archives. Legacy Full/Fast/Prepared wizard routes and old unproved folders were not changed/deleted; AUD-50 remains open. Direct/Prepared are explicit Project menu actions, not yet main ComboBox routes. Dedicated local modern ANCM target only, read-only IIS inventory, no whole-release atomicity or runtime verification. No build/test/speed claim.",
-    "GWD-AUD-50: Direct/Fast/Prepared integrated into GUI/CLI standard local modern target routes. Fast remains standard copy until AUD-60, not measured speedup. Nonmodern simple modes are not supported; existing Full/Compile adapters remain. CLI standalone publish now requires --destination, not implicit saved staging. Full tracks current-operation created Publish work for deletion independently of optional settings; process termination/locked/unsafe directories may block cleanup, logs report this. Historical unproved staging and displaced live trees with unknown data or explicit backup/recovery material are not silently deleted. Legacy standalone package APIs are not the ordinary GUI/CLI publish path and still need final audit. Full's existing static asset repair remains distinct. No actual cleanup or acceptance."
+    "GWD-AUD-50: Direct/Fast/Prepared integrated into GUI/CLI standard local modern target routes. Fast remains standard copy until AUD-60, not measured speedup. Nonmodern simple modes are not supported; existing Full/Compile adapters remain. CLI standalone publish now requires --destination, not implicit saved staging. Full tracks current-operation created Publish work for deletion independently of optional settings; process termination/locked/unsafe directories may block cleanup, logs report this. Historical unproved staging and displaced live trees with unknown data or explicit backup/recovery material are not silently deleted. Legacy standalone package APIs are not the ordinary GUI/CLI publish path and still need final audit. Full's existing static asset repair remains distinct. No actual cleanup or acceptance.",
+    "GWD-AUD-60R stage 1: Fast policy parity corrected at shared standard transfer entrypoint; actual pre-publish skip decisions remain open. No retained publish output added. Source-only; BUILD_NOT_RUN / TEST_NOT_RUN."
   ],
   "historicalScopeAudit": {
     "baselineScope": "Report/Project-Evolution-V347.json scope and remainingV346; Report/Project-Evolution-V346.json remaining; current exact source blobs",

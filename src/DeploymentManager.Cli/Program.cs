@@ -262,7 +262,9 @@ internal static class CliApplication
         try
         {
             var transfer = prepared ? await deployment.PreparedIisCopyAsync(profile, folder)
-                : await deployment.DirectIisPublishAsync(profile, new StandardDotNetOptions(args.Get("dependency-mode") ?? "Neutral"), changedOnly: fast);
+                : await deployment.DirectIisPublishAsync(profile,
+                    args.Get("dependency-mode") is { } explicitMode ? new StandardDotNetOptions(explicitMode) : null,
+                    changedOnly: fast);
             var result = transfer.Success ? CliResult.Ok(args.Command, profile.ApplicationName)
                 : CliResult.Fail(args.Command, profile.ApplicationName, Redact(transfer.Error ?? transfer.TransferStatus), 5);
             result.Data["mode"] = prepared ? "prepared" : fast ? "fast" : "direct";
@@ -710,7 +712,7 @@ DeploymentManager.exe prepared-copy --project "My Web App" --prepared-folder "D:
 DeploymentManager.exe deploy --project "My Web App" --mode full --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] [--confirm-overlay-target EXACT_HOSTING_FOLDER] --output json
   The overlay option explicitly allows replacement of conflicting publish paths in the matching dedicated application; protected and unmatched files remain untouched.
 DeploymentManager.exe deploy --project "My Web App" --mode direct|fast|prepared --confirm-target "C:\inetpub\wwwroot\MyApp" --non-interactive [--dry-run] --output json
-  Modern .NET standard copy modes; fast compares published bytes and copies only new or changed files. Other technologies use --mode full.
+  Modern .NET standard copy modes; fast compares published bytes and copies only new or changed files. Without an explicit dependency override, fast uses the saved Fast profile policy or the configured Fast mode default. Other technologies use --mode full.
 DeploymentManager.exe status --project "My Web App" --output json
 DeploymentManager.exe health-check --project "My Web App" --output json
 DeploymentManager.exe rollback --project "My Web App" --to latest --non-interactive --output json

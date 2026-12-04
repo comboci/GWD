@@ -414,9 +414,12 @@
       "title": "Fast differential transfer and evidence-based reuse",
       "request": "Use shared native publish and transfer, first delta transfer then safe artifact reuse/no-op only with complete supported input/target evidence. Fast must obey owner zero retained Publish payload policy: no previous full artifact storage. Use standard temporary Publish and differential transfer first; any skip requires a safe source/destination proof without retained duplicate payload.",
       "acceptance": "No automatic promotion to Full; unknown inputs or destination drift use conservative standard publish and controlled transfer; ZIP/timestamp, delete/rename, static asset and failure scenarios pass.",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "sourceStatus": "IMPLEMENTED_PENDING_VALIDATION",
+      "implementationCommit": "573a4cf1c7319434e6f7cf0abb43b6f71d7c8790",
+      "implementationNotes": "GUI and CLI Fast use the same standard temporary native publish. Eligible incoming files are compared by length and bytes against the current destination under existing operation leases. Missing or different files are copied through the existing per-file temporary move. Identical files are counted separately from protected files. NO_CHANGES means zero payload writes during transfer. Protected and target-only files are preserved, including old names after rename. No cross-run publish skip or retained output. Comparison/read failures are reported. Runtime, ZIP/timestamp, rename/delete, cancellation, locked files and benchmarks await Windows validation."
     },
     {
       "id": "GWD-AUD-70",
@@ -468,7 +471,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "GWD-AUD-50: static source review of main mode selector/profile persistence, modern Source/Review and Auto routing, CLI standard versus Full branches, background probe separation, current-operation Full scratch cleanup and disabling retained Fast candidate/receipt path. Existing unresolved tasks retained. No actual build, test, restore, publish, IIS, SQL, file transfer, deletion or benchmark executed. Candidate NOT_ACCEPTED.",
+    "staticReview": "GWD-AUD-60: reviewed Fast GUI and CLI routing, transfer result and temporary publish cleanup in source. BUILD_NOT_RUN, TEST_NOT_RUN, IIS_NOT_RUN, SQL_NOT_RUN, BENCHMARK_NOT_RUN.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -480,7 +483,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "35599e63978cb501f179623e260800dda4fe7bc3",
+  "latestSourceCommit": "573a4cf1c7319434e6f7cf0abb43b6f71d7c8790",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -776,7 +779,7 @@
     "approvalDate": "2026-12-03",
     "baselineHead": "f5761e267ca483198af0f1bb0bfda6e81f339896",
     "approvedBy": "Owner",
-    "status": "AUD_50_MODE_INTEGRATION_SOURCE_PENDING_VALIDATION",
+    "status": "AUD_60_DIFFERENTIAL_TRANSFER_SOURCE_PENDING_VALIDATION",
     "version": "V349.0.0",
     "implementationScope": "Modern .NET / local dedicated IIS first; preserve established other technology routes until supported adapters are accepted. Five user choices composed of shared Build/Publish, file transfer and Full coordinator, not five duplicate engines.",
     "modes": [
@@ -804,16 +807,16 @@
     ],
     "separateProductTask": "NSP-BUILD-01",
     "auditEvidence": "Owner-supplied Work Report.html; approved architecture, section 9 roadmap and section 10 benchmark plan. No runtime evidence.",
-    "currentTask": "GWD-AUD-50",
-    "nextSourceTask": "GWD-AUD-60",
+    "currentTask": "GWD-AUD-60",
+    "nextSourceTask": "GWD-AUD-70",
     "planCommit": "51021af596b9f0251c398715d55dff6b08b9a40e",
-    "latestSourceCommit": "35599e63978cb501f179623e260800dda4fe7bc3",
+    "latestSourceCommit": "573a4cf1c7319434e6f7cf0abb43b6f71d7c8790",
     "ownerRetentionCorrection": {
       "task": "GWD-AUD-30S",
       "sourceCommit": "b4ea8079a8b6376f8fa14d6bb319b5161ddafe5f",
       "decision": "NO_RETAINED_PUBLISH_OUTPUT_OR_RETRY_ARCHIVE",
       "scope": "Standard ordinary modes and tracked new Full operation temporary Publish work; prior unknown files and explicit backup/recovery preserved.",
-      "pending": "AUD-60 differential copy without historical payload; AUD-70 verify cleanup/routing, review legacy explicit recovery and historical unknown folders; Windows validation."
+      "pending": "AUD-70 verify cleanup/routing, review legacy explicit recovery and historical unknown folders; Windows validation."
     }
   }
 }

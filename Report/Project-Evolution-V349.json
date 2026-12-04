@@ -426,9 +426,14 @@
       "title": "Independent integration audit and acceptance plan",
       "request": "Review source integration, preserve historical obligations and prepare owner verification for supported technology and three products.",
       "acceptance": "Independent owner-approved Windows build, regression, fixture IIS/SQL, matched benchmark and status matrix; no acceptance from source guards alone.",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "sourceStatus": "SOURCE_AUDIT_COMPLETE_PENDING_WINDOWS_ACCEPTANCE",
+      "reviewedHead": "e41422633639823a394e6c065002eddb3d1ab64b",
+      "implementationCommit": "ea067957c18d871164b0ba71c9b2ec2edb304235",
+      "auditAndAcceptancePlan": "docs/V349-DOT-ACCEPTANCE.md",
+      "implementationNotes": "Traced five mode entry points, native SDK commands, target identity, protected and destination-only files, byte comparison, temporary cleanup and failure reporting. Corrected stale Fast UI help and applied the preview's optional Prepared BUILD-METADATA.json contract before ordinary transfer through GUI and CLI. Handoff covers source findings, outstanding boundaries, adapters, products, failure cases and matched Windows benchmark. No build, test, publish, filesystem cleanup, deployment, SQL, IIS or benchmark executed on a product or fixture."
     },
     {
       "id": "NSP-BUILD-01",
@@ -471,7 +476,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "GWD-AUD-60: reviewed Fast GUI and CLI routing, transfer result and temporary publish cleanup in source. BUILD_NOT_RUN, TEST_NOT_RUN, IIS_NOT_RUN, SQL_NOT_RUN, BENCHMARK_NOT_RUN.",
+    "staticReview": "GWD-AUD-70 source audit and two integration corrections recorded. All practical cases NOT_RUN. Historical open tasks remain open. No release acceptance or measured speedup.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -483,7 +488,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "573a4cf1c7319434e6f7cf0abb43b6f71d7c8790",
+  "latestSourceCommit": "ea067957c18d871164b0ba71c9b2ec2edb304235",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -619,8 +624,8 @@
     ]
   },
   "architectureDirection": {
-    "status": "APPROVED_AUDIT_ROADMAP_STAGE_5_SOURCE_PENDING_VALIDATION",
-    "date": "2026-12-03",
+    "status": "AUD_70_SOURCE_AUDIT_COMPLETE_PENDING_WINDOWS_ACCEPTANCE",
+    "date": "2026-12-04",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
     "priorities": [
@@ -634,7 +639,7 @@
       "V349-PERF-01",
       "V349-DEP-01"
     ],
-    "currentSourceCommit": "35599e63978cb501f179623e260800dda4fe7bc3"
+    "currentSourceCommit": "ea067957c18d871164b0ba71c9b2ec2edb304235"
   },
   "finalIntegrationAudit": {
     "date": "2026-12-03",
@@ -779,7 +784,7 @@
     "approvalDate": "2026-12-03",
     "baselineHead": "f5761e267ca483198af0f1bb0bfda6e81f339896",
     "approvedBy": "Owner",
-    "status": "AUD_60_DIFFERENTIAL_TRANSFER_SOURCE_PENDING_VALIDATION",
+    "status": "AUD_70_SOURCE_AUDIT_COMPLETE_PENDING_WINDOWS_ACCEPTANCE",
     "version": "V349.0.0",
     "implementationScope": "Modern .NET / local dedicated IIS first; preserve established other technology routes until supported adapters are accepted. Five user choices composed of shared Build/Publish, file transfer and Full coordinator, not five duplicate engines.",
     "modes": [
@@ -807,16 +812,17 @@
     ],
     "separateProductTask": "NSP-BUILD-01",
     "auditEvidence": "Owner-supplied Work Report.html; approved architecture, section 9 roadmap and section 10 benchmark plan. No runtime evidence.",
-    "currentTask": "GWD-AUD-60",
-    "nextSourceTask": "GWD-AUD-70",
+    "currentTask": "GWD-AUD-70",
+    "nextSourceTask": null,
     "planCommit": "51021af596b9f0251c398715d55dff6b08b9a40e",
-    "latestSourceCommit": "573a4cf1c7319434e6f7cf0abb43b6f71d7c8790",
+    "latestSourceCommit": "ea067957c18d871164b0ba71c9b2ec2edb304235",
     "ownerRetentionCorrection": {
       "task": "GWD-AUD-30S",
       "sourceCommit": "b4ea8079a8b6376f8fa14d6bb319b5161ddafe5f",
       "decision": "NO_RETAINED_PUBLISH_OUTPUT_OR_RETRY_ARCHIVE",
       "scope": "Standard ordinary modes and tracked new Full operation temporary Publish work; prior unknown files and explicit backup/recovery preserved.",
-      "pending": "AUD-70 verify cleanup/routing, review legacy explicit recovery and historical unknown folders; Windows validation."
-    }
+      "pending": "Windows proof of cleanup on success/failure/cancellation, blocked cleanup, interrupted transfers and Full/package paths. No automatic purge of unknown historical folders."
+    },
+    "nextVerification": "Owner-approved isolated Windows acceptance matrix in docs/V349-DOT-ACCEPTANCE.md"
   }
 }

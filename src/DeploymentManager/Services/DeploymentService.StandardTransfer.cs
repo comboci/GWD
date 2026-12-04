@@ -31,10 +31,11 @@ public sealed partial class DeploymentService
         // One bounded, private receipt for the last ordinary Fast operation.
         // Invalidate before any publish/copy, including Direct and Prepared.
         // A crash or partial transfer cannot leave an older success reusable.
-        var prior = changedOnly ? ReadStandardFastReceipt() : null;
-        InvalidateStandardFastReceipt();
         var temporary = DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(_appData.Root, "StandardPublishTemp"));
         RequireSeparateStandardOutput(profile, temporary);
+        DeploymentPathSafety.RequireSeparateLocalVolumePaths(_appData.Root, profile.HostingRoot);
+        var prior = changedOnly ? ReadStandardFastReceipt() : null;
+        InvalidateStandardFastReceipt();
         if (Directory.Exists(temporary)) prior = null; // interrupted scratch, never trust previous success
         using var lease = OpenStandardPublishTemp(temporary);
         StandardTransferResult? result = null;
@@ -51,35 +52,38 @@ public sealed partial class DeploymentService
                 fastCheckout = AcquireDirectCheckoutLease(profile);
                 fastTarget = AcquireStandardCopyTarget(profile, temporary, ct);
                 OperationPerformanceBaseline.Current?.MarkPhase("Fast pre-publish evidence");
-                before = TryCaptureStandardFastInputs(profile, effectiveOptions, ct);
+                var decisionTrace = new BuildPerformanceTrace("Fast IIS Update", StandardDependencyMode(effectiveOptions.DependencyMode));
+                before = decisionTrace.Measure("Fast input / cache evidence",
+                    () => TryCaptureStandardFastInputs(profile, effectiveOptions, ct));
                 if (before is not null && prior is not null && before.NativeValid &&
                     prior.InputsHash == before.InputsHash && prior.CacheHash == before.CacheHash)
                 {
-                    var hosted = TryCaptureStandardFastHosted(profile, ct);
+                    var hosted = decisionTrace.Measure("Fast hosted evidence", () => TryCaptureStandardFastHosted(profile, ct));
                     if (hosted is not null && hosted.Hash == prior.HostedHash)
                     {
                         // Never bypass current target identity, even on a no-op.
-                        await RequireExclusivePhysicalTargetAsync(profile, ct, compareLocalVolumes: true);
+                        await decisionTrace.MeasureAsync("Read-only IIS target identity",
+                            () => RequireExclusivePhysicalTargetAsync(profile, ct, compareLocalVolumes: true));
                         RequireStandardCopyTargetClear(profile.HostingRoot);
-                        var confirmed = TryCaptureStandardFastHosted(profile, ct);
-                        var finalInputs = TryCaptureStandardFastInputs(profile, effectiveOptions, ct);
+                        var confirmed = decisionTrace.Measure("Recheck hosted bytes", () => TryCaptureStandardFastHosted(profile, ct));
+                        var finalInputs = decisionTrace.Measure("Recheck input / cache evidence",
+                            () => TryCaptureStandardFastInputs(profile, effectiveOptions, ct));
                         if (confirmed == hosted && finalInputs == before)
                         {
                             ct.ThrowIfCancellationRequested();
                             candidate = prior;
-                            var trace = new BuildPerformanceTrace("Fast IIS Update", StandardDependencyMode(effectiveOptions.DependencyMode));
-                            trace.AddSkipped("dotnet build", "Verified unchanged authored inputs, SDK, native cache and hosted files.");
-                            trace.AddSkipped("dotnet publish", "Same successful transfer receipt; no publish payload retained.");
-                            trace.AddSkipped("Frontend", "No compiler or npm process invoked.");
-                            trace.AddSkipped("Copy", "Verified hosted bytes and target identity.");
-                            trace.Complete();
-                            LastPerformanceSnapshot = trace;
+                            decisionTrace.AddSkipped("dotnet build", "Verified unchanged authored inputs, SDK, native cache and hosted files.");
+                            decisionTrace.AddSkipped("dotnet publish", "Same successful transfer receipt; no publish payload retained.");
+                            decisionTrace.AddSkipped("Frontend", "No compiler or npm process invoked.");
+                            decisionTrace.AddSkipped("Copy", "Verified hosted bytes and target identity.");
+                            LastPerformanceSnapshot = decisionTrace;
                             _runner.Report("[FAST][PLAN] NO_OP: Build=0; Publish=0; npm=0; tsc=0; Vite=0; Copied=0. Runtime NOT_VERIFIED.");
                             result = new StandardTransferResult("NOT_RUN", "NO_CHANGES", profile.HostingRoot, 0, 0, 0,
                                 UnchangedFiles: hosted.Count);
                         }
                     }
                 }
+                decisionTrace.Complete();
                 if (result is null)
                     _runner.Report("[FAST][PLAN] STANDARD_PUBLISH: " +
                         (before is null ? "unsupported or incomplete input coverage" :
@@ -161,6 +165,7 @@ public sealed partial class DeploymentService
         var profile = selected.SnapshotForHealth();
         RequireStandardLocalTarget(profile);
         using var operation = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, ct);
+        DeploymentPathSafety.RequireSeparateLocalVolumePaths(_appData.Root, profile.HostingRoot);
         InvalidateStandardFastReceipt();
         return await CopyStandardIisFilesAsync(profile, folder, prepared: true, ct);
     }

@@ -68,7 +68,7 @@ public sealed partial class WizardForm
         {
             try { RequireSavedProjectProfile(); }
             catch (Exception ex) { NotifyUi(UiNoticeKind.Error, SecretRedactor.Redact(ex.Message)); return; }
-            if (MessageBox.Show(this, (action == "fast" ? "Copy only new or changed files to the saved IIS folder?" :
+            if (MessageBox.Show(this, (action == "fast" ? "Check for verified unchanged inputs first; otherwise publish and copy only new or changed files to the saved IIS folder?" :
                 "Copy / overwrite application files in the saved IIS folder?") + "\r\n\r\n" +
                 _profile.HostingRoot + "\r\n\r\nProtected data and unknown files are preserved. No IIS restart or SQL operation. Temporary publish output will be deleted even on failure.",
                 "Direct file transfer", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
@@ -89,9 +89,11 @@ public sealed partial class WizardForm
         try
         {
             _deployment.ResetPerformanceSnapshot();
-            _activity.Text = action == "prepared" ? "Copying prepared output..." : "Publishing selected .NET project...";
+            _activity.Text = action == "prepared" ? "Copying prepared output..." :
+                action == "fast" ? "Checking Fast input and target evidence..." : "Publishing selected .NET project...";
             _reviewView?.ShowStatus(_activity.Text, Color.RoyalBlue);
-            SetDeploymentWork(action == "prepared" ? "Prepared file copy" : "Standard publish");
+            SetDeploymentWork(action == "prepared" ? "Prepared file copy" :
+                action == "fast" ? "Fast pre-publish decision / transfer" : "Standard publish");
             _progress.Style = ProgressBarStyle.Marquee;
             UpdateNavigationState();
             timer.Tick += (_, _) =>

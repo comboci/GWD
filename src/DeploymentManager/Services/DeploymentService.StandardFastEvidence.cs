@@ -102,8 +102,10 @@ public sealed partial class DeploymentService
     private static IEnumerable<string> StandardFastFiles(string root, Func<string, bool>? exclude, CancellationToken ct)
     {
         root = DeploymentPathSafety.Normalize(root);
-        if (!Directory.Exists(root)) yield break;
+        if (!StandardFastExists(root)) yield break;
+        if (!Directory.Exists(root)) throw new IOException("A covered Fast evidence root is not a directory.");
         var pending = new Stack<string>();
+        var visited = 0;
         pending.Push(root);
         while (pending.TryPop(out var dir))
         {
@@ -111,6 +113,8 @@ public sealed partial class DeploymentService
             foreach (var item in Directory.EnumerateFileSystemEntries(dir))
             {
                 ct.ThrowIfCancellationRequested();
+                if (++visited > StandardFastMaxFiles * 2)
+                    throw new IOException("Fast tree exceeds its bounded enumeration budget.");
                 if (exclude?.Invoke(item) == true) continue;
                 var attributes = File.GetAttributes(item);
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
@@ -254,7 +258,10 @@ public sealed partial class DeploymentService
             var project = DeploymentPathSafety.Normalize(profile.ApiProjectPath);
             var projects = StandardFastProjects(root, project, ct);
             var projectDirs = projects.Select(x => Path.GetDirectoryName(x)!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            if (projects.Length != projectDirs.Length) throw new IOException("Multiple projects in one directory prevent Fast proof.");
+            if (projects.Length != projectDirs.Length ||
+                projectDirs.Any(dir => projectDirs.Any(other => !string.Equals(dir, other, StringComparison.OrdinalIgnoreCase) &&
+                    DeploymentPathSafety.Contains(dir, other))))
+                throw new IOException("Shared or nested project directories prevent Fast proof.");
             var native = projectDirs.SelectMany(x => new[] { Path.Combine(x, "bin"), Path.Combine(x, "obj") })
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var dir in projectDirs.Append(root).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -296,7 +303,10 @@ public sealed partial class DeploymentService
             var overrides = new[] { "MSBUILD", "DOTNET_MSBUILD", "CUSTOMBEFORE", "CUSTOMAFTER",
                 "DIRECTORYBUILD", "DIRECTORYPACKAGES", "BASEINTERMEDIATEOUTPUTPATH", "INTERMEDIATEOUTPUTPATH",
                 "OUTPUTPATH", "BASEOUTPUTPATH", "ARTIFACTSPATH", "USEARTIFACTSOUTPUT", "PUBLISHDIR",
-                "ROSLYN", "CSCTOOL", "VBCS", "RESTORE", "NUGET_PLUGIN", "NUGET_CREDENTIALPROVIDERS",
+                "ROSLYN", "CSCTOOL", "CSHARPTARGETSPATH", "LANGUAGETARGETS", "VSTOOLSPATH",
+                "TARGETFRAMEWORKDIRECTORY", "REFERENCEPATH", "ASSEMBLYSEARCHPATHS", "RESOLVEASSEMBLY",
+                "IMPORT", "ANALYZER", "CODEANALYSIS", "NUGETPACKAGEROOT", "NUGETFALLBACKPACKAGES",
+                "VBCS", "RESTORE", "NUGET_PLUGIN", "NUGET_CREDENTIALPROVIDERS",
                 "NUGET_PACKAGES", "NUGET_FALLBACK", "NUGET_HTTP_CACHE", "NUGET_SCRATCH",
                 "FRAMEWORKPATHOVERRIDE", "TARGETFRAMEWORKROOTPATH", "TARGETINGPACKROOT",
                 "NETCORESKDIR", "NETCORESDK", "IMPORTDIRECTORY", "IMPORTUSERLOCATIONS",
@@ -426,6 +436,13 @@ public sealed partial class DeploymentService
                     MinimalProtected(profile, name) || DirectConfiguredData(profile, path)) continue;
                 if (SourceMetadata.OptionalFile(path)) config.Add(new(name, WorkspaceSynchronizer.Hash(path, ct)));
                 else config.Add(new(name, "MISSING"));
+            }
+            // Legacy Full/recovery metadata is not copied by Fast, but a
+            // changed marker cannot silently validate an older Fast receipt.
+            foreach (var name in new[] { ".deployment-success", ".gwd-v345-cleanup-owner", "gwd-release-integrity.json" })
+            {
+                var path = DeploymentPathSafety.RelativeFile(root, name);
+                config.Add(new(name, SourceMetadata.OptionalFile(path) ? WorkspaceSynchronizer.Hash(path, ct) : "MISSING"));
             }
             var hash = StandardFastDigest(new { app, payload, webConfig,
                 Config = config.OrderBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToArray() });

@@ -19,3 +19,5 @@ A clean first publish (empty native caches) or a previously proven unchanged inp
 - Remove or alter native cache or hosted managed file/web.config, add an unexpected target-only file, change saved target or IIS identity: no false no-op; never delete unknown data. Repeat with protected DB/keyring/user files.
 - Cancel/fail during publish or copy; simulate partial copy, interrupted process and locked scratch cleanup; no success receipt; retry ordinary Publish. Direct/Prepared invalidate receipt; verify Full and Compile Only unchanged.
 - Compare GUI/CLI same saved Fast policy and explicit CLI override. Record top-level commands, actual MSBuild child processes and copies separately; benchmark proof hashing time vs standard publish. No performance claim until Windows measurement.
+
+The source review updates GUI mode description/activity, CLI help, and measures the no-op evidence stages rather than showing a zero-duration proof. Existing Full success/recovery metadata contributes to the hosted fingerprint; nested/shared project directories are not admitted. No build/test/fixture was executed.

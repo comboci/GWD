@@ -712,7 +712,7 @@ DeploymentManager.exe prepared-copy --project "My Web App" --prepared-folder "D:
 DeploymentManager.exe deploy --project "My Web App" --mode full --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] [--confirm-overlay-target EXACT_HOSTING_FOLDER] --output json
   The overlay option explicitly allows replacement of conflicting publish paths in the matching dedicated application; protected and unmatched files remain untouched.
 DeploymentManager.exe deploy --project "My Web App" --mode direct|fast|prepared --confirm-target "C:\inetpub\wwwroot\MyApp" --non-interactive [--dry-run] --output json
-  Modern .NET standard copy modes; fast can return NO_CHANGES with publish NOT_RUN when supported input/cache/hosting evidence matches. Otherwise it publishes and copies only new or changed bytes. Without an explicit dependency override, fast uses the saved Fast profile policy or the configured Fast mode default. Other technologies use --mode full.
+  Modern .NET standard copy modes; fast can return NO_CHANGES or copy proven independent static changes with publish NOT_RUN. Otherwise it publishes and copies only new or changed bytes. Without an explicit dependency override, fast uses the saved Fast profile policy or the configured Fast mode default. Other technologies use --mode full.
 DeploymentManager.exe status --project "My Web App" --output json
 DeploymentManager.exe health-check --project "My Web App" --output json
 DeploymentManager.exe rollback --project "My Web App" --to latest --non-interactive --output json

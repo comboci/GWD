@@ -55,31 +55,50 @@ public sealed partial class DeploymentService
                 var decisionTrace = new BuildPerformanceTrace("Fast IIS Update", StandardDependencyMode(effectiveOptions.DependencyMode));
                 before = decisionTrace.Measure("Fast input / cache evidence",
                     () => TryCaptureStandardFastInputs(profile, effectiveOptions, ct));
+                var staticOnly = IsStandardFastStaticOnly(prior, before);
                 if (before is not null && prior is not null && before.NativeValid &&
-                    prior.InputsHash == before.InputsHash && prior.CacheHash == before.CacheHash)
+                    prior.CacheHash == before.CacheHash &&
+                    (MatchesStandardFastReceiptInputs(prior, before) || staticOnly))
                 {
-                    var hosted = decisionTrace.Measure("Fast hosted evidence", () => TryCaptureStandardFastHosted(profile, ct));
-                    if (hosted is not null && hosted.Hash == prior.HostedHash)
+                    var hosted = decisionTrace.Measure("Fast hosted evidence",
+                        () => TryCaptureStandardFastHosted(profile, ct, before.StaticFiles));
+                    if (hosted is not null && hosted.Hash == prior.HostedHash &&
+                        MatchesStandardFastStaticHosted(prior.StaticFiles, hosted))
                     {
                         // Never bypass current target identity, even on a no-op.
                         await decisionTrace.MeasureAsync("Read-only IIS target identity",
                             () => RequireExclusivePhysicalTargetAsync(profile, ct, compareLocalVolumes: true));
                         RequireStandardCopyTargetClear(profile.HostingRoot);
-                        var confirmed = decisionTrace.Measure("Recheck hosted bytes", () => TryCaptureStandardFastHosted(profile, ct));
+                        var confirmed = decisionTrace.Measure("Recheck hosted bytes",
+                            () => TryCaptureStandardFastHosted(profile, ct, before.StaticFiles));
                         var finalInputs = decisionTrace.Measure("Recheck input / cache evidence",
                             () => TryCaptureStandardFastInputs(profile, effectiveOptions, ct));
-                        if (confirmed == hosted && finalInputs == before)
+                        if (confirmed == hosted && SameStandardFastInputs(finalInputs, before))
                         {
                             ct.ThrowIfCancellationRequested();
-                            candidate = prior;
-                            decisionTrace.AddSkipped("dotnet build", "Verified unchanged authored inputs, SDK, native cache and hosted files.");
-                            decisionTrace.AddSkipped("dotnet publish", "Same successful transfer receipt; no publish payload retained.");
-                            decisionTrace.AddSkipped("Frontend", "No compiler or npm process invoked.");
-                            decisionTrace.AddSkipped("Copy", "Verified hosted bytes and target identity.");
+                            if (staticOnly)
+                            {
+                                // A selected static transfer is terminal for this
+                                // operation, including failure or partial copy.
+                                // Never automatically publish after a mutation.
+                                (result, candidate) = await decisionTrace.MeasureAsync("Independent static transfer",
+                                    () => TransferStandardFastStaticAsync(profile, effectiveOptions, prior, before, hosted, ct));
+                                decisionTrace.AddSkipped("dotnet build", "Only proven independent Content bytes changed.");
+                                decisionTrace.AddSkipped("dotnet publish", "Verified explicit source-to-host mapping; no publish invoked.");
+                                decisionTrace.AddSkipped("Frontend", "No compiler or npm process invoked.");
+                            }
+                            else
+                            {
+                                candidate = prior;
+                                decisionTrace.AddSkipped("dotnet build", "Verified unchanged authored inputs, SDK, native cache and hosted files.");
+                                decisionTrace.AddSkipped("dotnet publish", "Same successful transfer receipt; no publish payload retained.");
+                                decisionTrace.AddSkipped("Frontend", "No compiler or npm process invoked.");
+                                decisionTrace.AddSkipped("Copy", "Verified hosted bytes and target identity.");
+                                _runner.Report("[FAST][PLAN] NO_OP: Build=0; Publish=0; npm=0; tsc=0; Vite=0; Copied=0. Runtime NOT_VERIFIED.");
+                                result = new StandardTransferResult("NOT_RUN", "NO_CHANGES", profile.HostingRoot, 0, 0, 0,
+                                    UnchangedFiles: hosted.Count);
+                            }
                             LastPerformanceSnapshot = decisionTrace;
-                            _runner.Report("[FAST][PLAN] NO_OP: Build=0; Publish=0; npm=0; tsc=0; Vite=0; Copied=0. Runtime NOT_VERIFIED.");
-                            result = new StandardTransferResult("NOT_RUN", "NO_CHANGES", profile.HostingRoot, 0, 0, 0,
-                                UnchangedFiles: hosted.Count);
                         }
                     }
                 }
@@ -105,15 +124,17 @@ public sealed partial class DeploymentService
                     // Seed only from empty native directories or an already
                     // proven identical input/cache pair. Repair is separate work.
                     var trustedStart = before.NativeEmpty || (prior is not null && before.NativeValid &&
-                        before.InputsHash == prior.InputsHash && before.CacheHash == prior.CacheHash);
+                        before.CacheHash == prior.CacheHash &&
+                        (MatchesStandardFastReceiptInputs(prior, before) || IsStandardFastStaticOnly(prior, before)));
                     if (trustedStart)
                     {
                         var after = TryCaptureStandardFastInputs(profile, effectiveOptions, ct);
                         var produced = TryCaptureStandardFastPayload(profile, temporary, ct);
-                        var hosted = TryCaptureStandardFastHosted(profile, ct);
+                        var hosted = TryCaptureStandardFastHosted(profile, ct, after?.StaticFiles);
                         if (after is { NativeValid: true } && after.InputsHash == before.InputsHash &&
-                            produced is not null && hosted is not null && produced == hosted.Payload)
-                            candidate = new StandardFastReceipt(1, after.InputsHash, after.CacheHash, hosted.Hash);
+                            produced is not null && hosted is not null && produced == hosted.Payload &&
+                            MatchesStandardFastStaticHosted(after.StaticFiles, hosted))
+                            candidate = CreateStandardFastReceipt(after, hosted);
                         else _runner.Report("[FAST][EVIDENCE] Receipt not established: inputs changed, cache is incomplete, or hosted payload differs from publish.");
                     }
                     else _runner.Report("[FAST][EVIDENCE] Receipt not established: preexisting or changed compiler state has no validated provenance.");

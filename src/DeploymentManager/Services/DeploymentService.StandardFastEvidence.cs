@@ -12,10 +12,13 @@ public sealed partial class DeploymentService
     // Unknown imports, packages, custom targets, SDK resolvers and frontend
     // ownership are not silently assumed to be independent. No Git/SDK/npm
     // process is needed to evaluate this restricted proof.
-    private sealed record StandardFastReceipt(int Schema, string InputsHash, string CacheHash, string HostedHash);
-    private sealed record StandardFastInputs(string InputsHash, string CacheHash, bool NativeEmpty, bool NativeValid);
+    private sealed record StandardFastReceipt(int Schema, string InputsHash, string CacheHash, string HostedHash,
+        string? StaticScopeHash = null, StandardFastStaticFile[]? StaticFiles = null);
+    private sealed record StandardFastInputs(string InputsHash, string CacheHash, bool NativeEmpty, bool NativeValid,
+        string? StaticScopeHash = null, StandardFastStaticFile[]? StaticFiles = null);
     private sealed record StandardFastPayload(string Hash, int Count);
-    private sealed record StandardFastHosted(string Hash, int Count, StandardFastPayload Payload);
+    private sealed record StandardFastHosted(string Hash, int Count, StandardFastPayload Payload,
+        string? StaticInvariantHash = null, string? StaticHash = null);
     private sealed record StandardFastEntry(string Path, string Hash);
     private const int StandardFastMaxFiles = 100_000;
     private const long StandardFastMaxBytes = 8L * 1024 * 1024 * 1024;
@@ -45,10 +48,8 @@ public sealed partial class DeploymentService
         {
             var path = StandardFastReceiptPath;
             if (!SourceMetadata.OptionalFile(path)) return null;
-            var receipt = JsonSerializer.Deserialize<StandardFastReceipt>(SourceMetadata.ReadText(path, 4096));
-            static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
-            return receipt is { Schema: 1 } && Digest(receipt.InputsHash) &&
-                Digest(receipt.CacheHash) && Digest(receipt.HostedHash) ? receipt : null;
+            var receipt = JsonSerializer.Deserialize<StandardFastReceipt>(SourceMetadata.ReadText(path, 64 * 1024));
+            return IsValidStandardFastReceipt(receipt) ? receipt : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         { _runner.Report("[FAST][EVIDENCE] Unreadable/invalid prior metadata; no reuse."); return null; }
@@ -74,6 +75,7 @@ public sealed partial class DeploymentService
             {
                 owned = true;
                 JsonSerializer.Serialize(stream, receipt);
+                if (stream.Length > 64 * 1024) throw new IOException("Fast evidence exceeds the receipt budget.");
                 stream.Flush(flushToDisk: true);
             }
             File.Move(temp, path, overwrite: false);
@@ -126,6 +128,16 @@ public sealed partial class DeploymentService
     }
 
     private static StandardFastPayload StandardFastHashFiles(string root, IEnumerable<string> paths, CancellationToken ct)
+        => StandardFastHashFiles(root, paths, ct, out _);
+
+    private static StandardFastPayload StandardFastPayloadDigest(IEnumerable<StandardFastEntry> entries)
+    {
+        var ordered = entries.OrderBy(x => x.Path, StringComparer.Ordinal).ToArray();
+        return new(StandardFastDigest(ordered), ordered.Length);
+    }
+
+    private static StandardFastPayload StandardFastHashFiles(string root, IEnumerable<string> paths, CancellationToken ct,
+        out StandardFastEntry[] inventory)
     {
         var entries = new List<StandardFastEntry>();
         long total = 0;
@@ -146,7 +158,8 @@ public sealed partial class DeploymentService
         }
         // Names and bytes, not timestamps: same-size, same-time ZIP edits
         // and removed/renamed files cannot compare equal.
-        return new(StandardFastDigest(entries.OrderBy(x => x.Path, StringComparer.Ordinal).ToArray()), entries.Count);
+        inventory = entries.ToArray();
+        return StandardFastPayloadDigest(inventory);
     }
 
     private static void StandardFastRequireLiteral(string value)
@@ -155,8 +168,10 @@ public sealed partial class DeploymentService
             throw new IOException("Nonliteral MSBuild expression prevents Fast proof.");
     }
 
-    private static string[] StandardFastProjects(string root, string startup, CancellationToken ct)
+    private static string[] StandardFastProjects(string root, string startup, CancellationToken ct,
+        out StandardFastStaticMapping[] independentStatic)
     {
+        var staticMappings = new List<StandardFastStaticMapping>();
         var pending = new Queue<string>();
         var projects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         pending.Enqueue(startup);
@@ -199,6 +214,13 @@ public sealed partial class DeploymentService
                 {
                     foreach (var item in group.Elements())
                     {
+                        if (item.Name == "Content" && string.Equals(project, startup, StringComparison.OrdinalIgnoreCase))
+                        {
+                            staticMappings.Add(ReadStandardFastStaticMapping(root, startup, item));
+                            if (staticMappings.Count > StandardFastMaxStaticFiles)
+                                throw new IOException("Too many independent static mappings.");
+                            continue;
+                        }
                         var include = (string?)item.Attribute("Include");
                         if (item.Name != "ProjectReference" || item.Attributes().Count() != 1 ||
                             item.HasElements || string.IsNullOrWhiteSpace(include))
@@ -213,6 +235,10 @@ public sealed partial class DeploymentService
             }
             if (frameworks != 1) throw new IOException("A single literal TargetFramework is required for Fast proof.");
         }
+        independentStatic = staticMappings.OrderBy(x => x.TargetRelative, StringComparer.Ordinal).ToArray();
+        if (independentStatic.Select(x => x.TargetRelative).Distinct(StringComparer.OrdinalIgnoreCase).Count() != independentStatic.Length ||
+            independentStatic.Select(x => x.SourceRelative).Distinct(StringComparer.OrdinalIgnoreCase).Count() != independentStatic.Length)
+            throw new IOException("Ambiguous independent static mapping.");
         return projects.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
@@ -256,7 +282,7 @@ public sealed partial class DeploymentService
             var framework = options.TargetFramework is { } tfm ? StandardSdkIdentifier(tfm, "target framework") : null;
             var root = DeploymentPathSafety.RequireExclusiveLocalTarget(profile.SourceFolder);
             var project = DeploymentPathSafety.Normalize(profile.ApiProjectPath);
-            var projects = StandardFastProjects(root, project, ct);
+            var projects = StandardFastProjects(root, project, ct, out var independentStatic);
             var projectDirs = projects.Select(x => Path.GetDirectoryName(x)!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (projects.Length != projectDirs.Length ||
                 projectDirs.Any(dir => projectDirs.Any(other => !string.Equals(dir, other, StringComparison.OrdinalIgnoreCase) &&
@@ -289,12 +315,17 @@ public sealed partial class DeploymentService
                     throw new IOException("Unqualified build metadata or frontend requires standard Publish.");
                 if (name.Equals("global.json", StringComparison.OrdinalIgnoreCase)) StandardFastCheckGlobalJson(file);
             }
+            // Only exact, opted-in Content mappings can be split from the
+            // compiler scope. The csproj/declaration itself stays in that scope.
+            var staticFiles = CaptureStandardFastStaticSources(profile, root, project, sourceFiles, independentStatic, ct);
+            var independentPaths = (staticFiles ?? []).Select(x => x.SourceRelative).ToHashSet(StringComparer.Ordinal);
             // Only Markdown outside every covered project directory can be
             // ignored in this literal graph (no imports, custom items or
             // generators). Markdown inside a project is an ordinary input.
             var source = StandardFastHashFiles(root, sourceFiles.Where(file =>
-                !Path.GetExtension(file).Equals(".md", StringComparison.OrdinalIgnoreCase) ||
-                projectDirs.Any(dir => DeploymentPathSafety.Contains(dir, file))), ct);
+                !independentPaths.Contains(Path.GetRelativePath(root, file).Replace('\\', '/')) &&
+                (!Path.GetExtension(file).Equals(".md", StringComparison.OrdinalIgnoreCase) ||
+                 projectDirs.Any(dir => DeploymentPathSafety.Contains(dir, file)))), ct);
             var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
                 .Select(x => new { Name = x.Key.ToString() ?? "", Value = x.Value?.ToString() })
                 .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -379,8 +410,15 @@ public sealed partial class DeploymentService
                 var assets = Path.Combine(dir, "obj", "project.assets.json");
                 valid &= SourceMetadata.OptionalFile(assets) && !StandardFastHasPackageAssets(assets);
             }
+            if (staticFiles is not null)
+                RequireStandardFastStaticManifestIndependent(nativeFiles, ct);
             var cache = StandardFastHashFiles(root, nativeFiles, ct);
-            return new(scope, cache.Hash, nativeFiles.Count == 0, valid);
+            // Keep the stage-2 hash/receipt format for projects with no
+            // independent static declarations; no migration of their evidence.
+            return staticFiles is null
+                ? new(scope, cache.Hash, nativeFiles.Count == 0, valid)
+                : new(StandardFastDigest(new { Scope = scope, Files = staticFiles }), cache.Hash,
+                    nativeFiles.Count == 0, valid, scope, staticFiles);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or
             System.Xml.XmlException or ArgumentException or InvalidOperationException or NotSupportedException)
@@ -412,7 +450,8 @@ public sealed partial class DeploymentService
         { _runner.Report("[FAST][EVIDENCE] Payload proof unavailable: " + SecretRedactor.Redact(ex.Message)); return null; }
     }
 
-    private StandardFastHosted? TryCaptureStandardFastHosted(DeploymentProfile profile, CancellationToken ct)
+    private StandardFastHosted? TryCaptureStandardFastHosted(DeploymentProfile profile, CancellationToken ct,
+        StandardFastStaticFile[]? independentStatic = null)
     {
         try
         {
@@ -421,8 +460,9 @@ public sealed partial class DeploymentService
             if (StandardFastExists(Path.Combine(root, "app_offline.htm")))
                 throw new IOException("Hosted application has an offline marker.");
             var app = PublishedWebApplication.Inspect(root, inspectTree: false);
-            var payload = TryCaptureStandardFastPayload(profile, root, ct);
-            if (payload is null || payload.Count == 0) return null;
+            var payloadPaths = StandardFastFiles(root, path => StandardFastExcludedTarget(profile, root, path), ct);
+            var payload = StandardFastHashFiles(root, payloadPaths, ct, out var inventory);
+            if (payload.Count == 0) return null;
             var webConfig = WorkspaceSynchronizer.Hash(DeploymentPathSafety.RelativeFile(root, "web.config"), ct);
             // Existing environment configuration is never overwritten by the
             // planner. Track its actual bytes, separately from publish output.
@@ -444,9 +484,23 @@ public sealed partial class DeploymentService
                 var path = DeploymentPathSafety.RelativeFile(root, name);
                 config.Add(new(name, SourceMetadata.OptionalFile(path) ? WorkspaceSynchronizer.Hash(path, ct) : "MISSING"));
             }
-            var hash = StandardFastDigest(new { app, payload, webConfig,
-                Config = config.OrderBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToArray() });
-            return new(hash, payload.Count, payload);
+            var orderedConfig = config.OrderBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+            var hash = StandardFastDigest(new { app, payload, webConfig, Config = orderedConfig });
+            if (independentStatic is null) return new(hash, payload.Count, payload);
+
+            // Compute actual mapped hashes and the rest of the hosted
+            // identity from this same byte inventory. Do not copy a file if
+            // its old bytes/ownership or the remainder of the tree drifted.
+            var names = independentStatic.Select(x => x.TargetRelative).ToHashSet(StringComparer.Ordinal);
+            var mapped = inventory.Where(x => names.Contains(x.Path)).ToArray();
+            if (mapped.Length != names.Count ||
+                inventory.Any(x => IsStandardFastStaticFolderPath(x.Path) && !names.Contains(x.Path)))
+                throw new IOException("Independent static destination inventory is missing or ambiguous.");
+            RequireStandardFastStaticManifestIndependent(
+                inventory.Select(x => DeploymentPathSafety.RelativeFile(root, x.Path)), ct);
+            var stablePayload = StandardFastPayloadDigest(inventory.Where(x => !names.Contains(x.Path)));
+            var stableHash = StandardFastDigest(new { app, payload = stablePayload, webConfig, Config = orderedConfig });
+            return new(hash, payload.Count, payload, stableHash, StandardFastPayloadDigest(mapped).Hash);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or System.Xml.XmlException or ArgumentException)
         { _runner.Report("[FAST][EVIDENCE] Hosted proof unavailable: " + SecretRedactor.Redact(ex.Message)); return null; }

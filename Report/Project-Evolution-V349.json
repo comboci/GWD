@@ -402,9 +402,12 @@
       "title": "Separate Full deployment coordinator and utilities",
       "request": "Preserve full setup, runtime, recovery and manual utilities; keep ordinary modes independent from Full gates and intrusive background work. Owner's final correction: do not retain any GWD-owned Publish payload after an operation, successful, failed or cancelled. No historical or current retry archive, no persisted Publish generation/inventory/receipt; one temporary folder for Direct during the operation, then discard. Native compiler/dependency caches, explicitly requested final output, operator-owned prepared input and explicitly authorized backups are distinct. Locked/unsafe cleanup is reported, not silently considered deleted. Legacy retention must be reconciled in AUD-50. Integrate simplified Direct and Prepared entry points into ordinary GUI/CLI mode selection without duplicate routes; remove unintended legacy staging/archive retention while preserving explicitly chosen backup/recovery. Inspect before deleting any old storage.",
       "acceptance": "Existing full and initial install protection preserved; ordinary modes do not invoke Full-only SQL/IIS/backup/recovery; settings remain explicit. Zero unintended retained Publish payloads in migrated ordinary paths, explicit destination only; do not silently delete unproved old directories or requested backups.",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "build": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "runtime": "PENDING_USER",
+      "sourceStatus": "IMPLEMENTED_PENDING_VALIDATION",
+      "implementationCommit": "35599e63978cb501f179623e260800dda4fe7bc3",
+      "implementationNotes": "Main GUI Build Mode selector now includes Direct IIS Publish; profile validation recognizes it and per-mode Direct dependency policy defaults Neutral. Modern local Single Folder Direct/Fast/Prepared route from Source to Review and their common independent Publish/Copy operation; Auto Deploy routes directly to the same operation. Explicit saved existing target and confirmation required. Interim duplicate Direct/Prepared menu commands removed; explicit Publish Folder remains. No routine SDK/Node prerequisite scan, source-driven SQL advisory or periodic IIS/SQL/HTTP probes in modern ordinary modes; explicit Utilities remain. Compile Only still uses its shared single dotnet build. Fast temporarily uses ordinary full-copy semantics without retained Publish payload; actual delta comparison AUD-60. Other technology adapters remain through Full and Compile; GUI/CLI Direct/Fast/Prepared restricted to supported modern contract rather than silently promoting to Full. CLI ordinary publish and publish-folder now share explicit new destination, deploy --mode direct|fast|prepared plus aliases use the simple copy engine, dry-run PLAN_ONLY; full coordinator remains deploy --mode full (default). Prepared rejects incomplete/package-only source. Full existing initial provision, SQL/IIS, explicit backup/recovery and bounded missing-asset recovery remain; no new retained Fast payload candidate/receipt or lookup in active legacy PublishCore/Finalize path. In-memory current-operation cleanup scope tracks created normal/retry staging, browser/classic stage, package work/final package and explicitly selected source snapshot, discards owned paths after success/failure/cancellation independently of optional background cleanup; checks source, hosting, backups, database, workspace and cache separation, local volume and non-reparse tree. No broad deletion of historical folders or active/unknown displaced live payload, explicit recovery/backups. OS lock/unsafe path cleanup is logged OUTPUT_CLEANUP_BLOCKED; successful Full activation is not rolled back due to cleanup failure. Crash interruption and legacy standalone package APIs outside the coordinator can still require reviewed cleanup; actual disk state unverified. Removed stale GitVerification/GitSourceVerificationMode/VerifyIncomingGitProvenanceAsync calls in browser/technology package adapters found during review. Updated AUD-40/V349 source guard anchors and added AUD-50 guard and docs, all NOT_RUN. No NSPOffice source edits, actual file operations, builds, tests, SQL or IIS executed."
     },
     {
       "id": "GWD-AUD-60",
@@ -465,7 +468,7 @@
     "runtime": "PENDING_USER",
     "performance": "NOT_RUN",
     "release": "NOT_ACCEPTED",
-    "staticReview": "GWD-AUD-40 + final owner retention correction: static review of single standard SDK command, removal of retained generation store, explicit folder output, temporary Direct publish and unconditional cleanup, prepared copy only, protected copy scope and GUI/CLI explicit routing. Existing Full/Fast/Prepared legacy mode integration remains pending. No actual build, test, restore, publish, IIS, SQL, file transfer, deletion or benchmark executed. Candidate NOT_ACCEPTED.",
+    "staticReview": "GWD-AUD-50: static source review of main mode selector/profile persistence, modern Source/Review and Auto routing, CLI standard versus Full branches, background probe separation, current-operation Full scratch cleanup and disabling retained Fast candidate/receipt path. Existing unresolved tasks retained. No actual build, test, restore, publish, IIS, SQL, file transfer, deletion or benchmark executed. Candidate NOT_ACCEPTED.",
     "latestOwnerRuntimeEvidence": {
       "date": "2026-12-03",
       "mode": "Full IIS Deploy",
@@ -477,7 +480,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "b4ea8079a8b6376f8fa14d6bb319b5161ddafe5f",
+  "latestSourceCommit": "35599e63978cb501f179623e260800dda4fe7bc3",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",
@@ -495,7 +498,8 @@
     "GWD-AUD-20: first adapter supports literal Microsoft.NET.Sdk.Web C# projects only. New independent Folder Publish is not yet Direct IIS Publish; no transfer, fixed output reuse, exact inventory, or actual IDE/.pubxml parity. Existing GUI Compile Only respects its current dependency policy; new CLI standard commands default Neutral. Existing ordinary CLI publish and Full/Fast remain legacy until later stages. Authored project targets can themselves run npm or other code; GWD does not sandbox MSBuild. Full background/utility parity remains AUD-50. No acceptance or measured speedup.",
     "GWD-AUD-30: stable scoped namespace, not warm output-file reuse. Always fresh generation because evaluated publish output list/custom targets and stale intermediates remain unproven. Ordinary receipt is metadata-only and cannot establish equal-metadata byte changes. Strong byte proof remains explicit Full SHA256 opt-in; GWD locks do not prevent arbitrary external writers. Publish first adapter requires local fixed-volume source/store; local drive-qualified configured hosting must be safely separable (mapped/SUBST/reparse paths may block). All generations are retained, so disk growth must be managed later. No runtime or speed claim.",
     "GWD-AUD-30R supersedes the earlier AUD-30 limitation/decision to retain all generations. Current-only policy is implemented in new standard store, not yet integrated into legacy Full/Fast/Prepared or unproved AUD-20 directories. A locked, modified, corrupt or unowned generation is not silently removed; cleanup can be blocked and must be reported. One global current output serializes new standard Publish/transfer and makes prior reference unavailable after supersession. No measured performance or actual deletion evidence.",
-    "GWD-AUD-40 supersedes prior retained-generation and single-current-retention decisions. Normal Direct intends no saved payload even on transfer failure; later retry must publish again. OS lock/crash can block/interfere with cleanup; report it and retry only owned scratch cleanup on next Direct. Explicit folder-only output and Prepared user input are intentionally not GWD archives. Legacy Full/Fast/Prepared wizard routes and old unproved folders were not changed/deleted; AUD-50 remains open. Direct/Prepared are explicit Project menu actions, not yet main ComboBox routes. Dedicated local modern ANCM target only, read-only IIS inventory, no whole-release atomicity or runtime verification. No build/test/speed claim."
+    "GWD-AUD-40 supersedes prior retained-generation and single-current-retention decisions. Normal Direct intends no saved payload even on transfer failure; later retry must publish again. OS lock/crash can block/interfere with cleanup; report it and retry only owned scratch cleanup on next Direct. Explicit folder-only output and Prepared user input are intentionally not GWD archives. Legacy Full/Fast/Prepared wizard routes and old unproved folders were not changed/deleted; AUD-50 remains open. Direct/Prepared are explicit Project menu actions, not yet main ComboBox routes. Dedicated local modern ANCM target only, read-only IIS inventory, no whole-release atomicity or runtime verification. No build/test/speed claim.",
+    "GWD-AUD-50: Direct/Fast/Prepared integrated into GUI/CLI standard local modern target routes. Fast remains standard copy until AUD-60, not measured speedup. Nonmodern simple modes are not supported; existing Full/Compile adapters remain. CLI standalone publish now requires --destination, not implicit saved staging. Full tracks current-operation created Publish work for deletion independently of optional settings; process termination/locked/unsafe directories may block cleanup, logs report this. Historical unproved staging and displaced live trees with unknown data or explicit backup/recovery material are not silently deleted. Legacy standalone package APIs are not the ordinary GUI/CLI publish path and still need final audit. Full's existing static asset repair remains distinct. No actual cleanup or acceptance."
   ],
   "historicalScopeAudit": {
     "baselineScope": "Report/Project-Evolution-V347.json scope and remainingV346; Report/Project-Evolution-V346.json remaining; current exact source blobs",
@@ -612,7 +616,7 @@
     ]
   },
   "architectureDirection": {
-    "status": "APPROVED_AUDIT_ROADMAP_STAGE_4_SIMPLIFIED",
+    "status": "APPROVED_AUDIT_ROADMAP_STAGE_5_SOURCE_PENDING_VALIDATION",
     "date": "2026-12-03",
     "normalWorkflow": "Select/load source/profile -> Compile or Publish -> optional selected IIS file activation. Setup and utilities separate.",
     "scope": "GWD source only; no NSPOffice source edits, build, IIS, SQL, actual cleanup or deployment by development agent.",
@@ -627,7 +631,7 @@
       "V349-PERF-01",
       "V349-DEP-01"
     ],
-    "currentSourceCommit": "b4ea8079a8b6376f8fa14d6bb319b5161ddafe5f"
+    "currentSourceCommit": "35599e63978cb501f179623e260800dda4fe7bc3"
   },
   "finalIntegrationAudit": {
     "date": "2026-12-03",
@@ -772,7 +776,7 @@
     "approvalDate": "2026-12-03",
     "baselineHead": "f5761e267ca483198af0f1bb0bfda6e81f339896",
     "approvedBy": "Owner",
-    "status": "AUD_40_SIMPLIFIED_SOURCE_IMPLEMENTED_VALIDATION_PENDING",
+    "status": "AUD_50_MODE_INTEGRATION_SOURCE_PENDING_VALIDATION",
     "version": "V349.0.0",
     "implementationScope": "Modern .NET / local dedicated IIS first; preserve established other technology routes until supported adapters are accepted. Five user choices composed of shared Build/Publish, file transfer and Full coordinator, not five duplicate engines.",
     "modes": [
@@ -800,16 +804,16 @@
     ],
     "separateProductTask": "NSP-BUILD-01",
     "auditEvidence": "Owner-supplied Work Report.html; approved architecture, section 9 roadmap and section 10 benchmark plan. No runtime evidence.",
-    "currentTask": "GWD-AUD-40",
-    "nextSourceTask": "GWD-AUD-50",
+    "currentTask": "GWD-AUD-50",
+    "nextSourceTask": "GWD-AUD-60",
     "planCommit": "51021af596b9f0251c398715d55dff6b08b9a40e",
-    "latestSourceCommit": "b4ea8079a8b6376f8fa14d6bb319b5161ddafe5f",
+    "latestSourceCommit": "35599e63978cb501f179623e260800dda4fe7bc3",
     "ownerRetentionCorrection": {
       "task": "GWD-AUD-30S",
       "sourceCommit": "b4ea8079a8b6376f8fa14d6bb319b5161ddafe5f",
       "decision": "NO_RETAINED_PUBLISH_OUTPUT_OR_RETRY_ARCHIVE",
-      "scope": "Simplified standard Direct/Prepared and explicit folder output; legacy modes pending migration",
-      "pending": "AUD-50 ordinary mode integration and legacy retention review; AUD-60 delta without historical payload; Windows validation."
+      "scope": "Standard ordinary modes and tracked new Full operation temporary Publish work; prior unknown files and explicit backup/recovery preserved.",
+      "pending": "AUD-60 differential copy without historical payload; AUD-70 verify cleanup/routing, review legacy explicit recovery and historical unknown folders; Windows validation."
     }
   }
 }

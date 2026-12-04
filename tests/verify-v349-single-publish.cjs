@@ -16,7 +16,7 @@ assert(publish.includes('if (first.ExitCode != 0)') && publish.includes('if (!Is
 assert(publish.includes('var first = await trace.MeasureAsync("dotnet publish",') && publish.includes('var retry = await trace.MeasureAsync("dotnet publish recovery attempt",'));
 assert(publish.includes('if (removed == 0)') && publish.includes('Publish was not repeated.'));
 assert(publish.includes('output = retryOutput;') && publish.includes('_v345CreatedStage = output;'));
-assert(publish.includes('Failed staging retained:') && !publish.includes('Directory.Delete(output, recursive: true)'));
+assert(publish.includes('TrackTemporaryPublishFolder(retryOutput)') && !publish.includes('Directory.Delete(output, recursive: true)'));
 assert(publish.split('dotnet publish attempt 2').length===2);
 assert(publish.includes('profile.RequiresNode && !projectOwnsFrontend') && publish.includes('SkipClientBuild=true'));
 assert(repair.includes('text.Contains("No file exists for the asset"') && !repair.includes('text.Contains("StaticWebAsset",'));

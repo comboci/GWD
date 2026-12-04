@@ -43,7 +43,6 @@ public sealed partial class DeploymentService
         _runner.Report("[BROWSER] Fast update uses a fresh full package; no hosted artifact reuse.");
         if (plan.Strategy == TechnologyBuildStrategy.StaticCopy && !Protection.StableWorkspaceSync)
         {
-            if (Protection.GitVerification) await VerifyIncomingGitProvenanceAsync(profile, ct);
             if (Protection.SourceSnapshot)
             {
                 profile = CreateSourceSnapshot(profile, ct);
@@ -98,6 +97,7 @@ public sealed partial class DeploymentService
         var stage=Path.Combine(stagingRoot,"browser-"+Guid.NewGuid().ToString("N"));
         if(Directory.Exists(stage))throw new IOException("Browser staging collision.");
         Directory.CreateDirectory(stage);
+        TrackTemporaryPublishFolder(stage);
         File.WriteAllText(Path.Combine(stage,PackageIncompleteMarker),DateTimeOffset.UtcNow.ToString("O"));
         foreach(var (relative,sha) in inventory)
         {
@@ -137,6 +137,7 @@ public sealed partial class DeploymentService
         DeploymentPathSafety.Normalize(stage);
         if(Directory.Exists(stage))throw new IOException("Direct static staging collision.");
         Directory.CreateDirectory(stage);
+        TrackTemporaryPublishFolder(stage);
         LastPerformanceSnapshot?.Measure("Direct static source copy",
             ()=>CopyDirectStaticAssets(MapInput(source.Root,plan.EntryRelative),stage,ct),
             "No dotnet, npm, source mirror or intermediate package.");

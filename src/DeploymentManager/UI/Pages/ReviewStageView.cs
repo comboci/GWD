@@ -43,7 +43,7 @@ internal sealed class ReviewStageView : UserControl
             Padding = new Padding(12, 8, 0, 0)
         });
 
-        if (state.BuildMode != "Fast Local Test") top.Controls.Add(new Label
+        if (state.BuildMode is not ("Fast Local Test" or "Direct IIS Publish" or "Prepared IIS Publish" or "Fast IIS Update")) top.Controls.Add(new Label
         {
             AutoSize = true, MaximumSize = new Size(900, 0), ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : Color.DimGray,
             Text = $"Software Settings — Application backup: {(state.Backup ? "ON" : "OFF")}; Keep Previous: {(state.KeepPrevious ? "ON" : "OFF")}; " +
@@ -144,7 +144,9 @@ internal sealed class ReviewStageView : UserControl
 
     private static string BuildModeHelp(string mode) => mode switch
     {
-        "Fast IIS Update" => "Verified Fast IIS Update: reuse requires Offline Only, local Single Folder, backup and rollback retention, and a valid previous artifact. Otherwise a fresh Full IIS publish runs automatically. IIS and recovery checks always apply.",
+        "Direct IIS Publish" => "Standard Publish, copy / overwrite, discard temporary output. No automatic IIS or SQL management.",
+        "Prepared IIS Publish" => "Copy the selected ready output, without Build or Publish.",
+        "Fast IIS Update" => "Standard temporary publish and copy; differential transfer pending for modern .NET. Other technologies use Full.",
         "Full IIS Deploy" => "Complete Release publish and IIS deployment. Optional health and rollback behavior follows the selected protection settings.",
         "Fast Local Test" => "Incremental local compile only. No dotnet publish, IIS activation, hosted-file changes, or rollback preparation.",
         _ => "Build mode selected on the Project Source page is preserved."

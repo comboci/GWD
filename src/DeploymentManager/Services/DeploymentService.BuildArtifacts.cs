@@ -29,7 +29,7 @@ public sealed partial class DeploymentService
 
     private BuildArtifact? OwnBuildArtifact(DeploymentProfile profile, string folder, string kind)
     {
-        if (!profile.BackgroundCleanupAfterSuccess || _buildingArtifacts.Value is not { } items) return null;
+        if (_temporaryPublishFolders is not null || !profile.BackgroundCleanupAfterSuccess || _buildingArtifacts.Value is not { } items) return null;
         var artifact = new BuildArtifact(folder, kind, Guid.NewGuid().ToString("N"), []);
         PostSuccessArtifactCleanup.MarkOwned(folder, artifact.Id);
         items.Add(artifact);

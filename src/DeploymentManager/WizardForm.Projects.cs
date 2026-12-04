@@ -112,7 +112,7 @@ public sealed partial class WizardForm
             if (property.GetValue(profile) is null)
                 throw new InvalidDataException("Null profile field: " + property.Name);
         }
-        if (profile.BuildMode is not ("Fast Local Test" or "Fast IIS Update" or "Full IIS Deploy" or "Visual Studio prepared" or "Prepared IIS Publish") ||
+        if ((!BuildDependencyModes.IsSelectableMode(profile.BuildMode) && profile.BuildMode != "Visual Studio prepared") ||
             profile.TargetMode is not ("Local Server" or "Remote IIS Server") ||
             profile.HttpPort is < 1 or > 65535 || profile.RemoteWinRmPort is < 1 or > 65535 ||
             profile.DeploymentLayout is not ("Single Folder" or "Versioned Folders"))

@@ -373,7 +373,7 @@ public sealed partial class WizardForm
                     }
                     acceptedStamp = scannedStamp;
                     RememberNavigationSourceReadiness(prepared, input, result.Ready);
-                    if (result.Ready && IndependentSqlWorkflow) _ = ShowSqlAdvisoryAsync();
+                    if (result.Ready && IndependentSqlWorkflow && !DirectDotNetCompile && !SimpleIisCopyMode) _ = ShowSqlAdvisoryAsync();
                     UpdateNavigationState();
                     if (!prepared) AppendLog($"Source preflight completed: {Math.Max(0, result.Lines.Length - result.Failures)} passed, {result.Failures} failed.");
                     if (followWithEnvironment && result.Ready && Current())
@@ -514,7 +514,8 @@ public sealed partial class WizardForm
         void RefreshModeMeaning() => modeMeaning.Text = _profile.BuildMode switch
         {
             "Fast Local Test" => "Compile Only: standard build without Publish, IIS deployment or database preparation.",
-            "Fast IIS Update" => "Uses a verified successful staging artifact for unchanged inputs; frontend-only builds require an explicit independent frontend contract. Otherwise performs a fresh full publish. Health and rollback behavior follows the selected protection settings and deployment path.",
+            "Direct IIS Publish" => "One standard Publish, copy / overwrite, then discard temporary output. Existing local IIS folder only.",
+            "Fast IIS Update" => "Standard Publish and copy; differential file transfer is the next development stage. No saved publish payload.",
             "Full IIS Deploy" => "Complete publish and IIS deployment. Health and rollback behavior follows the selected protection settings and deployment path.",
             "Prepared IIS Publish" => "Direct deploy of an already-built IIS publish. npm, frontend build, dotnet restore/build/publish and dependency sync are bypassed.",
             _ => "Choose a supported build mode."
@@ -538,6 +539,7 @@ public sealed partial class WizardForm
         {
             if (buildMode.SelectedItem is not string selected || !BuildDependencyModes.IsSelectableMode(selected)) return;
             SelectBuildMode(selected);
+            InvalidateSqlAdvisory();
             InvalidateEnvironmentEvidence();
             RefreshModeMeaning();
             InvalidateDependencyReadiness("Build mode changed; dependency readiness must be rechecked if required.");

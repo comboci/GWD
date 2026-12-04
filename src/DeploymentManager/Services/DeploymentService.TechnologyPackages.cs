@@ -39,9 +39,7 @@ public sealed partial class DeploymentService
         profile.BuildMode="Full IIS Deploy";
         var protection = Protection;
         if (protection.IsReadOnlyFallback) throw new IOException("Build protection settings are unreadable.");
-        profile.GitSourceVerificationMode = protection.GitVerification ? "Strict" : "Off";
         using var sourceLease = AcquireDirectCheckoutLease(profile);
-        if (protection.GitVerification) await VerifyIncomingGitProvenanceAsync(profile, ct);
         var root = DeploymentPathSafety.Normalize(profile.SourceFolder);
         var incoming = GenericSourceDiscovery.Inspect(root, profile.ApiProjectPath, ct);
         var plan = TechnologyPackagePlan.Inspect(incoming);
@@ -110,6 +108,7 @@ public sealed partial class DeploymentService
             DeploymentPathSafety.Normalize(attempt);DeploymentPathSafety.Normalize(finalAttempt);
             if(Directory.Exists(attempt)||Directory.Exists(finalAttempt))throw new IOException("Package attempt directory collision.");
             Directory.CreateDirectory(attempt);
+            TrackTemporaryPublishFolder(attempt);
             var artifact = OwnBuildArtifact(profile, attempt, "PackageWork");
             using var lease=new FileStream(Path.Combine(attempt,".gwd-package.lock"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None);
             // A Web Site's bin can contain supplied references. Keep its explicit mirror
@@ -259,6 +258,7 @@ public sealed partial class DeploymentService
             // No package visible as complete until copied bytes and inventory match.
             var inventory=PackageInventory(generated,ct);
             Directory.CreateDirectory(finalAttempt);
+            TrackTemporaryPublishFolder(finalAttempt);
             var payload=Path.Combine(finalAttempt,"payload");
             Directory.CreateDirectory(payload);
             // Establish the non-deployable state before any payload bytes are copied.
@@ -479,6 +479,8 @@ public sealed partial class DeploymentService
         var payload = Path.Combine(attempt, "payload");
         DeploymentPathSafety.Normalize(payload);
         if (Directory.Exists(attempt)) throw new IOException("Static package collision.");
+        Directory.CreateDirectory(attempt);
+        TrackTemporaryPublishFolder(attempt);
         Directory.CreateDirectory(payload);
         trace.Measure("Direct static source copy", () => CopyDirectStaticAssets(MapInput(source, plan.EntryRelative), payload, ct, allowReviewedConfig: true),
             "No source mirror, dotnet or npm. One copy into the requested local package.");

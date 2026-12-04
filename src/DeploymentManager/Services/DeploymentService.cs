@@ -1272,53 +1272,29 @@ public sealed partial class DeploymentService
             Directory.CreateDirectory(stagingRoot);
             if (Directory.Exists(output)) throw new IOException("Unique staging path already exists; no content was removed.");
             Directory.CreateDirectory(output);
+            TrackTemporaryPublishFolder(output);
             File.WriteAllText(Path.Combine(output, ".deployment-incomplete"), DateTime.Now.ToString("O"));
         }, "Creates a unique publish staging folder; other attempts and retained staging are preserved.");
         _v345CreatedStage = output;
         _runner.Report($"[DEPLOY] Building into staging folder: {output}");
         _runner.Report($"[BUILD] Build mode: {profile.BuildMode}");
         if (string.Equals(profile.BuildMode, "Fast IIS Update", StringComparison.OrdinalIgnoreCase))
-            _runner.Report("[FAST][V296] Verified successful staging artifact reuse is evaluated before building. Unknown or changed inputs use the full publish pipeline.");
+            _runner.Report("[FAST][LEGACY] Fresh package only; retained publish reuse is disabled.");
         _runner.Report($"[BUILD] Dependency mode: {profile.DependencyResolutionMode}");
         _runner.Report($"[BUILD] Offline build: {(profile.OfflineBuild ? "ENABLED" : "DISABLED")}");
         trace.Measure("Dependency preflight", () => ReportDependencyCheck(profile), "Read-only dependency policy check.");
         if (profile.OfflineBuild)
             _runner.Report("[OFFLINE] Internet NuGet/npm dependency retrieval is disabled for build stages. Change-aware modes may skip restore/build when the fingerprint proves it safe.");
 
-        // V296 uses only a verified pre-activation artifact, never a copy of
-        // live hosted content.
-        var fastProof = directCheckout || !protection.ExtendedSourceVerification || !protection.FullSha256Verification || !protection.ExtendedReleaseVerification
-            ? null : await trace.MeasureAsync("Fast artifact proof", () => TryCaptureFastProofAsync(incomingProfile, profile, verifiedFastInputs, ct),
-            "Captures source, workspace and toolchain proof and records fallback reasons.");
-        if (directCheckout) trace.AddSkipped("Fast artifact proof", "Direct build does not use a verified workspace artifact.");
-        if (profile.BuildMode == "Fast IIS Update" && fastProof is not null)
-        {
-            var reused = await TryPrepareFastArtifactAsync(profile, fastProof, output, trace, ct);
-            if (reused)
-            {
-                RememberFastArtifactCandidate(profile, fastProof, output, ct);
-                return output;
-            }
-            // The attempted staging copy may be incomplete. Never overlay a
-            // fresh build on it or remove a foreign/active directory.
-            if (Directory.EnumerateFileSystemEntries(output).Any(x =>
-                !Path.GetFileName(x).Equals(".deployment-incomplete", StringComparison.OrdinalIgnoreCase)))
-            {
-                output = Path.Combine(stagingRoot, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N"));
-                DeploymentPathSafety.Normalize(output);
-                if (Directory.Exists(output)) throw new IOException("Fallback staging path already exists.");
-                Directory.CreateDirectory(output);
-                File.WriteAllText(Path.Combine(output, ".deployment-incomplete"), DateTime.Now.ToString("O"));
-                _v345CreatedStage = output;
-            }
-        }
+        // No retained publish payload is a Fast cache. Modern Fast uses the
+        // separate standard copy route; legacy adapters prepare a fresh package.
         if (profile.BuildMode == "Fast IIS Update")
         {
             _fastFullFallback = true;
             // profile is the exclusively owned workspace clone, not the
             // operator's selected mode. Execute actual Full dependency/build logic.
             profile.BuildMode = "Full IIS Deploy";
-            _runner.Report("[FAST][FALLBACK] Effective build pipeline: Full IIS Deploy; prior successful artifact retained.");
+            _runner.Report("[FAST][LEGACY] Fresh controlled package; no saved Publish artifact reuse.");
         }
 
         string? builtFrontendOutputFolder = null;
@@ -1428,8 +1404,8 @@ public sealed partial class DeploymentService
                 "One bounded recovery of known SDK metadata; custom intermediate paths and other projects are not guessed.");
             if (removed == 0)
                 throw new InvalidOperationException($"Static Web Assets failed and no repairable generated SDK metadata was found in the selected project. Publish was not repeated.\r\n{diagnostic}");
-            // Do not clean or reuse the failed staging folder. Keep its evidence
-            // and use a new owned path; a retry must not overlay partial output.
+            // Retry uses a fresh owned path; both outputs are discarded by the
+            // enclosing operation cleanup after success or failure.
             ct.ThrowIfCancellationRequested();
             var failedOutput = output;
             var retryOutput = Path.Combine(stagingRoot, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N"));
@@ -1437,10 +1413,11 @@ public sealed partial class DeploymentService
             if (Directory.Exists(retryOutput) || File.Exists(retryOutput))
                 throw new IOException("Static Web Assets recovery staging already exists.");
             Directory.CreateDirectory(retryOutput);
+            TrackTemporaryPublishFolder(retryOutput);
             File.WriteAllText(Path.Combine(retryOutput, ".deployment-incomplete"), DateTime.Now.ToString("O"));
             output = retryOutput;
             _v345CreatedStage = output;
-            _runner.Report($"[STATIC-ASSETS] Repaired {removed} SDK metadata file(s). Failed staging retained: {failedOutput}");
+            _runner.Report($"[STATIC-ASSETS] Repaired {removed} SDK metadata file(s). Failed staging scheduled for end-of-operation disposal: {failedOutput}");
             var retryArguments = BuildPublishArguments(output) + (prepared ? "" : " --no-restore");
             _runner.Report("[PUBLISH] dotnet publish attempt 2 (one missing-asset recovery only).");
             var retry = await trace.MeasureAsync("dotnet publish recovery attempt",
@@ -1510,7 +1487,6 @@ public sealed partial class DeploymentService
                 ? trace.Measure("Frontend output hash", () => HashDirectory(Path.Combine(output, "wwwroot")), "Explicit full SHA256 verification.") : "";
             var finalState = trace.Measure("Final fingerprint scan", () => ComputeSmartState(profile, finalFrontendOutputHash) with { DependenciesValidated = !prepared }, "Recomputes source fingerprints for the successful staging output.");
             trace.Measure("Write build state", () => WriteSmartState(output, finalState), "Writes staging Fast Build state manifest.");
-            if (fastProof is not null) RememberFastArtifactCandidate(profile, fastProof, output, ct);
         }
         if (standalone)
         {
@@ -3188,7 +3164,8 @@ public sealed partial class DeploymentService
             }
         }
         catch (Exception ex) { _runner.Report("[FAST] Warning: persistent build-state commit failed: " + ex.Message); }
-        CommitFastArtifactReceipt(profile, currentPublishFolder);
+        // Do not retain or index a duplicate Publish payload as a build cache.
+        _pendingFastArtifact = null;
         // V159: cleanup of this attempt is delayed until the IIS attempt is resolved.
         // Never remove the only previous payload before the deployment is committed.
         // Retain recovery ownership until the attempt journal and markers resolve.
@@ -3196,8 +3173,11 @@ public sealed partial class DeploymentService
         if (profile.BackgroundCleanupAfterSuccess)
         {
             CleanupPreviousDeployments(profile, currentPublishFolder);
-            RegisterSuccessfulStagingCleanup(profile, currentPublishFolder);
-            RegisterDeploymentBuildArtifacts(profile, currentPublishFolder);
+            if (_temporaryPublishFolders is null)
+            {
+                RegisterSuccessfulStagingCleanup(profile, currentPublishFolder);
+                RegisterDeploymentBuildArtifacts(profile, currentPublishFolder);
+            }
             try { RegisterMinimalUndoCleanup(profile, currentPublishFolder); }
             catch (Exception ex) { _runner.Report("[CLEANUP] Temporary rollback material retained: " + SecretRedactor.Redact(ex.Message)); }
         }

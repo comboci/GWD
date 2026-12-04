@@ -2,7 +2,7 @@ namespace GenericWeb.DeploymentManager.Models;
 
 // Persist independent defaults. Prepared publish never consumes package restore.
 public sealed record BuildDependencyModes(string FastLocalTest = "Hybrid", string FastIisUpdate = "Offline Only",
-    string FullIisDeploy = "Hybrid", string VisualStudioPrepared = "Hybrid")
+    string FullIisDeploy = "Hybrid", string VisualStudioPrepared = "Hybrid", string DirectIisPublish = "Neutral")
 {
     public static readonly string[] Choices=["Offline Only","Hybrid","Online","Neutral"];
 
@@ -16,7 +16,8 @@ public sealed record BuildDependencyModes(string FastLocalTest = "Hybrid", strin
     };
 
     public static bool IsSelectableMode(string? mode) =>
-        mode is "Fast Local Test" or "Fast IIS Update" or "Full IIS Deploy" or "Prepared IIS Publish";
+        mode is "Fast Local Test" or "Direct IIS Publish" or "Fast IIS Update" or "Full IIS Deploy" or "Prepared IIS Publish";
+    public static bool IsSimpleIisMode(string? mode) => mode is "Direct IIS Publish" or "Fast IIS Update" or "Prepared IIS Publish";
     // Neutral leaves package-source and cache selection to the project's normal tools.
     private static string Valid(string? value, string fallback)
     {
@@ -28,7 +29,7 @@ public sealed record BuildDependencyModes(string FastLocalTest = "Hybrid", strin
     }
 
     public BuildDependencyModes Normalized() => new(Valid(FastLocalTest, "Hybrid"), Valid(FastIisUpdate, "Offline Only"),
-        Valid(FullIisDeploy, "Hybrid"), Valid(VisualStudioPrepared, "Hybrid"));
+        Valid(FullIisDeploy, "Hybrid"), Valid(VisualStudioPrepared, "Hybrid"), Valid(DirectIisPublish, "Neutral"));
 
     // Preserve a previously explicit ordinary preference when upgrading V298.
     public static BuildDependencyModes FromLegacy(string? ordinary) =>
@@ -36,6 +37,7 @@ public sealed record BuildDependencyModes(string FastLocalTest = "Hybrid", strin
 
     public string ForBuild(string? mode) => mode switch
     {
+        "Direct IIS Publish" => DirectIisPublish,
         "Fast IIS Update" => FastIisUpdate,
         "Full IIS Deploy" => FullIisDeploy,
         "Visual Studio prepared" => VisualStudioPrepared,

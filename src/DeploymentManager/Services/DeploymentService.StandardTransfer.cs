@@ -143,6 +143,9 @@ public sealed partial class DeploymentService
             OperationPerformanceBaseline.Current?.MarkPhase("Direct copy target identity");
             ct.ThrowIfCancellationRequested();
             var source = DeploymentPathSafety.RequireExclusiveLocalTarget(folder);
+            if (HasIncompletePayload(source) ||
+                SourceMetadata.OptionalFile(Path.Combine(source, TechnologyPackageOnlyMarker)))
+                throw new IOException("The selected input is incomplete or package-only, not a ready IIS publish.");
             DeploymentPathSafety.RequireSeparateLocalVolumePaths(source, target);
             DeploymentPathSafety.RequireSeparateLocalVolumePaths(_appData.Root, target);
             foreach (var reserved in new[] { profile.SourceFolder, profile.BackupRoot, profile.ApplicationBackupRoot,

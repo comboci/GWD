@@ -63,6 +63,7 @@ public sealed partial class DeploymentService
         var container = Path.GetDirectoryName(root)!;
         if (Directory.Exists(container)) throw new IOException("Snapshot directory already exists.");
         Directory.CreateDirectory(container);
+        TrackTemporaryPublishFolder(container);
         var artifact = OwnBuildArtifact(selected, container, "SourceSnapshot");
         void Copy(string from, string to)
         {

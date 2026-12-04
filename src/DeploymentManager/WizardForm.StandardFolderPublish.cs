@@ -10,21 +10,29 @@ public sealed partial class WizardForm
         _pageIndex == 0 && UsesModernDotNet && _profile.BuildMode != "Prepared IIS Publish" &&
         !string.IsNullOrWhiteSpace(_profile.ApiProjectPath) && _sourcePresenterFresh?.Invoke() == true && _navigationSourceReady;
 
-    private bool CanUseStandardCopy() => CanNavigateInteractively() && !IndependentUtilityOpen &&
-        _profile.TargetMode == "Local Server" && _profile.DeploymentLayout == "Single Folder" &&
-        ProjectProfileSaved && _profile.IisSiteSelection is ("Existing" or "By name");
+    private bool CanUseStandardCopy() => CanNavigateInteractively() && !IndependentUtilityOpen && SimpleIisCopyMode &&
+        StandardModeAllowed && ProjectProfileSaved && _profile.IisSiteSelection is ("Existing" or "By name");
+
+    private async Task RunSelectedStandardIisModeAsync()
+    {
+        if (!CanUseStandardCopy())
+        {
+            NotifyUi(UiNoticeKind.Warning, "Save an existing local IIS target first. Use IIS Utility for setup.");
+            return;
+        }
+        if (_pageIndex == 0 && !EnsureNavigationSourceReadiness()) return;
+        if (_pageIndex != 7) ShowPage(7);
+        await RunStandardFolderPublishAsync(NormalizeDependencyMode(_profile.DependencyResolutionMode),
+            _profile.BuildMode == "Prepared IIS Publish" ? "prepared" : "direct");
+    }
 
     private void AddStandardFolderPublishMenu(ToolStripMenuItem projectMenu)
     {
         var folder = new ToolStripMenuItem("Publish Folder (Native SDK)");
         var selectedPolicy = new ToolStripMenuItem("Publish Folder (selected dependency policy)");
-        var direct = new ToolStripMenuItem("Direct IIS Publish");
-        var prepared = new ToolStripMenuItem("Prepared IIS Publish (copy only)");
         var cancel = new ToolStripMenuItem("Cancel Publish / Copy");
         folder.Click += async (_, _) => await RunStandardFolderPublishAsync("Neutral", "folder");
         selectedPolicy.Click += async (_, _) => await RunStandardFolderPublishAsync(NormalizeDependencyMode(_profile.DependencyResolutionMode), "folder");
-        direct.Click += async (_, _) => await RunStandardFolderPublishAsync("Neutral", "direct");
-        prepared.Click += async (_, _) => await RunStandardFolderPublishAsync("Neutral", "prepared");
         cancel.Click += (_, _) =>
         {
             if (_standardFolderPublishRunning && _deploymentCts is { IsCancellationRequested: false } request)
@@ -32,23 +40,18 @@ public sealed partial class WizardForm
         };
         projectMenu.DropDownItems.Add(folder);
         projectMenu.DropDownItems.Add(selectedPolicy);
-        projectMenu.DropDownItems.Add(direct);
-        projectMenu.DropDownItems.Add(prepared);
         projectMenu.DropDownItems.Add(cancel);
         projectMenu.DropDownOpening += (_, _) =>
         {
             folder.Enabled = selectedPolicy.Enabled = CanPublishStandardFolder();
-            direct.Enabled = CanPublishStandardFolder() && CanUseStandardCopy();
-            prepared.Enabled = CanUseStandardCopy() && _profile.BuildMode == "Prepared IIS Publish" &&
-                !string.IsNullOrWhiteSpace(_profile.ReadyPublishFolder);
             cancel.Enabled = _standardFolderPublishRunning && _deploymentCts?.IsCancellationRequested == false;
         };
     }
 
     private async Task RunStandardFolderPublishAsync(string dependencyMode, string action)
     {
-        if (action == "prepared" ? !CanUseStandardCopy() || _profile.BuildMode != "Prepared IIS Publish" :
-            !CanPublishStandardFolder() || (action == "direct" && !CanUseStandardCopy())) return;
+        if (action == "folder" ? !CanPublishStandardFolder() :
+            !CanUseStandardCopy() || _pageIndex != 7) return;
         string? destination = null;
         if (action == "folder")
         {
@@ -67,20 +70,31 @@ public sealed partial class WizardForm
 
         using var baseline = BeginSelectedPerformanceBaseline("GUI " + action);
         var selected = _profile.SnapshotForHealth();
+        InvalidateSqlAdvisory();
         CancelBackgroundVerification();
         CancelEnvironmentScan();
         _deployment.CancelSourceInventoryPrefetch();
         _v345CleanupCancellation?.Cancel();
         using var request = new CancellationTokenSource();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        using var timer = new System.Windows.Forms.Timer { Interval = 500 };
         _deploymentCts = request;
         _operationRunning = _standardFolderPublishRunning = true;
         try
         {
             _deployment.ResetPerformanceSnapshot();
             _activity.Text = action == "prepared" ? "Copying prepared output..." : "Publishing selected .NET project...";
+            _reviewView?.ShowStatus(_activity.Text, Color.RoyalBlue);
             SetDeploymentWork(action == "prepared" ? "Prepared file copy" : "Standard publish");
             _progress.Style = ProgressBarStyle.Marquee;
             UpdateNavigationState();
+            timer.Tick += (_, _) =>
+            {
+                _deploymentElapsedText = $"Elapsed: {watch.Elapsed:hh\\:mm\\:ss}";
+                _reviewView?.ShowElapsed(_deploymentElapsedText);
+                RenderDeploymentWork();
+            };
+            timer.Start();
             if (action == "folder")
             {
                 var result = await Task.Run(() => _deployment.PublishStandardDotNetAsync(selected, destination!,
@@ -105,6 +119,8 @@ public sealed partial class WizardForm
                 var message = _activity.Text + "\r\nCopied: " + result.CopiedFiles + "\r\nPreserved: " + result.PreservedFiles +
                     "\r\nRuntime: NOT_VERIFIED" + (result.Error is null ? "" : "\r\n\r\n" + result.Error);
                 AppendLog("[COPY] " + message);
+                _reviewView?.ShowStatus(_activity.Text + " — Runtime NOT_VERIFIED",
+                    result.Success ? Color.ForestGreen : Color.Firebrick);
                 if (!IsDisposed && !Disposing)
                     MessageBox.Show(this, message, "File transfer", MessageBoxButtons.OK, result.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             }
@@ -113,6 +129,7 @@ public sealed partial class WizardForm
         {
             baseline?.Complete("CANCELLED");
             _activity.Text = "Publish / Copy cancelled";
+            _reviewView?.ShowStatus(_activity.Text, Color.DarkOrange);
             _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = 0;
         }
@@ -120,6 +137,7 @@ public sealed partial class WizardForm
         {
             baseline?.Complete("FAILED");
             _activity.Text = "Publish / Copy failed";
+            _reviewView?.ShowStatus(_activity.Text, Color.Firebrick);
             _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = 0;
             var detail = SecretRedactor.Redact(ex.Message);
@@ -128,6 +146,10 @@ public sealed partial class WizardForm
         }
         finally
         {
+            timer.Stop();
+            watch.Stop();
+            _deploymentElapsedText = $"Elapsed: {watch.Elapsed:hh\\:mm\\:ss}";
+            _reviewView?.ShowElapsed(_deploymentElapsedText);
             _deploymentCts = null;
             _standardFolderPublishRunning = _operationRunning = false;
             _deploymentUiWork = null;

@@ -228,8 +228,8 @@ public sealed class BackgroundHealthMonitor : IDisposable
         ct.ThrowIfCancellationRequested();
         // Compile does not require the deployment host or database. A future
         // explicit database utility probe is separate from this monitor.
-        if (source.BuildMode == "Fast Local Test")
-            return new HealthSnapshot(default, false, 0, 0, null, "Not required for Compile Only", null, "Not required for Compile Only");
+        if (source.BuildMode == "Fast Local Test" || GenericWeb.DeploymentManager.Models.BuildDependencyModes.IsSimpleIisMode(source.BuildMode))
+            return new HealthSnapshot(default, false, 0, 0, null, "Not required for this operation", null, "Not checked in background");
         var local = !string.Equals(source.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase);
         bool iis = false;
         int sites = 0, pools = 0;

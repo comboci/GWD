@@ -114,10 +114,11 @@ internal static class CliApplication
             return CliResult.Ok("projects list", null, new() { ["projects"] = projects });
         }
 
-        if (args.Command is "compile" or "publish-folder" ||
-            (args.Command == "publish" && args.Has("artifact-only")))
+        if (args.Command is "compile" or "publish-folder" or "publish")
             return await RunStandardArtifactCommandAsync(appData, args);
         if (args.Command is "direct-publish" or "prepared-copy")
+            return await RunStandardCopyCommandAsync(appData, args);
+        if (args.Command == "deploy" && args.Get("mode")?.ToLowerInvariant() is ("direct" or "prepared" or "fast"))
             return await RunStandardCopyCommandAsync(appData, args);
 
         var projectName = RequireProject(args);
@@ -148,11 +149,10 @@ internal static class CliApplication
         if (args.Command == "status") return await StatusAsync(profile);
         if (args.Command == "health-check") return await HealthAsync(profile);
         if (args.Command == "validate") return await ValidateResultAsync(profile, requireAdministrator: true, requireIisSite: true, "validate");
-        if (args.Command is "publish" or "deploy" or "rollback")
+        if (args.Command is "deploy" or "rollback")
         {
             if (args.Command == "deploy" && args.Has("dry-run")) return await DeployAsync(profile, args);
             using var cleanupLease = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(appData.Root, CancellationToken.None);
-            if (args.Command == "publish") return await PublishAsync(profile, args);
             if (args.Command == "deploy") return await DeployAsync(profile, args);
             return await RollbackAsync(profile, args);
         }
@@ -231,21 +231,32 @@ internal static class CliApplication
 
     private static async Task<CliResult> RunStandardCopyCommandAsync(AppDataService appData, Arguments args)
     {
-        args.RequireOnlyOptions("project", "confirm-target", "non-interactive", "output", "result-file", "performance-baseline", "prepared-folder", "dependency-mode");
+        args.RequireOnlyOptions("project", "confirm-target", "non-interactive", "output", "result-file", "performance-baseline", "prepared-folder", "dependency-mode", "mode", "dry-run");
         RequireNonInteractive(args);
         var profile = appData.LoadProjectProfile(RequireProject(args)) ?? throw new CliFailure(9, "Managed project was not found.");
         var confirmation = args.Get("confirm-target");
         if (string.IsNullOrWhiteSpace(confirmation) || !Path.IsPathFullyQualified(confirmation) ||
             !string.Equals(DeploymentPathSafety.Normalize(confirmation), DeploymentPathSafety.Normalize(profile.HostingRoot), StringComparison.OrdinalIgnoreCase))
             throw new CliFailure(2, "--confirm-target must be the exact saved local IIS hosting folder.");
-        var prepared = args.Command == "prepared-copy";
+        var prepared = args.Command == "prepared-copy" || args.Command == "deploy" &&
+            string.Equals(args.Get("mode"), "prepared", StringComparison.OrdinalIgnoreCase);
+        var fast = args.Command == "deploy" && string.Equals(args.Get("mode"), "fast", StringComparison.OrdinalIgnoreCase);
         if (!prepared && args.Has("prepared-folder")) throw new CliFailure(2, "--prepared-folder is only for prepared-copy.");
         if (prepared && args.Has("dependency-mode")) throw new CliFailure(2, "Prepared copy does not use a dependency policy.");
         if (args.Has("dependency-mode") && string.IsNullOrWhiteSpace(args.Get("dependency-mode")))
             throw new CliFailure(2, "--dependency-mode requires a value.");
         if (args.Has("prepared-folder") && string.IsNullOrWhiteSpace(args.Get("prepared-folder")))
             throw new CliFailure(2, "--prepared-folder requires an absolute folder.");
+        if (args.Command != "deploy" && args.Has("mode")) throw new CliFailure(2, "--mode is only for deploy.");
         var folder = args.Get("prepared-folder") ?? profile.ReadyPublishFolder;
+        if (args.Has("dry-run"))
+            return CliResult.Ok(args.Command, profile.ApplicationName, new()
+            {
+                ["mode"] = prepared ? "prepared" : fast ? "fast" : "direct", ["dryRun"] = true,
+                ["readyForActualDeploy"] = false, ["validation"] = "PLAN_ONLY",
+                ["targetPath"] = profile.HostingRoot, ["plannedActions"] = prepared ? new[] { "copy only" } :
+                    new[] { "standard publish", "copy", "discard temporary output" }
+            });
         var (runner, deployment, _) = CreateEngine();
         runner.Output += line => Console.Error.WriteLine(Redact(line));
         try
@@ -254,6 +265,7 @@ internal static class CliApplication
                 : await deployment.DirectIisPublishAsync(profile, new StandardDotNetOptions(args.Get("dependency-mode") ?? "Neutral"));
             var result = transfer.Success ? CliResult.Ok(args.Command, profile.ApplicationName)
                 : CliResult.Fail(args.Command, profile.ApplicationName, Redact(transfer.Error ?? transfer.TransferStatus), 5);
+            result.Data["mode"] = prepared ? "prepared" : fast ? "fast" : "direct";
             result.Data["transfer"] = transfer;
             result.Data["runtimeVerification"] = "NOT_VERIFIED";
             return result;
@@ -274,24 +286,7 @@ internal static class CliApplication
         return CliResult.Ok(operation, profile.ApplicationName, validation.Data);
     }
 
-    private static async Task<CliResult> PublishAsync(DeploymentProfile profile, Arguments args)
-    {
-        using var projectLock = AcquireProjectLock(profile.ApplicationName);
-        profile.BuildMode = "Full IIS Deploy";
-        var validation = await ValidateAsync(profile, false, false);
-        if (!validation.Success) throw new CliFailure(validation.ExitCode, string.Join("; ", validation.Errors));
-        var (runner, deployment, _) = CreateEngine();
-        runner.Output += line => Console.Error.WriteLine(Redact(line));
-        string stage;
-        OperationPerformanceBaseline.Current?.MarkPhase("Build / publish");
-        try { stage = await PublishWithQualityAsync(runner, deployment, profile); }
-        catch (Exception ex) { throw new CliFailure(3, "Build/publish failed: " + ex.Message); }
-        OperationPerformanceBaseline.Current?.MarkPhase("Publish result");
-        var result = CliResult.Ok("publish", profile.ApplicationName, new() { ["sourcePath"] = profile.SourceFolder, ["publishPath"] = stage, ["version"] = DetectVersion(stage) });
-        result.StartCleanup = profile.BackgroundCleanupAfterSuccess;
-        return result;
-    }
-
+    // Standalone publish now routes through the explicit destination standard engine.
     private static async Task<string> PublishWithQualityAsync(CommandRunner runner, DeploymentService deployment, DeploymentProfile profile)
     {
         var quality = new CodeQualitySession();
@@ -318,7 +313,7 @@ internal static class CliApplication
         RequireNonInteractive(args);
         using var projectLock = AcquireProjectLock(profile.ApplicationName);
         var mode = (args.Get("mode") ?? "full").ToLowerInvariant();
-        if (mode is not ("full" or "fast")) throw new CliFailure(2, "--mode must be full or fast.");
+        if (mode != "full") throw new CliFailure(2, "The controlled deployment route requires --mode full.");
         var dryRun = args.Has("dry-run");
         var overlayTarget = args.Get("confirm-overlay-target");
         if (args.Has("confirm-overlay-target") && (string.IsNullOrWhiteSpace(overlayTarget) ||
@@ -371,6 +366,7 @@ internal static class CliApplication
         OperationPerformanceBaseline.Current?.MarkPhase("IIS preflight / lease");
         using var iisAttempt = deployment.BeginIisAttempt(profile, allowFullRedeployRecovery: true,
             disableAutomaticRollback: args.Has("no-auto-rollback"));
+        using var publishCleanup = deployment.BeginTemporaryPublishCleanup(profile);
         try { await deployment.ValidateIisPreflightAsync(profile, requireExistingTarget: true); }
         catch { deployment.TryFinalizeRejectedIisPreflight(); throw; }
         OperationPerformanceBaseline.Current?.MarkPhase("Build / publish");
@@ -699,7 +695,7 @@ DeploymentManager.exe projects list --output json
 DeploymentManager.exe project import-source --project "My Web App" --zip "D:\Sources\app.zip" --destination "D:\Sources\app" --output json
 DeploymentManager.exe project show --project "My Web App" --output json
 DeploymentManager.exe validate --project "My Web App" --output json
-DeploymentManager.exe publish --project "My Web App" --output json
+DeploymentManager.exe publish --project "My Web App" --destination "D:\Output\NewFolder" --output json
 DeploymentManager.exe compile --project "My Web App" --output json
 DeploymentManager.exe publish-folder --project "My Web App" --destination "D:\Output\NewFolder" --output json
 DeploymentManager.exe direct-publish --project "My Web App" --confirm-target "C:\inetpub\wwwroot\MyApp" --non-interactive --output json
@@ -710,9 +706,11 @@ DeploymentManager.exe prepared-copy --project "My Web App" --prepared-folder "D:
   publish-folder requires a new explicit destination; no GWD output archive or generation receipt.
   direct-publish defaults to Native SDK (optional --dependency-mode), copies files, and discards temporary output even on failure.
   prepared-copy only copies the selected input; no build and no input deletion.
-  publish --artifact-only is equivalent to publish-folder; ordinary publish is unchanged.
-DeploymentManager.exe deploy --project "My Web App" --mode full|fast --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] [--confirm-overlay-target EXACT_HOSTING_FOLDER] --output json
+  publish and publish-folder are the same explicit-destination operation.
+DeploymentManager.exe deploy --project "My Web App" --mode full --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] [--confirm-overlay-target EXACT_HOSTING_FOLDER] --output json
   The overlay option explicitly allows replacement of conflicting publish paths in the matching dedicated application; protected and unmatched files remain untouched.
+DeploymentManager.exe deploy --project "My Web App" --mode direct|fast|prepared --confirm-target "C:\inetpub\wwwroot\MyApp" --non-interactive [--dry-run] --output json
+  Modern .NET standard copy modes; fast currently uses the same standard copy before differential transfer is added. Other technologies use --mode full.
 DeploymentManager.exe status --project "My Web App" --output json
 DeploymentManager.exe health-check --project "My Web App" --output json
 DeploymentManager.exe rollback --project "My Web App" --to latest --non-interactive --output json

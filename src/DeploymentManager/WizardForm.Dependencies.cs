@@ -46,18 +46,19 @@ public sealed partial class WizardForm
             return choice;
         }
         var local = Pick("Compile Only", _dependencyModes.FastLocalTest);
+        var direct = Pick("Direct IIS Publish", _dependencyModes.DirectIisPublish);
         var fast = Pick("Fast IIS Update", _dependencyModes.FastIisUpdate);
         var full = Pick("Full IIS Deploy", _dependencyModes.FullIisDeploy);
         AddRow(grid, "Prepared IIS Publish", new Label { Text = "Not applicable — no restore/build", AutoSize = true });
         AddRow(grid, "Behavior", new Label { AutoSize = true, MaximumSize = new Size(460, 0),
-            Text = "Offline Only: no Internet restore. Hybrid: cache first, Internet if needed. Online: standard restore. Neutral: project/toolchain settings, no forced GWD cache or feed. Fast artifact reuse still requires Offline Only." });
+            Text = "Offline Only: no Internet restore. Hybrid: cache first, Internet if needed. Online: standard restore. Neutral: project/toolchain settings, no forced GWD cache or feed. Ordinary Direct uses Neutral by default. No saved Publish payload." });
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
         scroll.Controls.Add(grid);
         var actions = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
         var save = new Button { Text = "Save policies", AutoSize = true, DialogResult = DialogResult.OK };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
         var defaults = new Button { Text = "Restore defaults", AutoSize = true };
-        defaults.Click += (_, _) => { var factory = new BuildDependencyModes(); local.SelectedItem = factory.FastLocalTest; fast.SelectedItem = factory.FastIisUpdate; full.SelectedItem = factory.FullIisDeploy; };
+        defaults.Click += (_, _) => { var factory = new BuildDependencyModes(); local.SelectedItem = factory.FastLocalTest; direct.SelectedItem = factory.DirectIisPublish; fast.SelectedItem = factory.FastIisUpdate; full.SelectedItem = factory.FullIisDeploy; };
         actions.Controls.AddRange(new Control[] { save, cancel, defaults });
         layout.Controls.Add(scroll, 0, 0);
         layout.Controls.Add(actions, 0, 1);
@@ -65,7 +66,7 @@ public sealed partial class WizardForm
         form.AcceptButton = save; form.CancelButton = cancel;
         GwdUi.StyleTree(form);
         if (form.ShowDialog(this) != DialogResult.OK || !CanNavigateInteractively()) return;
-        var selected = new BuildDependencyModes(local.Text, fast.Text, full.Text, _dependencyModes.VisualStudioPrepared).Normalized();
+        var selected = new BuildDependencyModes(local.Text, fast.Text, full.Text, _dependencyModes.VisualStudioPrepared, direct.Text).Normalized();
         _pageActionRunning = true;
         try
         {

@@ -33,7 +33,7 @@ public sealed partial class WizardForm
 
     private bool IsRemoteTarget => string.Equals(_profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase);
     private bool StageApplicable(int index) =>
-        (!DirectDotNetCompile || index is (0 or 7)) &&
+        (!(DirectDotNetCompile || SimpleIisCopyMode) || index is (0 or 7)) &&
         (_profile.BuildMode != "Fast Local Test" || index is not (1 or 3 or 5 or 6)) &&
         (index != 1 || IsRemoteTarget) &&
         (!(index is 3 or 6) || !ReuseSavedIisTarget) &&

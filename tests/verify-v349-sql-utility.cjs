@@ -9,7 +9,7 @@ const sql=read('Services/SqlServerService.cs'), lifecycle=read('Services/Databas
 const health=read('Services/BackgroundHealthMonitor.cs'), installers=read('WizardForm.InstallersAndSql.cs');
 function check(ok,label){if(!ok)throw Error(label);console.log('PASS '+label);}
 check(nav.includes('!IndependentSqlWorkflow && _profile.DatabaseMode') && wizard.includes('SQL Database Utility...'), 'modern local SQL stage optional; utility explicit');
-check(source.includes('if (result.Ready && IndependentSqlWorkflow) _ = ShowSqlAdvisoryAsync()') &&
+check(source.includes('if (result.Ready && IndependentSqlWorkflow && !DirectDotNetCompile && !SimpleIisCopyMode) _ = ShowSqlAdvisoryAsync()') &&
     utility.includes('_sqlAdvisoryKey == key && _sqlAdvisoryTask is not null') &&
     utility.includes('key != CurrentSqlAdvisoryKey()'), 'background advisory coalesces same input and rejects stale results');
 check(probe.includes('target.OpenAsync(ct)') && probe.includes('DB_ID(@db)') &&

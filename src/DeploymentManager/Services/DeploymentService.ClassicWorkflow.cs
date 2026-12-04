@@ -193,6 +193,7 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')),DB_N
         var stage=Path.Combine(stagingRoot,"classic-"+Guid.NewGuid().ToString("N"));
         if(Directory.Exists(stage))throw new IOException("Classic staging collision.");
         Directory.CreateDirectory(stage);
+        TrackTemporaryPublishFolder(stage);
         File.WriteAllText(Path.Combine(stage,PackageIncompleteMarker),DateTimeOffset.UtcNow.ToString("O"));
         foreach(var (relative,sha) in inventory)
         {

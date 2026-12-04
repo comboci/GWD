@@ -11,6 +11,6 @@ assert(copy.includes('RequireExclusivePhysicalTargetAsync(profile, ct, compareLo
 assert(copy.includes('FileMode.CreateNew') && copy.includes('File.Move(temporary, destination, overwrite: !preserveExisting)') &&
     copy.includes('if (ownedTemporary && SourceMetadata.OptionalFile(temporary)) File.Delete(temporary)'));
 assert(copy.includes('copied > 0 ? "PARTIAL"') && copy.includes('Runtime NOT_VERIFIED'));
-assert(gui.includes('new ToolStripMenuItem("Direct IIS Publish")') && gui.includes('RequireSavedProjectProfile()'));
+assert(gui.includes('RunSelectedStandardIisModeAsync()') && gui.includes('RequireSavedProjectProfile()'));
 assert(cli.includes('return await RunStandardCopyCommandAsync(appData, args)') && cli.includes('["transfer"] = transfer'));
 console.log('AUD-40 source guard only; no build, IIS, SQL, file transfer or cleanup executed.');

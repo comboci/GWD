@@ -185,7 +185,13 @@ public sealed partial class DeploymentService
                 _runner.Report("[STANDARD] One native Publish with clean, operation-owned SDK intermediates; ordinary bin/obj preserved.");
             ct.ThrowIfCancellationRequested();
             OperationPerformanceBaseline.Current?.MarkPhase(publish ? "Standard dotnet publish" : "Standard dotnet build");
-            var result = await trace.MeasureAsync(operation, () => _runner.RunAsync(dotnet, arguments, root, ct));
+            // An ambient GWD-owned prepared flag must not skip the
+            // product target in an unproved Fast fallback. Only the exact
+            // verified explicit command-line property above can authorize it.
+            var invocationEnvironment = operationTrace is null ? null :
+                new Dictionary<string, string?> { ["GwdFrontendPrepared"] = null };
+            var result = await trace.MeasureAsync(operation, () => _runner.RunAsync(dotnet, arguments, root, ct,
+                environment: invocationEnvironment));
             ct.ThrowIfCancellationRequested();
             if (result.ExitCode != 0) throw new StandardDotNetCommandException(operation, result.ExitCode);
 

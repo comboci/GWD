@@ -124,7 +124,8 @@ public sealed partial class WizardForm
                 _activity.Text = "Publish: " + result.PublishStatus + " / Copy: " + result.TransferStatus + " / Cleanup: " + result.CleanupStatus;
                 _progress.Style = ProgressBarStyle.Continuous;
                 _progress.Value = result.Success ? 100 : 0;
-                var message = _activity.Text + "\r\nCopied: " + result.CopiedFiles + "\r\nUnchanged: " + result.UnchangedFiles + "\r\nRetired (owned frontend): " + result.RetiredFiles + "\r\nPreserved: " + result.PreservedFiles +
+                var message = _activity.Text + (result.FastPlan is null ? "" : "\r\nFast plan: " + result.FastPlan) +
+                    "\r\nCopied: " + result.CopiedFiles + "\r\nUnchanged: " + result.UnchangedFiles + "\r\nRetired (owned frontend): " + result.RetiredFiles + "\r\nPreserved: " + result.PreservedFiles +
                     "\r\nRuntime: NOT_VERIFIED" + (result.Error is null ? "" : "\r\n\r\n" + result.Error);
                 AppendLog("[COPY] " + message);
                 _reviewView?.ShowStatus(_activity.Text + " — Runtime NOT_VERIFIED",

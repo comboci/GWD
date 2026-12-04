@@ -255,7 +255,11 @@ internal static class CliApplication
                 ["mode"] = prepared ? "prepared" : fast ? "fast" : "direct", ["dryRun"] = true,
                 ["readyForActualDeploy"] = false, ["validation"] = "PLAN_ONLY",
                 ["targetPath"] = profile.HostingRoot, ["plannedActions"] = prepared ? new[] { "copy only" } :
-                    new[] { "standard publish", fast ? "compare bytes and copy changes" : "copy", "discard temporary output" }
+                    fast ? new[] { "verify saved target and current evidence at execution",
+                        "conditionally choose NO_OP / ISOLATED_HOST_NO_OP / STATIC_ONLY / FRONTEND_ONLY / BACKEND_INCREMENTAL / CLEAN_NATIVE_PUBLISH / STANDARD_PUBLISH",
+                        "copy changed bytes and retire only verified obsolete frontend files if required",
+                        "discard operation-owned temporary output if created" } :
+                    new[] { "standard publish", "copy", "discard temporary output" }
             });
         var (runner, deployment, _) = CreateEngine();
         runner.Output += line => Console.Error.WriteLine(Redact(line));
@@ -712,7 +716,7 @@ DeploymentManager.exe prepared-copy --project "My Web App" --prepared-folder "D:
 DeploymentManager.exe deploy --project "My Web App" --mode full --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] [--confirm-overlay-target EXACT_HOSTING_FOLDER] --output json
   The overlay option explicitly allows replacement of conflicting publish paths in the matching dedicated application; protected and unmatched files remain untouched.
 DeploymentManager.exe deploy --project "My Web App" --mode direct|fast|prepared --confirm-target "C:\inetpub\wwwroot\MyApp" --non-interactive [--dry-run] --output json
-  Modern .NET standard copy modes; fast can return NO_CHANGES or transfer proven independent static/frontend changes with publish NOT_RUN. Supported backend changes use one incremental MSBuild Publish with verified cache repair and frontend reuse; unsupported/invalid proof uses conservative Publish. Transfer copies only new or changed bytes and retires only verified obsolete frontend files. Without an explicit dependency override, fast uses the saved Fast profile policy or the configured Fast mode default. Other technologies use --mode full.
+  Modern .NET standard copy modes; fast reports its actual FastPlan. Verified unchanged native or isolated hosted success can return NO_CHANGES; proven independent static/frontend changes can transfer with publish NOT_RUN. Supported backend changes use one incremental MSBuild Publish with affected-project cache repair and frontend reuse; unsupported/invalid proof uses conservative Publish. Transfer copies only new or changed bytes and retires only verified obsolete frontend files. Without an explicit dependency override, fast uses the saved Fast profile policy or the configured Fast mode default. Other technologies use --mode full.
 DeploymentManager.exe status --project "My Web App" --output json
 DeploymentManager.exe health-check --project "My Web App" --output json
 DeploymentManager.exe rollback --project "My Web App" --to latest --non-interactive --output json

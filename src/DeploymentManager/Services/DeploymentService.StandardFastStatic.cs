@@ -50,9 +50,11 @@ public sealed partial class DeploymentService
 
     private static bool IsValidStandardFastReceipt(StandardFastReceipt? receipt)
     {
-        if (receipt is null || !IsStandardFastDigest(receipt.InputsHash) ||
+        if (receipt is null || receipt.AuditGeneration != StandardFastAuditGeneration ||
+            !IsStandardFastDigest(receipt.InputsHash) ||
             !IsStandardFastDigest(receipt.CacheHash) || !IsStandardFastDigest(receipt.HostedHash) ||
-            !IsValidStandardFastBackendReceipt(receipt) || !IsValidStandardFastFrontendReceipt(receipt)) return false;
+            !IsValidStandardFastBackendReceipt(receipt) || !IsValidStandardFastFrontendReceipt(receipt) ||
+            !IsValidStandardFastIsolatedReceipt(receipt)) return false;
         if (receipt.Schema == 1) return receipt.StaticScopeHash is null && receipt.StaticFiles is null;
         if (receipt.Schema != 2 || !IsStandardFastDigest(receipt.StaticScopeHash) ||
             receipt.StaticFiles is not { Length: > 0 and <= StandardFastMaxStaticFiles } files) return false;
@@ -66,21 +68,29 @@ public sealed partial class DeploymentService
     }
 
     private StandardFastReceipt? CreateStandardFastReceipt(DeploymentProfile profile, StandardFastInputs inputs,
-        StandardFastHosted hosted, CancellationToken ct, bool frontendOnly = false)
+        StandardFastHosted hosted, CancellationToken ct, bool frontendOnly = false, bool isolatedHost = false)
     {
-        if ((frontendOnly && inputs.Frontend is not { Ready: true }) ||
+        if ((isolatedHost && (frontendOnly || !inputs.EffectiveConfigValid || inputs.Backend is null)) ||
+            (frontendOnly && inputs.Frontend is not { Ready: true }) ||
             !MatchesStandardFastFrontendHosted(inputs.Frontend, hosted))
         {
             _runner.Report("[FAST][FRONTEND] Receipt not established: generated output and hosted mapping differ.");
             return null;
         }
         var receipt = new StandardFastReceipt(inputs.StaticFiles is null ? 1 : 2,
-            inputs.InputsHash, inputs.CacheHash, hosted.Hash, inputs.StaticScopeHash, inputs.StaticFiles);
+            inputs.InputsHash, inputs.CacheHash, hosted.Hash, inputs.StaticScopeHash, inputs.StaticFiles,
+            AuditGeneration: StandardFastAuditGeneration);
         if (inputs.Frontend is not null)
         {
             receipt = receipt with { Frontend = inputs.Frontend, FrontendOnlyReceipt = frontendOnly };
             receipt = receipt with { FrontendDigest = StandardFastFrontendDigest(receipt) };
         }
+        // Isolated compiler artifacts have already been verified against
+        // native Publish and the full hosted payload. Their deletion does
+        // not invalidate that hosted success, but never certifies ordinary
+        // bin/obj. This receipt authorizes only an unchanged-source no-op.
+        if (isolatedHost) return receipt with { IsolatedHostDigest = StandardFastIsolatedDigest(receipt) };
+
         // Add native project provenance only if actual managed hosted DLLs
         // corroborate the verified native compiler outputs. Legacy receipts
         // and profiles with no proven conventional layout still work.
@@ -94,27 +104,54 @@ public sealed partial class DeploymentService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             _runner.Report("[FAST][BACKEND] Project compiler receipt not established: " + SecretRedactor.Redact(ex.Message));
-            return receipt;
+            // An actual native/host mismatch cannot authorize a whole
+            // operation no-op. Retain at most the independently verified UI.
+            return inputs.Frontend is { Ready: true }
+                ? CreateStandardFastReceipt(profile, inputs, hosted, ct, frontendOnly: true)
+                : null;
         }
     }
 
     private static bool SameStandardFastInputs(StandardFastInputs? current, StandardFastInputs previous)
         => current is not null && current.InputsHash == previous.InputsHash && current.CacheHash == previous.CacheHash &&
            current.NativeEmpty == previous.NativeEmpty && current.NativeValid == previous.NativeValid &&
-           current.StaticScopeHash == previous.StaticScopeHash && current.Frontend == previous.Frontend;
+           current.StaticScopeHash == previous.StaticScopeHash && current.Frontend == previous.Frontend &&
+           current.EffectiveConfigValid == previous.EffectiveConfigValid;
 
-    private static bool MatchesStandardFastReceiptInputs(StandardFastReceipt prior, StandardFastInputs current)
-        => !prior.FrontendOnlyReceipt && prior.Schema == (current.StaticFiles is null ? 1 : 2) &&
+    private static string StandardFastIsolatedDigest(StandardFastReceipt receipt)
+        => StandardFastDigest(new
+        {
+            Kind = "verified-isolated-host-v1", receipt.AuditGeneration, receipt.InputsHash, receipt.CacheHash,
+            receipt.HostedHash, receipt.StaticScopeHash, receipt.StaticFiles, receipt.Frontend
+        });
+
+    private static bool IsValidStandardFastIsolatedReceipt(StandardFastReceipt receipt)
+        => receipt.IsolatedHostDigest is null ||
+            (!receipt.FrontendOnlyReceipt && receipt.Backend is null && receipt.BackendDigest is null &&
+             IsStandardFastDigest(receipt.IsolatedHostDigest) &&
+             receipt.IsolatedHostDigest == StandardFastIsolatedDigest(receipt));
+
+    private static bool MatchesStandardFastInputIdentity(StandardFastReceipt prior, StandardFastInputs current)
+        => prior.Schema == (current.StaticFiles is null ? 1 : 2) &&
             prior.InputsHash == current.InputsHash && prior.StaticScopeHash == current.StaticScopeHash &&
             MatchesStandardFastFrontendReceipt(prior.Frontend, current.Frontend);
 
+    private static bool MatchesStandardFastReceiptInputs(StandardFastReceipt prior, StandardFastInputs current)
+        => !prior.FrontendOnlyReceipt && prior.IsolatedHostDigest is null &&
+            MatchesStandardFastInputIdentity(prior, current);
+
+    private static bool CanUseStandardFastIsolatedNoOp(StandardFastReceipt? prior, StandardFastInputs? current)
+        => prior is { IsolatedHostDigest: not null } &&
+            current is { EffectiveConfigValid: true, Backend: not null } &&
+            prior.CacheHash == current.CacheHash && MatchesStandardFastInputIdentity(prior, current);
+
     private static bool IsStandardFastStaticOnly(StandardFastReceipt? prior, StandardFastInputs? current)
     {
-        if (prior is not { Schema: 2, FrontendOnlyReceipt: false, StaticFiles: { } oldFiles } ||
+        if (prior is not { Schema: 2, FrontendOnlyReceipt: false, IsolatedHostDigest: null, StaticFiles: { } oldFiles } ||
             current is not { NativeValid: true, StaticFiles: { } newFiles } ||
             prior.StaticScopeHash != current.StaticScopeHash || prior.CacheHash != current.CacheHash ||
             prior.InputsHash == current.InputsHash || oldFiles.Length != newFiles.Length ||
-            !MatchesStandardFastFrontendReceipt(prior.Frontend, current.Frontend)) return false;
+            !MatchesStandardFastFrontendBuild(prior.Frontend, current.Frontend)) return false;
         // Old paths are never used as filesystem authority. They must match
         // fresh declarations exactly; add/remove/rename cannot take this path.
         for (var i = 0; i < oldFiles.Length; i++)
@@ -281,7 +318,8 @@ public sealed partial class DeploymentService
                 throw new IOException("Static transfer completed but final source/cache/host evidence does not match.");
             ct.ThrowIfCancellationRequested();
             var receipt = CreateStandardFastReceipt(profile, finalInputs!, finalHosted, ct);
-            if (receipt is null) throw new IOException("Static transfer cannot establish new success evidence.");
+            if (receipt is null || receipt.FrontendOnlyReceipt)
+                throw new IOException("Static transfer cannot establish new complete success evidence.");
             _runner.Report($"[FAST][STATIC_ONLY] SUCCESS: copied={copied}, bytes={bytes}, Publish NOT_RUN, Runtime NOT_VERIFIED.");
             return (new StandardTransferResult("NOT_RUN", "SUCCESS", target, copied, 0, bytes,
                 UnchangedFiles: finalHosted.Count - copied), receipt);

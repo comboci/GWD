@@ -13,7 +13,16 @@ public sealed partial class DeploymentService
     // a Node-owned target or a redirected MSBuild output layout is made here.
     private sealed record StandardFastProjectCompiler(
         string ProjectRelative, string CodeHash, string IntermediateRelative, string BinaryRelative,
-        string OtherCacheHash, string? IntermediateHash, string? BinaryHash, bool LayoutVerified);
+        string OtherCacheHash, string? IntermediateHash, string? BinaryHash, bool LayoutVerified,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        string[]? References = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        string? OtherCacheStampHash = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        long? IntermediateWriteTicks = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        long? BinaryWriteTicks = null);
+    private sealed record StandardFastNativeStamp(string Path, long Ticks);
     private sealed record StandardFastBackendEvidence(int Schema, string ScopeHash,
         StandardFastProjectCompiler[] Projects, bool ClockSafe)
     {
@@ -34,13 +43,13 @@ public sealed partial class DeploymentService
         => Path.GetRelativePath(root, path).Replace('\\', '/');
 
     private static string StandardFastBackendDigest(StandardFastReceipt receipt)
-        => StandardFastDigest(new { receipt.InputsHash, receipt.CacheHash, receipt.HostedHash, receipt.Backend });
+        => StandardFastDigest(new { receipt.AuditGeneration, receipt.InputsHash, receipt.CacheHash, receipt.HostedHash, receipt.Backend });
 
     private static bool IsValidStandardFastBackendReceipt(StandardFastReceipt receipt)
     {
         if (receipt.Backend is null) return receipt.BackendDigest is null; // stage 2/3 receipt
         var backend = receipt.Backend;
-        if (backend.Schema != 1 || !IsStandardFastDigest(backend.ScopeHash) ||
+        if (backend.Schema is not (1 or 2) || !IsStandardFastDigest(backend.ScopeHash) ||
             backend.Projects is not { Length: > 0 and <= 64 } projects ||
             !backend.ClockSafe || !IsStandardFastDigest(receipt.BackendDigest)) return false;
         if (projects.Any(p => p is null || !p.LayoutVerified ||
@@ -52,6 +61,21 @@ public sealed partial class DeploymentService
         if (projects.Select(p => p.ProjectRelative).Distinct(StringComparer.OrdinalIgnoreCase).Count() != projects.Length ||
             projects.Select(p => Path.GetFileName(p.BinaryRelative)).Distinct(StringComparer.OrdinalIgnoreCase).Count() != projects.Length)
             return false;
+        // Schema 2 binds the literal dependency graph and native
+        // timestamps used by MSBuild's incremental checks. The outer
+        // audit generation rejects all pre-audit receipts.
+        if (backend.Schema == 2)
+        {
+            var names = projects.Select(p => p.ProjectRelative).ToHashSet(StringComparer.Ordinal);
+            if (projects.Any(p => !IsStandardFastDigest(p.OtherCacheStampHash) ||
+                p.IntermediateWriteTicks is not > 0 || p.BinaryWriteTicks is not > 0 ||
+                p.References is null || p.References.Length > 64 ||
+                p.References.Distinct(StringComparer.Ordinal).Count() != p.References.Length ||
+                p.References.Any(r => string.IsNullOrEmpty(r) || !names.Contains(r) || r == p.ProjectRelative)))
+                return false;
+        }
+        else if (projects.Any(p => p.References is not null || p.OtherCacheStampHash is not null ||
+            p.IntermediateWriteTicks is not null || p.BinaryWriteTicks is not null)) return false;
         return receipt.BackendDigest == StandardFastBackendDigest(receipt);
     }
 
@@ -154,20 +178,37 @@ public sealed partial class DeploymentService
                     var path = Path.Combine(root, x.Path.Replace('/', Path.DirectorySeparatorChar));
                     return DeploymentPathSafety.Contains(binRoot, path) || DeploymentPathSafety.Contains(objRoot, path);
                 }).ToArray();
+                var stamps = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
                 foreach (var entry in native)
                 {
                     ct.ThrowIfCancellationRequested();
                     var path = DeploymentPathSafety.RelativeFile(root, entry.Path);
                     if (!SourceMetadata.OptionalFile(path)) throw new IOException("Native compiler cache changed during evidence capture.");
-                    if (File.GetLastWriteTimeUtc(path).Ticks > clockLimit) clockSafe = false;
+                    var ticks = File.GetLastWriteTimeUtc(path).Ticks;
+                    if (ticks > clockLimit) clockSafe = false;
+                    stamps.Add(entry.Path, ticks);
                 }
+                var references = xml.Root!.Elements("ItemGroup").Elements("ProjectReference")
+                    .Select(x => DeploymentPathSafety.Normalize(Path.GetFullPath((string)x.Attribute("Include")!, dir)))
+                    .ToArray();
+                if (references.Any(r => !projects.Contains(r, StringComparer.OrdinalIgnoreCase) ||
+                    string.Equals(r, project, StringComparison.OrdinalIgnoreCase)) ||
+                    references.Distinct(StringComparer.OrdinalIgnoreCase).Count() != references.Length)
+                    throw new IOException("Ambiguous native reference graph.");
+                var referenceNames = references.Select(r => StandardFastRelative(root,
+                        projects.Single(p => string.Equals(p, r, StringComparison.OrdinalIgnoreCase))))
+                    .OrderBy(x => x, StringComparer.Ordinal).ToArray();
                 cacheByPath.TryGetValue(ir, out var ih);
                 cacheByPath.TryGetValue(br, out var bh);
-                var other = StandardFastPayloadDigest(native.Where(x =>
+                var otherFiles = native.Where(x =>
                     !string.Equals(x.Path, ir, StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(x.Path, br, StringComparison.OrdinalIgnoreCase))).Hash;
+                    !string.Equals(x.Path, br, StringComparison.OrdinalIgnoreCase)).ToArray();
+                var other = StandardFastPayloadDigest(otherFiles).Hash;
+                var otherStamps = StandardFastDigest(otherFiles.OrderBy(x => x.Path, StringComparer.Ordinal)
+                    .Select(x => new StandardFastNativeStamp(x.Path, stamps[x.Path])).ToArray());
                 var entryProof = new StandardFastProjectCompiler(pr, StandardFastPayloadDigest(code).Hash,
-                    ir, br, other, ih, bh, false);
+                    ir, br, other, ih, bh, false, referenceNames, otherStamps,
+                    ih is null ? null : stamps[ir], bh is null ? null : stamps[br]);
                 var list = Path.Combine(Path.GetDirectoryName(intermediate)!, Path.GetFileName(project) + ".FileListAbsolute.txt");
                 var layout = false;
                 try
@@ -191,7 +232,7 @@ public sealed partial class DeploymentService
             // opt-in file bytes also stay unchanged for this backend-only plan.
             var nonCode = StandardFastPayloadDigest(source.Where(x => !codePaths.Contains(x.Path)));
             var scope = StandardFastDigest(new { Scope = scopeFor(nonCode), Static = staticFiles });
-            return new(1, scope, results.OrderBy(x => x.ProjectRelative, StringComparer.Ordinal).ToArray(), clockSafe);
+            return new(2, scope, results.OrderBy(x => x.ProjectRelative, StringComparer.Ordinal).ToArray(), clockSafe);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
             InvalidOperationException or System.Xml.XmlException or NotSupportedException)
@@ -203,8 +244,8 @@ public sealed partial class DeploymentService
 
     private static StandardFastBackendPlan? PlanStandardFastBackend(StandardFastReceipt? prior, StandardFastInputs current)
     {
-        if (prior?.Backend is not { Complete: true } previous ||
-            current.Backend is not { ClockSafe: true } now || !current.NativeValid ||
+        if (prior?.Backend is not { Schema: 2, Complete: true } previous ||
+            current.Backend is not { Schema: 2, ClockSafe: true } now || !current.NativeValid ||
             previous.ScopeHash != now.ScopeHash || previous.Projects.Length != now.Projects.Length) return null;
         var recompile = new List<StandardFastProjectCompiler>();
         var restore = new List<StandardFastProjectCompiler>();
@@ -214,13 +255,32 @@ public sealed partial class DeploymentService
             var next = now.Projects[i];
             if (!next.LayoutVerified || old.ProjectRelative != next.ProjectRelative ||
                 old.IntermediateRelative != next.IntermediateRelative || old.BinaryRelative != next.BinaryRelative ||
-                old.OtherCacheHash != next.OtherCacheHash ||
-                (next.IntermediateHash is not null && next.IntermediateHash != old.IntermediateHash) ||
-                (next.BinaryHash is not null && next.BinaryHash != old.BinaryHash))
+                old.OtherCacheHash != next.OtherCacheHash || old.OtherCacheStampHash != next.OtherCacheStampHash ||
+                old.References is null || next.References is null ||
+                !old.References.SequenceEqual(next.References, StringComparer.Ordinal) ||
+                (next.IntermediateHash is not null && (next.IntermediateHash != old.IntermediateHash ||
+                    next.IntermediateWriteTicks != old.IntermediateWriteTicks)) ||
+                (next.BinaryHash is not null && (next.BinaryHash != old.BinaryHash ||
+                    next.BinaryWriteTicks != old.BinaryWriteTicks)))
                 return null; // unknown cache drift is never overwritten/deleted as proven ownership
             if (old.CodeHash != next.CodeHash || next.IntermediateHash is null) recompile.Add(next);
             else if (next.BinaryHash is null) restore.Add(next);
         }
+        // A changed library can change public API, constants or generated
+        // reference assemblies even if an old timestamp would suppress the
+        // dependent CoreCompile. Conservatively invalidate its transitive
+        // consumers, not unrelated projects. No manual compile command.
+        var affected = recompile.Select(x => x.ProjectRelative).ToHashSet(StringComparer.Ordinal);
+        bool grew;
+        do
+        {
+            grew = false;
+            foreach (var project in now.Projects)
+                if (project.References!.Any(affected.Contains) && affected.Add(project.ProjectRelative))
+                    grew = true;
+        } while (grew);
+        recompile = now.Projects.Where(p => affected.Contains(p.ProjectRelative)).ToList();
+        restore.RemoveAll(p => affected.Contains(p.ProjectRelative));
         return recompile.Count + restore.Count > 0 ? new(recompile.ToArray(), restore.ToArray()) : null;
     }
 
@@ -230,7 +290,7 @@ public sealed partial class DeploymentService
         // intermediate assembly whose bytes match the prior owned compiler
         // output can be retired. Never delete bin, obj, NuGet, node_modules,
         // source, a foreign file, or another project's valid output.
-        var retire = new List<(string Path, string Hash)>();
+        var retire = new List<(string Path, string Hash, long Ticks)>();
         foreach (var project in plan.Recompile)
         {
             ct.ThrowIfCancellationRequested();
@@ -251,22 +311,25 @@ public sealed partial class DeploymentService
                 if (SourceMetadata.OptionalFile(path)) throw new IOException("Missing intermediate appeared during plan.");
                 continue; // MSBuild already sees a missing CoreCompile output.
             }
-            if (!SourceMetadata.OptionalFile(path) || WorkspaceSynchronizer.Hash(path, ct) != project.IntermediateHash)
+            if (project.IntermediateWriteTicks is not long ticks ||
+                !SourceMetadata.OptionalFile(path) || WorkspaceSynchronizer.Hash(path, ct) != project.IntermediateHash ||
+                File.GetLastWriteTimeUtc(path).Ticks != ticks)
                 throw new IOException("Verified compiler intermediate changed before retirement.");
-            retire.Add((path, project.IntermediateHash));
+            retire.Add((path, project.IntermediateHash, ticks));
         }
 
         foreach (var file in retire)
         {
             ct.ThrowIfCancellationRequested();
-            if (!SourceMetadata.OptionalFile(file.Path) || WorkspaceSynchronizer.Hash(file.Path, ct) != file.Hash)
+            if (!SourceMetadata.OptionalFile(file.Path) || WorkspaceSynchronizer.Hash(file.Path, ct) != file.Hash ||
+                File.GetLastWriteTimeUtc(file.Path).Ticks != file.Ticks)
                 throw new IOException("Compiler intermediate changed during repair.");
             File.Delete(file.Path);
             if (SourceMetadata.OptionalFile(file.Path)) throw new IOException("Intermediate retirement did not complete.");
         }
         _runner.Report($"[FAST][BACKEND] Retired {retire.Count} proven intermediate DLL(s); " +
             $"projects requiring CoreCompile={plan.Recompile.Length}; missing final outputs={plan.RestoreOutput.Length}. " +
-            "MSBuild decides reference-dependent compilation and ordinary copy/restore targets.");
+            "Changed projects and their transitive consumers are invalidated; unrelated project outputs remain. MSBuild owns compilation and copy/restore.");
         foreach (var project in plan.Recompile)
             _runner.Report("[FAST][BACKEND] COMPILE_REQUIRED: " + project.ProjectRelative);
         foreach (var project in plan.RestoreOutput)

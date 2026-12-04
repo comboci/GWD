@@ -205,7 +205,8 @@ public sealed partial class DeploymentService
                 throw new IOException("Frontend transfer completed but final backend/source/host evidence differs.");
             ct.ThrowIfCancellationRequested();
             var receipt = CreateStandardFastReceipt(profile, finalInputs!, finalHosted, ct);
-            if (receipt is null) throw new IOException("Frontend transfer cannot establish new success evidence.");
+            if (receipt is null || receipt.FrontendOnlyReceipt)
+                throw new IOException("Frontend transfer cannot establish new complete success evidence.");
             _runner.Report($"[FAST][FRONTEND_ONLY] SUCCESS: copied={copied}, retired={retired}, bytes={bytes}; Publish NOT_RUN.");
             return (new StandardTransferResult("NOT_RUN", "SUCCESS", profile.HostingRoot, copied, 0, bytes,
                 UnchangedFiles: finalHosted.Count - copied) { RetiredFiles = retired }, receipt);
@@ -221,13 +222,18 @@ public sealed partial class DeploymentService
     }
 
     private async Task<StandardTransferResult> CompleteStandardFastFrontendPublishAsync(DeploymentProfile profile,
-        string published, StandardFastFrontendOwnership? ownership, StandardTransferResult result, CancellationToken ct)
+        StandardDotNetOptions options, StandardFastInputs compiledEvidence, string published,
+        StandardFastFrontendOwnership? ownership, StandardTransferResult result, CancellationToken ct)
     {
         if (!result.Success || ownership is null) return result;
         var retired = 0;
         try
         {
             await RequireExclusivePhysicalTargetAsync(profile, ct, compareLocalVolumes: true);
+            var current = TryCaptureStandardFastInputs(profile, options, ct);
+            if (!SameStandardFastInputs(current, compiledEvidence) || current?.Frontend is not { Ready: true } frontend)
+                throw new IOException("Frontend/source/native evidence changed during Publish copy; no obsolete file retired.");
+            RequireStandardFastFrontendPublished(profile, published, frontend, ct);
             var source = DeploymentPathSafety.RelativeFile(published, StandardFastFrontendDirectory);
             var target = DeploymentPathSafety.RelativeFile(profile.HostingRoot, StandardFastFrontendDirectory);
             _ = CaptureStandardFastFrontendOutput(profile, source, ct, out var incoming);
@@ -239,8 +245,10 @@ public sealed partial class DeploymentService
         catch (Exception ex)
         {
             var error = SecretRedactor.Redact(ex.Message);
-            _runner.Report("[FAST][FRONTEND] PARTIAL: post-publish frontend retirement/verification failed; " + error);
-            return result with { TransferStatus = "PARTIAL", Error = error, RetiredFiles = retired };
+            var status = result.CopiedFiles > 0 || retired > 0 ? "PARTIAL" :
+                ex is OperationCanceledException ? "CANCELLED" : "FAILED";
+            _runner.Report("[FAST][FRONTEND] " + status + ": post-publish frontend retirement/verification failed; " + error);
+            return result with { TransferStatus = status, Error = error, RetiredFiles = retired };
         }
     }
 }

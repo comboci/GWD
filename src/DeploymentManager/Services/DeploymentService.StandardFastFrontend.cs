@@ -85,14 +85,22 @@ public sealed partial class DeploymentService
     }
 
     private static string StandardFastFrontendDigest(StandardFastReceipt receipt)
-        => StandardFastDigest(new { receipt.InputsHash, receipt.CacheHash, receipt.HostedHash,
+        => StandardFastDigest(new { receipt.AuditGeneration, receipt.InputsHash, receipt.CacheHash, receipt.HostedHash,
             receipt.Frontend, receipt.FrontendOnlyReceipt });
 
     private static bool MatchesStandardFastFrontendReceipt(StandardFastFrontendState? old, StandardFastFrontendState? current)
         => old is null ? current is null : current is { Ready: true } && old == current;
 
+    // A mapped static-only edit changes BackendScopeHash (it includes
+    // static file bytes) but cannot change the independent UI build proof.
+    // The static planner separately requires the whole nonstatic scope.
+    private static bool MatchesStandardFastFrontendBuild(StandardFastFrontendState? old, StandardFastFrontendState? current)
+        => old is null ? current is null : current is { Ready: true } &&
+            old == (current with { BackendScopeHash = old.BackendScopeHash });
+
     private static bool StandardFastFrontendBackendUnchanged(StandardFastReceipt? prior, StandardFastInputs current)
-        => prior is { FrontendOnlyReceipt: false, Frontend: { Ready: true } old } && current.Frontend is { } now &&
+        => prior is { FrontendOnlyReceipt: false, IsolatedHostDigest: null, Frontend: { Ready: true } old } &&
+           current.Frontend is { } now &&
            old.IdentityHash == now.IdentityHash && old.BackendScopeHash == now.BackendScopeHash &&
            prior.CacheHash == current.CacheHash && current.NativeValid;
 

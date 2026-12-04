@@ -515,7 +515,7 @@ public sealed partial class WizardForm
         {
             "Fast Local Test" => "Compile Only: standard build without Publish, IIS deployment or database preparation.",
             "Direct IIS Publish" => "One standard Publish, copy / overwrite, then discard temporary output. Existing local IIS folder only.",
-            "Fast IIS Update" => "Check verified inputs before Publish. No changes: no build/copy. Proven independent static/frontend: transfer only needed assets. Supported backend: incremental MSBuild with verified cache and frontend reuse. Otherwise standard Publish and differential copy.",
+            "Fast IIS Update" => "Verify target and input evidence before Publish. Proven unchanged: no build/copy. Independent static/frontend: transfer needed assets. Supported backend: repair affected native project outputs, reuse verified frontend. Unknown proof: conservative Publish and differential copy.",
             "Full IIS Deploy" => "Complete publish and IIS deployment. Health and rollback behavior follows the selected protection settings and deployment path.",
             "Prepared IIS Publish" => "Direct deploy of an already-built IIS publish. npm, frontend build, dotnet restore/build/publish and dependency sync are bypassed.",
             _ => "Choose a supported build mode."

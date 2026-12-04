@@ -16,15 +16,20 @@ public sealed partial class DeploymentService
         string? StaticScopeHash = null, StandardFastStaticFile[]? StaticFiles = null,
         StandardFastBackendEvidence? Backend = null, string? BackendDigest = null,
         StandardFastFrontendState? Frontend = null, string? FrontendDigest = null,
-        bool FrontendOnlyReceipt = false);
+        bool FrontendOnlyReceipt = false, string? IsolatedHostDigest = null, int AuditGeneration = 0);
     private sealed record StandardFastInputs(string InputsHash, string CacheHash, bool NativeEmpty, bool NativeValid,
         string? StaticScopeHash = null, StandardFastStaticFile[]? StaticFiles = null,
-        StandardFastBackendEvidence? Backend = null, StandardFastFrontendState? Frontend = null);
+        StandardFastBackendEvidence? Backend = null, StandardFastFrontendState? Frontend = null,
+        bool EffectiveConfigValid = true);
     private sealed record StandardFastPayload(string Hash, int Count);
     private sealed record StandardFastHosted(string Hash, int Count, StandardFastPayload Payload,
         string? StaticInvariantHash = null, string? StaticHash = null,
         string? FrontendInvariantHash = null, string? FrontendHash = null, int FrontendCount = 0);
     private sealed record StandardFastEntry(string Path, string Hash);
+    // Older receipts can have been produced by the pre-audit planner
+    // without transitive compiler invalidation. Do not silently bless
+    // their outputs. The next verified publication establishes generation 1.
+    private const int StandardFastAuditGeneration = 1;
     private const int StandardFastReceiptMaxBytes = 128 * 1024;
     private const int StandardFastMaxFiles = 100_000;
     private const long StandardFastMaxBytes = 8L * 1024 * 1024 * 1024;
@@ -491,9 +496,10 @@ public sealed partial class DeploymentService
             // Keep the original overall hashes; the optional backend receipt
             // adds partition evidence without changing existing no-op/static proof.
             return staticFiles is null
-                ? new(scope, cache.Hash, nativeFiles.Count == 0, valid, Backend: backend, Frontend: frontend)
+                ? new(scope, cache.Hash, nativeFiles.Count == 0, valid, Backend: backend, Frontend: frontend,
+                    EffectiveConfigValid: effectiveConfigValid)
                 : new(StandardFastDigest(new { Scope = scope, Files = staticFiles }), cache.Hash,
-                    nativeFiles.Count == 0, valid, scope, staticFiles, backend, frontend);
+                    nativeFiles.Count == 0, valid, scope, staticFiles, backend, frontend, effectiveConfigValid);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or
             System.Xml.XmlException or ArgumentException or InvalidOperationException or NotSupportedException)

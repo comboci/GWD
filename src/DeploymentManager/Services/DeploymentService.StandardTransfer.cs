@@ -89,7 +89,10 @@ public sealed partial class DeploymentService
                             }
                             else
                             {
-                                candidate = prior;
+                                // A proven stage-2/3 no-op can also migrate
+                                // to per-project native evidence, without
+                                // invoking the compiler or retaining artifacts.
+                                candidate = CreateStandardFastReceipt(profile, finalInputs!, hosted, ct);
                                 decisionTrace.AddSkipped("dotnet build", "Verified unchanged authored inputs, SDK, native cache and hosted files.");
                                 decisionTrace.AddSkipped("dotnet publish", "Same successful transfer receipt; no publish payload retained.");
                                 decisionTrace.AddSkipped("Frontend", "No compiler or npm process invoked.");
@@ -115,29 +118,96 @@ public sealed partial class DeploymentService
             }
             if (result is null)
             {
-                await RunStandardDotNetAsync(profile, temporary, effectiveOptions, ct, checkoutLeaseHeld: fastCheckout is not null);
-                result = await CopyStandardIisFilesAsync(profile, temporary, prepared: false, ct, changedOnly, fastTarget);
-                if (changedOnly && result.Success && before is not null)
+                var payloadFolder = temporary;
+                string? isolatedNative = null;
+                StandardFastBackendPlan? backendPlan = null;
+                StandardFastInputs? compiledEvidence = null;
+                var trustedStart = false;
+                if (changedOnly && before is not null)
                 {
-                    // A normal incremental publish cannot establish provenance
-                    // for an arbitrary old bin/obj or a same-time input edit.
-                    // Seed only from empty native directories or an already
-                    // proven identical input/cache pair. Repair is separate work.
-                    var trustedStart = before.NativeEmpty || (prior is not null && before.NativeValid &&
+                    trustedStart = before.NativeEmpty || (prior is not null && before.NativeValid &&
                         before.CacheHash == prior.CacheHash &&
                         (MatchesStandardFastReceiptInputs(prior, before) || IsStandardFastStaticOnly(prior, before)));
+                    if (!trustedStart)
+                    {
+                        backendPlan = PlanStandardFastBackend(prior, before);
+                        if (backendPlan is not null)
+                        {
+                            // Refresh current target and source/cache proof
+                            // before retiring any prior-owned intermediate.
+                            await RequireExclusivePhysicalTargetAsync(profile, ct, compareLocalVolumes: true);
+                            RequireStandardCopyTargetClear(profile.HostingRoot);
+                            var confirmed = TryCaptureStandardFastInputs(profile, effectiveOptions, ct);
+                            if (!SameStandardFastInputs(confirmed, before) ||
+                                confirmed?.Backend is not { ClockSafe: true } ||
+                                StandardFastDigest(confirmed.Backend) != StandardFastDigest(before.Backend))
+                                throw new IOException("Backend source/cache evidence changed before repair; no compiler output was retired.");
+                            OperationPerformanceBaseline.Current?.MarkPhase("Repair proven project compiler intermediates");
+                            _runner.Report("[FAST][PLAN] BACKEND_INCREMENTAL: one native Publish; no separate Build. " +
+                                "Only changed project or missing-output evidence is invalidated.");
+                            ApplyStandardFastBackendPlan(profile, backendPlan, ct);
+                            trustedStart = true;
+                        }
+                        else if (before.Backend is not null)
+                        {
+                            // Untrusted native state must not be used to
+                            // publish old binaries. The SDK creates a clean,
+                            // private native layout for this operation only.
+                            // Existing ordinary bin/obj and user files remain.
+                            payloadFolder = DeploymentPathSafety.RelativeFile(temporary, "payload");
+                            isolatedNative = DeploymentPathSafety.RelativeFile(temporary, "native");
+                            Directory.CreateDirectory(payloadFolder);
+                            Directory.CreateDirectory(isolatedNative);
+                            _runner.Report("[FAST][PLAN] CLEAN_NATIVE_PUBLISH: unsupported cache provenance or global input change; " +
+                                "one native Publish with operation-owned SDK artifacts, no original cache deletion.");
+                        }
+                    }
+                    else _runner.Report("[FAST][BACKEND] Native MSBuild incremental state is trusted or cold; one Publish, no separate Build.");
+                }
+
+                await RunStandardDotNetAsync(profile, payloadFolder, effectiveOptions, ct,
+                    checkoutLeaseHeld: fastCheckout is not null, isolatedNativePath: isolatedNative);
+                if (changedOnly && before is not null && (backendPlan is not null || isolatedNative is not null))
+                {
+                    // Verify compiler outputs before touching the destination.
+                    // A successful CLI exit is not enough to establish that
+                    // the repaired/isolated SDK output corresponds to inputs.
+                    OperationPerformanceBaseline.Current?.MarkPhase("Verify native compiler outputs before transfer");
+                    compiledEvidence = TryCaptureStandardFastInputs(profile, effectiveOptions, ct);
+                    if (compiledEvidence is null || compiledEvidence.InputsHash != before.InputsHash)
+                        throw new IOException("Source/toolchain changed during backend Publish; transfer blocked.");
+                    if (isolatedNative is not null)
+                    {
+                        if (compiledEvidence.CacheHash != before.CacheHash)
+                            throw new IOException("SDK changed ordinary native caches during isolated Publish; transfer blocked.");
+                        RequireStandardFastIsolatedPayload(profile, before.Backend!, isolatedNative, payloadFolder,
+                            effectiveOptions.Configuration ?? "Release", ct);
+                    }
+                    else
+                    {
+                        if (!compiledEvidence.NativeValid || compiledEvidence.Backend is not { Complete: true } repaired)
+                            throw new IOException("Repaired project compiler outputs are incomplete; transfer blocked.");
+                        RequireStandardFastBackendPayload(profile, repaired, payloadFolder, ct);
+                    }
+                }
+                result = await CopyStandardIisFilesAsync(profile, payloadFolder, prepared: false, ct, changedOnly, fastTarget);
+                if (changedOnly && result.Success && before is not null)
+                {
                     if (trustedStart)
                     {
                         var after = TryCaptureStandardFastInputs(profile, effectiveOptions, ct);
-                        var produced = TryCaptureStandardFastPayload(profile, temporary, ct);
+                        var produced = TryCaptureStandardFastPayload(profile, payloadFolder, ct);
                         var hosted = TryCaptureStandardFastHosted(profile, ct, after?.StaticFiles);
                         if (after is { NativeValid: true } && after.InputsHash == before.InputsHash &&
+                            (compiledEvidence is null || SameStandardFastInputs(after, compiledEvidence)) &&
                             produced is not null && hosted is not null && produced == hosted.Payload &&
                             MatchesStandardFastStaticHosted(after.StaticFiles, hosted))
-                            candidate = CreateStandardFastReceipt(after, hosted);
-                        else _runner.Report("[FAST][EVIDENCE] Receipt not established: inputs changed, cache is incomplete, or hosted payload differs from publish.");
+                            candidate = CreateStandardFastReceipt(profile, after, hosted, ct);
+                        else _runner.Report("[FAST][EVIDENCE] Receipt not established: inputs/cache changed, cache is incomplete, or hosted payload differs from publish.");
                     }
-                    else _runner.Report("[FAST][EVIDENCE] Receipt not established: preexisting or changed compiler state has no validated provenance.");
+                    else _runner.Report(isolatedNative is not null
+                        ? "[FAST][EVIDENCE] Clean temporary compiler state will be discarded; ordinary preexisting cache is not certified or replaced."
+                        : "[FAST][EVIDENCE] Receipt not established: preexisting or changed compiler state has no validated provenance.");
                 }
             }
         }
@@ -152,7 +222,7 @@ public sealed partial class DeploymentService
                     OperationPerformanceBaseline.Current?.MarkPhase("Discard temporary publish output");
                     DeleteStandardPublishDirectory(temporary);
                     if (result is not null) result = result with { CleanupStatus = "SUCCESS" };
-                    _runner.Report("[PUBLISH] Temporary output removed; no Publish archive retained.");
+                    _runner.Report("[PUBLISH] Temporary output and any isolated native state removed; no Publish archive retained.");
                 }
                 catch (Exception ex)
                 {

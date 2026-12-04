@@ -13,13 +13,16 @@ public sealed partial class DeploymentService
     // ownership are not silently assumed to be independent. No Git/SDK/npm
     // process is needed to evaluate this restricted proof.
     private sealed record StandardFastReceipt(int Schema, string InputsHash, string CacheHash, string HostedHash,
-        string? StaticScopeHash = null, StandardFastStaticFile[]? StaticFiles = null);
+        string? StaticScopeHash = null, StandardFastStaticFile[]? StaticFiles = null,
+        StandardFastBackendEvidence? Backend = null, string? BackendDigest = null);
     private sealed record StandardFastInputs(string InputsHash, string CacheHash, bool NativeEmpty, bool NativeValid,
-        string? StaticScopeHash = null, StandardFastStaticFile[]? StaticFiles = null);
+        string? StaticScopeHash = null, StandardFastStaticFile[]? StaticFiles = null,
+        StandardFastBackendEvidence? Backend = null);
     private sealed record StandardFastPayload(string Hash, int Count);
     private sealed record StandardFastHosted(string Hash, int Count, StandardFastPayload Payload,
         string? StaticInvariantHash = null, string? StaticHash = null);
     private sealed record StandardFastEntry(string Path, string Hash);
+    private const int StandardFastReceiptMaxBytes = 128 * 1024;
     private const int StandardFastMaxFiles = 100_000;
     private const long StandardFastMaxBytes = 8L * 1024 * 1024 * 1024;
     private static readonly HashSet<string> StandardFastLiteralProperties = new(StringComparer.Ordinal)
@@ -48,7 +51,7 @@ public sealed partial class DeploymentService
         {
             var path = StandardFastReceiptPath;
             if (!SourceMetadata.OptionalFile(path)) return null;
-            var receipt = JsonSerializer.Deserialize<StandardFastReceipt>(SourceMetadata.ReadText(path, 64 * 1024));
+            var receipt = JsonSerializer.Deserialize<StandardFastReceipt>(SourceMetadata.ReadText(path, StandardFastReceiptMaxBytes));
             return IsValidStandardFastReceipt(receipt) ? receipt : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
@@ -75,7 +78,7 @@ public sealed partial class DeploymentService
             {
                 owned = true;
                 JsonSerializer.Serialize(stream, receipt);
-                if (stream.Length > 64 * 1024) throw new IOException("Fast evidence exceeds the receipt budget.");
+                if (stream.Length > StandardFastReceiptMaxBytes) throw new IOException("Fast evidence exceeds the receipt budget.");
                 stream.Flush(flushToDisk: true);
             }
             File.Move(temp, path, overwrite: false);
@@ -325,7 +328,7 @@ public sealed partial class DeploymentService
             var source = StandardFastHashFiles(root, sourceFiles.Where(file =>
                 !independentPaths.Contains(Path.GetRelativePath(root, file).Replace('\\', '/')) &&
                 (!Path.GetExtension(file).Equals(".md", StringComparison.OrdinalIgnoreCase) ||
-                 projectDirs.Any(dir => DeploymentPathSafety.Contains(dir, file)))), ct);
+                 projectDirs.Any(dir => DeploymentPathSafety.Contains(dir, file)))), ct, out var sourceInventory);
             var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
                 .Select(x => new { Name = x.Key.ToString() ?? "", Value = x.Value?.ToString() })
                 .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -377,12 +380,28 @@ public sealed partial class DeploymentService
                 else configProof.Add(new { Path = dir, Missing = true });
             }
             var offline = GetOfflinePaths(profile);
-            if (mode != "Neutral")
+            var effectiveConfigValid = true;
+            if (mode is "Offline Only" or "Hybrid")
             {
+                // Both the planner and actual restore use the same generator.
+                // Expected bytes are stable even on the first cold Publish;
+                // absent/drifted actual config never authorizes a warm skip.
+                var path = DeploymentPathSafety.Normalize(mode == "Offline Only" ? offline.Config :
+                    Path.Combine(Path.GetDirectoryName(offline.Config)!, "NuGet.LocalFirst.config"));
+                var expected = Convert.ToHexString(SHA256.HashData(new UTF8Encoding(false).GetBytes(
+                    string.Join(Environment.NewLine, BuildNugetConfigLines(profile, mode == "Offline Only")) + Environment.NewLine)));
+                configProof.Add(new { Path = path, Hash = expected });
+                effectiveConfigValid = SourceMetadata.OptionalFile(path) && WorkspaceSynchronizer.Hash(path, ct) == expected;
+            }
+            else if (mode == "Online")
+            {
+                // Retain the conservative stage-2 identity for older receipts.
                 var path = DeploymentPathSafety.Normalize(offline.Config);
                 configProof.Add(new { Path = path, Hash = SourceMetadata.OptionalFile(path) ? WorkspaceSynchronizer.Hash(path, ct) : "MISSING" });
             }
-            var scope = StandardFastDigest(new
+            // Reuse the identical stage-2/3 scope serialization; the backend
+            // partition substitutes only the non-C# inventory for source.
+            string ScopeFor(StandardFastPayload scopeSource) => StandardFastDigest(new
             {
                 Schema = 1, root, project, mode, configuration, framework, options.RuntimeIdentifier, options.SelfContained,
                 profile.ApplicationName, profile.HostingRoot, profile.TargetMode, profile.TargetHost,
@@ -393,12 +412,13 @@ public sealed partial class DeploymentService
                 profile.DatabaseFilePath, profile.DatabaseCreationDirectory, profile.DataProtectionKeyRingPath,
                 profile.DeploymentRepositoryFolder, profile.InstallerCacheFolder, profile.WorkspaceRoot,
                 profile.BackupRoot, profile.ApplicationBackupRoot, profile.RecoveryBackupRoot, profile.DatabaseBackupRoot,
-                source, toolchain, configProof, Environment = env, Os = Environment.OSVersion.VersionString,
+                source = scopeSource, toolchain, configProof, Environment = env, Os = Environment.OSVersion.VersionString,
                 Architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture,
                 Manager = typeof(DeploymentService).Assembly.GetName().Version?.ToString()
             });
+            var scope = ScopeFor(source);
             var nativeFiles = new List<string>();
-            var valid = true;
+            var valid = effectiveConfigValid;
             foreach (var dir in native.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
             {
                 var list = StandardFastFiles(dir, null, ct).ToArray();
@@ -408,17 +428,28 @@ public sealed partial class DeploymentService
             foreach (var dir in projectDirs)
             {
                 var assets = Path.Combine(dir, "obj", "project.assets.json");
-                valid &= SourceMetadata.OptionalFile(assets) && !StandardFastHasPackageAssets(assets);
+                try { valid &= SourceMetadata.OptionalFile(assets) && !StandardFastHasPackageAssets(assets); }
+                catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+                {
+                    // Malformed but readable restore metadata is invalid native
+                    // state, not an unknown source graph. Preserve the bytes in
+                    // the inventory so the clean isolated path can prove the
+                    // ordinary cache was not changed.
+                    valid = false;
+                    _runner.Report("[FAST][BACKEND] Native restore metadata is invalid: " + SecretRedactor.Redact(ex.Message));
+                }
             }
             if (staticFiles is not null)
                 RequireStandardFastStaticManifestIndependent(nativeFiles, ct);
-            var cache = StandardFastHashFiles(root, nativeFiles, ct);
-            // Keep the stage-2 hash/receipt format for projects with no
-            // independent static declarations; no migration of their evidence.
+            var cache = StandardFastHashFiles(root, nativeFiles, ct, out var cacheInventory);
+            var backend = TryCaptureStandardFastBackend(profile, root, projects, configuration, options,
+                sourceInventory, cacheInventory, ScopeFor, staticFiles, ct);
+            // Keep the original overall hashes; the optional backend receipt
+            // adds partition evidence without changing existing no-op/static proof.
             return staticFiles is null
-                ? new(scope, cache.Hash, nativeFiles.Count == 0, valid)
+                ? new(scope, cache.Hash, nativeFiles.Count == 0, valid, Backend: backend)
                 : new(StandardFastDigest(new { Scope = scope, Files = staticFiles }), cache.Hash,
-                    nativeFiles.Count == 0, valid, scope, staticFiles);
+                    nativeFiles.Count == 0, valid, scope, staticFiles, backend);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or
             System.Xml.XmlException or ArgumentException or InvalidOperationException or NotSupportedException)

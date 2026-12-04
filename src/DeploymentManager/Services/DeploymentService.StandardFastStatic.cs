@@ -51,7 +51,8 @@ public sealed partial class DeploymentService
     private static bool IsValidStandardFastReceipt(StandardFastReceipt? receipt)
     {
         if (receipt is null || !IsStandardFastDigest(receipt.InputsHash) ||
-            !IsStandardFastDigest(receipt.CacheHash) || !IsStandardFastDigest(receipt.HostedHash)) return false;
+            !IsStandardFastDigest(receipt.CacheHash) || !IsStandardFastDigest(receipt.HostedHash) ||
+            !IsValidStandardFastBackendReceipt(receipt)) return false;
         if (receipt.Schema == 1) return receipt.StaticScopeHash is null && receipt.StaticFiles is null;
         if (receipt.Schema != 2 || !IsStandardFastDigest(receipt.StaticScopeHash) ||
             receipt.StaticFiles is not { Length: > 0 and <= StandardFastMaxStaticFiles } files) return false;
@@ -64,9 +65,27 @@ public sealed partial class DeploymentService
         return receipt.InputsHash == StandardFastDigest(new { Scope = receipt.StaticScopeHash, Files = files });
     }
 
-    private static StandardFastReceipt CreateStandardFastReceipt(StandardFastInputs inputs, StandardFastHosted hosted)
-        => new(inputs.StaticFiles is null ? 1 : 2, inputs.InputsHash, inputs.CacheHash, hosted.Hash,
-            inputs.StaticScopeHash, inputs.StaticFiles);
+    private StandardFastReceipt CreateStandardFastReceipt(DeploymentProfile profile, StandardFastInputs inputs,
+        StandardFastHosted hosted, CancellationToken ct)
+    {
+        var receipt = new StandardFastReceipt(inputs.StaticFiles is null ? 1 : 2,
+            inputs.InputsHash, inputs.CacheHash, hosted.Hash, inputs.StaticScopeHash, inputs.StaticFiles);
+        // Add native project provenance only if actual managed hosted DLLs
+        // corroborate the verified native compiler outputs. Legacy receipts
+        // and profiles with no proven conventional layout still work.
+        if (inputs.Backend is not { Complete: true } backend) return receipt;
+        try
+        {
+            RequireStandardFastBackendPayload(profile, backend, profile.HostingRoot, ct);
+            receipt = receipt with { Backend = backend };
+            return receipt with { BackendDigest = StandardFastBackendDigest(receipt) };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            _runner.Report("[FAST][BACKEND] Project compiler receipt not established: " + SecretRedactor.Redact(ex.Message));
+            return receipt;
+        }
+    }
 
     private static bool SameStandardFastInputs(StandardFastInputs? current, StandardFastInputs previous)
         => current is not null && current.InputsHash == previous.InputsHash && current.CacheHash == previous.CacheHash &&
@@ -245,7 +264,7 @@ public sealed partial class DeploymentService
                 finalHosted.Count != hosted.Count || !MatchesStandardFastStaticHosted(before.StaticFiles, finalHosted))
                 throw new IOException("Static transfer completed but final source/cache/host evidence does not match.");
             ct.ThrowIfCancellationRequested();
-            var receipt = CreateStandardFastReceipt(before, finalHosted);
+            var receipt = CreateStandardFastReceipt(profile, finalInputs!, finalHosted, ct);
             _runner.Report($"[FAST][STATIC_ONLY] SUCCESS: copied={copied}, bytes={bytes}, Publish NOT_RUN, Runtime NOT_VERIFIED.");
             return (new StandardTransferResult("NOT_RUN", "SUCCESS", target, copied, 0, bytes,
                 UnchangedFiles: finalHosted.Count - copied), receipt);

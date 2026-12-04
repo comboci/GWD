@@ -80,7 +80,8 @@ public sealed partial class DeploymentService
     }
 
     private async Task<StandardDotNetResult> RunStandardDotNetAsync(DeploymentProfile selected, string? output,
-        StandardDotNetOptions options, CancellationToken ct, bool checkoutLeaseHeld = false)
+        StandardDotNetOptions options, CancellationToken ct, bool checkoutLeaseHeld = false,
+        string? isolatedNativePath = null)
     {
         var publish = output is not null;
         ct.ThrowIfCancellationRequested();
@@ -132,15 +133,35 @@ public sealed partial class DeploymentService
                     throw new IOException("Standard Publish requires an empty output folder.");
             }
 
+            // Only Fast's already leased, private operation scratch may
+            // redirect SDK native artifacts. Publish payload stays in a
+            // separate sibling so compiler caches are never copied to IIS.
+            if (isolatedNativePath is not null)
+            {
+                var scratch = DeploymentPathSafety.Normalize(Path.Combine(_appData.Root, "StandardPublishTemp"));
+                if (!publish || !checkoutLeaseHeld ||
+                    !PathsEqual(isolatedNativePath, Path.Combine(scratch, "native")) ||
+                    !PathsEqual(output!, Path.Combine(scratch, "payload")))
+                    throw new IOException("Isolated native compilation requires the owned Fast scratch layout.");
+                isolatedNativePath = DeploymentPathSafety.RequireExclusiveLocalTarget(isolatedNativePath);
+                DeploymentPathSafety.RequireSeparateLocalVolumePaths(root, isolatedNativePath);
+                DeploymentPathSafety.RequireSeparate(isolatedNativePath, output!);
+                if (!Directory.Exists(isolatedNativePath) || Directory.EnumerateFileSystemEntries(isolatedNativePath).Any())
+                    throw new IOException("Isolated native output must start empty.");
+            }
+
             var arguments = $"{(publish ? "publish" : "build")} \"{project}\" -c {configuration}" +
                 (framework is null ? "" : $" --framework {framework}") +
                 (runtime is null ? "" : $" --runtime {runtime}") +
                 (options.SelfContained.HasValue ? $" --self-contained {options.SelfContained.Value.ToString().ToLowerInvariant()}" : "") +
                 (output is null ? "" : $" -o \"{output}\"") +
+                (isolatedNativePath is null ? "" : $" --artifacts-path \"{isolatedNativePath}\"") +
                 BuildRestoreProperties(profile) + " --verbosity minimal";
 
             _runner.Report($"[STANDARD] {operation}; dependency policy={mode}. SDK/MSBuild owns required targets, restore and frontend.");
-            _runner.Report("[STANDARD] No GWD deployment, IIS/SQL, separate npm build, cache cleaning or automatic retry.");
+            _runner.Report("[STANDARD] No GWD deployment, IIS/SQL, separate npm build, broad cache cleaning or automatic retry.");
+            if (isolatedNativePath is not null)
+                _runner.Report("[STANDARD] One native Publish with clean, operation-owned SDK intermediates; ordinary bin/obj preserved.");
             ct.ThrowIfCancellationRequested();
             OperationPerformanceBaseline.Current?.MarkPhase(publish ? "Standard dotnet publish" : "Standard dotnet build");
             var result = await trace.MeasureAsync(operation, () => _runner.RunAsync(dotnet, arguments, root, ct));

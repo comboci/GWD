@@ -2080,6 +2080,15 @@ public sealed partial class DeploymentService
         Directory.CreateDirectory(Path.GetDirectoryName(paths.Config)!);
         Directory.CreateDirectory(Path.GetDirectoryName(paths.Metadata)!);
         var configPath = offlineOnly ? paths.Config : Path.Combine(Path.GetDirectoryName(paths.Config)!, "NuGet.LocalFirst.config");
+        WriteNugetConfigIfChanged(configPath, BuildNugetConfigLines(profile, offlineOnly));
+        return configPath;
+    }
+
+    // The Fast planner hashes the same effective config bytes without
+    // creating a config or starting a restore during the decision.
+    private static IReadOnlyList<string> BuildNugetConfigLines(DeploymentProfile profile, bool offlineOnly)
+    {
+        var paths = GetOfflinePaths(profile);
         var escPackages = System.Security.SecurityElement.Escape(paths.NugetPackages) ?? paths.NugetPackages;
         var escFeed = System.Security.SecurityElement.Escape(paths.NugetFeed) ?? paths.NugetFeed;
         var systemPackages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
@@ -2108,8 +2117,7 @@ public sealed partial class DeploymentService
         lines.Add("  </packageSources>");
         lines.Add("</configuration>");
         lines.Add(string.Empty);
-        WriteNugetConfigIfChanged(configPath, lines);
-        return configPath;
+        return lines;
     }
 
     private static void WriteOfflineNugetConfig(OfflinePaths paths)

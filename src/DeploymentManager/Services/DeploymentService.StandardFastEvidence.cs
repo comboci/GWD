@@ -14,13 +14,16 @@ public sealed partial class DeploymentService
     // process is needed to evaluate this restricted proof.
     private sealed record StandardFastReceipt(int Schema, string InputsHash, string CacheHash, string HostedHash,
         string? StaticScopeHash = null, StandardFastStaticFile[]? StaticFiles = null,
-        StandardFastBackendEvidence? Backend = null, string? BackendDigest = null);
+        StandardFastBackendEvidence? Backend = null, string? BackendDigest = null,
+        StandardFastFrontendState? Frontend = null, string? FrontendDigest = null,
+        bool FrontendOnlyReceipt = false);
     private sealed record StandardFastInputs(string InputsHash, string CacheHash, bool NativeEmpty, bool NativeValid,
         string? StaticScopeHash = null, StandardFastStaticFile[]? StaticFiles = null,
-        StandardFastBackendEvidence? Backend = null);
+        StandardFastBackendEvidence? Backend = null, StandardFastFrontendState? Frontend = null);
     private sealed record StandardFastPayload(string Hash, int Count);
     private sealed record StandardFastHosted(string Hash, int Count, StandardFastPayload Payload,
-        string? StaticInvariantHash = null, string? StaticHash = null);
+        string? StaticInvariantHash = null, string? StaticHash = null,
+        string? FrontendInvariantHash = null, string? FrontendHash = null, int FrontendCount = 0);
     private sealed record StandardFastEntry(string Path, string Hash);
     private const int StandardFastReceiptMaxBytes = 128 * 1024;
     private const int StandardFastMaxFiles = 100_000;
@@ -172,7 +175,7 @@ public sealed partial class DeploymentService
     }
 
     private static string[] StandardFastProjects(string root, string startup, CancellationToken ct,
-        out StandardFastStaticMapping[] independentStatic)
+        out StandardFastStaticMapping[] independentStatic, StandardFastFrontendContract? frontend = null)
     {
         var staticMappings = new List<StandardFastStaticMapping>();
         var pending = new Queue<string>();
@@ -194,13 +197,32 @@ public sealed partial class DeploymentService
                 (project == startup ? sdk != "Microsoft.NET.Sdk.Web" : sdk != "Microsoft.NET.Sdk"))
                 throw new IOException("Only literal SDK Web/Library projects qualify for Fast no-op.");
             var frameworks = 0;
+            var frontendProject = frontend is not null && string.Equals(project, startup, StringComparison.OrdinalIgnoreCase);
+            var frontendExclude = 0;
+            var frontendBuild = 0;
+            var frontendPublish = 0;
             foreach (var group in element.Elements())
             {
+                if (frontendProject && group.Name == "Target")
+                {
+                    var kind = StandardFastFrontendTargetKind(group);
+                    if (kind == 1) frontendBuild++;
+                    else if (kind == 2) frontendPublish++;
+                    else throw new IOException("Unqualified frontend Target prevents Fast proof.");
+                    continue;
+                }
                 if (group.HasAttributes) throw new IOException("Conditional/custom MSBuild group prevents Fast proof.");
                 if (group.Name == "PropertyGroup")
                 {
                     foreach (var property in group.Elements())
                     {
+                        if (frontendProject && property.Name == "DefaultItemExcludes" &&
+                            !property.HasAttributes && !property.HasElements &&
+                            property.Value.Trim() == "$(DefaultItemExcludes);ClientApp/**")
+                        {
+                            frontendExclude++;
+                            continue;
+                        }
                         if (property.HasAttributes || property.HasElements ||
                             !StandardFastLiteralProperties.Contains(property.Name.LocalName) || property.Name.Namespace != XNamespace.None)
                             throw new IOException("Unsupported MSBuild property prevents Fast proof.");
@@ -237,6 +259,8 @@ public sealed partial class DeploymentService
                 else throw new IOException("Custom Target/Import/Choose prevents Fast proof.");
             }
             if (frameworks != 1) throw new IOException("A single literal TargetFramework is required for Fast proof.");
+            if (frontendProject && (frontendExclude != 1 || frontendBuild != 1 || frontendPublish != 1))
+                throw new IOException("Explicit independent frontend requires one exact exclusion and both product-owned targets.");
         }
         independentStatic = staticMappings.OrderBy(x => x.TargetRelative, StringComparer.Ordinal).ToArray();
         if (independentStatic.Select(x => x.TargetRelative).Distinct(StringComparer.OrdinalIgnoreCase).Count() != independentStatic.Length ||
@@ -275,9 +299,9 @@ public sealed partial class DeploymentService
             ct.ThrowIfCancellationRequested();
             var settings = _appData.GetSettings();
             if (settings.IsReadOnlyFallback) throw new IOException("Unreadable settings prevent Fast proof.");
-            if (_iisAttempt is { IsDisposed: false } || profile.RequiresNode ||
+            if (_iisAttempt is { IsDisposed: false } ||
                 options.RuntimeIdentifier is not null || options.SelfContained == true)
-                throw new IOException("Frontend, custom runtime or active deployment requires standard Publish.");
+                throw new IOException("Custom runtime or active deployment requires standard Publish.");
             var configuration = options.Configuration ?? "Release";
             if (configuration is not ("Debug" or "Release"))
                 throw new IOException("Invalid configuration.");
@@ -285,7 +309,10 @@ public sealed partial class DeploymentService
             var framework = options.TargetFramework is { } tfm ? StandardSdkIdentifier(tfm, "target framework") : null;
             var root = DeploymentPathSafety.RequireExclusiveLocalTarget(profile.SourceFolder);
             var project = DeploymentPathSafety.Normalize(profile.ApiProjectPath);
-            var projects = StandardFastProjects(root, project, ct, out var independentStatic);
+            var frontendContract = ReadStandardFastFrontendContract(root, project);
+            if (profile.RequiresNode && frontendContract is null)
+                throw new IOException("Frontend owner is not the explicit Standard Fast contract; ordinary SDK Publish retains ownership.");
+            var projects = StandardFastProjects(root, project, ct, out var independentStatic, frontendContract);
             var projectDirs = projects.Select(x => Path.GetDirectoryName(x)!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (projects.Length != projectDirs.Length ||
                 projectDirs.Any(dir => projectDirs.Any(other => !string.Equals(dir, other, StringComparison.OrdinalIgnoreCase) &&
@@ -303,17 +330,23 @@ public sealed partial class DeploymentService
                             throw new IOException("Ancestor build configuration/source control is outside the covered source root.");
                 }
             }
+            // Only the two exact product-declared native frontend folders
+            // may be excluded from authored bytes. No generic dist/cache glob.
+            var generatedFrontend = frontendContract is null ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) :
+                new[] { Path.Combine(frontendContract.ClientRoot, "node_modules"), Path.Combine(frontendContract.ClientRoot, "dist") }
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var sourceFiles = StandardFastFiles(root, path =>
             {
                 if (Path.GetFileName(path).Equals(".git", StringComparison.OrdinalIgnoreCase))
                     throw new IOException("Source-control stamping is not covered; no Git probe is performed.");
-                return native.Contains(path);
+                return native.Contains(path) || generatedFrontend.Contains(path);
             }, ct).ToArray();
             foreach (var file in sourceFiles)
             {
                 var name = Path.GetFileName(file);
                 var extension = Path.GetExtension(file);
-                if (name.Equals("package.json", StringComparison.OrdinalIgnoreCase) ||
+                if ((name.Equals("package.json", StringComparison.OrdinalIgnoreCase) &&
+                     (frontendContract is null || !string.Equals(file, Path.Combine(frontendContract.ClientRoot, "package.json"), StringComparison.OrdinalIgnoreCase))) ||
                     new[] { ".props", ".targets", ".rsp", ".proj", ".fsproj", ".vbproj", ".pubxml", ".user" }.Contains(extension, StringComparer.OrdinalIgnoreCase))
                     throw new IOException("Unqualified build metadata or frontend requires standard Publish.");
                 if (name.Equals("global.json", StringComparison.OrdinalIgnoreCase)) StandardFastCheckGlobalJson(file);
@@ -417,6 +450,10 @@ public sealed partial class DeploymentService
                 Manager = typeof(DeploymentService).Assembly.GetName().Version?.ToString()
             });
             var scope = ScopeFor(source);
+            var frontend = frontendContract is null ? null : CaptureStandardFastFrontend(profile, root, projectDirs,
+                frontendContract, sourceInventory, ScopeFor, staticFiles, mode, ct);
+            if (frontend is not null)
+                scope = StandardFastDigest(new { Scope = scope, frontend.IdentityHash, frontend.DependencyKey, frontend.BuildKey });
             var nativeFiles = new List<string>();
             var valid = effectiveConfigValid;
             foreach (var dir in native.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
@@ -441,15 +478,22 @@ public sealed partial class DeploymentService
             }
             if (staticFiles is not null)
                 RequireStandardFastStaticManifestIndependent(nativeFiles, ct);
+            if (frontend is not null)
+                RequireStandardFastFrontendManifestIndependent(nativeFiles, ct);
             var cache = StandardFastHashFiles(root, nativeFiles, ct, out var cacheInventory);
+            // The product explicitly excludes ClientApp from SDK items and
+            // declares the two-way independence contract. Keep its authored
+            // inputs in the overall proof, but not in the native C# partition.
+            var backendInventory = frontend is null ? sourceInventory : sourceInventory.Where(x =>
+                !IsStandardFastFrontendSourcePath(frontend.ClientRelative, x.Path)).ToArray();
             var backend = TryCaptureStandardFastBackend(profile, root, projects, configuration, options,
-                sourceInventory, cacheInventory, ScopeFor, staticFiles, ct);
+                backendInventory, cacheInventory, ScopeFor, staticFiles, ct);
             // Keep the original overall hashes; the optional backend receipt
             // adds partition evidence without changing existing no-op/static proof.
             return staticFiles is null
-                ? new(scope, cache.Hash, nativeFiles.Count == 0, valid, Backend: backend)
+                ? new(scope, cache.Hash, nativeFiles.Count == 0, valid, Backend: backend, Frontend: frontend)
                 : new(StandardFastDigest(new { Scope = scope, Files = staticFiles }), cache.Hash,
-                    nativeFiles.Count == 0, valid, scope, staticFiles, backend);
+                    nativeFiles.Count == 0, valid, scope, staticFiles, backend, frontend);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or
             System.Xml.XmlException or ArgumentException or InvalidOperationException or NotSupportedException)
@@ -482,7 +526,7 @@ public sealed partial class DeploymentService
     }
 
     private StandardFastHosted? TryCaptureStandardFastHosted(DeploymentProfile profile, CancellationToken ct,
-        StandardFastStaticFile[]? independentStatic = null)
+        StandardFastStaticFile[]? independentStatic = null, StandardFastFrontendState? frontend = null)
     {
         try
         {
@@ -517,21 +561,41 @@ public sealed partial class DeploymentService
             }
             var orderedConfig = config.OrderBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToArray();
             var hash = StandardFastDigest(new { app, payload, webConfig, Config = orderedConfig });
-            if (independentStatic is null) return new(hash, payload.Count, payload);
-
-            // Compute actual mapped hashes and the rest of the hosted
-            // identity from this same byte inventory. Do not copy a file if
-            // its old bytes/ownership or the remainder of the tree drifted.
-            var names = independentStatic.Select(x => x.TargetRelative).ToHashSet(StringComparer.Ordinal);
-            var mapped = inventory.Where(x => names.Contains(x.Path)).ToArray();
-            if (mapped.Length != names.Count ||
-                inventory.Any(x => IsStandardFastStaticFolderPath(x.Path) && !names.Contains(x.Path)))
-                throw new IOException("Independent static destination inventory is missing or ambiguous.");
-            RequireStandardFastStaticManifestIndependent(
-                inventory.Select(x => DeploymentPathSafety.RelativeFile(root, x.Path)), ct);
-            var stablePayload = StandardFastPayloadDigest(inventory.Where(x => !names.Contains(x.Path)));
-            var stableHash = StandardFastDigest(new { app, payload = stablePayload, webConfig, Config = orderedConfig });
-            return new(hash, payload.Count, payload, stableHash, StandardFastPayloadDigest(mapped).Hash);
+            string? staticInvariant = null, staticHash = null, frontendInvariant = null, frontendHash = null;
+            var frontendCount = 0;
+            if (independentStatic is not null)
+            {
+                var names = independentStatic.Select(x => x.TargetRelative).ToHashSet(StringComparer.Ordinal);
+                var mapped = inventory.Where(x => names.Contains(x.Path)).ToArray();
+                if (mapped.Length != names.Count ||
+                    inventory.Any(x => IsStandardFastStaticFolderPath(x.Path) && !names.Contains(x.Path)))
+                    throw new IOException("Independent static destination inventory is missing or ambiguous.");
+                RequireStandardFastStaticManifestIndependent(
+                    inventory.Select(x => DeploymentPathSafety.RelativeFile(root, x.Path)), ct);
+                var stablePayload = StandardFastPayloadDigest(inventory.Where(x => !names.Contains(x.Path)));
+                staticInvariant = StandardFastDigest(new { app, payload = stablePayload, webConfig, Config = orderedConfig });
+                staticHash = StandardFastPayloadDigest(mapped).Hash;
+            }
+            if (frontend is not null)
+            {
+                // Inspect the dedicated frontend directory independently of
+                // the protected-file pruning in the normal hosted inventory.
+                // An excluded/user file inside it must never become owned.
+                var folder = DeploymentPathSafety.RelativeFile(root, StandardFastFrontendDirectory);
+                var actual = CaptureStandardFastFrontendOutput(profile, folder, ct, out _);
+                var mapped = StandardFastPayloadDigest(inventory.Where(x => IsStandardFastFrontendHostedPath(x.Path))
+                    .Select(x => new StandardFastEntry(x.Path[(StandardFastFrontendDirectory.Length + 1)..], x.Hash)));
+                if (mapped != actual)
+                    throw new IOException("Hosted frontend mapping is incomplete, protected or ambiguous.");
+                RequireStandardFastFrontendManifestIndependent(
+                    inventory.Select(x => DeploymentPathSafety.RelativeFile(root, x.Path)), ct);
+                var stablePayload = StandardFastPayloadDigest(inventory.Where(x => !IsStandardFastFrontendHostedPath(x.Path)));
+                frontendInvariant = StandardFastDigest(new { app, payload = stablePayload, webConfig, Config = orderedConfig });
+                frontendHash = actual.Hash;
+                frontendCount = actual.Count;
+            }
+            return new(hash, payload.Count, payload, staticInvariant, staticHash,
+                frontendInvariant, frontendHash, frontendCount);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or System.Xml.XmlException or ArgumentException)
         { _runner.Report("[FAST][EVIDENCE] Hosted proof unavailable: " + SecretRedactor.Redact(ex.Message)); return null; }

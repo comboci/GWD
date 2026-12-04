@@ -68,7 +68,7 @@ public sealed partial class WizardForm
         {
             try { RequireSavedProjectProfile(); }
             catch (Exception ex) { NotifyUi(UiNoticeKind.Error, SecretRedactor.Redact(ex.Message)); return; }
-            if (MessageBox.Show(this, (action == "fast" ? "Check for verified unchanged or independently mapped static inputs first; otherwise publish and copy only new or changed files to the saved IIS folder?" :
+            if (MessageBox.Show(this, (action == "fast" ? "Check for verified unchanged or independently mapped static/frontend inputs first; otherwise publish and copy only new or changed files to the saved IIS folder?" :
                 "Copy / overwrite application files in the saved IIS folder?") + "\r\n\r\n" +
                 _profile.HostingRoot + "\r\n\r\nProtected data and unknown files are preserved. No IIS restart or SQL operation. Temporary publish output will be deleted even on failure.",
                 "Direct file transfer", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
@@ -124,7 +124,7 @@ public sealed partial class WizardForm
                 _activity.Text = "Publish: " + result.PublishStatus + " / Copy: " + result.TransferStatus + " / Cleanup: " + result.CleanupStatus;
                 _progress.Style = ProgressBarStyle.Continuous;
                 _progress.Value = result.Success ? 100 : 0;
-                var message = _activity.Text + "\r\nCopied: " + result.CopiedFiles + "\r\nUnchanged: " + result.UnchangedFiles + "\r\nPreserved: " + result.PreservedFiles +
+                var message = _activity.Text + "\r\nCopied: " + result.CopiedFiles + "\r\nUnchanged: " + result.UnchangedFiles + "\r\nRetired (owned frontend): " + result.RetiredFiles + "\r\nPreserved: " + result.PreservedFiles +
                     "\r\nRuntime: NOT_VERIFIED" + (result.Error is null ? "" : "\r\n\r\n" + result.Error);
                 AppendLog("[COPY] " + message);
                 _reviewView?.ShowStatus(_activity.Text + " — Runtime NOT_VERIFIED",

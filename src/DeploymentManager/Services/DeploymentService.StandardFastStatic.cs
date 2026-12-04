@@ -52,7 +52,7 @@ public sealed partial class DeploymentService
     {
         if (receipt is null || !IsStandardFastDigest(receipt.InputsHash) ||
             !IsStandardFastDigest(receipt.CacheHash) || !IsStandardFastDigest(receipt.HostedHash) ||
-            !IsValidStandardFastBackendReceipt(receipt)) return false;
+            !IsValidStandardFastBackendReceipt(receipt) || !IsValidStandardFastFrontendReceipt(receipt)) return false;
         if (receipt.Schema == 1) return receipt.StaticScopeHash is null && receipt.StaticFiles is null;
         if (receipt.Schema != 2 || !IsStandardFastDigest(receipt.StaticScopeHash) ||
             receipt.StaticFiles is not { Length: > 0 and <= StandardFastMaxStaticFiles } files) return false;
@@ -65,15 +65,26 @@ public sealed partial class DeploymentService
         return receipt.InputsHash == StandardFastDigest(new { Scope = receipt.StaticScopeHash, Files = files });
     }
 
-    private StandardFastReceipt CreateStandardFastReceipt(DeploymentProfile profile, StandardFastInputs inputs,
-        StandardFastHosted hosted, CancellationToken ct)
+    private StandardFastReceipt? CreateStandardFastReceipt(DeploymentProfile profile, StandardFastInputs inputs,
+        StandardFastHosted hosted, CancellationToken ct, bool frontendOnly = false)
     {
+        if ((frontendOnly && inputs.Frontend is not { Ready: true }) ||
+            !MatchesStandardFastFrontendHosted(inputs.Frontend, hosted))
+        {
+            _runner.Report("[FAST][FRONTEND] Receipt not established: generated output and hosted mapping differ.");
+            return null;
+        }
         var receipt = new StandardFastReceipt(inputs.StaticFiles is null ? 1 : 2,
             inputs.InputsHash, inputs.CacheHash, hosted.Hash, inputs.StaticScopeHash, inputs.StaticFiles);
+        if (inputs.Frontend is not null)
+        {
+            receipt = receipt with { Frontend = inputs.Frontend, FrontendOnlyReceipt = frontendOnly };
+            receipt = receipt with { FrontendDigest = StandardFastFrontendDigest(receipt) };
+        }
         // Add native project provenance only if actual managed hosted DLLs
         // corroborate the verified native compiler outputs. Legacy receipts
         // and profiles with no proven conventional layout still work.
-        if (inputs.Backend is not { Complete: true } backend) return receipt;
+        if (frontendOnly || inputs.Backend is not { Complete: true } backend) return receipt;
         try
         {
             RequireStandardFastBackendPayload(profile, backend, profile.HostingRoot, ct);
@@ -90,18 +101,20 @@ public sealed partial class DeploymentService
     private static bool SameStandardFastInputs(StandardFastInputs? current, StandardFastInputs previous)
         => current is not null && current.InputsHash == previous.InputsHash && current.CacheHash == previous.CacheHash &&
            current.NativeEmpty == previous.NativeEmpty && current.NativeValid == previous.NativeValid &&
-           current.StaticScopeHash == previous.StaticScopeHash;
+           current.StaticScopeHash == previous.StaticScopeHash && current.Frontend == previous.Frontend;
 
     private static bool MatchesStandardFastReceiptInputs(StandardFastReceipt prior, StandardFastInputs current)
-        => prior.Schema == (current.StaticFiles is null ? 1 : 2) &&
-            prior.InputsHash == current.InputsHash && prior.StaticScopeHash == current.StaticScopeHash;
+        => !prior.FrontendOnlyReceipt && prior.Schema == (current.StaticFiles is null ? 1 : 2) &&
+            prior.InputsHash == current.InputsHash && prior.StaticScopeHash == current.StaticScopeHash &&
+            MatchesStandardFastFrontendReceipt(prior.Frontend, current.Frontend);
 
     private static bool IsStandardFastStaticOnly(StandardFastReceipt? prior, StandardFastInputs? current)
     {
-        if (prior is not { Schema: 2, StaticFiles: { } oldFiles } ||
+        if (prior is not { Schema: 2, FrontendOnlyReceipt: false, StaticFiles: { } oldFiles } ||
             current is not { NativeValid: true, StaticFiles: { } newFiles } ||
             prior.StaticScopeHash != current.StaticScopeHash || prior.CacheHash != current.CacheHash ||
-            prior.InputsHash == current.InputsHash || oldFiles.Length != newFiles.Length) return false;
+            prior.InputsHash == current.InputsHash || oldFiles.Length != newFiles.Length ||
+            !MatchesStandardFastFrontendReceipt(prior.Frontend, current.Frontend)) return false;
         // Old paths are never used as filesystem authority. They must match
         // fresh declarations exactly; add/remove/rename cannot take this path.
         for (var i = 0; i < oldFiles.Length; i++)
@@ -157,7 +170,8 @@ public sealed partial class DeploymentService
         return result.ToArray();
     }
 
-    private static void RequireStandardFastStaticManifestIndependent(IEnumerable<string> files, CancellationToken ct)
+    private static void RequireStandardFastStaticManifestIndependent(IEnumerable<string> files, CancellationToken ct,
+        string folder = StandardFastStaticDirectory)
     {
         // Defense in depth: no direct path if actual SDK manifest metadata
         // references the opted-in folder, including JSON-escaped strings.
@@ -168,18 +182,18 @@ public sealed partial class DeploymentService
             var ext = Path.GetExtension(file);
             if (!new[] { ".json", ".props", ".targets", ".xml" }.Contains(ext, StringComparer.OrdinalIgnoreCase)) continue;
             var content = SourceMetadata.ReadText(file, 32 * 1024 * 1024);
-            if (content.Contains(StandardFastStaticDirectory, StringComparison.OrdinalIgnoreCase))
+            if (content.Contains(folder, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("SDK Static Web Assets metadata refers to the independent static directory.");
             if (ext.Equals(".json", StringComparison.OrdinalIgnoreCase))
             {
                 using var document = System.Text.Json.JsonDocument.Parse(content,
                     new System.Text.Json.JsonDocumentOptions { MaxDepth = 128 });
-                static bool ReferencesFolder(System.Text.Json.JsonElement element)
+                bool ReferencesFolder(System.Text.Json.JsonElement element)
                     => element.ValueKind switch
                     {
-                        System.Text.Json.JsonValueKind.String => element.GetString()?.Contains(StandardFastStaticDirectory, StringComparison.OrdinalIgnoreCase) == true,
+                        System.Text.Json.JsonValueKind.String => element.GetString()?.Contains(folder, StringComparison.OrdinalIgnoreCase) == true,
                         System.Text.Json.JsonValueKind.Object => element.EnumerateObject().Any(x =>
-                            x.Name.Contains(StandardFastStaticDirectory, StringComparison.OrdinalIgnoreCase) || ReferencesFolder(x.Value)),
+                            x.Name.Contains(folder, StringComparison.OrdinalIgnoreCase) || ReferencesFolder(x.Value)),
                         System.Text.Json.JsonValueKind.Array => element.EnumerateArray().Any(ReferencesFolder),
                         _ => false
                     };
@@ -199,7 +213,8 @@ public sealed partial class DeploymentService
         try
         {
             if (!IsStandardFastStaticOnly(prior, before) ||
-                !MatchesStandardFastStaticHosted(prior.StaticFiles, hosted) || hosted.Hash != prior.HostedHash)
+                !MatchesStandardFastStaticHosted(prior.StaticFiles, hosted) ||
+                !MatchesStandardFastFrontendHosted(prior.Frontend, hosted) || hosted.Hash != prior.HostedHash)
                 throw new IOException("Independent static transfer lacks matching previous ownership.");
             var current = before.StaticFiles!;
             var old = prior.StaticFiles!;
@@ -258,13 +273,15 @@ public sealed partial class DeploymentService
             // Do not seed a receipt merely because the copy calls passed.
             await RequireExclusivePhysicalTargetAsync(profile, ct, compareLocalVolumes: true);
             var finalInputs = TryCaptureStandardFastInputs(profile, options, ct);
-            var finalHosted = TryCaptureStandardFastHosted(profile, ct, before.StaticFiles);
+            var finalHosted = TryCaptureStandardFastHosted(profile, ct, before.StaticFiles, before.Frontend);
             if (!SameStandardFastInputs(finalInputs, before) || finalHosted is null ||
                 finalHosted.StaticInvariantHash != hosted.StaticInvariantHash ||
-                finalHosted.Count != hosted.Count || !MatchesStandardFastStaticHosted(before.StaticFiles, finalHosted))
+                finalHosted.Count != hosted.Count || !MatchesStandardFastStaticHosted(before.StaticFiles, finalHosted) ||
+                !MatchesStandardFastFrontendHosted(before.Frontend, finalHosted))
                 throw new IOException("Static transfer completed but final source/cache/host evidence does not match.");
             ct.ThrowIfCancellationRequested();
             var receipt = CreateStandardFastReceipt(profile, finalInputs!, finalHosted, ct);
+            if (receipt is null) throw new IOException("Static transfer cannot establish new success evidence.");
             _runner.Report($"[FAST][STATIC_ONLY] SUCCESS: copied={copied}, bytes={bytes}, Publish NOT_RUN, Runtime NOT_VERIFIED.");
             return (new StandardTransferResult("NOT_RUN", "SUCCESS", target, copied, 0, bytes,
                 UnchangedFiles: finalHosted.Count - copied), receipt);

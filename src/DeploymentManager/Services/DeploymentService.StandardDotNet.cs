@@ -81,7 +81,8 @@ public sealed partial class DeploymentService
 
     private async Task<StandardDotNetResult> RunStandardDotNetAsync(DeploymentProfile selected, string? output,
         StandardDotNetOptions options, CancellationToken ct, bool checkoutLeaseHeld = false,
-        string? isolatedNativePath = null)
+        string? isolatedNativePath = null, StandardFastInputs? preparedFrontend = null,
+        BuildPerformanceTrace? operationTrace = null)
     {
         var publish = output is not null;
         ct.ThrowIfCancellationRequested();
@@ -90,7 +91,7 @@ public sealed partial class DeploymentService
         var profile = selected.SnapshotForHealth();
         var mode = StandardDependencyMode(options.DependencyMode);
         var operation = publish ? "dotnet publish" : "dotnet build";
-        var trace = new BuildPerformanceTrace(publish ? "Publish Folder" : "Fast Local Test", mode);
+        var trace = operationTrace ?? new BuildPerformanceTrace(publish ? "Publish Folder" : "Fast Local Test", mode);
         LastPerformanceSnapshot = trace;
         using var commandTrace = _runner.BeginPerformanceTrace(trace);
         try
@@ -150,16 +151,36 @@ public sealed partial class DeploymentService
                     throw new IOException("Isolated native output must start empty.");
             }
 
+            // This is not a generic SkipClientBuild switch. Only the exact
+            // two-target product opt-in, rechecked immediately before SDK
+            // invocation, can authorize the declared prepared property.
+            if (preparedFrontend is not null)
+            {
+                var scratch = DeploymentPathSafety.Normalize(Path.Combine(_appData.Root, "StandardPublishTemp"));
+                if (!publish || !checkoutLeaseHeld || operationTrace is null ||
+                    !(PathsEqual(output!, scratch) || PathsEqual(output!, Path.Combine(scratch, "payload"))) ||
+                    preparedFrontend.Frontend is not { Ready: true })
+                    throw new IOException("Prepared frontend requires the owned Fast operation and a verified output.");
+                var verified = TryCaptureStandardFastInputs(profile, options, ct);
+                if (verified?.Frontend is not { Ready: true } ||
+                    verified.InputsHash != preparedFrontend.InputsHash || verified.Frontend != preparedFrontend.Frontend)
+                    throw new IOException("Prepared frontend ownership or input/output bytes changed before SDK invocation.");
+            }
+
             var arguments = $"{(publish ? "publish" : "build")} \"{project}\" -c {configuration}" +
                 (framework is null ? "" : $" --framework {framework}") +
                 (runtime is null ? "" : $" --runtime {runtime}") +
                 (options.SelfContained.HasValue ? $" --self-contained {options.SelfContained.Value.ToString().ToLowerInvariant()}" : "") +
                 (output is null ? "" : $" -o \"{output}\"") +
                 (isolatedNativePath is null ? "" : $" --artifacts-path \"{isolatedNativePath}\"") +
+                (preparedFrontend is null ? "" : " -p:GwdFrontendPrepared=true") +
                 BuildRestoreProperties(profile) + " --verbosity minimal";
 
-            _runner.Report($"[STANDARD] {operation}; dependency policy={mode}. SDK/MSBuild owns required targets, restore and frontend.");
-            _runner.Report("[STANDARD] No GWD deployment, IIS/SQL, separate npm build, broad cache cleaning or automatic retry.");
+            _runner.Report($"[STANDARD] {operation}; dependency policy={mode}. SDK/MSBuild owns required targets and restore.");
+            _runner.Report(preparedFrontend is null
+                ? "[STANDARD] Frontend remains project-owned; no separate GWD npm."
+                : "[STANDARD] Verified explicit frontend preparation contract; only its build target is bypassed. Native publish item registration remains active.");
+            _runner.Report("[STANDARD] No GWD deployment, IIS/SQL, broad cache cleaning or automatic retry.");
             if (isolatedNativePath is not null)
                 _runner.Report("[STANDARD] One native Publish with clean, operation-owned SDK intermediates; ordinary bin/obj preserved.");
             ct.ThrowIfCancellationRequested();
@@ -180,8 +201,11 @@ public sealed partial class DeploymentService
         }
         finally
         {
-            trace.Complete();
-            _runner.Report($"[PERF] Standard artifact pipeline total: {trace.TotalElapsed:hh\\:mm\\:ss\\.fff}.");
+            if (operationTrace is null)
+            {
+                trace.Complete();
+                _runner.Report($"[PERF] Standard artifact pipeline total: {trace.TotalElapsed:hh\\:mm\\:ss\\.fff}.");
+            }
         }
     }
 }

@@ -145,6 +145,9 @@ public sealed class BuildPerformanceTrace
             Add(name, elapsed, detail + " Validation failed: " + offline.Detail, "FAILED", startedAt);
         else if (result is ValueTuple<bool, string> probe && !probe.Item1)
             Add(name, elapsed, detail + " Validation failed: " + probe.Item2, "FAILED", startedAt);
+        else if (result is System.Runtime.CompilerServices.ITuple tuple && tuple.Length > 0 &&
+            tuple[0] is StandardTransferResult transfer && !transfer.Success)
+            Add(name, elapsed, detail + " Transfer status: " + transfer.TransferStatus, "FAILED", startedAt);
         else
             Add(name, elapsed, detail, startedAtUtc: startedAt);
     }
@@ -195,13 +198,13 @@ public sealed class BuildPerformanceTrace
             command.Arguments.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
         lines.Add($"Compiler commands (top-level, sum of runner durations): {CompileMilliseconds / 1000:F3} s");
         lines.Add("Stage and command durations may overlap. This is not exclusive C# compiler time; do not sum overlapping stages.");
-        lines.Add($"Top-level command counts: dotnet build={CountCommands("dotnet", "build ")}; dotnet publish={CountCommands("dotnet", "publish ")}; GWD npm build={CountCommands("npm", "run build")}.");
+        lines.Add($"Top-level command counts: dotnet build={CountCommands("dotnet", "build ")}; dotnet publish={CountCommands("dotnet", "publish ")}; GWD npm ci={CountCommands("npm", "ci ")}; GWD npm build={CountCommands("npm", "run build")}.");
         lines.Add($"All runner invocations={commands.Count}; processes started={commands.Count(c => c.ProcessStarted)}; failed launches/not started={commands.Count(c => !c.ProcessStarted)}.");
         int CountStarted(string executable, string prefix) => commands.Count(command => command.ProcessStarted &&
             Path.GetFileNameWithoutExtension(command.Executable).Equals(executable, StringComparison.OrdinalIgnoreCase) &&
             command.Arguments.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-        lines.Add($"Actually started: dotnet build={CountStarted("dotnet", "build ")}; dotnet publish={CountStarted("dotnet", "publish ")}; GWD npm build={CountStarted("npm", "run build")}.");
-        lines.Add("MSBuild-owned child processes are included in parent elapsed time; their invocation counts are not inferred. Use a separate opt-in Binlog capture for evaluated properties and internal target timing.");
+        lines.Add($"Actually started: dotnet build={CountStarted("dotnet", "build ")}; dotnet publish={CountStarted("dotnet", "publish ")}; GWD npm ci={CountStarted("npm", "ci ")}; GWD npm build={CountStarted("npm", "run build")}.");
+        lines.Add("MSBuild- and npm-owned child processes (including tsc and Vite) are included in parent elapsed time; their actual invocation counts are not inferred. Use separate opt-in runtime/process or Binlog evidence for internal target timing.");
         lines.Add($"Total until SUCCESS status: {OperationToSuccessMilliseconds / 1000:F3} s");
         lines.Add($"Outside build pipeline (includes IIS, history and other unclassified work): {OutsideBuildMilliseconds / 1000:F3} s");
         lines.Add("IIS stage durations (journal observations; separate from Build TOTAL):");

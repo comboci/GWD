@@ -80,7 +80,7 @@ public sealed partial class DeploymentService
     }
 
     private async Task<StandardDotNetResult> RunStandardDotNetAsync(DeploymentProfile selected, string? output,
-        StandardDotNetOptions options, CancellationToken ct)
+        StandardDotNetOptions options, CancellationToken ct, bool checkoutLeaseHeld = false)
     {
         var publish = output is not null;
         ct.ThrowIfCancellationRequested();
@@ -117,7 +117,7 @@ public sealed partial class DeploymentService
             _sourceInventoryPrefetch.Cancel();
             // The same checkout lease as the existing GUI build; no source
             // mirror, complete source fingerprint or environment/installer scan.
-            using var lease = AcquireDirectCheckoutLease(profile);
+            using var lease = checkoutLeaseHeld ? null : AcquireDirectCheckoutLease(profile);
             if (!GenericSourceDiscovery.IsExplicitAspNetCoreProject(project))
                 throw new IOException("Standard artifact production currently supports literal Microsoft.NET.Sdk.Web C# projects. Use the existing technology-specific workflow for other projects.");
             using var offlineNpm = profile.OfflineBuild

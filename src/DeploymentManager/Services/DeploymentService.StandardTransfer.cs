@@ -28,18 +28,93 @@ public sealed partial class DeploymentService
                 : _appData.GetBuildDependencyModes().ForBuild("Fast IIS Update")
             : "Neutral");
         using var operation = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, ct);
+        // One bounded, private receipt for the last ordinary Fast operation.
+        // Invalidate before any publish/copy, including Direct and Prepared.
+        // A crash or partial transfer cannot leave an older success reusable.
+        var prior = changedOnly ? ReadStandardFastReceipt() : null;
+        InvalidateStandardFastReceipt();
         var temporary = DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(_appData.Root, "StandardPublishTemp"));
         RequireSeparateStandardOutput(profile, temporary);
+        if (Directory.Exists(temporary)) prior = null; // interrupted scratch, never trust previous success
         using var lease = OpenStandardPublishTemp(temporary);
         StandardTransferResult? result = null;
+        StandardFastReceipt? candidate = null;
+        StandardCopyTargetLease? fastTarget = null;
+        FileStream? fastCheckout = null;
         Exception? primary = null;
         try
         {
+            StandardFastInputs? before = null;
             if (changedOnly)
-                _runner.Report("[FAST][PLAN] STANDARD_PUBLISH: pre-build input/target proof not yet established; dependency policy=" +
-                    StandardDependencyMode(effectiveOptions.DependencyMode) + ". No compiler skip claimed.");
-            await RunStandardDotNetAsync(profile, temporary, effectiveOptions, ct);
-            result = await CopyStandardIisFilesAsync(profile, temporary, prepared: false, ct, changedOnly);
+            {
+                _sourceInventoryPrefetch.Cancel();
+                fastCheckout = AcquireDirectCheckoutLease(profile);
+                fastTarget = AcquireStandardCopyTarget(profile, temporary, ct);
+                OperationPerformanceBaseline.Current?.MarkPhase("Fast pre-publish evidence");
+                before = TryCaptureStandardFastInputs(profile, effectiveOptions, ct);
+                if (before is not null && prior is not null && before.NativeValid &&
+                    prior.InputsHash == before.InputsHash && prior.CacheHash == before.CacheHash)
+                {
+                    var hosted = TryCaptureStandardFastHosted(profile, ct);
+                    if (hosted is not null && hosted.Hash == prior.HostedHash)
+                    {
+                        // Never bypass current target identity, even on a no-op.
+                        await RequireExclusivePhysicalTargetAsync(profile, ct, compareLocalVolumes: true);
+                        RequireStandardCopyTargetClear(profile.HostingRoot);
+                        var confirmed = TryCaptureStandardFastHosted(profile, ct);
+                        var finalInputs = TryCaptureStandardFastInputs(profile, effectiveOptions, ct);
+                        if (confirmed == hosted && finalInputs == before)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            candidate = prior;
+                            var trace = new BuildPerformanceTrace("Fast IIS Update", StandardDependencyMode(effectiveOptions.DependencyMode));
+                            trace.AddSkipped("dotnet build", "Verified unchanged authored inputs, SDK, native cache and hosted files.");
+                            trace.AddSkipped("dotnet publish", "Same successful transfer receipt; no publish payload retained.");
+                            trace.AddSkipped("Frontend", "No compiler or npm process invoked.");
+                            trace.AddSkipped("Copy", "Verified hosted bytes and target identity.");
+                            trace.Complete();
+                            LastPerformanceSnapshot = trace;
+                            _runner.Report("[FAST][PLAN] NO_OP: Build=0; Publish=0; npm=0; tsc=0; Vite=0; Copied=0. Runtime NOT_VERIFIED.");
+                            result = new StandardTransferResult("NOT_RUN", "NO_CHANGES", profile.HostingRoot, 0, 0, 0,
+                                UnchangedFiles: hosted.Count);
+                        }
+                    }
+                }
+                if (result is null)
+                    _runner.Report("[FAST][PLAN] STANDARD_PUBLISH: " +
+                        (before is null ? "unsupported or incomplete input coverage" :
+                         prior is null ? "no valid previous success receipt" :
+                         prior.InputsHash != before.InputsHash ? "effective inputs/toolchain changed" :
+                         !before.NativeValid || prior.CacheHash != before.CacheHash ? "native compiler cache not proven" :
+                         "hosted files or target evidence changed") +
+                        "; dependency policy=" + StandardDependencyMode(effectiveOptions.DependencyMode) +
+                        ". No compiler or MSBuild-child skip claimed.");
+            }
+            if (result is null)
+            {
+                await RunStandardDotNetAsync(profile, temporary, effectiveOptions, ct, checkoutLeaseHeld: fastCheckout is not null);
+                result = await CopyStandardIisFilesAsync(profile, temporary, prepared: false, ct, changedOnly, fastTarget);
+                if (changedOnly && result.Success && before is not null)
+                {
+                    // A normal incremental publish cannot establish provenance
+                    // for an arbitrary old bin/obj or a same-time input edit.
+                    // Seed only from empty native directories or an already
+                    // proven identical input/cache pair. Repair is separate work.
+                    var trustedStart = before.NativeEmpty || (prior is not null && before.NativeValid &&
+                        before.InputsHash == prior.InputsHash && before.CacheHash == prior.CacheHash);
+                    if (trustedStart)
+                    {
+                        var after = TryCaptureStandardFastInputs(profile, effectiveOptions, ct);
+                        var produced = TryCaptureStandardFastPayload(profile, temporary, ct);
+                        var hosted = TryCaptureStandardFastHosted(profile, ct);
+                        if (after is { NativeValid: true } && after.InputsHash == before.InputsHash &&
+                            produced is not null && hosted is not null && produced == hosted.Payload)
+                            candidate = new StandardFastReceipt(1, after.InputsHash, after.CacheHash, hosted.Hash);
+                        else _runner.Report("[FAST][EVIDENCE] Receipt not established: inputs changed, cache is incomplete, or hosted payload differs from publish.");
+                    }
+                    else _runner.Report("[FAST][EVIDENCE] Receipt not established: preexisting or changed compiler state has no validated provenance.");
+                }
+            }
         }
         catch (Exception ex) { primary = ex; throw; }
         finally
@@ -47,19 +122,32 @@ public sealed partial class DeploymentService
             // No cancellation token here: cancellation also requires cleanup.
             try
             {
-                OperationPerformanceBaseline.Current?.MarkPhase("Discard temporary publish output");
-                DeleteStandardPublishDirectory(temporary);
-                if (result is not null) result = result with { CleanupStatus = "SUCCESS" };
-                _runner.Report("[PUBLISH] Temporary output removed; no Publish archive retained.");
+                try
+                {
+                    OperationPerformanceBaseline.Current?.MarkPhase("Discard temporary publish output");
+                    DeleteStandardPublishDirectory(temporary);
+                    if (result is not null) result = result with { CleanupStatus = "SUCCESS" };
+                    _runner.Report("[PUBLISH] Temporary output removed; no Publish archive retained.");
+                }
+                catch (Exception ex)
+                {
+                    var message = "OUTPUT_CLEANUP_BLOCKED: " + SecretRedactor.Redact(ex.Message);
+                    try { _runner.Report("[PUBLISH] " + message); }
+                    catch (Exception logError) { try { InternalDiagnostics.Record(logError, "Report blocked direct publish cleanup"); } catch { } }
+                    if (primary is null && result is not null)
+                        result = result with { CleanupStatus = "BLOCKED", Error = (result.Error is null ? "" : result.Error + "; ") + message };
+                    else if (primary is null) throw;
+                }
+                // Persist only after the actual transfer/no-op and scratch
+                // cleanup have succeeded, while all operation leases are held.
+                if (primary is null && result is { Success: true } && candidate is not null &&
+                    !ct.IsCancellationRequested)
+                    TryWriteStandardFastReceipt(candidate);
             }
-            catch (Exception ex)
+            finally
             {
-                var message = "OUTPUT_CLEANUP_BLOCKED: " + SecretRedactor.Redact(ex.Message);
-                try { _runner.Report("[PUBLISH] " + message); }
-                catch (Exception logError) { try { InternalDiagnostics.Record(logError, "Report blocked direct publish cleanup"); } catch { } }
-                if (primary is null && result is not null)
-                    result = result with { CleanupStatus = "BLOCKED", Error = (result.Error is null ? "" : result.Error + "; ") + message };
-                else if (primary is null) throw;
+                try { fastTarget?.Dispose(); }
+                finally { fastCheckout?.Dispose(); }
             }
         }
         return result!;
@@ -73,6 +161,7 @@ public sealed partial class DeploymentService
         var profile = selected.SnapshotForHealth();
         RequireStandardLocalTarget(profile);
         using var operation = await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, ct);
+        InvalidateStandardFastReceipt();
         return await CopyStandardIisFilesAsync(profile, folder, prepared: true, ct);
     }
 
@@ -144,8 +233,66 @@ public sealed partial class DeploymentService
         Directory.Delete(path, recursive: true);
     }
 
+    private sealed class StandardCopyTargetLease(string target, FileStream targetLock, FileStream volumeLock) : IDisposable
+    {
+        public string Target { get; } = target;
+        public void Dispose()
+        {
+            try { volumeLock.Dispose(); }
+            finally { targetLock.Dispose(); }
+        }
+    }
+
+    private StandardCopyTargetLease AcquireStandardCopyTarget(DeploymentProfile profile, string source, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var target = profile.HostingRoot;
+        DeploymentPathSafety.RequireSeparateLocalVolumePaths(source, target);
+        DeploymentPathSafety.RequireSeparateLocalVolumePaths(_appData.Root, target);
+        foreach (var reserved in new[] { profile.SourceFolder, profile.BackupRoot, profile.ApplicationBackupRoot,
+            profile.RecoveryBackupRoot, profile.DatabaseBackupRoot, profile.WorkspaceRoot, profile.DeploymentRepositoryFolder,
+            profile.InstallerCacheFolder })
+            if (!string.IsNullOrWhiteSpace(reserved) && Path.IsPathFullyQualified(reserved))
+            {
+                DeploymentPathSafety.RequireSeparate(target, reserved);
+                if (Path.GetPathRoot(reserved) is { Length: 3 } drive && drive[1] == ':')
+                    DeploymentPathSafety.RequireSeparateLocalVolumePaths(target, reserved);
+            }
+
+
+        // Same physical leases as the previous ordinary transfer, acquired in the same order.
+        var targetLock = new FileStream(DeploymentPathSafety.Normalize(target + ".gwd.lock"),
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        FileStream? volumeLock = null;
+        try
+        {
+            var volume = Path.GetPathRoot(target)!;
+            volumeLock = new FileStream(DeploymentPathSafety.Normalize(Path.Combine(volume, ".gwd-content.lock")),
+                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            RequireStandardCopyTargetClear(target);
+            return new StandardCopyTargetLease(target, targetLock, volumeLock);
+        }
+        catch
+        {
+            try { volumeLock?.Dispose(); }
+            finally { targetLock.Dispose(); }
+            throw;
+        }
+    }
+
+    private static void RequireStandardCopyTargetClear(string target)
+    {
+        var volume = Path.GetPathRoot(target)!;
+        if (SourceMetadata.OptionalFile(Path.Combine(volume, ".gwd-content.unresolved")) ||
+            HasIncompletePayload(target))
+            throw new IOException("An unresolved legacy deployment exists. Review it before direct copying.");
+        for (var ancestor = target; !string.IsNullOrEmpty(Path.GetDirectoryName(ancestor)); ancestor = Path.GetDirectoryName(ancestor)!)
+            if (SourceMetadata.OptionalFile(ancestor + ".gwd.unresolved"))
+                throw new IOException("An unresolved IIS target exists. Review it before direct copying.");
+    }
+
     private async Task<StandardTransferResult> CopyStandardIisFilesAsync(DeploymentProfile profile, string folder,
-        bool prepared, CancellationToken ct, bool changedOnly = false)
+        bool prepared, CancellationToken ct, bool changedOnly = false, StandardCopyTargetLease? heldTargetLease = null)
     {
         var publishStatus = prepared ? "NOT_RUN" : "SUCCESS";
         int copied = 0, preserved = 0, unchanged = 0;
@@ -159,31 +306,11 @@ public sealed partial class DeploymentService
             if (HasIncompletePayload(source) ||
                 SourceMetadata.OptionalFile(Path.Combine(source, TechnologyPackageOnlyMarker)))
                 throw new IOException("The selected input is incomplete or package-only, not a ready IIS publish.");
-            DeploymentPathSafety.RequireSeparateLocalVolumePaths(source, target);
-            DeploymentPathSafety.RequireSeparateLocalVolumePaths(_appData.Root, target);
-            foreach (var reserved in new[] { profile.SourceFolder, profile.BackupRoot, profile.ApplicationBackupRoot,
-                profile.RecoveryBackupRoot, profile.DatabaseBackupRoot, profile.WorkspaceRoot, profile.DeploymentRepositoryFolder,
-                profile.InstallerCacheFolder })
-                if (!string.IsNullOrWhiteSpace(reserved) && Path.IsPathFullyQualified(reserved))
-                {
-                    DeploymentPathSafety.RequireSeparate(target, reserved);
-                    if (Path.GetPathRoot(reserved) is { Length: 3 } drive && drive[1] == ':')
-                        DeploymentPathSafety.RequireSeparateLocalVolumePaths(target, reserved);
-                }
-
-            // Participate in the legacy physical destination leases, without
-            // creating a deployment journal or starting an IIS mutation attempt.
-            using var targetLease = new FileStream(DeploymentPathSafety.Normalize(target + ".gwd.lock"),
-                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            var volume = Path.GetPathRoot(target)!;
-            using var volumeLease = new FileStream(DeploymentPathSafety.Normalize(Path.Combine(volume, ".gwd-content.lock")),
-                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            if (SourceMetadata.OptionalFile(Path.Combine(volume, ".gwd-content.unresolved")) ||
-                HasIncompletePayload(target))
-                throw new IOException("An unresolved legacy deployment exists. Review it before direct copying.");
-            for (var ancestor = target; !string.IsNullOrEmpty(Path.GetDirectoryName(ancestor)); ancestor = Path.GetDirectoryName(ancestor)!)
-                if (SourceMetadata.OptionalFile(ancestor + ".gwd.unresolved"))
-                    throw new IOException("An unresolved IIS target exists. Review it before direct copying.");
+            using var targetLease = heldTargetLease is null ? AcquireStandardCopyTarget(profile, source, ct) : null;
+            // A Fast lease spans planning, publish, transfer and receipt commit.
+            if (heldTargetLease is not null && !PathsEqual(heldTargetLease.Target, target))
+                throw new IOException("Standard copy target lease does not match the selected hosting folder.");
+            RequireStandardCopyTargetClear(target);
 
             // One read-only IIS virtual-directory inventory, no state queries,
             // binding/port/SQL scans, provisioning, stop, start or recycle.

@@ -1,0 +1,437 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Xml.Linq;
+using GenericWeb.DeploymentManager.Models;
+
+namespace GenericWeb.DeploymentManager.Services;
+
+public sealed partial class DeploymentService
+{
+    // Stage 2 deliberately admits only a closed, literal SDK project graph.
+    // Unknown imports, packages, custom targets, SDK resolvers and frontend
+    // ownership are not silently assumed to be independent. No Git/SDK/npm
+    // process is needed to evaluate this restricted proof.
+    private sealed record StandardFastReceipt(int Schema, string InputsHash, string CacheHash, string HostedHash);
+    private sealed record StandardFastInputs(string InputsHash, string CacheHash, bool NativeEmpty, bool NativeValid);
+    private sealed record StandardFastPayload(string Hash, int Count);
+    private sealed record StandardFastHosted(string Hash, int Count, StandardFastPayload Payload);
+    private sealed record StandardFastEntry(string Path, string Hash);
+    private const int StandardFastMaxFiles = 100_000;
+    private const long StandardFastMaxBytes = 8L * 1024 * 1024 * 1024;
+    private static readonly HashSet<string> StandardFastLiteralProperties = new(StringComparer.Ordinal)
+    {
+        "TargetFramework", "Nullable", "ImplicitUsings", "AssemblyName", "RootNamespace",
+        "Version", "VersionPrefix", "VersionSuffix", "AssemblyVersion", "FileVersion",
+        "InformationalVersion", "Company", "Product", "Description", "Authors",
+        "TreatWarningsAsErrors", "WarningsAsErrors", "NoWarn", "LangVersion",
+        "GenerateDocumentationFile", "Deterministic", "Optimize", "DebugType",
+        "DebugSymbols", "AllowUnsafeBlocks", "CheckForOverflowUnderflow"
+    };
+    private static readonly HashSet<string> StandardFastExternalNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git", "Directory.Build.props", "Directory.Build.targets", "Directory.Build.rsp",
+        "Directory.Packages.props", "MSBuild.rsp", "global.json", "NuGet.Config", ".editorconfig",
+        ".globalconfig"
+    };
+
+    private string StandardFastReceiptPath => DeploymentPathSafety.Normalize(Path.Combine(_appData.Root, "StandardFastEvidence.v1.json"));
+    private static string StandardFastDigest<T>(T value) => Convert.ToHexString(SHA256.HashData(
+        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value))));
+
+    private StandardFastReceipt? ReadStandardFastReceipt()
+    {
+        try
+        {
+            var path = StandardFastReceiptPath;
+            if (!SourceMetadata.OptionalFile(path)) return null;
+            var receipt = JsonSerializer.Deserialize<StandardFastReceipt>(SourceMetadata.ReadText(path, 4096));
+            static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+            return receipt is { Schema: 1 } && Digest(receipt.InputsHash) &&
+                Digest(receipt.CacheHash) && Digest(receipt.HostedHash) ? receipt : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        { _runner.Report("[FAST][EVIDENCE] Unreadable/invalid prior metadata; no reuse."); return null; }
+    }
+
+    private void InvalidateStandardFastReceipt()
+    {
+        var path = StandardFastReceiptPath;
+        // A failed invalidation is a hard safety error, not permission to
+        // change destination files while an old success receipt remains.
+        if (SourceMetadata.OptionalFile(path)) File.Delete(path);
+    }
+
+    private void TryWriteStandardFastReceipt(StandardFastReceipt receipt)
+    {
+        string? temp = null;
+        bool owned = false;
+        try
+        {
+            var path = StandardFastReceiptPath;
+            temp = DeploymentPathSafety.Normalize(path + "." + Guid.NewGuid().ToString("N") + ".tmp");
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                owned = true;
+                JsonSerializer.Serialize(stream, receipt);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: false);
+            owned = false;
+            _runner.Report("[FAST][EVIDENCE] Success metadata committed; no publish payload retained.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        { _runner.Report("[FAST][EVIDENCE] Receipt not committed: " + SecretRedactor.Redact(ex.Message)); }
+        finally
+        {
+            if (owned && temp is not null)
+                try { File.Delete(temp); }
+                catch (Exception ex) { _runner.Report("[FAST][EVIDENCE] Temporary metadata cleanup blocked: " + SecretRedactor.Redact(ex.Message)); }
+        }
+    }
+
+    private static bool StandardFastExists(string path)
+    {
+        try { _ = File.GetAttributes(path); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    // Reject links rather than following them, and prune only positively
+    // identified native project cache directories or protected target data.
+    private static IEnumerable<string> StandardFastFiles(string root, Func<string, bool>? exclude, CancellationToken ct)
+    {
+        root = DeploymentPathSafety.Normalize(root);
+        if (!Directory.Exists(root)) yield break;
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.TryPop(out var dir))
+        {
+            ct.ThrowIfCancellationRequested();
+            foreach (var item in Directory.EnumerateFileSystemEntries(dir))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (exclude?.Invoke(item) == true) continue;
+                var attributes = File.GetAttributes(item);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Linked or aliased input prevents Fast proof.");
+                if ((attributes & FileAttributes.Directory) != 0) pending.Push(item);
+                else yield return item;
+            }
+        }
+    }
+
+    private static StandardFastPayload StandardFastHashFiles(string root, IEnumerable<string> paths, CancellationToken ct)
+    {
+        var entries = new List<StandardFastEntry>();
+        long total = 0;
+        foreach (var path in paths)
+        {
+            ct.ThrowIfCancellationRequested();
+            var file = new FileInfo(DeploymentPathSafety.Normalize(path));
+            var length = file.Length;
+            var ticks = file.LastWriteTimeUtc.Ticks;
+            if (entries.Count >= StandardFastMaxFiles || length > StandardFastMaxBytes - total)
+                throw new IOException("Fast evidence exceeds the bounded scan budget.");
+            total += length;
+            var digest = WorkspaceSynchronizer.Hash(file.FullName, ct);
+            file.Refresh();
+            if (!file.Exists || file.Length != length || file.LastWriteTimeUtc.Ticks != ticks)
+                throw new IOException("Input changed during Fast evidence capture.");
+            entries.Add(new(Path.GetRelativePath(root, path).Replace('\\', '/'), digest));
+        }
+        // Names and bytes, not timestamps: same-size, same-time ZIP edits
+        // and removed/renamed files cannot compare equal.
+        return new(StandardFastDigest(entries.OrderBy(x => x.Path, StringComparer.Ordinal).ToArray()), entries.Count);
+    }
+
+    private static void StandardFastRequireLiteral(string value)
+    {
+        if (value.IndexOfAny(new[] { '$', '@', '%', '*', '?' }) >= 0)
+            throw new IOException("Nonliteral MSBuild expression prevents Fast proof.");
+    }
+
+    private static string[] StandardFastProjects(string root, string startup, CancellationToken ct)
+    {
+        var pending = new Queue<string>();
+        var projects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        pending.Enqueue(startup);
+        while (pending.TryDequeue(out var project))
+        {
+            ct.ThrowIfCancellationRequested();
+            project = DeploymentPathSafety.Normalize(project);
+            if (!DeploymentPathSafety.Contains(root, project) ||
+                !project.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || !SourceMetadata.OptionalFile(project))
+                throw new IOException("External or unsupported ProjectReference prevents Fast proof.");
+            if (!projects.Add(project)) continue;
+            if (projects.Count > 64) throw new IOException("Fast project graph exceeds its bounded scope.");
+            var xml = XDocument.Parse(SourceMetadata.ReadText(project, 1024 * 1024));
+            var element = xml.Root ?? throw new IOException("Project XML is missing its root.");
+            var sdk = (string?)element.Attribute("Sdk");
+            if (element.Name != "Project" || element.Attributes().Count() != 1 ||
+                (project == startup ? sdk != "Microsoft.NET.Sdk.Web" : sdk != "Microsoft.NET.Sdk"))
+                throw new IOException("Only literal SDK Web/Library projects qualify for Fast no-op.");
+            var frameworks = 0;
+            foreach (var group in element.Elements())
+            {
+                if (group.HasAttributes) throw new IOException("Conditional/custom MSBuild group prevents Fast proof.");
+                if (group.Name == "PropertyGroup")
+                {
+                    foreach (var property in group.Elements())
+                    {
+                        if (property.HasAttributes || property.HasElements ||
+                            !StandardFastLiteralProperties.Contains(property.Name.LocalName) || property.Name.Namespace != XNamespace.None)
+                            throw new IOException("Unsupported MSBuild property prevents Fast proof.");
+                        StandardFastRequireLiteral(property.Value);
+                        if (property.Name == "TargetFramework")
+                        {
+                            frameworks++;
+                            if (!System.Text.RegularExpressions.Regex.IsMatch(property.Value.Trim(), @"\Anet(?:[89]|1[0-9])\.0\z"))
+                                throw new IOException("Unsupported target framework for Fast no-op.");
+                        }
+                    }
+                }
+                else if (group.Name == "ItemGroup")
+                {
+                    foreach (var item in group.Elements())
+                    {
+                        var include = (string?)item.Attribute("Include");
+                        if (item.Name != "ProjectReference" || item.Attributes().Count() != 1 ||
+                            item.HasElements || string.IsNullOrWhiteSpace(include))
+                            throw new IOException("Package, custom content, analyzer or other item requires standard Publish.");
+                        StandardFastRequireLiteral(include);
+                        if (Path.IsPathRooted(include) || include.Contains(';') || include.Contains(':'))
+                            throw new IOException("Nonlocal ProjectReference prevents Fast proof.");
+                        pending.Enqueue(Path.GetFullPath(include, Path.GetDirectoryName(project)!));
+                    }
+                }
+                else throw new IOException("Custom Target/Import/Choose prevents Fast proof.");
+            }
+            if (frameworks != 1) throw new IOException("A single literal TargetFramework is required for Fast proof.");
+        }
+        return projects.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static void StandardFastCheckGlobalJson(string path)
+    {
+        using var doc = JsonDocument.Parse(SourceMetadata.ReadText(path, 128 * 1024),
+            new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            throw new IOException("Unsupported global.json.");
+        foreach (var property in doc.RootElement.EnumerateObject())
+        {
+            if (property.Name != "sdk" || property.Value.ValueKind != JsonValueKind.Object ||
+                property.Value.EnumerateObject().Any(x => x.Name is not ("version" or "rollForward" or "allowPrerelease")))
+                throw new IOException("External/custom SDK resolution prevents Fast proof.");
+        }
+    }
+
+    private static bool StandardFastHasPackageAssets(string path)
+    {
+        using var doc = JsonDocument.Parse(SourceMetadata.ReadText(path, 8 * 1024 * 1024));
+        if (!doc.RootElement.TryGetProperty("libraries", out var libraries) || libraries.ValueKind != JsonValueKind.Object)
+            return true;
+        return libraries.EnumerateObject().Any(x => !x.Value.TryGetProperty("type", out var type) ||
+            type.GetString() != "project");
+    }
+
+    private StandardFastInputs? TryCaptureStandardFastInputs(DeploymentProfile profile, StandardDotNetOptions options, CancellationToken ct)
+    {
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var settings = _appData.GetSettings();
+            if (settings.IsReadOnlyFallback) throw new IOException("Unreadable settings prevent Fast proof.");
+            if (_iisAttempt is { IsDisposed: false } || profile.RequiresNode ||
+                options.RuntimeIdentifier is not null || options.SelfContained == true)
+                throw new IOException("Frontend, custom runtime or active deployment requires standard Publish.");
+            var configuration = options.Configuration ?? "Release";
+            if (configuration is not ("Debug" or "Release"))
+                throw new IOException("Invalid configuration.");
+            var mode = StandardDependencyMode(options.DependencyMode);
+            var framework = options.TargetFramework is { } tfm ? StandardSdkIdentifier(tfm, "target framework") : null;
+            var root = DeploymentPathSafety.RequireExclusiveLocalTarget(profile.SourceFolder);
+            var project = DeploymentPathSafety.Normalize(profile.ApiProjectPath);
+            var projects = StandardFastProjects(root, project, ct);
+            var projectDirs = projects.Select(x => Path.GetDirectoryName(x)!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (projects.Length != projectDirs.Length) throw new IOException("Multiple projects in one directory prevent Fast proof.");
+            var native = projectDirs.SelectMany(x => new[] { Path.Combine(x, "bin"), Path.Combine(x, "obj") })
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var dir in projectDirs.Append(root).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                for (var parent = Directory.GetParent(dir); parent is not null; parent = parent.Parent)
+                {
+                    if (DeploymentPathSafety.Contains(root, parent.FullName)) continue;
+                    foreach (var name in StandardFastExternalNames)
+                        if (StandardFastExists(Path.Combine(parent.FullName, name)))
+                            throw new IOException("Ancestor build configuration/source control is outside the covered source root.");
+                }
+            }
+            var sourceFiles = StandardFastFiles(root, path =>
+            {
+                if (Path.GetFileName(path).Equals(".git", StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Source-control stamping is not covered; no Git probe is performed.");
+                return native.Contains(path);
+            }, ct).ToArray();
+            foreach (var file in sourceFiles)
+            {
+                var name = Path.GetFileName(file);
+                var extension = Path.GetExtension(file);
+                if (name.Equals("package.json", StringComparison.OrdinalIgnoreCase) ||
+                    new[] { ".props", ".targets", ".rsp", ".proj", ".fsproj", ".vbproj", ".pubxml", ".user" }.Contains(extension, StringComparer.OrdinalIgnoreCase))
+                    throw new IOException("Unqualified build metadata or frontend requires standard Publish.");
+                if (name.Equals("global.json", StringComparison.OrdinalIgnoreCase)) StandardFastCheckGlobalJson(file);
+            }
+            // Only Markdown outside every covered project directory can be
+            // ignored in this literal graph (no imports, custom items or
+            // generators). Markdown inside a project is an ordinary input.
+            var source = StandardFastHashFiles(root, sourceFiles.Where(file =>
+                !Path.GetExtension(file).Equals(".md", StringComparison.OrdinalIgnoreCase) ||
+                projectDirs.Any(dir => DeploymentPathSafety.Contains(dir, file))), ct);
+            var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+                .Select(x => new { Name = x.Key.ToString() ?? "", Value = x.Value?.ToString() })
+                .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+            // The SDK imports some machine/user hooks by convention. Refuse
+            // externally redirected tool/build paths instead of claiming proof.
+            var overrides = new[] { "MSBUILD", "DOTNET_MSBUILD", "CUSTOMBEFORE", "CUSTOMAFTER",
+                "DIRECTORYBUILD", "DIRECTORYPACKAGES", "BASEINTERMEDIATEOUTPUTPATH", "INTERMEDIATEOUTPUTPATH",
+                "OUTPUTPATH", "BASEOUTPUTPATH", "ARTIFACTSPATH", "USEARTIFACTSOUTPUT", "PUBLISHDIR",
+                "ROSLYN", "CSCTOOL", "VBCS", "RESTORE", "NUGET_PLUGIN", "NUGET_CREDENTIALPROVIDERS",
+                "NUGET_PACKAGES", "NUGET_FALLBACK", "NUGET_HTTP_CACHE", "NUGET_SCRATCH",
+                "FRAMEWORKPATHOVERRIDE", "TARGETFRAMEWORKROOTPATH", "TARGETINGPACKROOT",
+                "NETCORESKDIR", "NETCORESDK", "IMPORTDIRECTORY", "IMPORTUSERLOCATIONS",
+                "DOTNET_CLI_HOME", "DOTNET_ROOT", "DOTNET_HOST_PATH", "DOTNET_STARTUP_HOOKS",
+                "DOTNET_ADDITIONAL_DEPS", "DOTNET_SHARED_STORE", "DOTNETSDK_WORKLOAD" };
+            if (env.Any(x => !string.IsNullOrWhiteSpace(x.Value) &&
+                overrides.Any(prefix => x.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))))
+                throw new IOException("External MSBuild/SDK environment override prevents Fast proof.");
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrWhiteSpace(local) || string.IsNullOrWhiteSpace(user))
+                throw new IOException("User tool configuration root is unavailable.");
+            foreach (var hooks in new[] { Path.Combine(local, "Microsoft", "MSBuild"),
+                Path.Combine(user, ".dotnet", "sdk-resolvers"), Path.Combine(user, ".dotnet", "tools", ".store") })
+                if (StandardFastExists(hooks))
+                    throw new IOException("External user build hooks are outside the covered SDK.");
+            var dotnet = EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
+            if (!Path.IsPathFullyQualified(dotnet) || !SourceMetadata.OptionalFile(dotnet))
+                throw new IOException("A fixed absolute .NET installation is required for Fast proof.");
+            var sdkRoot = DeploymentPathSafety.RequireExclusiveLocalTarget(Path.GetDirectoryName(dotnet)!);
+            if (!Directory.Exists(Path.Combine(sdkRoot, "sdk")) || !Directory.Exists(Path.Combine(sdkRoot, "packs")))
+                throw new IOException("The .NET SDK/packs installation is incomplete.");
+            // Strong byte proof, no version subprocess or installer inventory.
+            // Bounded but potentially costly on multiple installed SDKs.
+            var toolchain = StandardFastHashFiles(sdkRoot, StandardFastFiles(sdkRoot, null, ct), ct);
+            var configRoots = new[] {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NuGet"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "NuGet", "Config"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NuGet", "Config")
+            }.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var configProof = new List<object>();
+            foreach (var dir in configRoots)
+            {
+                if (!Path.IsPathFullyQualified(dir)) throw new IOException("NuGet config root is unavailable.");
+                if (StandardFastExists(dir))
+                    configProof.Add(new { Path = dir, Digest = StandardFastHashFiles(dir, StandardFastFiles(dir, null, ct), ct) });
+                else configProof.Add(new { Path = dir, Missing = true });
+            }
+            var offline = GetOfflinePaths(profile);
+            if (mode != "Neutral")
+            {
+                var path = DeploymentPathSafety.Normalize(offline.Config);
+                configProof.Add(new { Path = path, Hash = SourceMetadata.OptionalFile(path) ? WorkspaceSynchronizer.Hash(path, ct) : "MISSING" });
+            }
+            var scope = StandardFastDigest(new
+            {
+                Schema = 1, root, project, mode, configuration, framework, options.RuntimeIdentifier, options.SelfContained,
+                profile.ApplicationName, profile.HostingRoot, profile.TargetMode, profile.TargetHost,
+                profile.SiteName, profile.AppPoolName, profile.IisSiteSelection, profile.DeploymentLayout,
+                profile.HttpPort, profile.HostHeader, profile.IisBindingIp, profile.IisAuthenticationMode,
+                profile.PreserveProductionFiles, profile.PreserveProductionDirectories,
+                profile.DeploymentRoot, profile.PersistentDataRoot, profile.DatabaseMode,
+                profile.DatabaseFilePath, profile.DatabaseCreationDirectory, profile.DataProtectionKeyRingPath,
+                profile.DeploymentRepositoryFolder, profile.InstallerCacheFolder, profile.WorkspaceRoot,
+                profile.BackupRoot, profile.ApplicationBackupRoot, profile.RecoveryBackupRoot, profile.DatabaseBackupRoot,
+                source, toolchain, configProof, Environment = env, Os = Environment.OSVersion.VersionString,
+                Architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture,
+                Manager = typeof(DeploymentService).Assembly.GetName().Version?.ToString()
+            });
+            var nativeFiles = new List<string>();
+            var valid = true;
+            foreach (var dir in native.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+            {
+                var list = StandardFastFiles(dir, null, ct).ToArray();
+                valid &= list.Length > 0;
+                nativeFiles.AddRange(list);
+            }
+            foreach (var dir in projectDirs)
+            {
+                var assets = Path.Combine(dir, "obj", "project.assets.json");
+                valid &= SourceMetadata.OptionalFile(assets) && !StandardFastHasPackageAssets(assets);
+            }
+            var cache = StandardFastHashFiles(root, nativeFiles, ct);
+            return new(scope, cache.Hash, nativeFiles.Count == 0, valid);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or
+            System.Xml.XmlException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            _runner.Report("[FAST][EVIDENCE] Input proof unavailable: " + SecretRedactor.Redact(ex.Message));
+            return null;
+        }
+    }
+
+    private static bool StandardFastExcludedTarget(DeploymentProfile profile, string root, string file)
+    {
+        var relative = Path.GetRelativePath(root, file);
+        var target = DeploymentPathSafety.RelativeFile(profile.HostingRoot, relative);
+        return MinimalMetadata(relative) || relative.Equals("gwd-release-integrity.json", StringComparison.OrdinalIgnoreCase) ||
+            relative.Equals("web.config", StringComparison.OrdinalIgnoreCase) ||
+            relative.Equals("app_offline.htm", StringComparison.OrdinalIgnoreCase) ||
+            MinimalProtected(profile, relative) || MinimalMutableConfiguration(profile, relative) ||
+            DirectConfiguredData(profile, target);
+    }
+
+    private StandardFastPayload? TryCaptureStandardFastPayload(DeploymentProfile profile, string root, CancellationToken ct)
+    {
+        try
+        {
+            return StandardFastHashFiles(root,
+                StandardFastFiles(root, path => StandardFastExcludedTarget(profile, root, path), ct), ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        { _runner.Report("[FAST][EVIDENCE] Payload proof unavailable: " + SecretRedactor.Redact(ex.Message)); return null; }
+    }
+
+    private StandardFastHosted? TryCaptureStandardFastHosted(DeploymentProfile profile, CancellationToken ct)
+    {
+        try
+        {
+            var root = profile.HostingRoot;
+            RequireStandardCopyTargetClear(root);
+            if (StandardFastExists(Path.Combine(root, "app_offline.htm")))
+                throw new IOException("Hosted application has an offline marker.");
+            var app = PublishedWebApplication.Inspect(root, inspectTree: false);
+            var payload = TryCaptureStandardFastPayload(profile, root, ct);
+            if (payload is null || payload.Count == 0) return null;
+            var webConfig = WorkspaceSynchronizer.Hash(DeploymentPathSafety.RelativeFile(root, "web.config"), ct);
+            // Existing environment configuration is never overwritten by the
+            // planner. Track its actual bytes, separately from publish output.
+            var config = new List<StandardFastEntry>();
+            foreach (var name in new[] { "appsettings.json", "appsettings.Production.json" }
+                .Concat(profile.PreserveProductionFiles ?? []).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var path = DeploymentPathSafety.RelativeFile(root, name);
+                // Only configuration text, not protected user DB/key files.
+                if (!Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase) ||
+                    MinimalProtected(profile, name) || DirectConfiguredData(profile, path)) continue;
+                if (SourceMetadata.OptionalFile(path)) config.Add(new(name, WorkspaceSynchronizer.Hash(path, ct)));
+                else config.Add(new(name, "MISSING"));
+            }
+            var hash = StandardFastDigest(new { app, payload, webConfig,
+                Config = config.OrderBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToArray() });
+            return new(hash, payload.Count, payload);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or System.Xml.XmlException or ArgumentException)
+        { _runner.Report("[FAST][EVIDENCE] Hosted proof unavailable: " + SecretRedactor.Redact(ex.Message)); return null; }
+    }
+}

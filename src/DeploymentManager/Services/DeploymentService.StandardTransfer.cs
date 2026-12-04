@@ -4,9 +4,10 @@ using GenericWeb.DeploymentManager.Models;
 namespace GenericWeb.DeploymentManager.Services;
 
 public sealed record StandardTransferResult(string PublishStatus, string TransferStatus, string TargetPath,
-    int CopiedFiles, int PreservedFiles, long Bytes, string? Error = null, string CleanupStatus = "NOT_APPLICABLE")
+    int CopiedFiles, int PreservedFiles, long Bytes, string? Error = null, string CleanupStatus = "NOT_APPLICABLE",
+    int UnchangedFiles = 0)
 {
-    public bool Success => TransferStatus == "SUCCESS" && CleanupStatus != "BLOCKED";
+    public bool Success => (TransferStatus is "SUCCESS" or "NO_CHANGES") && CleanupStatus != "BLOCKED";
 }
 
 public sealed partial class DeploymentService
@@ -14,7 +15,7 @@ public sealed partial class DeploymentService
     // One ordinary publish, one copy, then discard the temporary output even
     // on failure/cancellation. There is deliberately no persistent retry copy.
     public async Task<StandardTransferResult> DirectIisPublishAsync(DeploymentProfile selected,
-        StandardDotNetOptions? options = null, CancellationToken ct = default)
+        StandardDotNetOptions? options = null, CancellationToken ct = default, bool changedOnly = false)
     {
         var profile = selected.SnapshotForHealth();
         RequireStandardLocalTarget(profile);
@@ -27,7 +28,7 @@ public sealed partial class DeploymentService
         try
         {
             await RunStandardDotNetAsync(profile, temporary, options ?? new(), ct);
-            result = await CopyStandardIisFilesAsync(profile, temporary, "SUCCESS", ct);
+            result = await CopyStandardIisFilesAsync(profile, temporary, "SUCCESS", ct, changedOnly);
         }
         catch (Exception ex) { primary = ex; throw; }
         finally
@@ -133,9 +134,9 @@ public sealed partial class DeploymentService
     }
 
     private async Task<StandardTransferResult> CopyStandardIisFilesAsync(DeploymentProfile profile, string folder,
-        string publishStatus, CancellationToken ct)
+        string publishStatus, CancellationToken ct, bool changedOnly = false)
     {
-        int copied = 0, preserved = 0;
+        int copied = 0, preserved = 0, unchanged = 0;
         long bytes = 0;
         var target = profile.HostingRoot;
         try
@@ -208,7 +209,9 @@ public sealed partial class DeploymentService
             if (!files.Any(f => f.Relative.Equals(application.ApplicationBinary, StringComparison.OrdinalIgnoreCase)))
                 throw new IOException("The startup application file is excluded by the configured data protection policy.");
 
-            OperationPerformanceBaseline.Current?.MarkPhase("Copy / overwrite");
+            OperationPerformanceBaseline.Current?.MarkPhase(changedOnly ? "Compare and copy changes" : "Copy / overwrite");
+            var incomingBuffer = changedOnly ? new byte[65536] : Array.Empty<byte>();
+            var hostedBuffer = changedOnly ? new byte[incomingBuffer.Length] : Array.Empty<byte>();
             // Copy assets before the HTML entrypoint. This is not a globally
             // atomic release switch; runtime verification remains independent.
             foreach (var file in files.OrderBy(f => f.Relative.EndsWith("index.html", StringComparison.OrdinalIgnoreCase) ? 1 : 0))
@@ -225,6 +228,8 @@ public sealed partial class DeploymentService
                     file.Relative.Equals("web.config", StringComparison.OrdinalIgnoreCase);
                 if (preserveExisting && ExistsRegularFile(destination))
                 { preserved++; continue; }
+                if (changedOnly && await MatchesHostedBytesAsync(input, destination, incomingBuffer, hostedBuffer, ct))
+                { unchanged++; continue; }
                 var temporary = DeploymentPathSafety.Normalize(destination + ".gwd-copy-" + Guid.NewGuid().ToString("N") + ".tmp");
                 var ownedTemporary = false;
                 try
@@ -250,15 +255,40 @@ public sealed partial class DeploymentService
                     if (ownedTemporary && SourceMetadata.OptionalFile(temporary)) File.Delete(temporary);
                 }
             }
-            _runner.Report($"[COPY] SUCCESS: {copied} file(s), {bytes} bytes, {preserved} protected/metadata file(s) skipped. Runtime NOT_VERIFIED.");
-            return new(publishStatus, "SUCCESS", target, copied, preserved, bytes);
+            var outcome = changedOnly && copied == 0 ? "NO_CHANGES" : "SUCCESS";
+            _runner.Report($"[COPY] {outcome}: {copied} file(s), {bytes} bytes, {unchanged} identical, {preserved} protected/metadata file(s) skipped. Runtime NOT_VERIFIED.");
+            return new(publishStatus, outcome, target, copied, preserved, bytes, UnchangedFiles: unchanged);
         }
         catch (Exception ex)
         {
             var status = copied > 0 ? "PARTIAL" : ex is OperationCanceledException ? "CANCELLED" : "FAILED";
             var error = SecretRedactor.Redact(ex.Message);
             _runner.Report($"[COPY] {status}: {copied} file(s) copied; {error}. No rollback, IIS restart or automatic re-publish.");
-            return new(publishStatus, status, target, copied, preserved, bytes, error);
+            return new(publishStatus, status, target, copied, preserved, bytes, error, UnchangedFiles: unchanged);
+        }
+    }
+
+    private static async Task<bool> MatchesHostedBytesAsync(string input, string destination,
+        byte[] incoming, byte[] hosted, CancellationToken ct)
+    {
+        FileStream existing;
+        try { existing = new FileStream(destination, FileMode.Open, FileAccess.Read, FileShare.Read); }
+        catch (FileNotFoundException) { return false; }
+        using (existing)
+        using (var source = new FileStream(input, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            if (source.Length != existing.Length) return false;
+            long remaining = source.Length;
+            while (remaining > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                int count = (int)Math.Min(remaining, incoming.Length);
+                await source.ReadExactlyAsync(incoming.AsMemory(0, count), ct);
+                await existing.ReadExactlyAsync(hosted.AsMemory(0, count), ct);
+                if (!incoming.AsSpan(0, count).SequenceEqual(hosted.AsSpan(0, count))) return false;
+                remaining -= count;
+            }
+            return true;
         }
     }
 

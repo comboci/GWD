@@ -23,7 +23,12 @@ public sealed partial class WizardForm
         if (_pageIndex == 0 && !EnsureNavigationSourceReadiness()) return;
         if (_pageIndex != 7) ShowPage(7);
         await RunStandardFolderPublishAsync(NormalizeDependencyMode(_profile.DependencyResolutionMode),
-            _profile.BuildMode == "Prepared IIS Publish" ? "prepared" : "direct");
+            _profile.BuildMode switch
+            {
+                "Prepared IIS Publish" => "prepared",
+                "Fast IIS Update" => "fast",
+                _ => "direct"
+            });
     }
 
     private void AddStandardFolderPublishMenu(ToolStripMenuItem projectMenu)
@@ -63,7 +68,8 @@ public sealed partial class WizardForm
         {
             try { RequireSavedProjectProfile(); }
             catch (Exception ex) { NotifyUi(UiNoticeKind.Error, SecretRedactor.Redact(ex.Message)); return; }
-            if (MessageBox.Show(this, "Copy / overwrite application files in the saved IIS folder?\r\n\r\n" +
+            if (MessageBox.Show(this, (action == "fast" ? "Copy only new or changed files to the saved IIS folder?" :
+                "Copy / overwrite application files in the saved IIS folder?") + "\r\n\r\n" +
                 _profile.HostingRoot + "\r\n\r\nProtected data and unknown files are preserved. No IIS restart or SQL operation. Temporary publish output will be deleted even on failure.",
                 "Direct file transfer", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         }
@@ -109,14 +115,14 @@ public sealed partial class WizardForm
             }
             else
             {
-                var result = await Task.Run(() => action == "direct"
-                    ? _deployment.DirectIisPublishAsync(selected, new StandardDotNetOptions(dependencyMode), request.Token)
+                var result = await Task.Run(() => action != "prepared"
+                    ? _deployment.DirectIisPublishAsync(selected, new StandardDotNetOptions(dependencyMode), request.Token, changedOnly: action == "fast")
                     : _deployment.PreparedIisCopyAsync(selected, selected.ReadyPublishFolder, request.Token));
                 baseline?.Complete(result.Success ? "SUCCESS" : result.TransferStatus + "/" + result.CleanupStatus);
                 _activity.Text = "Publish: " + result.PublishStatus + " / Copy: " + result.TransferStatus + " / Cleanup: " + result.CleanupStatus;
                 _progress.Style = ProgressBarStyle.Continuous;
                 _progress.Value = result.Success ? 100 : 0;
-                var message = _activity.Text + "\r\nCopied: " + result.CopiedFiles + "\r\nPreserved: " + result.PreservedFiles +
+                var message = _activity.Text + "\r\nCopied: " + result.CopiedFiles + "\r\nUnchanged: " + result.UnchangedFiles + "\r\nPreserved: " + result.PreservedFiles +
                     "\r\nRuntime: NOT_VERIFIED" + (result.Error is null ? "" : "\r\n\r\n" + result.Error);
                 AppendLog("[COPY] " + message);
                 _reviewView?.ShowStatus(_activity.Text + " — Runtime NOT_VERIFIED",

@@ -1,6 +1,6 @@
 {
-  "version": "350.0.0",
+  "version": "351.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V350 diagnostic candidate: verified profile overwrite, permanent profile deletion without archiving, Compile Only history, MSBuild performance summaries and live descendant observations. Windows acceptance pending — NOT ACCEPTED"
+  "commitNote": "V351 candidate: opt-in project-owned incremental frontend for native Compile Only and Folder Publish, with NSP Office build contract fix. Preserves V350 diagnostics. Windows acceptance pending — NOT ACCEPTED"
 }

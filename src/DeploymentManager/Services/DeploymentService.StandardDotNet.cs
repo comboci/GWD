@@ -167,6 +167,11 @@ public sealed partial class DeploymentService
                     throw new IOException("Prepared frontend ownership or input/output bytes changed before SDK invocation.");
             }
 
+            // Standard direct local operations may opt into a project's incremental
+            // contract. Unknown projects ignore the property; GWD never skips an
+            // arbitrary project target or SDK restore. Fast/IIS and isolated native
+            // publish retain their existing separately verified contracts.
+            var requestIncremental = operationTrace is null && isolatedNativePath is null && preparedFrontend is null;
             var arguments = $"{(publish ? "publish" : "build")} \"{project}\" -c {configuration}" +
                 (framework is null ? "" : $" --framework {framework}") +
                 (runtime is null ? "" : $" --runtime {runtime}") +
@@ -174,6 +179,7 @@ public sealed partial class DeploymentService
                 (output is null ? "" : $" -o \"{output}\"") +
                 (isolatedNativePath is null ? "" : $" --artifacts-path \"{isolatedNativePath}\"") +
                 (preparedFrontend is null ? "" : " -p:GwdFrontendPrepared=true") +
+                (requestIncremental ? " -p:GwdIncrementalBuild=true" : "") +
                 BuildRestoreProperties(profile) + " --verbosity minimal -clp:PerformanceSummary;DisableConsoleColor";
 
             _runner.Report("[MSBUILD] Standard console performance summary enabled; project/target/task times may overlap. No additional build.");
@@ -181,6 +187,8 @@ public sealed partial class DeploymentService
             _runner.Report(preparedFrontend is null
                 ? "[STANDARD] Frontend remains project-owned; no separate GWD npm."
                 : "[STANDARD] Verified explicit frontend preparation contract; only its build target is bypassed. Native publish item registration remains active.");
+            if (requestIncremental)
+                _runner.Report("[STANDARD] Requested project-owned incremental build; unsupported projects retain native behavior. No automatic --no-build or --no-restore.");
             _runner.Report("[STANDARD] No GWD deployment, IIS/SQL, broad cache cleaning or automatic retry.");
             if (isolatedNativePath is not null)
                 _runner.Report("[STANDARD] One native Publish with clean, operation-owned SDK intermediates; ordinary bin/obj preserved.");

@@ -66,8 +66,10 @@ public sealed partial class WizardForm
                 {
                     try
                     {
-                        // Establish required administrative/placement evidence before
-                        // spending time on compilation; retain activation recheck.
+                        // Pin the successfully opened application connection before
+                        // the placement check, so the SQL service cannot reconstruct
+                        // different transport settings or try an alternate endpoint.
+                        _profile.SqlFullDeployConnectionString = declared.ConnectionString;
                         var placement = await Task.Run(() => _sql.InspectDatabasePlacementAsync(_profile, ct), ct);
                         if (!placement.Exists)
                             failure = "Selected database is missing. Create it explicitly in SQL Database Utility before deployment.";
@@ -80,14 +82,20 @@ public sealed partial class WizardForm
                 if (failure is null)
                 {
                     ct.ThrowIfCancellationRequested();
-                    _profile.SqlFullDeployConnectionString = declared.ConnectionString;
-                    AppendLog("[PREFLIGHT] Application SQL connection and database placement verified. Build permitted.");
+                    AppendLog("[PREFLIGHT] Application SQL connection and database placement verified using the same selected connection. Build permitted.");
                     return;
                 }
             }
+            // Failed candidates must never survive into the next retry or be
+            // used to rewrite the published application's connection.
+            _profile.SqlFullDeployConnectionString = null;
             ct.ThrowIfCancellationRequested();
             AppendLog("[PREFLIGHT][SQL] " + failure);
             SetDeploymentWork("Correct SQL connection before Build");
+            // Modern SQL workflow deliberately skips environment SQL inventory.
+            // Discover locally only when the operator actually needs correction.
+            _sqlInstances = await _sql.DetectInstancesAsync(ct);
+            ct.ThrowIfCancellationRequested();
             if (!EditFullDeploySqlConnection(failure ?? "SQL connection is not configured.", ct))
             {
                 _deploymentCts?.Cancel();

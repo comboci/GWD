@@ -36,4 +36,16 @@ check(deploy.indexOf('VerifySourceSqlBeforeBuildAsync(ct)') < deploy.indexOf('Be
     recovery.includes('InspectDatabasePlacementAsync(_profile, ct)') &&
     !recovery.includes('DatabaseContract.ImportTarget(_profile, declared.ConnectionString)'),
     'SQL failure can be corrected and retried before IIS or Build; typed password rejection only');
+const strategy=read('Services/SqlConnectionStrategy.cs');
+const fullPreflight=recovery.slice(recovery.indexOf('private async Task VerifySourceSqlBeforeBuildAsync'),recovery.indexOf('private static string DescribeSqlPreflightFailure'));
+check(fullPreflight.indexOf('_profile.SqlFullDeployConnectionString = declared.ConnectionString;') > fullPreflight.indexOf('await OpenApplicationAsync();') &&
+    fullPreflight.indexOf('_profile.SqlFullDeployConnectionString = declared.ConnectionString;') < fullPreflight.indexOf('InspectDatabasePlacementAsync(_profile, ct)') &&
+    fullPreflight.lastIndexOf('_profile.SqlFullDeployConnectionString = null;') < fullPreflight.indexOf('EditFullDeploySqlConnection(failure') &&
+    fullPreflight.includes('_sqlInstances = await _sql.DetectInstancesAsync(ct)'),
+    'verified SQL candidate pinned before placement, cleared on correction; local choices discovered on demand');
+const exactOpen=strategy.slice(strategy.indexOf('private async Task<SqlConnection> OpenExactFullDeployAsync'),strategy.indexOf('internal static SqlConnectionStringBuilder Build('));
+check(exactOpen.includes('ExactFullDeployBuilder(profile, database, exact)') && exactOpen.includes('builder.Pooling = false') &&
+    !exactOpen.includes('OpenExplicitAsync') && !exactOpen.includes('_endpoints') &&
+    strategy.includes('FullDeployConnection(profile) }))));') && strategy.includes('var eligible = exact is null'),
+    'Full deployment retains exact connection options, rejects stale identity and disables fallback/reset eligibility');
 console.log('Static guards only; SQL/IIS/Windows runtime not tested.');

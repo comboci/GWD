@@ -48,7 +48,8 @@ public sealed class SqlConnectionStrategy
 
     public string Fingerprint(DeploymentProfile profile) => Convert.ToHexString(HMACSHA256.HashData(_fingerprintKey,
         Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] { profile.SqlInstance.Trim(), profile.DatabaseName.Trim(),
-            profile.UseWindowsAuthentication.ToString(), profile.SqlUserName, profile.SqlPassword, profile.SqlCredentialConfigured.ToString() }))));
+            profile.UseWindowsAuthentication.ToString(), profile.SqlUserName, profile.SqlPassword, profile.SqlCredentialConfigured.ToString(),
+            FullDeployConnection(profile) }))));
 
     public SqlVerificationState State(DeploymentProfile profile)
     {
@@ -141,8 +142,46 @@ public sealed class SqlConnectionStrategy
             || message.Contains("Integrated authentication failed", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static string? FullDeployConnection(DeploymentProfile profile) =>
+        profile.BuildMode == "Full IIS Deploy" ? profile.SqlFullDeployConnectionString : null;
+
+    // During Full IIS Deploy the application connection has already been
+    // opened successfully. All further SQL checks must use its selected
+    // endpoint, authentication and transport options, not reconstructed defaults.
+    private static SqlConnectionStringBuilder ExactFullDeployBuilder(DeploymentProfile profile, string database, string connectionString)
+    {
+        var builder = new SqlConnectionStringBuilder(connectionString);
+        if (!string.Equals(builder.DataSource, profile.SqlInstance, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(builder.InitialCatalog, profile.DatabaseName, StringComparison.OrdinalIgnoreCase) ||
+            builder.IntegratedSecurity != profile.UseWindowsAuthentication ||
+            !string.IsNullOrEmpty(builder.AttachDBFilename) || builder.UserInstance ||
+            builder.Authentication != SqlAuthenticationMethod.NotSpecified ||
+            (!builder.IntegratedSecurity && (!profile.SqlCredentialConfigured ||
+                !string.Equals(builder.UserID, profile.SqlUserName, StringComparison.Ordinal) ||
+                !string.Equals(builder.Password, profile.SqlPassword, StringComparison.Ordinal))))
+            throw new InvalidOperationException("The verified Full IIS Deploy SQL connection no longer matches the selected profile.");
+        SecretRedactor.Register(builder.Password);
+        builder.InitialCatalog = database;
+        return builder;
+    }
+
     public string BuildConnectionString(DeploymentProfile profile, string? database = null)
-        => Build(profile.SqlInstance, database ?? profile.DatabaseName, State(profile).Integrated, profile.SqlUserName, profile.SqlPassword).ConnectionString;
+        => FullDeployConnection(profile) is string exact
+            ? ExactFullDeployBuilder(profile, database ?? profile.DatabaseName, exact).ConnectionString
+            : Build(profile.SqlInstance, database ?? profile.DatabaseName, State(profile).Integrated, profile.SqlUserName, profile.SqlPassword).ConnectionString;
+
+    private async Task<SqlConnection> OpenExactFullDeployAsync(DeploymentProfile profile, string database, string exact, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var builder = ExactFullDeployBuilder(profile, database, exact);
+        builder.Pooling = false;
+        builder.ConnectTimeout = 8;
+        builder.ConnectRetryCount = 0;
+        builder.PersistSecurityInfo = false;
+        var connection = new SqlConnection(builder.ConnectionString);
+        try { await _open(connection, ct); return connection; }
+        catch { await connection.DisposeAsync(); throw; }
+    }
 
     internal static SqlConnectionStringBuilder Build(string instance, string database, bool integrated, string? user, string? password,
         string applicationName = "GenericWeb.DeploymentManager", bool pooling = true, int timeout = 8)
@@ -166,6 +205,7 @@ public sealed class SqlConnectionStrategy
         SqlVerificationState? state = null;
         var integrated = profile.UseWindowsAuthentication;
         var fallbackAttempted = false;
+        string? exact = null;
         try
         {
             // Configuration parsing can fail (for example, an imported null field).
@@ -178,19 +218,30 @@ public sealed class SqlConnectionStrategy
             var configured = profile.SqlCredentialConfigured;
             if (!integrated && !profile.SqlCredentialConfigured) throw new InvalidOperationException("SQL Authentication requires an entered or successfully configured credential; a generated suggestion is not eligible.");
             SqlConnection connection;
-            try
+            exact = FullDeployConnection(profile);
+            if (exact is not null)
             {
-                connection = await OpenExplicitAsync(instance, database, integrated, user, password, ct);
+                integrated = profile.UseWindowsAuthentication;
+                // Do not invoke endpoint discovery or authentication fallback
+                // after the exact application connection has been established.
+                connection = await OpenExactFullDeployAsync(profile, database, exact, ct);
             }
-            catch (Exception ex) when (integrated && IsIntegratedAuthenticationFailure(ex)
-                && configured && !string.IsNullOrWhiteSpace(user) && !string.IsNullOrEmpty(password))
+            else
             {
-                ct.ThrowIfCancellationRequested();
-                if (Fingerprint(profile) != state.Fingerprint) throw new OperationCanceledException("SQL configuration changed before fallback.");
-                _report("[SQL] Windows Authentication failed (Integrated authentication). Trying configured SQL Authentication fallback.");
-                fallbackAttempted = true;
-                integrated = false;
-                connection = await OpenExplicitAsync(instance, database, false, user, password, ct);
+                try
+                {
+                    connection = await OpenExplicitAsync(instance, database, integrated, user, password, ct);
+                }
+                catch (Exception ex) when (integrated && IsIntegratedAuthenticationFailure(ex)
+                    && configured && !string.IsNullOrWhiteSpace(user) && !string.IsNullOrEmpty(password))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (Fingerprint(profile) != state.Fingerprint) throw new OperationCanceledException("SQL configuration changed before fallback.");
+                    _report("[SQL] Windows Authentication failed (Integrated authentication). Trying configured SQL Authentication fallback.");
+                    fallbackAttempted = true;
+                    integrated = false;
+                    connection = await OpenExplicitAsync(instance, database, false, user, password, ct);
+                }
             }
             lock (session)
             {
@@ -222,7 +273,7 @@ public sealed class SqlConnectionStrategy
             // unavailable credential, network failure or Windows login failure
             // must never initiate an automatic password change.
             var provider = ex as SqlException;
-            var eligible = state is not null && !state.RequestedIntegrated && !integrated &&
+            var eligible = exact is null && state is not null && !state.RequestedIntegrated && !integrated &&
                 !fallbackAttempted && database.Equals("master", StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(profile.SqlUserName?.Trim(), "sa", StringComparison.OrdinalIgnoreCase) &&
                 provider is not null && IsPasswordRejection(provider.Number, provider.State) &&

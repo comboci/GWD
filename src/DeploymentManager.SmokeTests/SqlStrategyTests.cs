@@ -47,6 +47,48 @@ internal static class SqlStrategyTests
         var built = new SqlConnectionStringBuilder(strategy.BuildConnectionString(p));
         Check(!built.IntegratedSecurity && built.UserID == p.SqlUserName && built.Password == p.SqlPassword && !built.PersistSecurityInfo,
             "Application connection string uses successful auth and exact configured credential");
+        // The Full IIS Deploy candidate must never route through legacy
+        // endpoint/authentication fallback or lose declared transport options.
+        var full = Profile(false);
+        full.BuildMode = "Full IIS Deploy";
+        var exactBuilder = new SqlConnectionStringBuilder
+        {
+            DataSource = full.SqlInstance, InitialCatalog = full.DatabaseName,
+            IntegratedSecurity = false, UserID = full.SqlUserName, Password = full.SqlPassword,
+            TrustServerCertificate = false, ApplicationName = "ExactFullDeploy"
+        };
+        exactBuilder["Encrypt"] = "True";
+        var exactProperty = typeof(DeploymentProfile).GetProperty("SqlFullDeployConnectionString",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        exactProperty.SetValue(full, exactBuilder.ConnectionString);
+        var exactAttempts = new List<SqlConnectionStringBuilder>();
+        var legacyCandidates = 0;
+        var exactFailure = false;
+        var fullStrategy = new SqlConnectionStrategy(messages.Add, instance =>
+        {
+            legacyCandidates++;
+            return new[] { instance, "alternate-endpoint" };
+        }, (c, _) =>
+        {
+            exactAttempts.Add(new SqlConnectionStringBuilder(c.ConnectionString));
+            if (exactFailure) throw new InvalidOperationException("untrusted domain");
+            return Task.CompletedTask;
+        });
+        using (await fullStrategy.OpenAsync(full, "master")) { }
+        using (await fullStrategy.OpenAsync(full, full.DatabaseName)) { }
+        Check(legacyCandidates == 0 && exactAttempts.Count == 2 &&
+            exactAttempts[0].InitialCatalog == "master" && exactAttempts[1].InitialCatalog == full.DatabaseName &&
+            exactAttempts.All(x => x.DataSource == full.SqlInstance && x.UserID == full.SqlUserName &&
+                x.Password == full.SqlPassword && !x.TrustServerCertificate &&
+                x["Encrypt"].ToString() == exactBuilder["Encrypt"].ToString() && !x.Pooling),
+            "Full deployment SQL checks retain the verified transport and selected identity");
+        exactFailure = true;
+        await Fails(async () => { using var c = await fullStrategy.OpenAsync(full, "master"); });
+        Check(legacyCandidates == 0 && exactAttempts.Count == 3 && !fullStrategy.State(full).Verified,
+            "Full deployment exact connection failure cannot trigger fallback");
+        full.DatabaseName = "DifferentCatalog";
+        await Fails(async () => { using var c = await fullStrategy.OpenAsync(full, "master"); });
+        Check(exactAttempts.Count == 3 && legacyCandidates == 0, "Stale Full deployment SQL candidate is rejected before connecting");
         var fingerprint = strategy.Fingerprint(p);
         p.SiteName = "Changed unrelated IIS site";
         Check(strategy.State(p).Verified && strategy.Fingerprint(p) == fingerprint, "Unrelated settings and state reads preserve verification");

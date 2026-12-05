@@ -220,6 +220,38 @@ foreach (var kind in new[] { "site", "apppool" })
     Check(!IisInventoryReader.IsLocallyEmpty("site", empty, System.Xml.Linq.XDocument.Parse("<configuration><configurationRedirection enabled='true'/></configuration>")), "shared configuration blocked");
     Check(!IisInventoryReader.IsLocallyEmpty("site", empty, System.Xml.Linq.XDocument.Parse("<configuration/>")), "unknown redirection blocked");
     Check(!IisInventoryReader.IsLocallyEmpty("apppool", System.Xml.Linq.XDocument.Parse("<configuration><system.applicationHost><applicationPools><add name='live'/></applicationPools></system.applicationHost></configuration>"), local), "nonempty app pools blocked");
+
+    // V354: realistic documented redirection.config shape, with shared configuration OFF.
+    const string standardRedirection = "<configuration><configSections><section name='configurationRedirection'/></configSections><configProtectedData><providers><add name='IISRsaProvider' type='' keyContainerName='iisConfigurationKey'/></providers></configProtectedData><!-- shared configuration disabled --><configurationRedirection enabled='false'/></configuration>";
+    var standard = System.Xml.Linq.XDocument.Parse(standardRedirection);
+    foreach (var kind in new[] { "site", "app", "vdir", "apppool" })
+    {
+        Check(IisInventoryReader.IsLocallyEmpty(kind, empty, standard), "standard local IIS metadata accepted " + kind);
+        var accepted = await IisInventoryReader.ReadAsync("list " + kind + " /xml",
+            (_, _) => Task.FromResult(new CommandResult(1, emptyInventory, "")),
+            (requested, _) => Task.FromResult(IisInventoryReader.IsLocallyEmpty(requested, empty, standard)
+                ? State("GWD_IIS_COUNT=0") : new CommandResult(1, "", "local proof rejected")), _ => { }, default);
+        Check(accepted.ExitCode == 0 && accepted.Output == emptyInventory, "standard local empty inventory verified end-to-end " + kind);
+    }
+    var defaultOff = System.Xml.Linq.XDocument.Parse(standardRedirection.Replace(" enabled='false'", ""));
+    Check(IisInventoryReader.IsLocallyEmpty("site", empty, defaultOff), "schema default redirection disabled");
+    var liveSites = System.Xml.Linq.XDocument.Parse("<configuration><system.applicationHost><sites><site name='existing' id='1'/></sites></system.applicationHost></configuration>");
+    Check(!IisInventoryReader.IsLocallyEmpty("site", liveSites, standard), "standard metadata cannot hide existing site");
+    Check(IisInventoryReader.LocalEmptyFailure("site", liveSites, standard) == "Local IIS collection is not empty.", "distinct nonempty diagnostic");
+    foreach (var invalid in new[] {
+        standardRedirection.Replace("enabled='false'", "enabled='true'"),
+        standardRedirection.Replace("enabled='false'", "enabled='invalid'"),
+        standardRedirection.Replace("enabled='false'", "enabled='false' configSource='external.config'"),
+        standardRedirection.Replace("enabled='false'", "enabled='false' unknown='true'"),
+        standardRedirection.Replace("<configSections>", "<configSections configSource='external.config'>"),
+        standardRedirection.Replace("<configProtectedData>", "<configProtectedData file='external.config'>"),
+        standardRedirection.Replace("</configuration>", "<configurationRedirection enabled='false'/></configuration>"),
+        standardRedirection.Replace("</configuration>", "<configSections/></configuration>"),
+        standardRedirection.Replace("</configuration>", "<location path=''/></configuration>"),
+        standardRedirection.Replace("<configurationRedirection enabled='false'/>", "<configurationRedirection>unexpected</configurationRedirection>"),
+        standardRedirection.Replace("<configurationRedirection enabled='false'/>", "")
+    })
+        Check(!IisInventoryReader.IsLocallyEmpty("site", empty, System.Xml.Linq.XDocument.Parse(invalid)), "unsupported/shared redirection remains blocked");
 }
 
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

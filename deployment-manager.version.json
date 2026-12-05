@@ -1,6 +1,6 @@
 {
-  "version": "353.0.0",
+  "version": "354.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V353 candidate: quiesce and restore IIS services for verified full cleanup, retry locked files, corroborate empty local IIS without PowerShell, cancel page reads on exit. Windows acceptance pending — NOT ACCEPTED"
+  "commitNote": "V354 candidate: accept documented IIS redirection metadata for verified local empty inventories; retain fail-closed checks and distinct diagnostics. Windows acceptance pending — NOT ACCEPTED"
 }

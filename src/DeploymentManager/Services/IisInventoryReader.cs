@@ -81,6 +81,10 @@ internal static class IisInventoryReader
     // a complete empty response using the local configuration, not another process.
     // Do not accept redirected/external sections or incomplete configuration.
     internal static bool IsLocallyEmpty(string kind, XDocument config, XDocument redirection)
+        => LocalEmptyFailure(kind, config, redirection) is null;
+
+    // Fixed, non-sensitive diagnostics: never log configuration content, paths or credentials.
+    internal static string? LocalEmptyFailure(string kind, XDocument config, XDocument redirection)
     {
         static XElement? One(XContainer parent, XName name)
         {
@@ -90,32 +94,62 @@ internal static class IisInventoryReader
         static bool External(XElement e) => e.Attributes().Any(a =>
             a.Name.LocalName.Equals("configSource", StringComparison.OrdinalIgnoreCase) ||
             a.Name.LocalName.Equals("file", StringComparison.OrdinalIgnoreCase));
+        static bool UnexpectedText(XContainer e) => e.Nodes().Any(n =>
+            n is XText t && !string.IsNullOrWhiteSpace(t.Value) || n is XProcessingInstruction);
+        if (kind is not ("site" or "app" or "vdir" or "apppool"))
+            return "Unsupported inventory collection.";
         var redirectRoot = redirection.Root;
-        if (redirectRoot is null || redirectRoot.Name != "configuration" || redirectRoot.HasAttributes ||
-            redirectRoot.Elements().Count() != 1) return false;
+        if (redirectRoot is null || redirectRoot.Name != "configuration" ||
+            redirectRoot.HasAttributes || UnexpectedText(redirectRoot))
+            return "Unsupported redirection.config root.";
+        // IIS includes section declarations and encryption-provider metadata even when
+        // shared configuration is disabled. They are not active redirection settings.
+        // Allow only these documented siblings, at most once each; no external sources.
+        var redirectElements = redirectRoot.Elements().ToArray();
+        if (redirectElements.Any(e => e.Name != "configurationRedirection" &&
+                e.Name != "configSections" && e.Name != "configProtectedData") ||
+            redirectElements.GroupBy(e => e.Name).Any(g => g.Count() != 1) ||
+            redirectRoot.Descendants().Any(External))
+            return "Unsupported or duplicate redirection.config sections.";
         var redirect = One(redirectRoot, "configurationRedirection");
-        if (redirect is null || External(redirect) || redirect.HasElements) return false;
+        if (redirect is null || redirect.HasElements || UnexpectedText(redirect) ||
+            redirectRoot.Descendants("configurationRedirection").Count() != 1)
+            return "Missing or ambiguous configurationRedirection element.";
+        var allowedAttributes = new[] { "enabled", "path", "userName", "password", "enableUncPolling", "pollingPeriod" };
+        if (redirect.Attributes().Any(a => a.Name.NamespaceName.Length != 0 ||
+                !allowedAttributes.Contains(a.Name.LocalName, StringComparer.Ordinal)))
+            return "Unsupported configurationRedirection attribute.";
         var enabled = (string?)redirect.Attribute("enabled");
-        if (enabled is not null && (!bool.TryParse(enabled, out var shared) || shared)) return false;
+        // IIS schema defaults enabled to false when the attribute is absent.
+        if (enabled is not null)
+        {
+            if (!bool.TryParse(enabled, out var shared)) return "Invalid shared configuration enabled value.";
+            if (shared) return "Shared IIS configuration is enabled; local proof is not authoritative.";
+        }
 
         var root = config.Root;
-        if (root is null || root.Name != "configuration" || External(root)) return false;
-        // A location override or separate applicationHost section is ambiguous.
-        if (root.Descendants("location").Any(l => l.Descendants("system.applicationHost").Any())) return false;
+        if (root is null || root.Name != "configuration" || External(root) || UnexpectedText(root))
+            return "Unsupported applicationHost.config root.";
+        if (root.Descendants("location").Any(l => l.Descendants("system.applicationHost").Any()))
+            return "IIS location overrides make local proof ambiguous.";
         var host = One(root, "system.applicationHost");
-        if (host is null || External(host)) return false;
-        if (kind is not ("site" or "app" or "vdir" or "apppool")) return false;
+        if (host is null || External(host) || UnexpectedText(host))
+            return "Missing, duplicate or external system.applicationHost section.";
         var section = One(host, kind == "apppool" ? "applicationPools" : "sites");
-        if (section is null || External(section)) return false;
-        if (section.Nodes().OfType<XText>().Any(t => !string.IsNullOrWhiteSpace(t.Value))) return false;
-        // Reject collection directives, unexpected objects and external defaults.
+        if (section is null || External(section) || UnexpectedText(section))
+            return "Missing, duplicate or external IIS collection.";
         // For app/vdir, prove the stronger condition that there are no sites.
+        if (section.Elements(kind == "apppool" ? "add" : "site").Any())
+            return "Local IIS collection is not empty.";
         var permitted = kind == "apppool"
             ? new[] { "applicationPoolDefaults" }
             : new[] { "siteDefaults", "applicationDefaults", "virtualDirectoryDefaults" };
-        return section.Elements().All(e => e.Name.NamespaceName.Length == 0 &&
-            permitted.Contains(e.Name.LocalName, StringComparer.Ordinal) &&
-            !e.DescendantsAndSelf().Any(External));
+        if (section.Elements().Any(e => e.Name.NamespaceName.Length != 0 ||
+                !permitted.Contains(e.Name.LocalName, StringComparer.Ordinal) ||
+                e.DescendantsAndSelf().Any(External)) ||
+            section.Elements().GroupBy(e => e.Name).Any(g => g.Count() != 1))
+            return "Unsupported IIS collection content or defaults.";
+        return null;
     }
 
     internal static CommandResult ConfirmLocalEmpty(string kind, CancellationToken ct)
@@ -150,11 +184,13 @@ internal static class IisInventoryReader
             }
             var redirect = Capture(redirectPath);
             var config = Capture(configPath);
-            var empty = IsLocallyEmpty(kind, Parse(config), Parse(redirect));
+            var failure = LocalEmptyFailure(kind, Parse(config), Parse(redirect));
             ct.ThrowIfCancellationRequested();
-            if (!empty || !config.AsSpan().SequenceEqual(Capture(configPath)) ||
+            if (failure is not null)
+                return new CommandResult(1, "", failure);
+            if (!config.AsSpan().SequenceEqual(Capture(configPath)) ||
                 !redirect.AsSpan().SequenceEqual(Capture(redirectPath)))
-                return new CommandResult(1, "", "Local IIS configuration is nonempty, changed or unsupported.");
+                return new CommandResult(1, "", "Local IIS configuration changed during independent proof.");
             ct.ThrowIfCancellationRequested();
             return new CommandResult(0, "GWD_IIS_COUNT=0", "");
         }

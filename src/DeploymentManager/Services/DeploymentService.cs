@@ -1384,10 +1384,23 @@ public sealed partial class DeploymentService
         var dotnet = EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
         var prepared = profile.BuildMode == "Visual Studio prepared";
         var restoreProperties = prepared ? " --no-restore" : BuildRestoreProperties(profile);
+        // Match the standard direct Compile/Publish contract for an ordinary
+        // reusable checkout. The project, not GWD, decides whether its
+        // dependency and frontend caches are valid. Source snapshots and
+        // workspace mirrors keep their existing strict frontend behavior
+        // until generated-cache ownership/exclusions are qualified there.
+        var requestIncrementalFrontend = projectOwnsFrontend && directCheckout && !snapshot &&
+            !protection.ExtendedSourceVerification && profile.BuildMode == "Full IIS Deploy";
         string BuildPublishArguments(string destination) =>
             $"publish \"{profile.ApiProjectPath}\" -c Release -o \"{destination}\"" +
             restoreProperties + (profile.RequiresNode && !projectOwnsFrontend ? " -p:SkipClientBuild=true" : "") +
-            " --verbosity minimal";
+            (requestIncrementalFrontend ? " -p:GwdIncrementalBuild=true" : "") +
+            " --verbosity minimal -clp:PerformanceSummary;DisableConsoleColor";
+        if (requestIncrementalFrontend)
+            _runner.Report("[PUBLISH][INCREMENTAL] Project-owned frontend incremental contract requested; project verifies inputs and outputs. No GWD npm, forced clean, or extra backend build.");
+        else if (projectOwnsFrontend)
+            _runner.Report("[PUBLISH][INCREMENTAL] Strict project frontend retained for the selected source/protection policy.");
+        _runner.Report("[MSBUILD] Publish performance summary enabled; overlapping target/task times are not additive.");
         // A frontend build can replace content-hashed filenames even when its
         // source did not change. Do not feed last publish's generated SDK asset
         // inventory to the next build. MSBuild still owns all required targets.

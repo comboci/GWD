@@ -25,4 +25,14 @@ assert(repair.includes('StaticWebAssetsMetadataNames.Contains') && repair.includ
 assert(repair.includes('if (depth >= 2) return;') && repair.includes('File.Delete(safe);'));
 assert(!repair.includes('SearchOption.AllDirectories') && !repair.includes('Directory.Delete('));
 assert(!direct.includes('RemoveStaleStaticWebAssetMetadata') && !direct.includes(' --no-incremental') && !direct.includes('publishArguments'));
-console.log('Stage 9 source guards only; no build or runtime acceptance.');
+// V358: the same native Publish owns all targets. An eligible direct checkout
+// may request the app-owned incremental contract, never skip an unknown target.
+const args=publish.slice(publish.indexOf('var requestIncrementalFrontend ='),publish.indexOf('Static Web Assets cache preparation'));
+assert(args.includes('projectOwnsFrontend && directCheckout && !snapshot'));
+assert(args.includes('!protection.ExtendedSourceVerification && profile.BuildMode == "Full IIS Deploy"'));
+assert(args.includes('(requestIncrementalFrontend ? " -p:GwdIncrementalBuild=true" : "")'));
+assert(args.includes('restoreProperties + (profile.RequiresNode && !projectOwnsFrontend ? " -p:SkipClientBuild=true" : "")'));
+assert(args.includes('-clp:PerformanceSummary;DisableConsoleColor'));
+assert(!args.includes(' --no-build') && !args.includes(' --no-incremental'));
+assert(publish.includes('var retryArguments = BuildPublishArguments(output)'));
+console.log('Stage 9 / V358 source guards only; no build or runtime acceptance.');

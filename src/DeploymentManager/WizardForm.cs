@@ -3288,6 +3288,7 @@ public sealed partial class WizardForm : Form
         if (_ownedResourcesReleased) return;
         _ownedResourcesReleased = true;
         _acceptUiLogLines = false;
+        CancelIisPageReads();
         _deployment.CancelSourceInventoryPrefetch();
         CancelNavigationSourceProbe();
         CancelBackgroundVerification();

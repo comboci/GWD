@@ -1,6 +1,6 @@
 {
-  "version": "352.0.0",
+  "version": "353.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V352 candidate: verify empty AppCmd XML inventories independently after Clean IIS; preserve fail-closed port, first-install and existing-target checks. Windows acceptance pending — NOT ACCEPTED"
+  "commitNote": "V353 candidate: quiesce and restore IIS services for verified full cleanup, retry locked files, corroborate empty local IIS without PowerShell, cancel page reads on exit. Windows acceptance pending — NOT ACCEPTED"
 }

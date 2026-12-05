@@ -33,7 +33,7 @@ public sealed partial class WizardForm
                 var banner = new Label
                 {
                     Dock = DockStyle.Top, Height = 135, ForeColor = Color.Firebrick,
-                    Text = $"TEST SERVER ONLY: {Environment.MachineName}\r\nDelete ALL {inventory.Sites.Length} IIS websites, bindings and {inventory.Pools.Length} application pools, including defaults.\r\nPermanently erase physical content inside {physical.Root}, including wwwroot, logs and temporary files. Detected: {physical.Files} files and {physical.Directories} non-standard folders.\r\nOutside paths, database servers and certificates are untouched. The configuration backup does not back up physical files."
+                    Text = $"TEST SERVER ONLY: {Environment.MachineName}\r\nDelete ALL {inventory.Sites.Length} IIS websites, bindings and {inventory.Pools.Length} application pools, including defaults.\r\nPermanently erase physical content inside {physical.Root}, including wwwroot, logs and temporary files. Detected: {physical.Files} files and {physical.Directories} non-standard folders.\r\nIIS runtime services are temporarily stopped and restored. Outside paths, database servers and certificates are untouched. The configuration backup does not back up physical files."
                 };
                 var info = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false };
                 info.Text = string.Join("\r\n\r\n", inventory.Sites.Select(site =>
@@ -59,6 +59,7 @@ public sealed partial class WizardForm
                 return;
 
             cleanupStarted = true;
+            CancelIisPageReads();
             CancelBackgroundVerification();
             _v345CleanupCancellation?.Cancel();
             using var progressDialog = new Form

@@ -310,14 +310,7 @@ public sealed class CommandRunner
         var limit = timeout ?? TimeSpan.FromSeconds(30);
         return IisInventoryReader.ReadAsync(command,
             (args, token) => RunAsync(appcmd, args, ct: token, timeout: limit),
-            (kind, token) =>
-            {
-                var shell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
-                    "WindowsPowerShell", "v1.0", "powershell.exe");
-                var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(IisInventoryReader.CountScript(kind)));
-                return RunAsync(shell, "-NoLogo -NoProfile -NonInteractive -EncodedCommand " + encoded,
-                    ct: token, timeout: limit);
-            }, Report, ct);
+            (kind, token) => Task.FromResult(IisInventoryReader.ConfirmLocalEmpty(kind, token)), Report, ct);
     }
 
     public async Task<CommandResult> RunCheckedAsync(string fileName, string arguments, string? workingDirectory = null, CancellationToken ct = default, TimeSpan? timeout = null)

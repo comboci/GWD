@@ -103,32 +103,53 @@ internal sealed class IisGlobalCleanup(CommandRunner runner, string appRoot)
                 throw new IOException("The backup or live configuration differs from the confirmed inventory. Nothing was deleted.");
             runner.Report("[CLEAN IIS] Verified configuration backup: " + backup);
 
-            if (current.Sites.Length != 0 || current.Pools.Length != 0)
-            {
-                progress.Report((60, $"Removing {current.Sites.Length} sites and {current.Pools.Length} pools in one IIS configuration commit..."));
-                // Do not delete content until configuration deletion is verified.
-                var output = await RunScriptAsync("clear", approved.Fingerprint, CancellationToken.None);
-                if (output != "CONFIGURATION_COMMITTED")
-                    throw new IOException("IIS configuration commit outcome was not confirmed. Backup: " + backup);
-            }
-
-            progress.Report((75, "Verifying all IIS sites and pools are gone before removing files..."));
-            var remaining = await InspectAsync(CancellationToken.None);
-            if (remaining.Sites.Length != 0 || remaining.Pools.Length != 0)
-                throw new IOException($"IIS is not empty: {remaining.Sites.Length} sites and {remaining.Pools.Length} pools remain. Backup: {backup}");
+            using var services = new IisCleanupServiceLease();
+            Exception? failure = null;
+            var configurationCleared = false;
             try
             {
+                progress.Report((50, "Stopping W3SVC and WAS safely before removing configuration and physical files..."));
+                await services.QuiesceAsync(ct);
+                if (!string.Equals(FileHash(ConfigPath), approved.Fingerprint, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("IIS configuration changed while stopping services; nothing was deleted.");
+                if (current.Sites.Length != 0 || current.Pools.Length != 0)
+                {
+                    progress.Report((60, $"Removing {current.Sites.Length} sites and {current.Pools.Length} pools in one IIS configuration commit..."));
+                    var output = await RunScriptAsync("clear", approved.Fingerprint, CancellationToken.None);
+                    if (output != "CONFIGURATION_COMMITTED")
+                        throw new IOException("IIS configuration commit outcome was not confirmed.");
+                }
+
+                progress.Report((75, "Verifying all IIS sites and pools are gone before removing files..."));
+                var remaining = await InspectAsync(CancellationToken.None);
+                if (remaining.Sites.Length != 0 || remaining.Pools.Length != 0)
+                    throw new IOException($"IIS is not empty: {remaining.Sites.Length} sites and {remaining.Pools.Length} pools remain.");
+                configurationCleared = true;
+                services.EnsureStopped();
                 progress.Report((80, "Deleting physical contents inside " + inetpub));
-                IisInetpubCleanup.Clear(approvedPhysical.Root, progress);
-                remaining = await InspectAsync(CancellationToken.None);
-                var finalPhysical = IisInetpubCleanup.Inspect();
-                if (remaining.Sites.Length != 0 || remaining.Pools.Length != 0 || finalPhysical.Pending != 0)
-                    throw new IOException("IIS configuration or inetpub contents changed during cleanup.");
+                IisInetpubCleanup.Clear(approvedPhysical.Root, progress, services.EnsureStopped);
+                services.EnsureStopped();
             }
-            catch (Exception ex)
+            catch (Exception ex) { failure = ex; }
+            finally
             {
-                throw new IOException("IIS configuration was cleared, but physical cleanup did not fully verify. Configuration backup: " + backup + ". Physical files already deleted cannot be restored from that backup. " + ex.Message, ex);
+                progress.Report((98, "Restoring the original IIS service states..."));
+                try { await services.RestoreAsync(); }
+                catch (Exception ex)
+                {
+                    failure = failure is null ? ex : new IOException(failure.Message + " | " + ex.Message, new AggregateException(failure, ex));
+                }
             }
+            if (failure is not null)
+                throw new IOException((configurationCleared ? "IIS configuration was cleared, but cleanup or service recovery did not fully verify. " :
+                    "IIS cleanup did not verify the configuration removal. ") + "Configuration backup: " + backup +
+                    ". Physical files already deleted cannot be restored from that backup. " + failure.Message, failure);
+
+            // Restored services must not leave new physical contents unreported.
+            var finalInventory = await InspectAsync(CancellationToken.None);
+            var finalPhysical = IisInetpubCleanup.Inspect();
+            if (finalInventory.Sites.Length != 0 || finalInventory.Pools.Length != 0 || finalPhysical.Pending != 0)
+                throw new IOException($"IIS cleanup incomplete after service restoration: {finalInventory.Sites.Length} sites, {finalInventory.Pools.Length} pools, {finalPhysical.Files} files and {finalPhysical.Directories} non-standard directories remain. Configuration backup: {backup}");
             progress.Report((100, "Verified: 0 websites, 0 application pools and no remaining inetpub content."));
             return backup;
         }

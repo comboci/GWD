@@ -202,4 +202,24 @@ foreach (var kind in new[] { "site", "apppool" })
     Check(result == normal, "nonempty successful inventory unchanged");
 }
 
+// V353: independent local configuration proof; no live IIS or PowerShell.
+{
+    var empty = System.Xml.Linq.XDocument.Parse("<configuration><system.applicationHost><sites><siteDefaults /></sites><applicationPools><applicationPoolDefaults /></applicationPools></system.applicationHost></configuration>");
+    var local = System.Xml.Linq.XDocument.Parse("<configuration><configurationRedirection enabled='false' /></configuration>");
+    foreach (var kind in new[] { "site", "app", "vdir", "apppool" })
+        Check(IisInventoryReader.IsLocallyEmpty(kind, empty, local), "local empty configuration proof " + kind);
+    foreach (var config in new[] {
+        "<configuration><system.applicationHost><sites><site name='live' id='1'/></sites></system.applicationHost></configuration>",
+        "<configuration><system.applicationHost><sites configSource='external.config'/></system.applicationHost></configuration>",
+        "<configuration><system.applicationHost><sites><unexpected/></sites></system.applicationHost></configuration>",
+        "<configuration><system.applicationHost><sites/><sites/></system.applicationHost></configuration>",
+        "<configuration><system.applicationHost/><location path=''><system.applicationHost><sites/></system.applicationHost></location></configuration>",
+        "<configuration><system.applicationHost/></configuration>"
+    })
+        Check(!IisInventoryReader.IsLocallyEmpty("site", System.Xml.Linq.XDocument.Parse(config), local), "ambiguous/nonempty local configuration blocked");
+    Check(!IisInventoryReader.IsLocallyEmpty("site", empty, System.Xml.Linq.XDocument.Parse("<configuration><configurationRedirection enabled='true'/></configuration>")), "shared configuration blocked");
+    Check(!IisInventoryReader.IsLocallyEmpty("site", empty, System.Xml.Linq.XDocument.Parse("<configuration/>")), "unknown redirection blocked");
+    Check(!IisInventoryReader.IsLocallyEmpty("apppool", System.Xml.Linq.XDocument.Parse("<configuration><system.applicationHost><applicationPools><add name='live'/></applicationPools></system.applicationHost></configuration>"), local), "nonempty app pools blocked");
+}
+
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

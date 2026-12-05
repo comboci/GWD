@@ -12,6 +12,10 @@ public sealed partial class WizardForm
         public override string ToString() => Binding.Port == 0 ? $"{Site.Name} — add HTTP binding" : $"{Site.Name} — HTTP {Binding.Ip}:{Binding.Port}:{Binding.Host}";
     }
 
+    private CancellationTokenSource? _iisPageReadLifetime;
+
+    private void CancelIisPageReads() => _iisPageReadLifetime?.Cancel();
+
     private void BuildIisPage()
     {
         _pageTitle.Text = IisUtilityOpen ? "IIS Utility" : "IIS Web Server";
@@ -23,6 +27,15 @@ public sealed partial class WizardForm
             _pageDescription.Text = "Manage local IIS explicitly. Select a discovered target to adopt its actual settings in the profile, or confirm Apply to change live IIS. Save Profile records project settings; returning never deploys.";
         var view = new IisManagementView(_iisState.Installed, _iisState.Detail, _profile.UseDefaultIisWebsite,
             _profile.HttpPort, _profile.HostHeader, _profile.HealthPath, _profile.HostingRoot, _profile.SiteName, _profile.AppPoolName);
+        CancelIisPageReads();
+        var readLifetime = new CancellationTokenSource();
+        _iisPageReadLifetime = readLifetime;
+        view.Disposed += (_, _) =>
+        {
+            readLifetime.Cancel();
+            if (ReferenceEquals(_iisPageReadLifetime, readLifetime)) _iisPageReadLifetime = null;
+            readLifetime.Dispose();
+        };
         var manualTarget = _loadedProjectProfile ? "Enter existing site name" : "Enter site name / create if missing";
         const string newTarget = "Create a new dedicated site";
         const string existingTarget = "Existing site in profile";
@@ -144,7 +157,7 @@ public sealed partial class WizardForm
 
         Task CheckPortAsync(bool refresh = false)
         {
-            if (view.IsDisposed || view.Disposing) return Task.CompletedTask;
+            if (_ownedResourcesReleased || readLifetime.IsCancellationRequested || view.IsDisposed || view.Disposing) return Task.CompletedTask;
             UpdateStepIndicator();
             var key = CurrentPortKey();
             if (!refresh && portKey == key)
@@ -153,7 +166,7 @@ public sealed partial class WizardForm
                 if (portEvidence is not null) { RenderPort(); return Task.CompletedTask; }
             }
             portRequest?.Cancel();
-            var request = new CancellationTokenSource();
+            var request = CancellationTokenSource.CreateLinkedTokenSource(readLifetime.Token);
             portRequest = request;
             portKey = key;
             portEvidence = null;
@@ -166,7 +179,7 @@ public sealed partial class WizardForm
         async Task CheckPortCoreAsync(DeploymentProfile profile, CancellationTokenSource request)
         {
             bool Current() => ReferenceEquals(request, portRequest) && !request.IsCancellationRequested &&
-                !view.IsDisposed && !view.Disposing && _pageIndex == 3 && portKey == CurrentPortKey();
+                !_ownedResourcesReleased && !view.IsDisposed && !view.Disposing && _pageIndex == 3 && portKey == CurrentPortKey();
             try
             {
                 // Debounce keystrokes in host/IP/name fields; only the latest
@@ -338,9 +351,9 @@ public sealed partial class WizardForm
 
         async Task LoadSitesCore(bool refreshPort)
         {
-            if (!_iisState.Installed || grid.IsDisposed || poolGrid.IsDisposed) return;
+            if (_ownedResourcesReleased || readLifetime.IsCancellationRequested || !_iisState.Installed || grid.IsDisposed || poolGrid.IsDisposed) return;
             inventoryRequest?.Cancel();
-            var request = new CancellationTokenSource();
+            var request = CancellationTokenSource.CreateLinkedTokenSource(readLifetime.Token);
             inventoryRequest = request;
             var requestedProfile = _profile;
             var requestedTarget = (_profile.IisSiteSelection, _profile.UseDefaultIisWebsite, _profile.SiteName,
@@ -348,7 +361,7 @@ public sealed partial class WizardForm
                 _profile.IisBindingIp, _profile.IisAuthenticationMode, _profile.TargetMode, _profile.TargetHost);
             refreshSites.Enabled = false;
             lastIisCheck.Text = "Refreshing IIS inventory...";
-            bool Current() => ReferenceEquals(inventoryRequest, request) && !request.IsCancellationRequested &&
+            bool Current() => !_ownedResourcesReleased && ReferenceEquals(inventoryRequest, request) && !request.IsCancellationRequested &&
                 !grid.IsDisposed && !grid.Disposing && grid.Parent is not null && grid.Columns.Count == 6 &&
                 !poolGrid.IsDisposed && !poolGrid.Disposing && poolGrid.Parent is not null && poolGrid.Columns.Count == 2;
             try
@@ -435,16 +448,17 @@ public sealed partial class WizardForm
                 if (!Current()) return;
                 grid.Rows.Clear();
                 poolGrid.Rows.Clear();
-                lastIisCheck.Text = "IIS refresh failed";
+                lastIisCheck.Text = "IIS refresh failed — see Log";
                 AppendLog("[IIS] Could not enumerate sites: " + SecretRedactor.Redact(ex.Message));
-                MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "IIS site list", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                // A background read failure is not a modal action. Keep the
+                // authoritative port/deployment gates fail-closed; do not interrupt exit.
             }
             finally
             {
                 if (ReferenceEquals(inventoryRequest, request))
                 {
                     inventoryRequest = null;
-                    if (!refreshSites.IsDisposed) refreshSites.Enabled = true;
+                    if (!_ownedResourcesReleased && !refreshSites.IsDisposed) refreshSites.Enabled = true;
                 }
                 request.Dispose();
             }

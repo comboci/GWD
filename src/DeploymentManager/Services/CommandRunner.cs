@@ -44,6 +44,8 @@ public sealed class CommandRunner
     {
         var performance = _performance.Value;
         var stage = performance?.CurrentWork?.Stage ?? "Unclassified";
+        var msBuildDiagnostics = Path.GetFileNameWithoutExtension(fileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+            && arguments.Contains("-clp:PerformanceSummary", StringComparison.OrdinalIgnoreCase);
         var startedAtUtc = DateTimeOffset.UtcNow;
         var performanceWatch = Stopwatch.StartNew();
         var invocationTimestamp = Stopwatch.GetTimestamp();
@@ -169,6 +171,11 @@ public sealed class CommandRunner
                 var elapsed = DateTime.UtcNow - started;
                 var quiet = DateTime.UtcNow - lastOutputUtc;
                 Report($"RUNNING: {Path.GetFileName(fileName)} — elapsed {elapsed.ToString(@"hh\:mm\:ss")}; last process output {quiet.TotalSeconds:0}s ago.");
+                if (msBuildDiagnostics && quiet.TotalSeconds >= 9)
+                {
+                    try { Report("[MSBUILD LIVE] " + BuildProcessObservation.Describe(process.Id)); }
+                    catch (Exception ex) { Report("[MSBUILD LIVE] Observation unavailable: " + ex.GetType().Name); }
+                }
             }
         }, heartbeatCts.Token);
 
@@ -216,6 +223,13 @@ public sealed class CommandRunner
         Report($"<<< Exit code {process.ExitCode}; duration {duration.TotalSeconds:0.0}s");
         qualityExitCode = process.ExitCode;
         qualityStatus = "Completed";
+        if (msBuildDiagnostics)
+        {
+            var timing = MsBuildTimingSummary.Capture(stdout.ToString());
+            performance?.RecordMsBuildSummary(timing);
+            Report("[MSBUILD] " + (timing.StartsWith("No MSBuild", StringComparison.Ordinal)
+                ? timing : "Performance summary captured; see Build Performance."));
+        }
         return new CommandResult(process.ExitCode, stdout.ToString(), stderr.ToString());
         }
         finally

@@ -132,6 +132,7 @@ public sealed class DeploymentHistoryService
                 OutsideBuildMilliseconds = performance.OutsideBuildMilliseconds,
                 CompileMilliseconds = performance.CompileMilliseconds,
                 IisStageMilliseconds = new Dictionary<string,double>(performance.IisStageMilliseconds),
+                MsBuildTimingSummaries = performance.MsBuildTimingSummaries.ToList(),
                 Stages = performance.Stages.Select(x => new BuildPerformanceStageHistory
                 {
                     Name = x.Name,
@@ -504,6 +505,7 @@ public sealed class DeploymentHistoryService
         {
             build.BuildMode = PreserveBuildMode(build.BuildMode);
             build.DependencyMode = SecretRedactor.Redact(build.DependencyMode);
+            build.MsBuildTimingSummaries = (build.MsBuildTimingSummaries ?? new()).Select(SecretRedactor.Redact).ToList();
             foreach (var stage in build.Stages)
             {
                 stage.Name = SecretRedactor.Redact(stage.Name);
@@ -537,6 +539,10 @@ public sealed class DeploymentHistoryService
         {
             performance["BuildMode"] = PreserveBuildMode(record.BuildPerformance?.BuildMode);
             Clean(performance, "DependencyMode");
+            if (performance["MsBuildTimingSummaries"] is JsonArray summaries)
+                for (var i = 0; i < summaries.Count; i++)
+                    if (summaries[i] is JsonValue value && value.TryGetValue<string>(out var summary))
+                        summaries[i] = SecretRedactor.Redact(summary);
             if (performance["Stages"] is JsonArray stages)
                 foreach (var stage in stages.OfType<JsonObject>())
                     Clean(stage, "Name", "Status", "Detail");
@@ -566,7 +572,7 @@ public sealed class DeploymentHistoryService
         ["InProgress", "Successful", "Failed", "Cancelled", "RecoveryFailed"];
     private static readonly string[] HostedModes =
         ["Fast IIS Update", "Full IIS Deploy", "Prepared IIS Publish", "Visual Studio prepared", "Full Deploy"];
-    private static readonly string[] OtherModes = ["Fast Local Test", "Fast Build", "Smart Deploy", "Publish folder"];
+    private static readonly string[] OtherModes = ["Compile Only", "Fast Local Test", "Fast Build", "Smart Deploy", "Publish folder"];
 
     // These finite vocabularies are generated metadata. Unknown and partly
     // redacted historical values must never be promoted to a known outcome.
@@ -587,7 +593,8 @@ public sealed class DeploymentHistoryService
     private static bool IsResult(DeploymentHistoryRecord record, string result) =>
         string.Equals(record.Result, result, StringComparison.OrdinalIgnoreCase);
 
-    internal static bool IsLocalTest(string mode) => string.Equals(mode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsLocalTest(string mode) => string.Equals(mode, "Fast Local Test", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(mode, "Compile Only", StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsRecordedHostedDeployment(DeploymentHistoryRecord row) =>
         IsRecordedHostedDeployment(row.EndedAtUtc, row.Result, row.BuildMode);
@@ -601,6 +608,7 @@ public sealed class DeploymentHistoryService
         if (!row.EndedAtUtc.HasValue) return "In progress / interrupted";
         if (!IsResult(row, "Successful"))
             return string.IsNullOrWhiteSpace(row.Result) ? "Unrecognized result" : row.Result;
+        if (string.Equals(row.BuildMode, "Compile Only", StringComparison.OrdinalIgnoreCase)) return "Compile passed — IIS unchanged";
         if (IsLocalTest(row.BuildMode)) return "Successful local test — IIS unchanged";
         if (IsRecordedHostedDeployment(row)) return "Recorded hosted success";
         return "Successful attempt — hosting not established";

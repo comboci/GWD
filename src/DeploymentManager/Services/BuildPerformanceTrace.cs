@@ -30,6 +30,9 @@ public sealed class BuildPerformanceTrace
     private readonly Stopwatch _total = Stopwatch.StartNew();
     private readonly List<BuildPerformanceStage> _stages = new();
     private readonly List<BuildCommandInvocation> _commands = new();
+    private readonly List<string> _msBuildTimingSummaries = new();
+    public IReadOnlyList<string> MsBuildTimingSummaries { get { lock (_gate) return _msBuildTimingSummaries.ToArray(); } }
+    internal void RecordMsBuildSummary(string summary) { lock (_gate) _msBuildTimingSummaries.Add(SecretRedactor.Redact(summary)); }
     public IReadOnlyList<BuildCommandInvocation> Commands { get { lock (_gate) return _commands.ToArray(); } }
     public double? OperationToSuccessMilliseconds { get; private set; }
     public IReadOnlyDictionary<string, double> IisStageMilliseconds { get; private set; } = new Dictionary<string, double>();
@@ -204,7 +207,11 @@ public sealed class BuildPerformanceTrace
             Path.GetFileNameWithoutExtension(command.Executable).Equals(executable, StringComparison.OrdinalIgnoreCase) &&
             command.Arguments.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
         lines.Add($"Actually started: dotnet build={CountStarted("dotnet", "build ")}; dotnet publish={CountStarted("dotnet", "publish ")}; GWD npm ci={CountStarted("npm", "ci ")}; GWD npm build={CountStarted("npm", "run build")}.");
-        lines.Add("MSBuild- and npm-owned child processes (including tsc and Vite) are included in parent elapsed time; their actual invocation counts are not inferred. Use separate opt-in runtime/process or Binlog evidence for internal target timing.");
+        lines.Add("MSBuild-owned child processes are included in parent elapsed time. Descendant observations in the live log are samples, not complete invocation counts.");
+        lines.Add("MSBuild timing (inclusive/possibly parallel; do not sum with parent durations):");
+        var summaries = MsBuildTimingSummaries;
+        if (summaries.Count == 0) lines.Add("No MSBuild performance summary captured for this operation.");
+        else foreach (var summary in summaries) lines.Add(summary);
         lines.Add($"Total until SUCCESS status: {OperationToSuccessMilliseconds / 1000:F3} s");
         lines.Add($"Outside build pipeline (includes IIS, history and other unclassified work): {OutsideBuildMilliseconds / 1000:F3} s");
         lines.Add("IIS stage durations (journal observations; separate from Build TOTAL):");

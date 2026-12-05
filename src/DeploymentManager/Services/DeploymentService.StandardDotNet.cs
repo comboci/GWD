@@ -91,7 +91,7 @@ public sealed partial class DeploymentService
         var profile = selected.SnapshotForHealth();
         var mode = StandardDependencyMode(options.DependencyMode);
         var operation = publish ? "dotnet publish" : "dotnet build";
-        var trace = operationTrace ?? new BuildPerformanceTrace(publish ? "Publish Folder" : "Fast Local Test", mode);
+        var trace = operationTrace ?? new BuildPerformanceTrace(publish ? "Publish Folder" : "Compile Only", mode);
         LastPerformanceSnapshot = trace;
         using var commandTrace = _runner.BeginPerformanceTrace(trace);
         try
@@ -174,8 +174,9 @@ public sealed partial class DeploymentService
                 (output is null ? "" : $" -o \"{output}\"") +
                 (isolatedNativePath is null ? "" : $" --artifacts-path \"{isolatedNativePath}\"") +
                 (preparedFrontend is null ? "" : " -p:GwdFrontendPrepared=true") +
-                BuildRestoreProperties(profile) + " --verbosity minimal";
+                BuildRestoreProperties(profile) + " --verbosity minimal -clp:PerformanceSummary;DisableConsoleColor";
 
+            _runner.Report("[MSBUILD] Standard console performance summary enabled; project/target/task times may overlap. No additional build.");
             _runner.Report($"[STANDARD] {operation}; dependency policy={mode}. SDK/MSBuild owns required targets and restore.");
             _runner.Report(preparedFrontend is null
                 ? "[STANDARD] Frontend remains project-owned; no separate GWD npm."

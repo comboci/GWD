@@ -73,6 +73,12 @@ internal static class DiagnosticHistoryTests
             if (File.ReadAllText(path) != original) throw new InvalidOperationException("Export changed original history.");
         }
         finally { log.CloseSession(); }
-        Console.WriteLine("PASS: history JSON, damaged row isolation, active log export and redaction.");
+        var compileProfile = new DeploymentProfile { ApplicationName = "Compile fixture", BuildMode = "Compile Only", HostingRoot = "" };
+        var started = history.BeginAttempt(compileProfile, log.LogFile);
+        history.CompleteAttempt(started, compileProfile, "Successful", TimeSpan.FromSeconds(3), "", null);
+        var compiled = history.GetAttempts(started.ProjectId).Single();
+        if (compiled.BuildMode != "Compile Only" || compiled.Result != "Successful" || compiled.DeploymentTargetPath != "")
+            throw new InvalidOperationException("Compile Only history must record a non-hosted completed attempt.");
+        Console.WriteLine("PASS: history JSON, damaged row isolation, active log export, redaction and Compile Only history.");
     }
 }

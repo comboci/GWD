@@ -36,6 +36,7 @@ public sealed class BuildPerformanceHistory
     public double? CompileMilliseconds { get; set; }
     public Dictionary<string,double> IisStageMilliseconds { get; set; } = new();
     public List<BuildPerformanceStageHistory> Stages { get; set; } = new();
+    public List<string> MsBuildTimingSummaries { get; set; } = new();
 }
 
 public sealed class BuildPerformanceStageHistory

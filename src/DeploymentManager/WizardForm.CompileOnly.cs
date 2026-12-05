@@ -1,4 +1,5 @@
 using GenericWeb.DeploymentManager.Services;
+using GenericWeb.DeploymentManager.Models;
 
 namespace GenericWeb.DeploymentManager;
 
@@ -33,6 +34,11 @@ public sealed partial class WizardForm
         _deployment.CancelSourceInventoryPrefetch();
         _v345CleanupCancellation?.Cancel();
         var selected = _profile.SnapshotForHealth();
+        var historyProfile = selected.SnapshotForHealth();
+        historyProfile.BuildMode = "Compile Only";
+        historyProfile.HostingRoot = string.Empty;
+        DeploymentHistoryRecord? historyAttempt = null;
+        var historyResult = "Failed";
         using var request = new CancellationTokenSource();
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         using var timer = new System.Windows.Forms.Timer { Interval = 500 };
@@ -55,7 +61,17 @@ public sealed partial class WizardForm
                 RenderDeploymentWork();
             };
             timer.Start();
+            try
+            {
+                historyAttempt = await Task.Run(() => _history.BeginAttempt(historyProfile, _logService.LogFile));
+                AppendLog("[HISTORY] Compile Only attempt started: " + historyAttempt.AttemptId);
+            }
+            catch (Exception historyEx)
+            {
+                AppendLog("[HISTORY] Warning: compile history start failed: " + SecretRedactor.Redact(historyEx.Message));
+            }
             await Task.Run(() => _deployment.CompileSelectedDotNetOnlyAsync(selected, request.Token));
+            historyResult = "Successful";
             baseline?.Complete("SUCCESS");
             SetDirectCompileStatus("COMPILE PASSED — no deployment performed", Color.ForestGreen);
             _activity.Text = "Compile completed";
@@ -65,6 +81,7 @@ public sealed partial class WizardForm
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
+            historyResult = "Cancelled";
             baseline?.Complete("CANCELLED");
             SetDirectCompileStatus("COMPILE CANCELLED", Color.DarkOrange);
             _reviewView?.ShowWorkProgress("Compile cancelled");
@@ -87,6 +104,19 @@ public sealed partial class WizardForm
         {
             timer.Stop();
             stopwatch.Stop();
+            if (historyAttempt is not null)
+            {
+                try
+                {
+                    await Task.Run(() => _history.CompleteAttempt(historyAttempt, historyProfile,
+                        historyResult, stopwatch.Elapsed, string.Empty, _deployment.LastPerformanceSnapshot));
+                    AppendLog("[HISTORY] Compile Only attempt finalized: " + historyResult + "; IIS unchanged.");
+                }
+                catch (Exception historyEx)
+                {
+                    AppendLog("[HISTORY] Warning: compile history completion failed: " + SecretRedactor.Redact(historyEx.Message));
+                }
+            }
             _deploymentElapsedText = $"Elapsed: {stopwatch.Elapsed:hh\\:mm\\:ss}";
             _deploymentCts = null;
             _operationRunning = false;

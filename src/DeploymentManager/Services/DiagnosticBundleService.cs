@@ -146,7 +146,10 @@ public sealed class DiagnosticBundleService
             progress?.Report("Collecting build performance...");
             ct.ThrowIfCancellationRequested();
             if (performance is not null)
+            {
                 AddText(archive, "performance/latest-build-performance.json", JsonSerializer.Serialize(performance, new JsonSerializerOptions { WriteIndented = true }));
+                AddText(archive, "performance/latest-build-performance.txt", performance.ToPlainText());
+            }
             else
                 AddText(archive, "performance/README.txt", "No in-memory build performance snapshot is available in this session.");
         }

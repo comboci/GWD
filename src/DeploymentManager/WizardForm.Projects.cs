@@ -18,10 +18,33 @@ public sealed partial class WizardForm
     {
         var node = JsonSerializer.SerializeToNode(profile)!.AsObject();
         foreach (var field in BuildCleanupPolicy.ProfileFields) node.Remove(field);
+        var mode = NormalizeDependencyMode(profile.DependencyResolutionMode);
+        node[nameof(DeploymentProfile.DependencyResolutionMode)] = mode;
+        node[nameof(DeploymentProfile.OfflineBuild)] = mode == "Offline Only";
         return node;
     }
 
+    // Compare the actual persisted contract, not transient global or derived fields.
+    // Never print settings values in diagnostic errors.
+    internal static void VerifyProjectProfile(DeploymentProfile expected, bool sourceLocked,
+        (DeploymentProfile Profile, bool SourceLocked) actual)
+    {
+        var before = ProjectOnlyProfileNode(expected);
+        var after = ProjectOnlyProfileNode(actual.Profile);
+        var differences = before.Select(x => x.Key).Union(after.Select(x => x.Key), StringComparer.Ordinal)
+            .Where(key => !JsonNode.DeepEquals(before[key], after[key])).ToList();
+        if (sourceLocked != actual.SourceLocked) differences.Add("SourceLocked");
+        if (differences.Count != 0)
+            throw new IOException("Saved profile verification differs in: " + string.Join(", ", differences));
+    }
+
     internal static void WriteProjectProfileFile(string path, DeploymentProfile profile, bool sourceLocked)
+        => WriteProjectProfileFileCore(path, profile, sourceLocked, verifyBeforeReplace: false);
+
+    internal static void WriteVerifiedProjectProfileFile(string path, DeploymentProfile profile, bool sourceLocked)
+        => WriteProjectProfileFileCore(path, profile, sourceLocked, verifyBeforeReplace: true);
+
+    private static void WriteProjectProfileFileCore(string path, DeploymentProfile profile, bool sourceLocked, bool verifyBeforeReplace)
     {
         var node = ProjectOnlyProfileNode(profile);
         node["SchemaVersion"] = ProjectFileSchema;
@@ -34,6 +57,7 @@ public sealed partial class WizardForm
                 JsonSerializer.Serialize(output, node, new JsonSerializerOptions { WriteIndented = true });
                 output.Flush(flushToDisk: true);
             }
+            if (verifyBeforeReplace) VerifyProjectProfile(profile, sourceLocked, ReadProjectProfileFile(temp));
             File.Move(temp, path, overwrite: true);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

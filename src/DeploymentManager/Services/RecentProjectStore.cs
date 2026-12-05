@@ -224,10 +224,10 @@ internal sealed class RecentProjectStore(AppDataService data)
             if(!old.Valid)throw new IOException("Refusing to overwrite an invalid profile.");
             // File content already authorized by the caller's expected hash.
         }
-        WizardForm.WriteProjectProfileFile(path,profile,sourceLocked);
+        WizardForm.WriteVerifiedProjectProfileFile(path,profile,sourceLocked);
         var check=ReadEntry(path);
-        if(!check.Valid||check.SourceLocked!=sourceLocked||JsonSerializer.Serialize(check.Profile)!=JsonSerializer.Serialize(profile))
-            throw new IOException("Saved profile verification differs.");
+        if(!check.Valid||check.Profile is null)throw new IOException("Saved profile could not be read: "+check.Detail);
+        WizardForm.VerifyProjectProfile(profile,sourceLocked,(check.Profile,check.SourceLocked));
         try{RecordUseCore(path,DateTime.UtcNow);}catch(Exception ex){InternalDiagnostics.Record(ex,"Record saved project use");}
         return true;
     });
@@ -241,7 +241,7 @@ internal sealed class RecentProjectStore(AppDataService data)
         var name=string.Concat(profile.ApplicationName.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'-':c)).Trim();
         if(name.Length==0)throw new InvalidDataException("Application name required.");
         var path=existing?.Path??UniquePath(name+".json");
-        WizardForm.WriteProjectProfileFile(path,profile,existing?.SourceLocked??false);
+        WizardForm.WriteVerifiedProjectProfileFile(path,profile,existing?.SourceLocked??false);
         if(!ReadEntry(path).Valid)throw new IOException("Saved profile could not be verified.");
         RecordUseCore(path,DateTime.UtcNow);
         return true;

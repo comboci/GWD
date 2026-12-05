@@ -70,6 +70,18 @@ internal static class V311ProfileCatalogTests
         var duplicatePath=Path.Combine(data.Profiles,"AnotherCopy.json");
         Reject(()=>Call("Save",duplicatePath,profile,true,null),"New duplicate save blocked by deployment identity");
         Check(!File.Exists(duplicatePath),"Rejected duplicate save creates no file");
+        var updated=Profile("localhost");
+        updated.LocalBuildConfiguration="Debug";
+        updated.CreateBackupBeforeDeployment=true;
+        updated.BackgroundCleanupAfterSuccess=true;
+        updated.DependencyResolutionMode="Neutral";
+        updated.OfflineBuild=true; // derived field canonicalizes on persistence
+        Call("Save",canonical,updated,true,original);
+        Check(Entries().Length==3&&data.LoadProjectProfile("Fixture-App")?.DependencyResolutionMode=="Neutral",
+            "Verified explicit overwrite accepts changed global settings without creating a duplicate");
+        Check(data.LoadProjectProfile("Fixture-App")?.OfflineBuild==false,"Derived offline flag canonicalized");
+        Reject(()=>Call("Save",canonical,profile,true,original),"Stale overwrite still blocked");
+        original=WorkspaceSynchronizer.Hash(canonical);
         var row=Entry(canonical);
         var renamed=(string)Call("Rename",row,"Renamed fixture")!;
         Check(!File.Exists(canonical)&&File.Exists(renamed)&&WorkspaceSynchronizer.Hash(renamed)==original,"Rename changes only profile filename and preserves bytes");

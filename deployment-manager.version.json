@@ -1,6 +1,6 @@
 {
-  "version": "349.0.0",
+  "version": "350.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V349 candidate: software-wide Build, Backup and Cleanup settings; Release compile default; inline source mode help. Build and runtime acceptance pending — NOT ACCEPTED"
+  "commitNote": "V350 diagnostic candidate: verified profile overwrite and canonical round-trip, Compile Only history, MSBuild performance summaries and live descendant observations. Windows acceptance pending — NOT ACCEPTED"
 }

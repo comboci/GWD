@@ -61,6 +61,7 @@ public sealed partial class WizardForm
         if(_operationRunning||_dependencySyncRunning)return false;
         if(!DrainSettingsSaves())return false;
         var path=_selectedProjectPath;
+        var expectedFileHash=_selectedProjectPath is null?null:_savedProfileFileHash;
         try
         {
             DatabaseContract.ValidateMode(_profile);
@@ -69,10 +70,24 @@ public sealed partial class WizardForm
             {
                 Directory.CreateDirectory(ProfilesFolder);
                 using var dialog=new SaveFileDialog{Title="Save Project Profile",Filter="Deployment profile (*.json)|*.json",
-                    InitialDirectory=ProfilesFolder,FileName=path??SanitizeFileName(_profile.ApplicationName)+".json",AddExtension=true,DefaultExt="json",OverwritePrompt=true};
+                    InitialDirectory=ProfilesFolder,FileName=path??SanitizeFileName(_profile.ApplicationName)+".json",AddExtension=true,DefaultExt="json",OverwritePrompt=false};
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return false;
-                path=Path.GetFullPath(dialog.FileName);
-                if(File.Exists(path))throw new IOException("A profile with that name already exists. Open that project, or choose another name.");
+                path=DeploymentPathSafety.Normalize(dialog.FileName);
+                if(!string.Equals(Path.GetDirectoryName(path),Path.GetFullPath(ProfilesFolder),StringComparison.OrdinalIgnoreCase)
+                    || !Path.GetExtension(path).Equals(".json",StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Choose a JSON file in the managed Profiles folder.");
+                if(File.Exists(path))
+                {
+                    var candidateHash=WorkspaceSynchronizer.Hash(path);
+                    var existing=ReadProjectProfileFile(path);
+                    if(WorkspaceSynchronizer.Hash(path)!=candidateHash)
+                        throw new IOException("The selected profile changed while reading. Select it again.");
+                    if(MessageBox.Show(this,
+                        $"Overwrite the existing profile '{Path.GetFileName(path)}'?\r\n\r\nExisting: {existing.Profile.ApplicationName} / {existing.Profile.TargetHost} / {existing.Profile.SiteName}\r\nNew: {_profile.ApplicationName} / {_profile.TargetHost} / {_profile.SiteName}\r\n\r\nOnly saved settings are replaced. No deployment, IIS or history changes.",
+                        "Overwrite Project Profile",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
+                        return false;
+                    expectedFileHash=candidateHash;
+                }
             }
             if(string.Equals(path,_selectedProjectPath,StringComparison.OrdinalIgnoreCase) && (!File.Exists(path)||WorkspaceSynchronizer.Hash(path!)!=_savedProfileFileHash))
                 throw new IOException("The saved profile changed or disappeared outside GWD. Reload it or Save As a different file.");
@@ -81,11 +96,9 @@ public sealed partial class WizardForm
             UpdateNavigationState();
             try
             {
-                var expectedFileHash=_selectedProjectPath is null?null:_savedProfileFileHash;
                 await Task.Run(()=>new RecentProjectStore(_appData).Save(path!,captured,locked,expectedFileHash));
                 var verified=await Task.Run(()=>ReadProjectProfileFile(path!));
-                if(ProjectOnlyProfileNode(verified.Profile).ToJsonString()!=ProjectOnlyProfileNode(captured).ToJsonString()||verified.SourceLocked!=locked)
-                    throw new IOException("Saved profile verification differs.");
+                VerifyProjectProfile(captured,locked,verified);
                 _selectedProjectPath=path;_savedProfileFingerprint=fingerprint;_savedProfileFileHash=WorkspaceSynchronizer.Hash(path!);
                 new RecentProjectStore(_appData).RecordUse(path!);
                 AppendLog("[PROFILE] Verified saved project: "+path+" (credentials excluded).");
@@ -93,7 +106,7 @@ public sealed partial class WizardForm
             }
             finally{_pageActionRunning=wasBusy;if(!IsDisposed&&!Disposing)UpdateNavigationState();}
         }
-        catch(Exception ex){MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Profile save blocked",MessageBoxButtons.OK,MessageBoxIcon.Error);return false;}
+        catch(Exception ex){AppendLog("[PROFILE] Save blocked: "+SecretRedactor.Redact(ex.Message));MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Profile save blocked",MessageBoxButtons.OK,MessageBoxIcon.Error);return false;}
     }
     private async Task OfferReviewSaveAsync()
     {

@@ -2454,6 +2454,15 @@ public sealed partial class WizardForm : Form
             AppendLog("[PREPARE] Rechecking saved project profile; no duplicate snapshot is created.");
             RequireSavedProjectProfile();
             ct.ThrowIfCancellationRequested();
+            if (IndependentSqlWorkflow && _profile.BuildMode == "Full IIS Deploy")
+            {
+                SetDeploymentWork("Application SQL connection preflight");
+                await VerifySourceSqlBeforeBuildAsync(ct);
+                ct.ThrowIfCancellationRequested();
+                if (!ProjectProfileSaved && !await SaveSelectedProjectAsync(choosePath: false, allowDuringSqlPreflight: true))
+                    throw new IOException("Corrected SQL target could not be saved. Build not started.");
+                RequireSavedProjectProfile();
+            }
             SetDeploymentWork("Recording deployment history");
             AppendLog("[PREPARE] Recording deployment history...");
             try
@@ -2497,11 +2506,6 @@ public sealed partial class WizardForm : Form
                 await Task.Run(() => _deployment.ValidatePreviousPayloadBackupPolicy(_profile, previousSitePath), ct);
             }
             AppendLog($"Starting deployment. Target mode: {_profile.TargetMode}; Build mode: {BuildDependencyModes.DisplayMode(_profile.BuildMode)}; Dependency mode: {_profile.DependencyResolutionMode}; Offline build: {_profile.OfflineBuild}");
-            if (IndependentSqlWorkflow && !isRemote && _profile.BuildMode == "Full IIS Deploy")
-            {
-                SetDeploymentWork("Application SQL connection preflight");
-                await VerifySourceSqlBeforeBuildAsync(ct);
-            }
             if (!IndependentSqlWorkflow && !isFastLocalTest && !isRemote && DatabaseContract.NeedsSql(_profile))
             {
                 SetDeploymentWork("SQL connectivity");
@@ -2789,6 +2793,7 @@ public sealed partial class WizardForm : Form
             {
                 try
                 {
+                    _profile.SqlFullDeployConnectionString = null;
                     _deploymentCts = null;
                     _operationRunning = false;
                     _deploymentUiWork = null;

@@ -19,7 +19,7 @@ check(health.includes('!sqlAdvisoryOnly && !string.IsNullOrWhiteSpace(source.Sql
     wizard.includes('if (IndependentSqlWorkflow || owner.BuildMode == "Fast Local Test"') &&
     installers.includes('showSqlPackage: !IndependentSqlWorkflow'), 'administrative background and installer gates skipped in modern local SQL');
 const deploy=wizard.slice(wizard.indexOf('private async Task DeployAsync()'),wizard.indexOf('private async Task NotifyDeploymentOutcomeAsync'));
-check(deploy.includes('if (IndependentSqlWorkflow && !isRemote && _profile.BuildMode == "Full IIS Deploy")') &&
+check(deploy.includes('if (IndependentSqlWorkflow && _profile.BuildMode == "Full IIS Deploy")') &&
     deploy.indexOf('VerifySourceSqlBeforeBuildAsync(ct)') > 0 &&
     deploy.indexOf('VerifySourceSqlBeforeBuildAsync(ct)') < deploy.indexOf('PublishAsync(_profile, ct)') &&
     deploy.includes('if (!IndependentSqlWorkflow && !isFastLocalTest && !isRemote && DatabaseContract.NeedsSql(_profile))') &&
@@ -29,4 +29,11 @@ check(deploy.includes('requireExistingSqlDatabase: IndependentSqlWorkflow') && a
     lifecycle.includes('allowCreate:!requireExistingSqlDatabase') && sql.includes('if (!allowCreate) throw new IOException'), 'no implicit creation on migrated deploy path');
 check(utility.includes('Confirm explicit SQL creation') && utility.includes('CreateDatabaseFromUtilityAsync(selected)') &&
     utility.includes('new DatabaseRelocationForm(owner, _sql)'), 'explicit creation and existing relocation utility retained');
+const recovery=read('WizardForm.SqlPasswordRecovery.cs');
+check(deploy.indexOf('VerifySourceSqlBeforeBuildAsync(ct)') < deploy.indexOf('BeginIisAttempt(_profile') &&
+    recovery.includes('forProbe: false') && recovery.includes('EditFullDeploySqlConnection(failure') &&
+    recovery.includes('DescribeSqlPreflightFailure(ex)') && recovery.includes('SqlConnectionStrategy.IsPasswordRejection(ex.Number, ex.State)') &&
+    recovery.includes('InspectDatabasePlacementAsync(_profile, ct)') &&
+    !recovery.includes('DatabaseContract.ImportTarget(_profile, declared.ConnectionString)'),
+    'SQL failure can be corrected and retried before IIS or Build; typed password rejection only');
 console.log('Static guards only; SQL/IIS/Windows runtime not tested.');

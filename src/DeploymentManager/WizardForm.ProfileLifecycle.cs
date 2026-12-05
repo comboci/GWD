@@ -54,11 +54,13 @@ public sealed partial class WizardForm
         new RecentProjectStore(_appData).RecordUse(path);
         UpdateNavigationState();
     }
-    private async Task<bool> SaveSelectedProjectAsync(bool choosePath)
+    private async Task<bool> SaveSelectedProjectAsync(bool choosePath, bool allowDuringSqlPreflight = false)
     {
         // This method is also called from the explicit Auto Deploy/Next review
         // flow while navigation owns the UI. A save is never an Apply command.
-        if(_operationRunning||_dependencySyncRunning)return false;
+        if((_operationRunning && !allowDuringSqlPreflight)||_dependencySyncRunning)return false;
+        if(allowDuringSqlPreflight && (!_operationRunning || _profile.SqlFullDeployConnectionString is null ||
+            _profile.BuildMode != "Full IIS Deploy" || !IndependentSqlWorkflow)) return false;
         if(!DrainSettingsSaves())return false;
         var path=_selectedProjectPath;
         var expectedFileHash=_selectedProjectPath is null?null:_savedProfileFileHash;

@@ -4353,7 +4353,7 @@ public sealed partial class DeploymentService
                 plan.Strings[key]=profile.DatabaseMode==DatabaseContract.Local
                     ?DatabaseContract.RewriteLocalConnection(plan.Strings[key]?.GetValue<string>()??"",profile)
                     :profile.DatabaseMode==DatabaseContract.External ? profile.ExternalConnectionTarget :
-                    profile.SqlFullDeployConnectionString ?? _sql.BuildConnectionString(profile);
+                    (profile.BuildMode == "Full IIS Deploy" ? profile.SqlFullDeployConnectionString : null) ?? _sql.BuildConnectionString(profile);
         foreach(var plan in plans)
             if(SourceMetadata.ReadText(plan.Path,2*1024*1024)!=plan.Original)
                 throw new IOException("Published connection settings changed after inspection.");

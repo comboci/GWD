@@ -10,7 +10,7 @@ internal sealed record SqlDatabaseAdvisoryResult(SqlDatabaseAdvisoryState State,
 // Independent read-only target check, not an administrative/deploy check.
 internal static class SqlDatabaseAdvisoryProbe
 {
-    internal static SqlConnectionStringBuilder BuildConnection(DeploymentProfile profile, string declared)
+    internal static SqlConnectionStringBuilder BuildConnection(DeploymentProfile profile, string declared, bool forProbe = true)
     {
         DatabaseContract.RequireSelection(profile);
         if (!DatabaseContract.NeedsSql(profile) || string.IsNullOrWhiteSpace(profile.SqlInstance))
@@ -36,11 +36,14 @@ internal static class SqlDatabaseAdvisoryProbe
         builder.IntegratedSecurity = profile.UseWindowsAuthentication;
         builder.UserID = profile.UseWindowsAuthentication ? "" : profile.SqlUserName;
         builder.Password = profile.UseWindowsAuthentication ? "" : password;
-        builder.ConnectTimeout = 5;
-        builder.ConnectRetryCount = 0;
-        builder.Pooling = false;
-        builder.PersistSecurityInfo = false;
-        builder.ApplicationName = "GWD SQL Database Utility";
+        if (forProbe)
+        {
+            builder.ConnectTimeout = 5;
+            builder.ConnectRetryCount = 0;
+            builder.Pooling = false;
+            builder.PersistSecurityInfo = false;
+            builder.ApplicationName = "GWD SQL Database Utility";
+        }
         return builder;
     }
 

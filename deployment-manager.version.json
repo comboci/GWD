@@ -1,6 +1,6 @@
 {
-  "version": "355.0.0",
+  "version": "356.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V355 candidate: pre-build source SQL connection verification for Full IIS Deploy, explicit local password recovery, verified connection applied to published config. Windows acceptance pending — NOT ACCEPTED"
+  "commitNote": "V356 candidate: actionable SQL preflight error, explicit target/credential correction and retry before build and IIS, verified connection retained for Full IIS Deploy only. Windows acceptance pending — NOT ACCEPTED"
 }

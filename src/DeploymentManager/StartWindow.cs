@@ -76,12 +76,12 @@ internal sealed class StartWindow : Form
     private RecentProject? SelectedEntry()=>recent.SelectedItems.Count==1?recent.SelectedItems[0].Tag as RecentProject:null;
     private bool IsActive(RecentProject entry)=>activeProfile is not null&&string.Equals(Path.GetFullPath(activeProfile),entry.Path,StringComparison.OrdinalIgnoreCase);
 
-    private void RefreshProjects()
+    private void RefreshProjects(bool migrate=true)
     {
         recent.Items.Clear();
         try
         {
-            var entries=store.List();
+            var entries=migrate?store.List():store.ListCurrent();
             foreach(var entry in entries)
             {
                 var detail=entry.Valid?entry.Detail:"Invalid: "+entry.Detail;
@@ -92,7 +92,7 @@ internal sealed class StartWindow : Form
             }
             notice.Text=entries.Any(x=>x.Detail.Contains("Other saved settings archived",StringComparison.Ordinal))
                 ?"Profiles are unified. Some older settings differ and were preserved in Profile Archive. Review the active profile before deploying."
-                :"One managed profile folder: "+store.ProfilesFolder+". Delete archives settings only. IIS, databases, source and backups remain unchanged.";
+                :"One managed profile folder: "+store.ProfilesFolder+". Delete permanently removes the selected profile only. IIS, databases, source and backups remain unchanged.";
             notice.ForeColor=Color.DarkSlateGray;
             if(Directory.Exists(store.LegacyFolder)&&Directory.EnumerateFiles(store.LegacyFolder,"*.json",SearchOption.TopDirectoryOnly).Any())
                 notice.Text+=" Some unreadable legacy profiles remain in the old Projects folder; review them manually." ;
@@ -114,15 +114,14 @@ internal sealed class StartWindow : Form
     private void DeleteSelected()
     {
         if(SelectedEntry() is not { } entry||IsActive(entry))return;
-        if(MessageBox.Show(this,"Remove '"+entry.Name+"' from GWD's project list?\r\n\r\nOnly its saved profile will be moved to Profile Archive. No website, application pool, source, database, deployment files, logs or backups will be deleted.\r\n\r\n"+entry.Path,
+        if(MessageBox.Show(this,"Permanently delete '"+entry.Name+"'?\r\n\r\nThe saved profile will be deleted, not archived. No website, application pool, source, database, deployment files, logs or backups will be deleted.\r\n\r\n"+entry.Path,
             "Delete Project",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         try
         {
-            var saved=store.Delete(entry);
-            RefreshProjects();
-            MessageBox.Show(this,"Project removed. Original profile retained at:\r\n"+saved,"Delete Project",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            store.Delete(entry);
+            RefreshProjects(migrate:false);
         }
-        catch(Exception ex){MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Delete blocked",MessageBoxButtons.OK,MessageBoxIcon.Warning);RefreshProjects();}
+        catch(Exception ex){MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Delete blocked",MessageBoxButtons.OK,MessageBoxIcon.Warning);RefreshProjects(migrate:false);}
     }
     private void RenameSelected()
     {

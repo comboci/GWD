@@ -179,6 +179,14 @@ internal sealed class RecentProjectStore(AppDataService data)
     internal IReadOnlyList<RecentProject> List()=>Locked(()=>
     {
         Migrate();
+        return ListCurrentCore();
+    });
+
+    // An explicit Delete must not run the legacy migration/archive pipeline.
+    internal IReadOnlyList<RecentProject> ListCurrent()=>Locked(ListCurrentCore);
+
+    private IReadOnlyList<RecentProject> ListCurrentCore()
+    {
         // Usage sidecars never add entries or resurrect a removed project.
         return Scan(ProfilesFolder).Select(entry=>
         {
@@ -187,7 +195,7 @@ internal sealed class RecentProjectStore(AppDataService data)
                 return entry with{Detail=entry.Detail+" | Other saved settings archived; review before deploy."};
             return entry;
         }).OrderByDescending(x=>x.LastUseUtc).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ToArray();
-    });
+    }
 
     internal string Import(string path)=>Locked(()=>
     {
@@ -247,15 +255,27 @@ internal sealed class RecentProjectStore(AppDataService data)
         return true;
     });
 
-    internal string Delete(RecentProject entry)=>Locked(()=>
+    internal void Delete(RecentProject entry)=>Locked(()=>
     {
-        RequireManagedPath(entry.Path);
-        // Retire legacy aliases before removing the active profile; a failed
-        // migration blocks deletion rather than recreating it at next startup.
-        Migrate();
-        var fresh=Scan(ProfilesFolder).SingleOrDefault(x=>SamePath(x.Path,entry.Path));
-        if(fresh is null||fresh.FileHash!=entry.FileHash)throw new IOException("Profile changed. Refresh first.");
-        return Archive(fresh,"DeletedProfiles",fresh.Profile is null?null:Identity(fresh.Profile));
+        var path=RequireManagedPath(entry.Path);
+        CheckUnchanged(entry);
+        var fresh=ReadEntry(path);
+        if(fresh.FileHash!=entry.FileHash)throw new IOException("Profile changed. Refresh first.");
+        var id=fresh.Profile is null?null:Identity(fresh.Profile);
+        // Do not migrate, copy, archive, or silently remove another profile.
+        // If a concurrent legacy alias appeared, require an explicit refresh first
+        // instead of allowing a deleted project to reappear on the next launch.
+        if(Scan(ProfilesFolder).Concat(Scan(LegacyFolder)).Any(other=>
+            !SamePath(other.Path,path) && (other.FileHash==fresh.FileHash ||
+                (id is not null && other.Profile is not null && Identity(other.Profile)==id))))
+            throw new IOException("Another saved profile with this identity exists. Refresh the project list before deleting.");
+        CheckUnchanged(fresh);
+        var use=UsePath(path);
+        if(File.Exists(use)){DeploymentPathSafety.Normalize(use);File.Delete(use);}
+        CheckUnchanged(fresh);
+        File.Delete(path);
+        if(File.Exists(path))throw new IOException("Profile could not be deleted.");
+        return true;
     });
 
     internal string Rename(RecentProject entry,string newName)=>Locked(()=>

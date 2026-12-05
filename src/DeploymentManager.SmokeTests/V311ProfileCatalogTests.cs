@@ -88,11 +88,14 @@ internal static class V311ProfileCatalogTests
         Check(data.LoadProjectProfile("Renamed fixture")?.ApplicationName==profile.ApplicationName,"Renamed CLI selector preserves application identity");
         var stale=Entry(renamed);File.AppendAllText(renamed,Environment.NewLine);
         Reject(()=>Call("Delete",stale),"Concurrent edit blocks stale delete");
-        var fresh=Entry(renamed);var renamedHash=WorkspaceSynchronizer.Hash(renamed);
+        var fresh=Entry(renamed);
+        var archiveBeforeDelete=Directory.EnumerateFiles(archive,"*",SearchOption.AllDirectories).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
         var source=Path.Combine(root,"src");var hosted=Path.Combine(root,"hosted");Directory.CreateDirectory(source);Directory.CreateDirectory(hosted);
         File.WriteAllText(Path.Combine(source,"source.txt"),"keep");File.WriteAllText(Path.Combine(hosted,"published.txt"),"keep");
-        var deleted=(string)Call("Delete",fresh)!;
-        Check(!File.Exists(renamed)&&WorkspaceSynchronizer.Hash(deleted)==renamedHash,"Delete archives original managed profile rather than erasing it");
+        Call("Delete",fresh);
+        Check(!File.Exists(renamed),"Delete permanently removes the selected managed profile");
+        Check(archiveBeforeDelete.SequenceEqual(Directory.EnumerateFiles(archive,"*",SearchOption.AllDirectories).OrderBy(x=>x,StringComparer.Ordinal)),
+            "Delete creates no archive or usage copy");
         Check(Entries().Length==2&&data.LoadProjectProfile("Renamed fixture")==null,"Deleted profile does not return on refresh or CLI lookup");
         Check(File.Exists(Path.Combine(source,"source.txt"))&&File.Exists(Path.Combine(hosted,"published.txt"))&&File.Exists(external),"Source, deployed files and external exports unchanged");
         Write(Path.Combine(legacy,"invalid.json"),profile);File.WriteAllText(Path.Combine(legacy,"invalid.json"),"{bad");

@@ -110,6 +110,8 @@ public sealed class DeploymentProfile
     public string SqlPassword { get => _sqlPassword; set { if (_sqlPassword != (value ?? "")) SqlCredentialConfigured = !string.IsNullOrEmpty(value); _sqlPassword = value ?? ""; SecretRedactor.Register(_sqlPassword); } }
     private string _sqlPassword = "";
     [JsonIgnore]
+    internal string? SqlFullDeployConnectionString { get; set; } // verified for the current Full IIS Deploy only
+    [JsonIgnore]
     public bool SqlCredentialConfigured { get; set; } // session-only suggestion/user input; never persist
     internal static string DefaultRepositoryRoot() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GenericWebDeploymentManager", "Repository");
     internal static string DefaultWorkspaceRoot() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GenericWebDeploymentManager", "Workspaces");

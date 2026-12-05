@@ -19,9 +19,12 @@ check(health.includes('!sqlAdvisoryOnly && !string.IsNullOrWhiteSpace(source.Sql
     wizard.includes('if (IndependentSqlWorkflow || owner.BuildMode == "Fast Local Test"') &&
     installers.includes('showSqlPackage: !IndependentSqlWorkflow'), 'administrative background and installer gates skipped in modern local SQL');
 const deploy=wizard.slice(wizard.indexOf('private async Task DeployAsync()'),wizard.indexOf('private async Task NotifyDeploymentOutcomeAsync'));
-check(deploy.includes('if (!IndependentSqlWorkflow && !isFastLocalTest && !isRemote && DatabaseContract.NeedsSql(_profile))') &&
+check(deploy.includes('if (IndependentSqlWorkflow && !isRemote && _profile.BuildMode == "Full IIS Deploy")') &&
+    deploy.indexOf('VerifySourceSqlBeforeBuildAsync(ct)') > 0 &&
+    deploy.indexOf('VerifySourceSqlBeforeBuildAsync(ct)') < deploy.indexOf('PublishAsync(_profile, ct)') &&
+    deploy.includes('if (!IndependentSqlWorkflow && !isFastLocalTest && !isRemote && DatabaseContract.NeedsSql(_profile))') &&
     deploy.indexOf('PublishAsync(_profile, ct)') < deploy.indexOf('Existing database activation check') &&
-    deploy.indexOf('Existing database activation check') < deploy.indexOf('ActivateStagingAsync(_profile'), 'SQL readiness does not gate modern build; existing database checked before activation');
+    deploy.indexOf('Existing database activation check') < deploy.indexOf('ActivateStagingAsync(_profile'), 'Full IIS Deploy checks SQL before build; existing database checked before activation');
 check(deploy.includes('requireExistingSqlDatabase: IndependentSqlWorkflow') && activation.includes('PrepareAsync(profile,_sql,ct,requireExistingSqlDatabase)') &&
     lifecycle.includes('allowCreate:!requireExistingSqlDatabase') && sql.includes('if (!allowCreate) throw new IOException'), 'no implicit creation on migrated deploy path');
 check(utility.includes('Confirm explicit SQL creation') && utility.includes('CreateDatabaseFromUtilityAsync(selected)') &&

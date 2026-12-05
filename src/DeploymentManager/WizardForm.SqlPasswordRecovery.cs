@@ -1,4 +1,5 @@
 using GenericWeb.DeploymentManager.Services;
+using Microsoft.Data.SqlClient;
 
 namespace GenericWeb.DeploymentManager;
 
@@ -6,9 +7,60 @@ public sealed partial class WizardForm
 {
     private bool _sqlResetAttempted;
 
+    // Full IIS Deploy must establish the declared application connection before
+    // spending time on compilation. The independent utility stays read-only.
+    private async Task VerifySourceSqlBeforeBuildAsync(CancellationToken ct)
+    {
+        var declared = new SqlConnectionStringBuilder(DatabaseContract.SelectedConnection(_profile));
+        if (!string.Equals(declared.DataSource, _profile.SqlInstance, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(declared.InitialCatalog, _profile.DatabaseName, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The source connection does not match the selected SQL instance and database. Review Database / Connection Settings before deploying.");
+        if (!string.IsNullOrEmpty(declared.AttachDBFilename) || declared.UserInstance ||
+            declared.Authentication != SqlAuthenticationMethod.NotSpecified)
+            throw new InvalidOperationException("The declared SQL connection requires a provider-specific check.");
+        DatabaseContract.ImportTarget(_profile, declared.ConnectionString);
+        DatabaseContract.RequireSelection(_profile);
+        _sql.Connections.Invalidate(_profile, "Fresh application connection preflight");
+        InvalidateSqlAdvisory();
+        SecretRedactor.Register(declared.Password);
+        async Task OpenApplicationAsync()
+        {
+            var probe = new SqlConnectionStringBuilder(declared.ConnectionString)
+            {
+                Pooling = false, ConnectTimeout = 8, ConnectRetryCount = 0, PersistSecurityInfo = false
+            };
+            await using var connection = new SqlConnection(probe.ConnectionString);
+            await connection.OpenAsync(ct);
+        }
+        AppendLog("[PREFLIGHT] Testing the declared application SQL connection before Build.");
+        try
+        {
+            await OpenApplicationAsync();
+        }
+        catch (SqlException ex) when (!declared.IntegratedSecurity &&
+            declared.UserID.Equals("sa", StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrEmpty(declared.FailoverPartner) &&
+            SqlServerService.LocalSaRecoveryInstance(declared.DataSource) is not null &&
+            SqlConnectionStrategy.IsPasswordRejection(ex.Number, ex.State))
+        {
+            // The existing recovery path independently verifies Windows sysadmin
+            // access and the exact local instance, and requires operator consent.
+            await VerifySqlWithTimedRecoveryAsync(ct, allowReset: true, preferConfiguredPassword: true);
+            declared.Password = _profile.SqlPassword;
+            await OpenApplicationAsync();
+        }
+        catch (SqlException ex)
+        {
+            throw new InvalidOperationException("Application SQL connection failed before Build (SQL error " + ex.Number + ").");
+        }
+        ct.ThrowIfCancellationRequested();
+        _profile.SqlFullDeployConnectionString = declared.ConnectionString;
+        AppendLog("[PREFLIGHT] Application SQL connection verified. Starting Build.");
+    }
+
     // Explicit Test/Next/Auto Deploy/Deploy only. Background health and
     // speculative source/SQL scans must remain strictly read-only.
-    private async Task<string> VerifySqlWithTimedRecoveryAsync(CancellationToken ct = default, bool allowReset = true)
+    private async Task<string> VerifySqlWithTimedRecoveryAsync(CancellationToken ct = default, bool allowReset = true, bool preferConfiguredPassword = false)
     {
         try
         {
@@ -34,7 +86,7 @@ public sealed partial class WizardForm
                 throw new OperationCanceledException("SQL configuration changed; no password was changed.");
             if (_operationRunning) SetDeploymentWork("SQL password recovery confirmation");
             using var dialog = new SqlPasswordResetForm(instance, _profile.DatabaseName, GenerateStrongPassword,
-                _profile.SqlPassword, ct);
+                _profile.SqlPassword, ct, preferConfiguredPassword);
             if (dialog.ShowDialog(this) != DialogResult.OK)
             {
                 AppendLog("[SQL][RESET] Operator declined/cancelled password reset; no credential changed.");

@@ -1,6 +1,6 @@
 {
-  "version": "354.0.0",
+  "version": "355.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V354 candidate: accept documented IIS redirection metadata for verified local empty inventories; retain fail-closed checks and distinct diagnostics. Windows acceptance pending — NOT ACCEPTED"
+  "commitNote": "V355 candidate: pre-build source SQL connection verification for Full IIS Deploy, explicit local password recovery, verified connection applied to published config. Windows acceptance pending — NOT ACCEPTED"
 }

@@ -10,14 +10,16 @@ internal sealed class SqlPasswordResetForm : Form
     private readonly CancellationToken _ct;
     private readonly Func<string> _generate;
     private readonly string _oldPassword;
+    private readonly bool _preferConfiguredPassword;
     private bool _accepted;
 
     internal string SelectedPassword => _accepted ? _password.Text : string.Empty;
 
     internal SqlPasswordResetForm(string instance, string database, Func<string> generate, string oldPassword,
-        CancellationToken ct)
+        CancellationToken ct, bool preferConfiguredPassword = false)
     {
         _ct = ct; _generate = generate; _oldPassword = oldPassword;
+        _preferConfiguredPassword = preferConfiguredPassword;
         GwdUi.ConfigureForm(this);
         Text = "SQL Server — reset selected SA password";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -32,10 +34,11 @@ internal sealed class SqlPasswordResetForm : Form
                 "Instance: " + instance + "\r\nLogin: sa\r\nDatabase: " + database +
                 "\r\n\r\nChoose Reset now to apply the selected password. " +
                 "Other applications using this shared login may lose access. SQL Server will not be restarted. " +
-                "The selected password is retained only in this GWD session; it is never included in logs."
+                (preferConfiguredPassword ? "After successful verification, the selected password will be used in the published application connection. It is never included in logs." :
+                "The selected password is retained only in this GWD session; it is never included in logs.")
         };
         var fields = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Fill };
-        var generateButton = new Button { AutoSize = true, Text = "Generate" };
+        var generateButton = new Button { AutoSize = true, Text = "Generate New Password" };
         var show = new CheckBox { AutoSize = true, Text = "Show password" };
         var copy = new Button { AutoSize = true, Text = "Copy" };
         fields.Controls.AddRange(new Control[] { _password, generateButton, show, copy });
@@ -50,7 +53,7 @@ internal sealed class SqlPasswordResetForm : Form
         GwdUi.StyleTree(this);
         GwdUi.ButtonStyle(cancel, primary: true);
         CancelButton = cancel;
-        _password.Text = _generate();
+        _password.Text = _preferConfiguredPassword && !string.IsNullOrEmpty(_oldPassword) ? _oldPassword : _generate();
         _password.TextChanged += (_, _) => RefreshPassword();
         generateButton.Click += (_, _) => _password.Text = _generate();
         show.CheckedChanged += (_, _) => _password.UseSystemPasswordChar = !show.Checked;
@@ -81,11 +84,12 @@ internal sealed class SqlPasswordResetForm : Form
 
     private bool ValidPassword() => !string.IsNullOrWhiteSpace(_password.Text) &&
         _password.Text.Length is >= 10 and <= 128 &&
-        !string.Equals(_password.Text, _oldPassword, StringComparison.Ordinal);
+        (_preferConfiguredPassword || !string.Equals(_password.Text, _oldPassword, StringComparison.Ordinal));
 
     private void RefreshPassword()
     {
         _reset.Enabled = ValidPassword() && !_ct.IsCancellationRequested;
-        _status.Text = _reset.Enabled ? "Reset requires explicit confirmation." : "Enter a different password (10–128 characters).";
+        _status.Text = _reset.Enabled ? "Reset requires explicit confirmation." :
+            _preferConfiguredPassword ? "Enter a password (10–128 characters)." : "Enter a different password (10–128 characters).";
     }
 }

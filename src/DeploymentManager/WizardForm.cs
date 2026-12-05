@@ -2371,6 +2371,7 @@ public sealed partial class WizardForm : Form
         _appData.GetSettings().ApplyOperationPolicy(_profile);
         if(!StandardModeAllowed||!TechnologyDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible. Classic SQL requires existing local Windows Authentication.");
         if (!_autoDeployRunning) _sqlResetAttempted = false;
+        _profile.SqlFullDeployConnectionString = null;
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         var reuseIisTarget = ReuseSavedIisTarget;
         var requireExistingIisTarget = RequiresExistingIisTarget;
@@ -2496,6 +2497,11 @@ public sealed partial class WizardForm : Form
                 await Task.Run(() => _deployment.ValidatePreviousPayloadBackupPolicy(_profile, previousSitePath), ct);
             }
             AppendLog($"Starting deployment. Target mode: {_profile.TargetMode}; Build mode: {BuildDependencyModes.DisplayMode(_profile.BuildMode)}; Dependency mode: {_profile.DependencyResolutionMode}; Offline build: {_profile.OfflineBuild}");
+            if (IndependentSqlWorkflow && !isRemote && _profile.BuildMode == "Full IIS Deploy")
+            {
+                SetDeploymentWork("Application SQL connection preflight");
+                await VerifySourceSqlBeforeBuildAsync(ct);
+            }
             if (!IndependentSqlWorkflow && !isFastLocalTest && !isRemote && DatabaseContract.NeedsSql(_profile))
             {
                 SetDeploymentWork("SQL connectivity");

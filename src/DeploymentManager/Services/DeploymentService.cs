@@ -1235,6 +1235,7 @@ public sealed partial class DeploymentService
             clone.DirectCheckoutBuild = true;
             clone.SqlPassword = profile.SqlPassword;
             clone.SqlCredentialConfigured = profile.SqlCredentialConfigured;
+            clone.SqlFullDeployConnectionString = profile.SqlFullDeployConnectionString;
             clone.RemotePassword = profile.RemotePassword;
             _sql.Connections.ShareSession(profile, clone);
             profile = clone;
@@ -1656,6 +1657,7 @@ public sealed partial class DeploymentService
             ?? throw new InvalidOperationException("Could not create the stable workspace build profile.");
         cloned.SqlPassword = sourceProfile.SqlPassword;
         cloned.SqlCredentialConfigured = sourceProfile.SqlCredentialConfigured;
+        cloned.SqlFullDeployConnectionString = sourceProfile.SqlFullDeployConnectionString;
         cloned.RemotePassword = sourceProfile.RemotePassword;
         _sql.Connections.ShareSession(sourceProfile, cloned);
         cloned.SourceFolder = workspaceFull;
@@ -4350,7 +4352,8 @@ public sealed partial class DeploymentService
             foreach(var key in plan.Keys)
                 plan.Strings[key]=profile.DatabaseMode==DatabaseContract.Local
                     ?DatabaseContract.RewriteLocalConnection(plan.Strings[key]?.GetValue<string>()??"",profile)
-                    :profile.DatabaseMode==DatabaseContract.External ? profile.ExternalConnectionTarget : _sql.BuildConnectionString(profile);
+                    :profile.DatabaseMode==DatabaseContract.External ? profile.ExternalConnectionTarget :
+                    profile.SqlFullDeployConnectionString ?? _sql.BuildConnectionString(profile);
         foreach(var plan in plans)
             if(SourceMetadata.ReadText(plan.Path,2*1024*1024)!=plan.Original)
                 throw new IOException("Published connection settings changed after inspection.");

@@ -152,8 +152,8 @@ public sealed class EnvironmentService
     {
         var appcmd = AppCmdPath();
         if (!File.Exists(appcmd)) return Array.Empty<IisSiteInfo>();
-        var namesResult = await _runner.RunAsync(appcmd, "list site /text:name", ct: ct);
-        if (namesResult.ExitCode != 0 || namesResult.Output.Contains("[... earlier process output omitted from in-memory buffer", StringComparison.Ordinal))
+        var namesResult = await _runner.RunIisInventoryAsync(appcmd, "list site /text:name", ct);
+        if (namesResult.ExitCode != 0 || !string.IsNullOrWhiteSpace(namesResult.Error) || namesResult.Output.Contains("[... earlier process output omitted from in-memory buffer", StringComparison.Ordinal))
             throw new InvalidOperationException("IIS site inventory failed or exceeded the output limit; an empty list is not evidence.");
         var names = namesResult.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(x => x.Trim().Trim('"')).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -193,9 +193,9 @@ public sealed class EnvironmentService
     private async Task<string> ReadInventoryXmlAsync(string appcmd, string arguments, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var result = await _runner.RunAsync(appcmd, arguments, ct: ct);
-        if (result.ExitCode != 0)
-            throw new InvalidOperationException("Read-only AppCmd inventory returned exit code " + result.ExitCode);
+        var result = await _runner.RunIisInventoryAsync(appcmd, arguments, ct);
+        if (result.ExitCode != 0 || !string.IsNullOrWhiteSpace(result.Error))
+            throw new IOException("Read-only AppCmd inventory failed or was not independently verified; exit code " + result.ExitCode);
         if (result.Output.Contains("[... earlier process output omitted from in-memory buffer", StringComparison.Ordinal))
             throw new FormatException("AppCmd inventory exceeded the bounded capture.");
         return result.Output;
@@ -205,8 +205,8 @@ public sealed class EnvironmentService
     {
         var appcmd = AppCmdPath();
         if (!File.Exists(appcmd)) return Array.Empty<IisAppPoolInfo>();
-        var namesResult = await _runner.RunAsync(appcmd, "list apppool /text:name", ct: ct);
-        if (namesResult.ExitCode != 0 || namesResult.Output.Contains("[... earlier process output omitted from in-memory buffer", StringComparison.Ordinal))
+        var namesResult = await _runner.RunIisInventoryAsync(appcmd, "list apppool /text:name", ct);
+        if (namesResult.ExitCode != 0 || !string.IsNullOrWhiteSpace(namesResult.Error) || namesResult.Output.Contains("[... earlier process output omitted from in-memory buffer", StringComparison.Ordinal))
             throw new InvalidOperationException("IIS application pool inventory failed or exceeded the output limit; an empty list is not evidence.");
         var names = namesResult.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(x => x.Trim().Trim('"')).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase);
@@ -233,8 +233,10 @@ public sealed class EnvironmentService
         async Task<int> CountDistinctNamesAsync(string arguments)
         {
             ct.ThrowIfCancellationRequested();
-            var result = await _runner.RunAsync(appcmd, arguments, ct: ct);
-            if (result.ExitCode != 0) return 0; // Match detailed-list behavior.
+            var result = await _runner.RunIisInventoryAsync(appcmd, arguments, ct);
+            if (result.ExitCode != 0 || !string.IsNullOrWhiteSpace(result.Error) ||
+                result.Output.Contains("[... earlier process output omitted", StringComparison.Ordinal))
+                throw new IOException("IIS object count could not be verified: " + arguments);
             return result.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(x => x.Trim().Trim('"'))
                 .Where(x => !string.IsNullOrWhiteSpace(x))

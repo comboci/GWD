@@ -189,7 +189,7 @@ public sealed partial class DeploymentService
     {
         var appcmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "inetsrv", "appcmd.exe");
         if (!File.Exists(appcmd)) throw new IOException("IIS_MANAGEMENT_UNAVAILABLE: appcmd.exe was not found; deployment blocked.");
-        return new IisSafety((args, ct) => _runner.RunAsync(appcmd, args, ct: ct, timeout: TimeSpan.FromSeconds(60)), ReportIis);
+        return new IisSafety((args, ct) => _runner.RunIisInventoryAsync(appcmd, args, ct, TimeSpan.FromSeconds(60)), ReportIis);
     }
 
     private void ReportIis(string message)

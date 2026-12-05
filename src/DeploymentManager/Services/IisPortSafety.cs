@@ -60,7 +60,9 @@ public sealed class IisPortSafety(CommandRunner runner)
         if(!File.Exists(appcmd))return new(true,false,true,"IIS management tools not installed; port ownership unknown.");
         async Task<string> Read(string executable,string args)
         {
-            var result=await runner.RunAsync(executable,args,ct:ct,timeout:TimeSpan.FromSeconds(15));
+            var result=executable==appcmd
+                ? await runner.RunIisInventoryAsync(appcmd,args,ct,TimeSpan.FromSeconds(15))
+                : await runner.RunAsync(executable,args,ct:ct,timeout:TimeSpan.FromSeconds(15));
             if(result.ExitCode!=0||!string.IsNullOrWhiteSpace(result.Error)||result.Output.Contains("[... earlier process output omitted",StringComparison.Ordinal))
                 throw new IOException("Read-only inventory failed: "+args);
             return result.Output;

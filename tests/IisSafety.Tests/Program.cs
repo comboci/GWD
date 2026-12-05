@@ -141,4 +141,65 @@ foreach (var desired in new[] { "Stopped", "Started" })
     }
     finally { Directory.Delete(root, true); }
 }
+// V352: reproduce an empty AppCmd inventory with native exit 1.
+const string emptyInventory = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<appcmd>\r\n</appcmd>\r\n";
+foreach (var kind in new[] { "site", "app", "vdir", "apppool" })
+{
+    var proofCalls = 0;
+    var result = await IisInventoryReader.ReadAsync("list " + kind + " /xml",
+        (_, _) => Task.FromResult(new CommandResult(1, emptyInventory, "")),
+        (requested, _) => { Check(requested == kind, "independent proof collection " + kind); proofCalls++; return Task.FromResult(State("GWD_IIS_COUNT=0")); },
+        _ => { }, default);
+    Check(result.ExitCode == 0 && result.Output == emptyInventory && proofCalls == 1, "verified empty XML accepted " + kind);
+}
+foreach (var response in new[] {
+    new CommandResult(1, "", ""), new CommandResult(1, "<appcmd>", ""),
+    new CommandResult(1, "<appcmd><SITE /></appcmd>", ""),
+    new CommandResult(1, "<appcmd>access denied</appcmd>", ""),
+    new CommandResult(1, "<appcmd><!-- error --></appcmd>", ""),
+    new CommandResult(1, "<!DOCTYPE appcmd [<!ENTITY x 'abc'>]><appcmd/>", ""),
+    new CommandResult(1, "[... earlier process output omitted]<appcmd/>", ""),
+    new CommandResult(1, emptyInventory, "access denied"),
+    new CommandResult(5, emptyInventory, "")
+})
+{
+    var result = await IisInventoryReader.ReadAsync("list site /xml", (_, _) => Task.FromResult(response),
+        (_, _) => throw new Exception("Invalid inventory must not reach empty proof"), _ => { }, default);
+    Check(result == response && result.ExitCode != 0, "invalid inventory remains failed: " + response.Output);
+}
+foreach (var proof in new[] { State("GWD_IIS_COUNT=1"), State(""), State("GWD_IIS_COUNT=0\nextra"),
+    new CommandResult(1, "GWD_IIS_COUNT=0", ""), new CommandResult(0, "GWD_IIS_COUNT=0", "error") })
+{
+    var result = await IisInventoryReader.ReadAsync("list site /xml", (_, _) => Task.FromResult(new CommandResult(1, emptyInventory, "")),
+        (_, _) => Task.FromResult(proof), _ => { }, default);
+    Check(result.ExitCode == 1, "unconfirmed inventory remains failed");
+}
+foreach (var command in new[] { "list site /name:\"test\" /xml", "delete site /site.name:\"test\"", "list site /name:\"test\" /text:state" })
+{
+    var result = await IisInventoryReader.ReadAsync(command, (_, _) => Task.FromResult(new CommandResult(1, emptyInventory, "")),
+        (_, _) => throw new Exception("Filtered or mutating commands must not use empty exception"), _ => { }, default);
+    Check(result.ExitCode == 1, "no empty exception for " + command);
+}
+foreach (var kind in new[] { "site", "apppool" })
+{
+    var calls = new List<string>();
+    var result = await IisInventoryReader.ReadAsync("list " + kind + " /text:name", (cmd, _) =>
+    {
+        calls.Add(cmd);
+        return Task.FromResult(new CommandResult(1, cmd.EndsWith("/xml") ? emptyInventory : "", ""));
+    }, (_, _) => Task.FromResult(State("GWD_IIS_COUNT=0")), _ => { }, default);
+    Check(result.ExitCode == 0 && calls.SequenceEqual(new[] { "list " + kind + " /text:name", "list " + kind + " /xml" }),
+        "empty text inventory requires XML and independent count " + kind);
+}
+{
+    var result = await IisInventoryReader.ReadAsync("list site /text:name", (cmd, _) =>
+        Task.FromResult(cmd.EndsWith("/xml") ? new CommandResult(0, "<appcmd><SITE /></appcmd>", "") : new CommandResult(1, "", "")),
+        (_, _) => throw new Exception("Nonempty XML cannot confirm absent collection"), _ => { }, default);
+    Check(result.ExitCode == 1, "empty text cannot override nonempty XML");
+    var normal = State("<appcmd><SITE /></appcmd>");
+    result = await IisInventoryReader.ReadAsync("list site /xml", (_, _) => Task.FromResult(normal),
+        (_, _) => throw new Exception("Successful normal inventory must not spawn proof"), _ => { }, default);
+    Check(result == normal, "nonempty successful inventory unchanged");
+}
+
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

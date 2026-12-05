@@ -1,6 +1,6 @@
 {
-  "version": "351.0.0",
+  "version": "352.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V351 candidate: opt-in project-owned incremental frontend for native Compile Only and Folder Publish, with NSP Office build contract fix. Preserves V350 diagnostics. Windows acceptance pending — NOT ACCEPTED"
+  "commitNote": "V352 candidate: verify empty AppCmd XML inventories independently after Clean IIS; preserve fail-closed port, first-install and existing-target checks. Windows acceptance pending — NOT ACCEPTED"
 }

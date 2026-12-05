@@ -305,6 +305,21 @@ public sealed class CommandRunner
         return (int)Math.Clamp(adaptiveMb, minimumMb, maximumMb);
     }
 
+    internal Task<CommandResult> RunIisInventoryAsync(string appcmd, string command, CancellationToken ct = default, TimeSpan? timeout = null)
+    {
+        var limit = timeout ?? TimeSpan.FromSeconds(30);
+        return IisInventoryReader.ReadAsync(command,
+            (args, token) => RunAsync(appcmd, args, ct: token, timeout: limit),
+            (kind, token) =>
+            {
+                var shell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+                    "WindowsPowerShell", "v1.0", "powershell.exe");
+                var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(IisInventoryReader.CountScript(kind)));
+                return RunAsync(shell, "-NoLogo -NoProfile -NonInteractive -EncodedCommand " + encoded,
+                    ct: token, timeout: limit);
+            }, Report, ct);
+    }
+
     public async Task<CommandResult> RunCheckedAsync(string fileName, string arguments, string? workingDirectory = null, CancellationToken ct = default, TimeSpan? timeout = null)
     {
         var result = await RunAsync(fileName, arguments, workingDirectory, ct, timeout);

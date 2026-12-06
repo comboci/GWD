@@ -90,7 +90,7 @@ public sealed partial class DeploymentService
     private async Task<StandardDotNetResult> RunStandardDotNetAsync(DeploymentProfile selected, string? output,
         StandardDotNetOptions options, CancellationToken ct, bool checkoutLeaseHeld = false,
         string? isolatedNativePath = null, StandardFastInputs? preparedFrontend = null,
-        BuildPerformanceTrace? operationTrace = null, bool publishOnly = false)
+        BuildPerformanceTrace? operationTrace = null, bool publishOnly = false, bool compileInputVerified = false)
     {
         var publish = output is not null;
         ct.ThrowIfCancellationRequested();
@@ -112,7 +112,9 @@ public sealed partial class DeploymentService
             var root = DeploymentPathSafety.Normalize(profile.SourceFolder);
             var project = DeploymentPathSafety.Normalize(profile.ApiProjectPath);
             if (!Directory.Exists(root) || !File.Exists(project) ||
-                !project.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) ||
+                !(compileInputVerified && !publish
+                    ? IsCompileProject(project) || IsCompileSolution(project)
+                    : project.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)) ||
                 !DeploymentPathSafety.Contains(root, project) ||
                 WorkspaceSynchronizer.IsExcluded(Path.GetRelativePath(root, project)))
                 throw new IOException("Choose an existing .NET project inside the selected source folder.");
@@ -128,7 +130,7 @@ public sealed partial class DeploymentService
             // The same checkout lease as the existing GUI build; no source
             // mirror, complete source fingerprint or environment/installer scan.
             using var lease = checkoutLeaseHeld ? null : AcquireDirectCheckoutLease(profile);
-            if (!GenericSourceDiscovery.IsExplicitAspNetCoreProject(project))
+            if ((publish || !compileInputVerified) && !GenericSourceDiscovery.IsExplicitAspNetCoreProject(project))
                 throw new IOException("Standard artifact production currently supports literal Microsoft.NET.Sdk.Web C# projects. Use the existing technology-specific workflow for other projects.");
             using var offlineNpm = profile.OfflineBuild
                 ? _runner.BeginOfflineNpmEnvironment(GetOfflinePaths(profile).NpmCache) : null;

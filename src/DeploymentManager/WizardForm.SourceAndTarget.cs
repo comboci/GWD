@@ -401,9 +401,33 @@ public sealed partial class WizardForm
             }
         }
 
+        view.CompileEntry.Click += (_, _) =>
+        {
+            if (!DirectCompileOnly || !CanNavigateInteractively() || !Directory.Exists(_profile.SourceFolder)) return;
+            using var dialog = new OpenFileDialog
+            {
+                Title = "Choose project, solution, package.json or index.html",
+                InitialDirectory = _profile.SourceFolder,
+                Filter = "Build entries|*.csproj;*.vbproj;*.fsproj;*.sln;*.slnx;package.json;index.html",
+                CheckFileExists = true
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                var root = DeploymentPathSafety.Normalize(_profile.SourceFolder);
+                var path = DeploymentPathSafety.Normalize(dialog.FileName);
+                if (!DeploymentPathSafety.Contains(root, path))
+                    throw new IOException("Choose a build entry inside the selected source folder.");
+                _explicitCompileEntry = (_profile.SourceFolder, path);
+                RefreshModeMeaning();
+                UpdateNavigationState();
+            }
+            catch (Exception ex) { NotifyUi(UiNoticeKind.Error, SecretRedactor.Redact(ex.Message)); }
+        };
         startupProject.SelectedIndexChanged += (_,_)=>
         {
             if(applyingStartupChoices||startupProject.SelectedItem is not string selected||!CanNavigateInteractively())return;
+            _explicitCompileEntry = null;
             _profile.ApiProjectPath=selected;
             // A different startup application must get its own database detection.
             _profile.DatabaseMode=DatabaseContract.Unknown;
@@ -495,6 +519,7 @@ public sealed partial class WizardForm
         preparedPublish.TextChanged += (_, _) => CommitAndValidatePreparedPublish();
         source.TextChanged += (_, _) =>
         {
+            _explicitCompileEntry = null;
             _offlineDependenciesReady = false;
             _offlineDependenciesDetail = "Source changed; dependency readiness must be rechecked if required.";
             _profile.ApiProjectPath = string.Empty;
@@ -514,7 +539,9 @@ public sealed partial class WizardForm
         // Database name is only a detected, read-only summary on this page.
         void RefreshModeMeaning() => modeMeaning.Text = _profile.BuildMode switch
         {
-            "Fast Local Test" => "Compile Only: standard build without Publish, IIS deployment or database preparation.",
+            "Fast Local Test" => ExplicitCompileEntry is { } entry
+                ? "Compile entry: " + Path.GetRelativePath(_profile.SourceFolder, entry)
+                : "Compile Only: standard build without Publish, IIS deployment or database preparation.",
             "Direct IIS Publish" => "One standard Publish, copy / overwrite, then discard temporary output. Existing local IIS folder only.",
             "Fast IIS Update" => "Verify target and input evidence before Publish. Proven unchanged: no build/copy. Independent static/frontend: transfer needed assets. Supported backend: repair affected native project outputs, reuse verified frontend. Unknown proof: conservative Publish and differential copy.",
             "Full IIS Deploy" => "Complete publish and IIS deployment. Health and rollback behavior follows the selected protection settings and deployment path.",
@@ -548,6 +575,7 @@ public sealed partial class WizardForm
             if (buildMode.SelectedItem is not string selected || !BuildDependencyModes.IsSelectableMode(selected) ||
                 string.Equals(selected, _profile.BuildMode, StringComparison.Ordinal)) return;
             SelectBuildMode(selected);
+            view.CompileEntry.Visible = DirectCompileOnly;
             InvalidateSqlAdvisory();
             InvalidateEnvironmentEvidence();
             RefreshModeMeaning();

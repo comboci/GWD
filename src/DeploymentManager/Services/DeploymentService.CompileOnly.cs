@@ -28,23 +28,33 @@ public sealed partial class DeploymentService
         using var lease = AcquireDirectCheckoutLease(profile);
         ct.ThrowIfCancellationRequested();
 
-        if (!string.IsNullOrWhiteSpace(profile.ApiProjectPath))
-        {
-            var project = RequireCompileInput(root, profile.ApiProjectPath);
-            if (File.Exists(project) && project.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) &&
-                GenericSourceDiscovery.IsExplicitAspNetCoreProject(project))
-                return await RunStandardDotNetAsync(profile, output: null, options, ct, checkoutLeaseHeld: true);
-        }
+        var explicitInput = !string.IsNullOrWhiteSpace(profile.ApiProjectPath)
+            ? RequireCompileInput(root, profile.ApiProjectPath) : null;
+        if (explicitInput is not null && !File.Exists(explicitInput))
+            throw new FileNotFoundException("Selected build entry does not exist.", explicitInput);
+        CompileProjectKind? explicitKind = explicitInput is not null &&
+            (IsCompileProject(explicitInput) || IsCompileSolution(explicitInput))
+            ? SelectCompileTool(root, explicitInput, ct) : null;
+        if (explicitKind == CompileProjectKind.Sdk)
+            return await RunStandardDotNetAsync(profile, output: null, options, ct, checkoutLeaseHeld: true,
+                compileInputVerified: true);
 
-        var discovery = GenericSourceDiscovery.Inspect(root, profile.ApiProjectPath, ct);
-        if (discovery.Ready && discovery.StartupProject is { } sdkProject)
+        var autoDetect = explicitInput is null;
+        var discovery = autoDetect ? GenericSourceDiscovery.Inspect(root, null, ct) : null;
+        if (discovery is { Ready: true, StartupProject: { } sdkProject })
         {
             profile.ApiProjectPath = RequireCompileInput(root, sdkProject);
             return await RunStandardDotNetAsync(profile, output: null, options, ct, checkoutLeaseHeld: true);
         }
-        var technology = discovery.Technology;
-        if (technology.EntryRoot is null || technology.Projects.Any(project => project.RequiredReferenceProblems > 0))
-            throw new IOException("No safe native compile entry was established. " + discovery.Detail);
+        var technology = discovery?.Technology;
+        var kind = explicitKind == CompileProjectKind.Classic ? WebTechnologyKind.AspNetFramework :
+            explicitInput is not null && Path.GetFileName(explicitInput).Equals("package.json", StringComparison.OrdinalIgnoreCase)
+                ? WebTechnologyKind.JavaScriptFrontend :
+            explicitInput is not null && Path.GetFileName(explicitInput).Equals("index.html", StringComparison.OrdinalIgnoreCase)
+                ? WebTechnologyKind.StaticWeb :
+            technology?.Kind ?? WebTechnologyKind.Unknown;
+        if (autoDetect && (technology?.EntryRoot is null || technology.Projects.Any(project => project.RequiredReferenceProblems > 0)))
+            throw new IOException("No safe native compile entry was established. " + discovery?.Detail);
         if (options.TargetFramework is not null || options.RuntimeIdentifier is not null || options.SelfContained.HasValue)
             throw new IOException("Framework, runtime and self-contained overrides are only supported by the SDK project build.");
 
@@ -55,22 +65,23 @@ public sealed partial class DeploymentService
             ? _runner.BeginOfflineNpmEnvironment(GetOfflinePaths(profile).NpmCache) : null;
         try
         {
-            var entry = RequireCompileInput(root, technology.EntryRoot);
+            var entry = RequireCompileInput(root, explicitInput is null ? technology!.EntryRoot! : Path.GetDirectoryName(explicitInput)!);
             var selectedInput = entry;
             var work = root;
             string tool, arguments, operation;
-            switch (technology.Kind)
+            switch (kind)
             {
                 case WebTechnologyKind.AspNetFramework:
-                    selectedInput = RequireCompileInput(root, discovery.StartupProject ?? throw new IOException("Choose a classic project."));
+                    selectedInput = RequireCompileInput(root, explicitInput ?? discovery?.StartupProject ?? throw new IOException("Choose a classic project."));
                     if (!File.Exists(selectedInput)) throw new FileNotFoundException("Classic project not found.", selectedInput);
-                    tool = await FindClassicMsBuildAsync(root, root, ct);
+                    tool = await FindClassicMsBuildAsync(root, root, ct, requireWebTargets: autoDetect);
                     operation = "MSBuild Build";
                     var solutionRoot = Path.GetDirectoryName(selectedInput)!;
                     while (!PathsEqual(solutionRoot, root) && !Directory.EnumerateFiles(solutionRoot, "*.sln", SearchOption.TopDirectoryOnly).Any())
                         solutionRoot = Path.GetDirectoryName(solutionRoot)!;
                     arguments = $"\"{selectedInput}\" /restore /t:Build /p:RestorePackagesConfig=true /p:Configuration={configuration} /p:DeployOnBuild=false /nologo /verbosity:minimal" +
-                        $" \"-p:RestoreSolutionDirectory={solutionRoot}\" \"-p:SolutionDir={solutionRoot}/\"" +
+                        (IsCompileSolution(selectedInput) ? "" :
+                            $" \"-p:RestoreSolutionDirectory={solutionRoot}\" \"-p:SolutionDir={solutionRoot}/\"") +
                         BuildRestoreProperties(profile);
                     break;
                 case WebTechnologyKind.AspNetWebsite:
@@ -83,12 +94,15 @@ public sealed partial class DeploymentService
                     break;
                 case WebTechnologyKind.JavaScriptFrontend:
                 case WebTechnologyKind.JavaScriptServer:
-                    work = RequireCompileInput(root, discovery.FrontendRoot ?? entry);
+                    work = RequireCompileInput(root, discovery?.FrontendRoot ?? entry);
                     selectedInput = RequireCompileInput(root, Path.Combine(work, "package.json"));
-                    if (technology.PackageManagers.Any(manager => manager != "npm"))
+                    if (technology?.PackageManagers.Any(manager => manager != "npm") == true)
                         throw new IOException("Build with the package manager declared by this project; GWD Compile Only currently supports npm.");
                     using (var json = JsonDocument.Parse(SourceMetadata.ReadText(selectedInput, 1024 * 1024)))
-                        if (!json.RootElement.TryGetProperty("scripts", out var scripts) ||
+                        if (json.RootElement.ValueKind != JsonValueKind.Object ||
+                            (json.RootElement.TryGetProperty("packageManager", out var manager) && manager.ValueKind == JsonValueKind.String &&
+                                manager.GetString() is { } packageManager && !packageManager.StartsWith("npm@", StringComparison.OrdinalIgnoreCase)) ||
+                            !json.RootElement.TryGetProperty("scripts", out var scripts) ||
                             scripts.ValueKind != JsonValueKind.Object || !scripts.TryGetProperty("build", out var build) ||
                             build.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(build.GetString()))
                             throw new IOException("This Node project does not define scripts.build.");

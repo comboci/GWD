@@ -14,6 +14,7 @@ internal sealed class DeploymentSourceView : UserControl
     private readonly Label _technologyName;
     private readonly ToolTip _databaseDetail = new();
     internal ComboBox StartupProject { get; }
+    internal Button CompileEntry { get; }
     internal TextBox App { get; }
     internal TextBox Database { get; }
     internal Button DatabaseSettings { get; }
@@ -84,7 +85,13 @@ internal sealed class DeploymentSourceView : UserControl
         OpenDependencies = new Button { Text = "Dependency settings...", AutoSize = true };
 
         AddRow(form, "Source folder", sourceRow);
-        AddRow(form, "Startup web project", StartupProject);
+        CompileEntry = new Button { Text = "Choose build entry…", AutoSize = true, Visible = selectedBuildMode == "Fast Local Test" };
+        var startupRow = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 };
+        startupRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        startupRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        startupRow.Controls.Add(StartupProject, 0, 0);
+        startupRow.Controls.Add(CompileEntry, 1, 0);
+        AddRow(form, "Project or solution", startupRow);
         AddRow(form, "Application name", Wrap(App, _technologyMark, _technologyName));
         AddRow(form, "Database (name / type / status)", Wrap(Database, DatabaseStatus, DatabaseSettings));
         AddRow(form, "Deployment target", TargetMode);

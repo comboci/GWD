@@ -312,7 +312,7 @@ public sealed partial class DeploymentService
         throw new FileNotFoundException("Required installed build tool is missing: "+name);
     }
 
-    private async Task<string> FindClassicMsBuildAsync(string source,string attempt,CancellationToken ct)
+    private async Task<string> FindClassicMsBuildAsync(string source,string attempt,CancellationToken ct, bool requireWebTargets = true)
     {
         var vswhere=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Microsoft Visual Studio","Installer","vswhere.exe");
         if(!File.Exists(vswhere))throw new FileNotFoundException("Visual Studio Installer / vswhere is required. Install MSBuild and Web Build Tools.",vswhere);
@@ -325,8 +325,8 @@ public sealed partial class DeploymentService
             if(DeploymentPathSafety.Contains(source,root)||DeploymentPathSafety.Contains(attempt,root))continue;
             var executable=Path.Combine(root,"MSBuild","Current","Bin","MSBuild.exe");
             var targets=Path.Combine(root,"MSBuild","Microsoft","VisualStudio");
-            if(File.Exists(executable)&&Directory.Exists(targets)&&Directory.EnumerateDirectories(targets,"v*")
-                .Any(x=>File.Exists(Path.Combine(x,"WebApplications","Microsoft.WebApplication.targets"))))
+            if (File.Exists(executable) && (!requireWebTargets || (Directory.Exists(targets) && Directory.EnumerateDirectories(targets, "v*")
+                .Any(x => File.Exists(Path.Combine(x, "WebApplications", "Microsoft.WebApplication.targets"))))))
                 return executable;
         }
         throw new InvalidOperationException("No installed Visual Studio MSBuild with Web Application targets found. Install the Web Build Tools workload and required .NET Framework targeting pack.");

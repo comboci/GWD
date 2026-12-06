@@ -6,10 +6,13 @@ namespace GenericWeb.DeploymentManager;
 public sealed partial class WizardForm
 {
     private bool DirectCompileOnly => _profile.BuildMode == "Fast Local Test";
+    private (string Source, string Path)? _explicitCompileEntry;
+    private string? ExplicitCompileEntry => _explicitCompileEntry is { } entry &&
+        string.Equals(entry.Source, _profile.SourceFolder, StringComparison.OrdinalIgnoreCase) ? entry.Path : null;
     private (string Source, string Project, string Configuration)? _directCompileResultKey;
     private string _directCompileResult = "Ready to compile";
     private Color _directCompileResultColor = Color.DimGray;
-    private (string Source, string Project, string Configuration) DirectCompileKey => (_profile.SourceFolder, _profile.ApiProjectPath, _profile.LocalBuildConfiguration);
+    private (string Source, string Project, string Configuration) DirectCompileKey => (_profile.SourceFolder, ExplicitCompileEntry ?? _profile.ApiProjectPath, _profile.LocalBuildConfiguration);
     private string DirectCompileStatus => _directCompileResultKey == DirectCompileKey
         ? _directCompileResult : "Ready to compile";
 
@@ -28,12 +31,13 @@ public sealed partial class WizardForm
         baseline?.MarkPhase("Compile selection / preparation");
         // The source presenter has already identified the selected project.
         // On Review the service still validates its current path and existence.
-        if (_pageIndex == 0 && !EnsureNavigationSourceReadiness()) return;
+        if (_pageIndex == 0 && ExplicitCompileEntry is null && !EnsureNavigationSourceReadiness()) return;
         CancelBackgroundVerification();
         CancelEnvironmentScan();
         _deployment.CancelSourceInventoryPrefetch();
         _v345CleanupCancellation?.Cancel();
         var selected = _profile.SnapshotForHealth();
+        if (ExplicitCompileEntry is { } entry) selected.ApiProjectPath = entry;
         using var request = new CancellationTokenSource();
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         using var timer = new System.Windows.Forms.Timer { Interval = 500 };

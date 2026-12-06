@@ -172,12 +172,13 @@ internal static class CliApplication
         DeploymentProfile profile;
         if (explicitSource)
         {
-            if (args.Has("project") || string.IsNullOrWhiteSpace(args.Get("source")) || string.IsNullOrWhiteSpace(args.Get("startup-project")))
+            if (args.Has("project") || string.IsNullOrWhiteSpace(args.Get("source")) ||
+                ((args.Command != "compile" || args.Has("startup-project")) && string.IsNullOrWhiteSpace(args.Get("startup-project"))))
                 throw new CliFailure(2, "Supply both --source and --startup-project as absolute paths, without --project.");
             profile = new DeploymentProfile
             {
                 SourceFolder = args.Get("source")!,
-                ApiProjectPath = args.Get("startup-project")!,
+                ApiProjectPath = args.Get("startup-project") ?? "",
                 ApplicationName = Path.GetFileNameWithoutExtension(args.Get("startup-project")!) ?? "Selected project"
             };
         }

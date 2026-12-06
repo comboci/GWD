@@ -24,3 +24,19 @@ npm and static HTML projects. Inspect native command counts, absence of
 publish/deploy output and history writes, absence of IIS/SQL/HTTP probes,
 and distinct static validation status. Preserve existing source and caches;
 verify deployment/publish actions from their existing modes separately.
+
+## CMP-AUD-02: explicit native entry
+
+The Source page accepts an explicit in-source C#/VB/F# SDK or classic project,
+`.sln` / `.slnx`, `package.json`, or `index.html`. This choice is transient,
+distinct from the startup project in a deployment profile. An SDK-only
+solution uses dotnet; a solution containing classic projects uses MSBuild.
+Unrecognized, out-of-root or missing solution members fail explicitly; choose
+a supported project directly. A folder-only compile reuses technology discovery
+when no explicit entry is selected. CLI: `compile --source <folder>
+[--startup-project <absolute-entry>]`.
+
+Add operator fixtures for a solution folder, a mixed solution, SDK library,
+missing solution member, Node declaration without scripts.build and changed
+source after selection. Confirm the selected build entry rather than the
+previous deployment startup project is passed to the tool.

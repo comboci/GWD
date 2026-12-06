@@ -866,6 +866,7 @@ public sealed partial class WizardForm : Form
 
         // Keep the selected project so Start Over returns to Project Source ready for confirmation/change.
         _profile.ReadyPublishFolder = string.Empty;
+        _explicitCompileEntry = null;
         _profile.BuildMode = "Fast Local Test";
         _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
         _sourceLocked = false;
@@ -1084,7 +1085,7 @@ public sealed partial class WizardForm : Form
         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         bool canNext = _pageIndex switch
         {
-            0 => navigationSourceReady && (DirectCompileOnly || (StandardModeAllowed && !string.IsNullOrWhiteSpace(_profile.ApplicationName))),
+            0 => (navigationSourceReady || (DirectCompileOnly && ExplicitCompileEntry is not null)) && (DirectCompileOnly || (StandardModeAllowed && !string.IsNullOrWhiteSpace(_profile.ApplicationName))),
             1 => CanLeaveTargetPage(),
             2 => FreshEnvironment || _environmentScanTask is { IsCompleted: false },
             3 => localOnly || _iisState.Installed,

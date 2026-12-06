@@ -24,3 +24,11 @@ assert(iisManagement.includes('RequireCurrent(approved)')&&iisManagement.include
 assert(iisManagement.includes('DeploymentService.RunInitialIisConfigurationAsync(runner, plan')&&initialIis.includes('internal static async Task<long> RunInitialIisConfigurationAsync')&&initialIis.includes('AssertApprovedConfiguration'));
 assert(iisManagement.includes('RequireNoBindingConflict')&&iisManagement.includes('RequireUnusedPool')&&iisManagement.includes('Root application changed.')===false&&iisManagement.includes('Physical path verification failed.'));
 assert(iisManagement.includes('IIS_UTILITY_VERIFIED')&&iisManagement.includes('Binding deletion not verified.')&&!iisManagement.includes('Directory.Delete('));
+
+// UTIL-01B2: separate native restore and certificate workflows.
+const iisRestore=read('Services/IisUtilityManagementEngine.Restore.cs'), iisTls=read('Services/IisUtilityManagementEngine.Tls.cs');
+assert(iis.includes('Preview restore')&&iis.includes('Restore selected...')&&iis.includes('FINAL CONFIRMATION')&&iis.includes('Server certificates'));
+assert(iisRestore.includes('PreviewRestore(approved, selection)')&&iisRestore.includes('CreateBackupAsync(approved, ct)')&&iisRestore.includes('preview.CandidateSignature')&&iisRestore.includes('IisCleanupServiceLease')&&iisRestore.includes('/stop:false'));
+assert(iisRestore.includes('Restore of HTTPS, FTP')&&iisRestore.includes('Safety backup does not cover')&&iisRestore.includes('services.RestoreAsync()')&&iisRestore.includes('ReadSslRawAsync(CancellationToken.None)'));
+assert(iisTls.includes('HasPrivateKey')&&iisTls.includes('MatchesHostname(host)')&&iisTls.includes('SslFlags')&&iisTls.includes('IIS_TLS_VERIFIED')&&iisTls.includes('HTTP.sys mapping or unrelated SSL mappings differ'));
+assert(iisTls.includes('Only certificate replacement on an unchanged, exclusive HTTPS port')&&iisTls.includes('Unsupported or ambiguous HTTP.sys SSL/CCS configuration')&&iisManagement.includes('PrepareTlsRemovalAsync')&&!iisTls.includes('http delete sslcert'));

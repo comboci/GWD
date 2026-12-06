@@ -14,6 +14,9 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
     private readonly UtilityMutation _mutate;
     private readonly List<(Button Button, Func<bool> Eligible)> _actions = new();
     private readonly DataGridView _backups = UtilityWindowUi.Grid("Configuration backup", "Created", "ApplicationHost SHA-256");
+    private readonly DataGridView _certificates = UtilityWindowUi.Grid("Store", "Subject", "Expires", "Thumbprint");
+    private IisUtilityManagementEngine.CertificateChoice[] _certificateChoices = [];
+    private readonly Button _inspectBackup = UtilityWindowUi.Action("Preview restore", "search");
     private readonly Button _scan = UtilityWindowUi.Action("Scan / Refresh", "refresh", primary: true);
     private readonly Button _clean = UtilityWindowUi.Action("Clean IIS...", "trash", danger: true);
     private readonly Button _inspectPort = UtilityWindowUi.Action("Inspect port", "search");
@@ -50,6 +53,8 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         AddManagementTab("Bindings", _bindings,
             Command("Add HTTP...", "add", () => EditBindingAsync(false), () => _snapshot?.Inventory.Sites.Length > 0),
             Command("Edit HTTP...", "edit", () => EditBindingAsync(true), () => SelectedBindings().Length == 1 && SelectedBindings()[0].Protocol == "http"),
+            Command("Add HTTPS...", "add", () => ManageTlsAsync(false), () => _snapshot?.Inventory.Sites.Length > 0 && _certificateChoices.Length > 0),
+            Command("Replace HTTPS certificate...", "edit", () => ManageTlsAsync(true), () => SelectedBindings().Length == 1 && SelectedBindings()[0].Protocol == "https" && _certificateChoices.Length > 0),
             Command("Delete selected", "trash", () => DeleteBindingsAsync(false), () => _bindings.SelectedRows.Count > 0, true),
             Command("Delete all HTTP(S)", "trash", () => DeleteBindingsAsync(true), () => _bindings.Rows.Count > 0, true));
         AddManagementTab("Application pools", _pools,
@@ -60,7 +65,11 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             Command("Recycle", "refresh", () => PoolActionAsync("recycle-pool"), OnePool),
             Command("Delete selected", "trash", DeletePoolsAsync, () => _pools.SelectedRows.Count > 0, true));
         AddManagementTab("Configuration backups", _backups,
-            Command("Create verified backup", "save", () => ExecuteAsync(new("backup"), "Create a configuration-only IIS backup?"), () => true));
+            Command("Create verified backup", "save", () => ExecuteAsync(new("backup"), "Create a configuration-only IIS backup?"), () => true),
+            _inspectBackup,
+            Command("Restore selected...", "refresh", RestoreSelectedAsync, () => SelectedBackup() is not null, true));
+        _inspectBackup.Click += async (_, _) => await PreviewSelectedBackupAsync();
+        UtilityWindowUi.Tab(_tabs, "Server certificates", _certificates);
         var portPanel = UtilityWindowUi.Stack(3);
         portPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         portPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 65));
@@ -82,6 +91,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
     {
         _scan.Enabled = !Busy; _inspectPort.Enabled = !Busy && _inventoryValid;
         _clean.Enabled = MayMutate && _inventoryValid;
+        _inspectBackup.Enabled = !Busy && _inventoryValid && SelectedBackup() is not null;
         foreach (var action in _actions) action.Button.Enabled = MayMutate && _inventoryValid && _snapshot is not null && action.Eligible();
     }
 
@@ -91,6 +101,8 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         {
             _inventoryValid = false;
             _snapshot = null;
+            _certificateChoices = [];
+            _certificates.Rows.Clear();
             _summary.Text = "Scanning…";
             _sites.Rows.Clear(); _bindings.Rows.Clear(); _pools.Rows.Clear(); _ports.Rows.Clear(); _backups.Rows.Clear();
             SetStatus("Reading IIS inventory and local TCP listeners.", GwdUi.Feedback.Loading);
@@ -104,8 +116,15 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
                 var bindings = IisPortSafety.ParseBindings(sites);
                 var listeners = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
                 IisUtilityManagementEngine.RequireCurrent(snapshot);
-                var backups = IisUtilityManagementEngine.ListBackups();
-                return (sites, pools, bindings, listeners, snapshot, backups);
+                var warnings = new List<string>();
+                IisUtilityManagementEngine.Backup[] backups = [];
+                IisUtilityManagementEngine.CertificateChoice[] certificates = [];
+                try { backups = IisUtilityManagementEngine.ListBackups(); }
+                catch (Exception ex) { warnings.Add("Backups: " + SecretRedactor.Redact(ex.Message)); }
+                try { certificates = IisUtilityManagementEngine.ListCertificates(); }
+                catch (Exception ex) { warnings.Add("Certificates: " + SecretRedactor.Redact(ex.Message)); }
+                IisUtilityManagementEngine.RequireCurrent(snapshot);
+                return (sites, pools, bindings, listeners, snapshot, backups, certificates, warnings);
             }, ct);
             ct.ThrowIfCancellationRequested();
             if (ClosingOrDisposed) return;
@@ -126,7 +145,14 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
                 _bindings.Rows[row].Tag = new IisUtilityManagementEngine.BindingTarget(binding.Site, ids[binding.Site],
                     binding.Protocol, binding.Ip + ":" + binding.Port + ":" + binding.Host);
             }
-            foreach (var backup in inventory.backups) _backups.Rows.Add(backup.Name, backup.Created, backup.Fingerprint);
+            foreach (var backup in inventory.backups)
+            {
+                var row = _backups.Rows.Add(backup.Name, backup.Created, backup.Fingerprint);
+                _backups.Rows[row].Tag = backup;
+            }
+            _certificateChoices = inventory.certificates;
+            foreach (var certificate in _certificateChoices)
+                _certificates.Rows.Add(certificate.Store, certificate.Subject, certificate.Expires.ToString("yyyy-MM-dd"), certificate.Thumbprint);
             _snapshot = inventory.snapshot;
             foreach (var listener in inventory.listeners.OrderBy(x => x.Port).ThenBy(x => x.Address.ToString()))
             {
@@ -135,7 +161,9 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             }
             _inventoryValid = true;
             _summary.Text = $"{inventory.sites.Count} sites  •  {inventory.bindings.Length} HTTP(S) bindings  •  {inventory.pools.Count} pools";
-            SetStatus("Inventory read. A binding is not proof of TCP process ownership.", GwdUi.Feedback.Success);
+            SetStatus(inventory.warnings.Count == 0 ? "Inventory read. A binding is not proof of TCP process ownership." :
+                "IIS inventory read; " + string.Join(" | ", inventory.warnings),
+                inventory.warnings.Count == 0 ? GwdUi.Feedback.Success : GwdUi.Feedback.Warning);
         });
     }
 
@@ -313,7 +341,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         var names = inventory.Sites.Select(s => s.Name).ToArray();
         var chosen = old?.Site ?? SelectedSites().FirstOrDefault()?.Name ?? names[0];
         var row = edit ? _bindings.SelectedRows[0] : null;
-        var values = EditFields(edit ? "Edit HTTP binding" : "Add HTTP binding", "Changes only the selected binding. HTTPS creation/edit requires a separate certificate workflow.",
+        var values = EditFields(edit ? "Edit HTTP binding" : "Add HTTP binding", "Changes only the selected HTTP binding. For HTTPS use the dedicated certificate actions.",
             ("Website", chosen, edit ? new[] { chosen } : names), ("IP address", Convert.ToString(row?.Cells[3].Value) ?? "*", null),
             ("HTTP port", Convert.ToString(row?.Cells[4].Value) ?? "8080", null), ("Host header", Convert.ToString(row?.Cells[5].Value) ?? "", null));
         if (values is null) return;
@@ -324,6 +352,102 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             Bindings: old is null ? null : new[] { old });
         await ExecuteAsync(change, $"Website: {site.Name}\r\n" + (old is null ? "" : "Old: " + old.Information + "\r\n") +
             $"New HTTP binding: {change.Ip}:{change.Port}:{change.Host}");
+    }
+
+    private IisUtilityManagementEngine.Backup? SelectedBackup()
+        => _backups.SelectedRows.Count == 1 ? _backups.SelectedRows[0].Tag as IisUtilityManagementEngine.Backup : null;
+
+    private bool ReviewText(string title, string description, bool confirm)
+    {
+        using var dialog = new Form { Text = title, Width = 900, Height = 680, StartPosition = FormStartPosition.CenterParent };
+        GwdUi.ConfigureForm(dialog);
+        var text = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, WordWrap = false,
+            ScrollBars = ScrollBars.Both, Font = GwdUi.MonoReading, Text = description };
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        var cancel = UtilityWindowUi.Action(confirm ? "Cancel" : "Close", "stop"); cancel.DialogResult = DialogResult.Cancel;
+        buttons.Controls.Add(cancel);
+        if (confirm)
+        {
+            var proceed = UtilityWindowUi.Action("Review and continue", "refresh", danger: true); proceed.DialogResult = DialogResult.OK;
+            buttons.Controls.Add(proceed);
+        }
+        dialog.Controls.Add(text); dialog.Controls.Add(buttons); dialog.CancelButton = cancel; dialog.AcceptButton = cancel;
+        GwdUi.StyleTree(dialog);
+        return dialog.ShowDialog(this) == DialogResult.OK;
+    }
+
+    private async Task PreviewSelectedBackupAsync()
+    {
+        var snapshot = _snapshot; var backup = SelectedBackup();
+        if (Busy || snapshot is null || backup is null) return;
+        IisUtilityManagementEngine.RestorePreview? preview = null;
+        var complete = await WorkAsync(async ct => preview = await Task.Run(() => _management.PreviewRestore(snapshot, backup), ct));
+        if (complete && preview is not null && !ClosingOrDisposed)
+            ReviewText("IIS configuration restore — read-only preview", preview.Description, false);
+    }
+
+    private async Task RestoreSelectedAsync()
+    {
+        var snapshot = _snapshot; var backup = SelectedBackup();
+        if (!MayMutate || snapshot is null || backup is null) return;
+        IisUtilityManagementEngine.RestorePreview? preview = null;
+        var prepared = await WorkAsync(async ct => preview = await Task.Run(() => _management.PreviewRestore(snapshot, backup), ct));
+        if (!prepared || preview is null || ClosingOrDisposed ||
+            !ReviewText("IIS restore — review current and target configuration", preview.Description, true)) return;
+        if (MessageBox.Show(this, "FINAL CONFIRMATION: replace server-wide IIS configuration using " + backup.Name +
+            "?\r\nIIS will be temporarily stopped. A verified safety backup is required. Application files and SQL databases are not restored.",
+            "Confirm configuration restore", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        var complete = await WorkAsync(async ct =>
+        {
+            _inventoryValid = false; _snapshot = null;
+            SetStatus("Verifying backup and restoring IIS configuration...", GwdUi.Feedback.Loading);
+            await _mutate(token => Task.Run(() => _management.RestoreAsync(snapshot, backup, preview, token), token), ct, false);
+            SetStatus("Configuration restored and verified.", GwdUi.Feedback.Success);
+        }, cancellable: false);
+        if (complete && !ClosingOrDisposed) await ScanAsync();
+    }
+
+    private async Task ManageTlsAsync(bool replace)
+    {
+        var snapshot = _snapshot;
+        if (!MayMutate || snapshot is null || _certificateChoices.Length == 0) return;
+        var names = snapshot.Inventory.Sites.Select(s => s.Name).ToArray();
+        if (names.Length == 0) return;
+        var old = replace ? SelectedBindings().Single() : null;
+        var row = replace ? _bindings.SelectedRows[0] : null;
+        var chosen = old?.Site ?? SelectedSites().FirstOrDefault()?.Name ?? names[0];
+        var oldHost = Convert.ToString(row?.Cells[5].Value) ?? "";
+        var modes = new[] { "Dedicated IP:port", "SNI hostname:port" };
+        var certificateLabels = _certificateChoices.Select(x => x.ToString()).ToArray();
+        var values = EditFields(replace ? "Replace HTTPS certificate" : "Add HTTPS binding",
+            "Local certificate with private key required. Exclusive port only; no shared SSL endpoint, CCS or advanced SSL flags. " +
+            "Replacement preserves endpoint and store. Certificate trust/live TLS is not proven.",
+            ("Website", chosen, replace ? new[] { chosen } : names),
+            ("IP address", Convert.ToString(row?.Cells[3].Value) ?? "*", replace ? new[] { Convert.ToString(row?.Cells[3].Value) ?? "*" } : null),
+            ("HTTPS port", Convert.ToString(row?.Cells[4].Value) ?? "443", replace ? new[] { Convert.ToString(row?.Cells[4].Value) ?? "443" } : null),
+            ("DNS host (SNI)", oldHost, replace ? new[] { oldHost } : null),
+            ("TLS mode", oldHost.Length > 0 ? modes[1] : modes[0], replace ? new[] { oldHost.Length > 0 ? modes[1] : modes[0] } : modes),
+            ("Certificate", certificateLabels[0], certificateLabels));
+        if (values is null) return;
+        var site = snapshot.Inventory.Sites.Single(s => s.Name == values[0]);
+        var endpoint = Endpoint(values[1], values[2]);
+        var certificate = _certificateChoices.Single(x => x.ToString() == values[5]);
+        IisUtilityManagementEngine.TlsPlan? plan = null;
+        var ready = await WorkAsync(async ct => plan = await Task.Run(() => _management.PreviewTlsAsync(snapshot,
+            new IisUtilityManagementEngine.SiteTarget(site.Name, site.Id), endpoint.Ip, endpoint.Port, values[3],
+            values[4] == modes[1] ? 1 : 0, certificate, old, ct), ct));
+        if (!ready || plan is null || ClosingOrDisposed) return;
+        if (MessageBox.Show(this, $"Site: {plan.Site}\r\nHTTPS: {plan.Information}\r\n" +
+            (plan.Replace ? "Previous thumbprint: " + plan.PriorThumbprint + "\r\n" : "") +
+            $"Certificate: {certificate}\r\n\r\nChange IIS and HTTP.sys SSL mapping? Configuration backup does not include private keys or SSL mappings.",
+            "Confirm HTTPS configuration", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        var complete = await WorkAsync(async ct =>
+        {
+            _inventoryValid = false; _snapshot = null;
+            await _mutate(token => Task.Run(() => _management.ExecuteTlsAsync(snapshot, plan, token), token), ct, false);
+            SetStatus("HTTPS mapping verified; live TLS/chain validation not performed.", GwdUi.Feedback.Success);
+        }, cancellable: false);
+        if (complete && !ClosingOrDisposed) await ScanAsync();
     }
 
     private async Task InspectPortAsync()

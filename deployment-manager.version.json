@@ -2,5 +2,5 @@
   "version": "361.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V361 candidate (UTIL-01B1): independent IIS site/pool/HTTP binding management and verified configuration backup; UTIL-01A modeless SQL/Log retained. Configuration restore and later SQL management stages pending. Windows acceptance NOT RUN."
+  "commitNote": "V361 candidate (UTIL-01B2): guarded local IIS configuration restore, certificate inventory and exclusive-port HTTPS management. SQL administration stages pending. Windows acceptance NOT RUN."
 }

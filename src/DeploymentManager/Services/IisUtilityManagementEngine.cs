@@ -9,7 +9,7 @@ namespace GenericWeb.DeploymentManager.Services;
 
 // Configuration-only administration. Callers must hold the shared operation
 // lease through confirmation revalidation and completion. Never deletes payloads.
-internal sealed class IisUtilityManagementEngine(CommandRunner runner, string appRoot)
+internal sealed partial class IisUtilityManagementEngine(CommandRunner runner, string appRoot)
 {
     internal sealed record Snapshot(IisGlobalCleanup.Inventory Inventory, string RedirectionHash);
     internal sealed record SiteTarget(string Name, long Id);
@@ -76,6 +76,8 @@ internal sealed class IisUtilityManagementEngine(CommandRunner runner, string ap
             .Concat(snapshot.Inventory.Pools.Select(p => "pool:" + p))
             .Concat(string.IsNullOrWhiteSpace(change.Site) ? Array.Empty<string>() : new[] { "site:" + change.Site })
             .Concat(string.IsNullOrWhiteSpace(change.Pool) ? Array.Empty<string>() : new[] { "pool:" + change.Pool })
+            .Concat((change.Sites ?? []).Select(s => "site:" + s.Name))
+            .Concat((change.Pools ?? []).Select(p => "pool:" + p))
             .Select(s => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s.ToUpperInvariant()))))
             .Distinct().Order(StringComparer.Ordinal).ToArray();
         var leases = new List<FileStream>();
@@ -188,7 +190,11 @@ internal sealed class IisUtilityManagementEngine(CommandRunner runner, string ap
                 }
                 else
                 {
+                    // HTTP.sys certificate mappings may be shared or external.
+                    // Ordinary HTTP CRUD must not accidentally remove those mappings.
+                    var tlsRemoval = await PrepareTlsRemovalAsync(approved, change, ct);
                     await RunChangeAsync(approved, change);
+                    if (tlsRemoval is not null) await VerifyTlsRemovalAsync(tlsRemoval);
                 }
             }
             catch (Exception ex)

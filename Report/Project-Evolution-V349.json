@@ -115,6 +115,16 @@
       ],
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "notes": "UTIL-01D source candidate: independent native Instances & services tab with local SQL registry discovery, exact SCM registration/state/PID and startup checks; explicitly selected Engine/Agent/Browser Start/Stop/Restart, no forced dependent-service stop, automatic retry or startup-type changes. Microsoft-signed Express 2019/2022 downloader saved without executing; explicitly selected complete official Express setup.exe metadata/version/signature and new-instance absence checks, Windows authentication/current administrator and disabled network protocols, registration/SCM readback and separate pending reboot/authentication report. Explicit selected local running Engine Mixed Mode request uses fresh Windows sysadmin, exact local nonclustered identity, unambiguous LoginMode registry location, fixed Microsoft-documented instance-relative operation and readback; no automatic restart or sa enablement. Existing enabled built-in sa reset reuses verified local Windows-sysadmin/Mixed Mode/nonpooled identity path; no emergency single-user recovery. Security workspace server/database principals and direct roles, exact local verified admin/session/catalog/SID guards. Create login alone or mapped user in selected database with transactional DDL, CHECK_POLICY=ON, expiration OFF; CONNECT only/reader/writer presets, no server roles or db_owner. Fresh nonpooled login checks identity/non-sysadmin and observed access to currently online user databases; explicit preview authorizes disabling only exact new principal if proof/uncertain commit fails, no DROP. Map existing ordinary SQL login, grant/revoke explicit reader/writer, verified password reset, masked input/no password or query text logging. Source guards A+B=21 and C+D=33 (54 total) passed on fetched source at e6659edc798122a0fa8ec350246d7348cb48c657; added pure security policy fixtures not compiled/run. No actual SQL/IIS mutation, installer execution, Windows build or runtime acceptance by agent."
+    },
+    {
+      "id": "GWD-UTIL-01E",
+      "title": "Utility integration source review and log workspace completion",
+      "commits": [
+        "369a28b106b5b24d4c6f0e3fc2ff962cf9e606de",
+        "f728abe250a2ba0441679802db4f988545613b84"
+      ],
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "notes": "UTIL-01E source integration and log workspace candidate: audited current main including already implemented D. Corrected stale IIS evidence before attempted Clean; exact-session SQL catalog refresh after arbitrary SQL and previous explicit selection retained only on matching ID/creation identity, clear inaccessible selection and stale service/security metadata; owner shutdown guard for utility work/export and no new mutation during nested close confirmation, background cleanup cancellation/yield and shared operation lease retained. Log workspace now virtual native grid, severity colors and search highlighting (heuristic), text/category filter, selected-line detail/copy, current-preview session bookmarks and navigation, 6000-line/~500k-character bounded completed-line buffer plus bounded partial line, generation-safe Pause and rotation, cancellable original snapshot export to new local path outside managed logs (alias check/no overwrite). Added in-memory log preview fixtures. Executed committed JS source assertions against fetched exact source at f728abe250a2ba0441679802db4f988545613b84 in three disjoint groups A+B=21, C+D=33, E=7, total 61 PASS. No compiler, C# fixture runtime, Windows GUI/IIS/SQL service/installer, deployment or operating database action performed by source agent. User-side isolated acceptance matrix in docs/V361-UTILITY-WINDOWS-ACCEPTANCE.md. Source implementation for documented supported scope is complete; full feature scope and practical acceptance are not complete."
     }
   ],
   "tasks": [
@@ -645,11 +655,11 @@
       "id": "GWD-UTIL-01",
       "title": "Independent IIS, SQL and Log utilities",
       "request": "Owner 2026-12-06: three independent native modeless utilities, usable without a project and during deployment; deployment wizard SQL/IIS stages remain distinct and share safe service functions. Professional icons, independent state, result/status logs. Open-source capability comparison (IIS Administration, dbatools, DBeaver, LogExpert). SQL: instance/service management, database inventory/physical file browse, object explorer, SQL script editor, backup/ZIP/restore, detach/attach/drop/move, login/user/database-scoped permissions. IIS: sites/pools/bindings CRUD, port scanner, verified cleanup and config backup/restore. Log: live and historical sessions, filtering, search, export.",
-      "status": "PARTIAL",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
       "baseline": "89336faae9036c44b0b420ec92578a7d60fb72a8",
-      "implementationCommit": "e6659edc798122a0fa8ec350246d7348cb48c657",
+      "implementationCommit": "f728abe250a2ba0441679802db4f988545613b84",
       "build": "NOT_RUN",
-      "test": "ACCUMULATED_SOURCE_GUARDS_54_PASS; COMPILED_TESTS_NOT_RUN",
+      "test": "ACCUMULATED_SOURCE_GUARDS_61_PASS; COMPILED_TESTS_NOT_RUN",
       "runtime": "PENDING_USER",
       "stages": [
         {
@@ -706,12 +716,20 @@
         {
           "id": "UTIL-01E",
           "title": "Unified integration and isolated Windows acceptance: concurrency, error/cancel, deployment regression, UI/accessibility",
-          "status": "OPEN"
+          "status": "IMPLEMENTED_PENDING_VALIDATION",
+          "implementationCommit": "369a28b106b5b24d4c6f0e3fc2ff962cf9e606de",
+          "reviewCommit": "f728abe250a2ba0441679802db4f988545613b84",
+          "sourceStatus": "UTIL-01E_SUPPORTED_SCOPE_IMPLEMENTED_PENDING_VALIDATION",
+          "build": "NOT_RUN",
+          "test": "ACCUMULATED_SOURCE_GUARDS_61_PASS; COMPILED_TESTS_NOT_RUN",
+          "runtime": "PENDING_USER",
+          "notes": "UTIL-01E source integration and log workspace candidate: audited current main including already implemented D. Corrected stale IIS evidence before attempted Clean; exact-session SQL catalog refresh after arbitrary SQL and previous explicit selection retained only on matching ID/creation identity, clear inaccessible selection and stale service/security metadata; owner shutdown guard for utility work/export and no new mutation during nested close confirmation, background cleanup cancellation/yield and shared operation lease retained. Log workspace now virtual native grid, severity colors and search highlighting (heuristic), text/category filter, selected-line detail/copy, current-preview session bookmarks and navigation, 6000-line/~500k-character bounded completed-line buffer plus bounded partial line, generation-safe Pause and rotation, cancellable original snapshot export to new local path outside managed logs (alias check/no overwrite). Added in-memory log preview fixtures. Executed committed JS source assertions against fetched exact source at f728abe250a2ba0441679802db4f988545613b84 in three disjoint groups A+B=21, C+D=33, E=7, total 61 PASS. No compiler, C# fixture runtime, Windows GUI/IIS/SQL service/installer, deployment or operating database action performed by source agent. User-side isolated acceptance matrix in docs/V361-UTILITY-WINDOWS-ACCEPTANCE.md. Source implementation for documented supported scope is complete; full feature scope and practical acceptance are not complete.",
+          "outstanding": "Isolated Windows compile and complete acceptance matrix; advanced IIS/SQL gaps remain outside this candidate's qualified scope."
         }
       ],
       "safety": "Modeless read-only inspection remains available during deploy. For this initial architecture all arbitrary SQL scripts and mutations are conservatively exclusive with deploy/build; later target-scoped concurrency requires verified ownership. No background reset, automatic database destruction, or silent server/connection fallback. No live operations by the development agent.",
-      "sourceStatus": "UTIL-01A_01B_01C_01D_SUPPORTED_SCOPE_IMPLEMENTED_PENDING_VALIDATION",
-      "outstanding": "Next source stage UTIL-01E: unified integration audit and isolated Windows acceptance requirements, concurrency, error/cancel, deployment regression, UI/accessibility. Advanced IIS/SQL cases and actual Windows runtime validation remain outstanding."
+      "sourceStatus": "UTIL-01A_THROUGH_01E_SUPPORTED_SCOPE_IMPLEMENTED_PENDING_VALIDATION",
+      "outstanding": "No remaining numbered source stage for the current supported-scope roadmap. Before acceptance run isolated Windows matrix; advanced IIS/SQL feature backlog remains: shared/advanced HTTPS and full SSL-aware configuration restore, certificate management/localized SSL parser, detailed IIS service administration, differential/log/bulk/remote and advanced SQL recovery/media/file groups, broader role/principal administration. Do not mark comprehensive utility accepted."
     }
   ],
   "validation": {
@@ -732,7 +750,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "e6659edc798122a0fa8ec350246d7348cb48c657",
+  "latestSourceCommit": "f728abe250a2ba0441679802db4f988545613b84",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",

@@ -46,6 +46,15 @@
         "7932d2f8cecf59800c71432035f560fdcb3755c2",
         "b7ead2592a9e978f8da930356e05a62bb5285d89"
       ]
+    },
+    {
+      "id": "V360-IIS-CLEAN-01",
+      "title": "Verified Clean IIS and dedicated new-site physical root",
+      "commits": [
+        "dbedbb84220adeb06f4e322f3e42b621c4daed8b"
+      ],
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "notes": "Confirmed stale default-root assignments and selection reuse after Clean. New selection suggests application-named dedicated child of the system inetpub/wwwroot; explicit dedicated alternatives preserved. Local Full guards reject shared/infrastructure roots at wizard, initial provisioning and engine preflight/lease. Actual site root and HTTP binding remain independently verified. Clean now reports each inetpub area and residual paths, prioritizes wwwroot, performs up to three sweeps under stopped IIS services, verifies zero eligible content before and after restoring service states, and resets current unsaved site selection only after verified clean. Standard IIS shells/ACLs, potential database files/backups, recovery markers and external paths protected. Actual owner machine residual paths and Windows build/runtime remain unverified."
     }
   ],
   "tasks": [
@@ -561,12 +570,16 @@
       "id": "V360-IIS-CLEAN-01",
       "title": "Verified Clean IIS and dedicated new-site physical root",
       "request": "Owner 2026-12-06: remove eligible physical contents of inetpub including custerr/history/logs/temp/wwwroot after Clean IIS; next Full IIS deployment creates an application-specific directory under wwwroot, never deploy directly into shared wwwroot; ensure website binding and physical path refer to that dedicated directory. Audit and fix the entire local flow.",
-      "status": "OPEN",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
       "baseline": "1c72596b8bd70017378dd578a23efdc0161f6771",
-      "implementationCommit": null,
+      "implementationCommit": "dbedbb84220adeb06f4e322f3e42b621c4daed8b",
       "build": "NOT_RUN",
-      "test": "NOT_RUN",
-      "runtime": "PENDING_USER"
+      "test": "SOURCE_GUARDS_12_PASS; COMPILED_TESTS_NOT_RUN",
+      "runtime": "PENDING_USER",
+      "sourceStatus": "SOURCE_REVIEWED",
+      "implementationNotes": "Confirmed stale default-root assignments and selection reuse after Clean. New selection suggests application-named dedicated child of the system inetpub/wwwroot; explicit dedicated alternatives preserved. Local Full guards reject shared/infrastructure roots at wizard, initial provisioning and engine preflight/lease. Actual site root and HTTP binding remain independently verified. Clean now reports each inetpub area and residual paths, prioritizes wwwroot, performs up to three sweeps under stopped IIS services, verifies zero eligible content before and after restoring service states, and resets current unsaved site selection only after verified clean. Standard IIS shells/ACLs, potential database files/backups, recovery markers and external paths protected. Actual owner machine residual paths and Windows build/runtime remain unverified.",
+      "auditDoc": "docs/V360-IIS-CLEAN-AND-DEDICATED-ROOT.md",
+      "outstanding": "Owner Windows build and isolated Clean/Full IIS first-install/repeat acceptance; confirm actual physical directories and binding, handle protected or locked files explicitly. IIS can generate fresh history/logs after successful verification."
     }
   ],
   "validation": {
@@ -587,7 +600,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "eb7db5e60af0a358dea45c1bb359193eae9d169f",
+  "latestSourceCommit": "dbedbb84220adeb06f4e322f3e42b621c4daed8b",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",

@@ -134,7 +134,8 @@
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
       "notes": "Standalone Publish Only chooser and dialog, with Release default, typed options, cancel and elapsed display. Static UI and legacy mode review; Windows NOT_RUN.",
-      "runtime": "NOT_RUN"
+      "runtime": "NOT_RUN",
+      "implementationCommit": "8d3a42411be7344e3d07759347e73b1939dd6ef2"
     },
     {
       "id": "PUB-AUD-02",
@@ -142,7 +143,8 @@
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
       "notes": "GUI and explicit CLI share a PublishOnly entry independent of deployment settings reads, IIS and SQL preflight. Existing modes retained. Static source reviewed.",
-      "runtime": "NOT_RUN"
+      "runtime": "NOT_RUN",
+      "implementationCommit": "7e3afd8e26e2bf0050e6025a33bab27878822a4a"
     },
     {
       "id": "PUB-AUD-03",
@@ -150,7 +152,8 @@
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
       "notes": "Reads global.json, literal framework and SpaRoot, package and lock metadata; SDK resolver and exact Node/npm declarations checked without installation. Dynamic/range constraints remain owned by tools. Compared against Office 0f93d2d; not executed on Windows.",
-      "runtime": "NOT_RUN"
+      "runtime": "NOT_RUN",
+      "implementationCommit": "281ee3d7e143f4a747f7eb633fe47a138d61a512"
     },
     {
       "id": "PUB-AUD-04",
@@ -158,7 +161,8 @@
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
       "notes": "Fixed destination ownership via folder receipt and hashes of files and directory inventory. Staging and rename preserve last good result on SDK failure; fail closed on unknown output and interrupted prior operation. No filesystem runtime exercised.",
-      "runtime": "NOT_RUN"
+      "runtime": "NOT_RUN",
+      "implementationCommit": "cedbba9ebafe495f09d044a63261c4cc768c0dab"
     },
     {
       "id": "PUB-AUD-05",
@@ -166,7 +170,8 @@
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
       "notes": "Validates standard unbundled Web SDK hosting identity, managed assembly, runtime configuration, dependency/runtime target, declared SPA entry and local assets, static manifests and Office-style release manifest byte agreement before activation. Single-file/AOT not qualified.",
-      "runtime": "NOT_RUN"
+      "runtime": "NOT_RUN",
+      "implementationCommit": "4d52eb944e48e2cc8c0a2b792f7a2b807248cc47"
     },
     {
       "id": "PUB-AUD-06",
@@ -174,7 +179,8 @@
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
       "notes": "One SDK publish retains source bin/obj and project-owned cache; no synthetic NO_CHANGES, skipped SDK build/restore or external npm. Clears inherited deployment-only skip hints, and coordinates checkout until output finalization. Validated source contract, not speed.",
-      "runtime": "NOT_RUN"
+      "runtime": "NOT_RUN",
+      "implementationCommit": "7685e746feb0daed278cdb87c0ac768d4956efbe"
     },
     {
       "id": "PUB-AUD-07",
@@ -182,7 +188,8 @@
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
       "notes": "Cancellation and bounded SDK wait, CLI Ctrl+C, source interruption marker, failure rollback, and explicit recovery status with conservative staging retention. Windows child termination and crash behavior NOT_RUN.",
-      "runtime": "NOT_RUN"
+      "runtime": "NOT_RUN",
+      "implementationCommit": "f88e2fb9e270d9f3a16c8da5f1833547c66e4866"
     },
     {
       "id": "PUB-AUD-08",
@@ -190,7 +197,8 @@
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
       "notes": "Stage and wall-clock measurements, direct command telemetry and separate overlapping MSBuild evidence. Child fingerprint/npm/TS/Vite timings reported only when observed; no universal child instrumentation or measured Windows results.",
-      "runtime": "NOT_RUN"
+      "runtime": "NOT_RUN",
+      "implementationCommit": "0135b07ba1afb5ac59be24ab6245167436bbe9da"
     },
     {
       "id": "PUB-AUD-09",
@@ -198,7 +206,8 @@
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
       "notes": "Final source review against a82d93d6, 10 source assertions including retained modes and scoped changed paths. No recursive deletion of prior payload; default inetpub is outside standalone output. Windows/runtime and Native vs Visual Studio comparisons NOT_RUN; not ACCEPTED.",
-      "runtime": "NOT_RUN"
+      "runtime": "NOT_RUN",
+      "implementationCommit": "fb87346301aca8df2b38c5e18ea6fd6f5945ad00"
     },
     {
       "id": "V348-UX-01",

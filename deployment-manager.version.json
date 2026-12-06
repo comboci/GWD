@@ -2,5 +2,5 @@
   "version": "361.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V361 candidate (UTIL-01D1): independent SQL instance/SCM administration, signed Express acquisition/new installation and verified local sa reset. Login/user/role administration pending. Windows acceptance NOT RUN."
+  "commitNote": "V361 candidate (UTIL-01D2): independent SQL instance/service and scoped login/user/role administration. Integration and Windows acceptance pending."
 }

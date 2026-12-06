@@ -368,4 +368,19 @@ foreach (var kind in new[] { "site", "apppool" })
     await Reject("Database", family, [media[0], media[1] with { Kind = "D" }], current, "existing restore rejects changed file type");
     await Reject("Database", family, media, [current[0], current[1] with { Path = current[0].Path }], "existing restore rejects duplicate physical paths");
 }
+{
+    Check(SqlUtilitySecurityPolicy.Roles("Connect only").Length == 0, "connect-only grants no database roles");
+    Check(SqlUtilitySecurityPolicy.Roles("Reader + Writer").SequenceEqual(new[] { "db_datareader", "db_datawriter" }), "reader/writer preset exact");
+    Check(SqlUtilitySecurityPolicy.ApplyRole(["db_datareader"], "db_datawriter", true).SequenceEqual(new[] { "db_datareader", "db_datawriter" }), "grant changes only selected role");
+    Check(SqlUtilitySecurityPolicy.ApplyRole(["db_owner", "db_datareader"], "db_datareader", false).SequenceEqual(new[] { "db_owner" }), "revoke preserves unrelated membership");
+    foreach (var role in new[] { "db_owner", "sysadmin", "db_ddladmin", "db_datareader]; DROP USER x;--" })
+        await Fails(() => { SqlUtilitySecurityPolicy.RequireRole(role); return Task.CompletedTask; }, "admin or arbitrary role rejected: " + role);
+    foreach (var name in new[] { "sa", "dbo", "guest", "public", "db_owner", "a]b", "##internal##", "" })
+        await Fails(() => { SqlUtilitySecurityPolicy.RequireNewPrincipalName(name); return Task.CompletedTask; }, "reserved/unsafe principal rejected: " + name);
+    SqlUtilitySecurityPolicy.RequireNewPrincipalName("NSP_AppUser");
+    Check(SqlUtilitySecurityPolicy.IsOrdinarySqlLogin(10, "AppUser", "11223344", "SQL_LOGIN", false, ""), "ordinary SQL login qualifies");
+    Check(!SqlUtilitySecurityPolicy.IsOrdinarySqlLogin(1, "sa", "01", "SQL_LOGIN", false, ""), "built-in sa separate");
+    Check(!SqlUtilitySecurityPolicy.IsOrdinarySqlLogin(10, "AppUser", "11223344", "SQL_LOGIN", false, "sysadmin"), "server-role login excluded");
+    Check(!SqlUtilitySecurityPolicy.IsOrdinarySqlLogin(10, "AppUser", "11223344", "WINDOWS_LOGIN", false, ""), "Windows password excluded");
+}
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

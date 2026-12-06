@@ -72,3 +72,12 @@ assert(sqlInstances.includes('QueryServiceStatusEx')&&sqlInstances.includes('Req
 assert(sqlInstances.includes('Get-AuthenticodeSignature -LiteralPath')&&sqlInstances.includes('MICROSOFT_SIGNATURE_VERIFIED')&&sqlInstances.includes('RequireNewInstance(name)')&&sqlInstances.includes('/TCPENABLED=0 /NPENABLED=0'));
 assert(sqlInstancesUi.includes('ValidateTimedSaResetAsync')&&sqlInstancesUi.includes('ResetVerifiedLocalSaPasswordAsync')&&sqlInstancesUi.includes('VerifyFreshLocalSaPasswordAsync')&&!sqlInstancesUi.includes('EmergencyRecoverSqlAccessAsync'));
 assert(sqlInstancesUi.includes('await _mutate(')&&sqlInstancesUi.includes('UseSystemPasswordChar = true')&&sqlInstancesUi.includes('InvalidateConnection()'));
+
+// UTIL-01D2: direct least-privilege SQL security management.
+const sqlSecurity=read('Services/SqlUtilityEngine.Security.cs'), sqlSecurityPolicy=read('Services/SqlUtilitySecurityPolicy.cs'), sqlSecurityUi=read('UI/Utilities/IndependentSqlUtilityForm.Security.cs');
+assert(sql.includes('BuildSecurityAdministrationTab()')&&sqlSecurityUi.includes('Security / Users')&&sqlSecurityUi.includes('New login + user...')&&sqlSecurityUi.includes('Grant role...')&&sqlSecurityUi.includes('Revoke role...'));
+assert(sqlSecurity.includes('OpenLocalAdminAsync')&&sqlSecurity.includes('RequireSecurityDatabaseAsync')&&sqlSecurity.includes('CatalogAsync(connection, database.Name, ct, transaction)')&&sqlSecurity.includes('RequireLoginAsync'));
+assert(sqlSecurity.includes('BeginTransactionAsync')&&sqlSecurity.includes('CREATE LOGIN ')&&sqlSecurity.includes('CREATE USER ')&&sqlSecurity.includes('GRANT CONNECT TO ')&&sqlSecurity.includes('CHECK_POLICY=ON, CHECK_EXPIRATION=OFF'));
+assert(sqlSecurityPolicy.includes('role is "db_datareader" or "db_datawriter"')&&!sqlSecurity.includes('ALTER SERVER ROLE ')&&!sqlSecurity.includes('ADD MEMBER [db_owner]'));
+assert(sqlSecurity.includes('RequireFreshLoginIdentityAsync')&&sqlSecurity.includes('HAS_DBACCESS(@db)')&&sqlSecurity.includes('DisableNewLoginAsync')&&sqlSecurity.includes('LoginIdentityGuard(expected)')&&!sqlSecurity.includes('DROP LOGIN '));
+assert(sqlSecurity.includes('containsPassword: true')&&sqlSecurity.includes('SecretRedactor.Register(password)')&&sqlSecurityUi.includes('AskAdminPassword')&&sqlSecurityUi.includes('await _mutate(')&&sql.includes('InvalidateSecurityInventory()'));

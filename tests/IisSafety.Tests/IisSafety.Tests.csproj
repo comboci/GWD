@@ -4,6 +4,7 @@
 <Compile Include="../../src/DeploymentManager/Services/SqlUtilityScriptBatches.cs" Link="SqlUtilityScriptBatches.cs" />
 <Compile Include="../../src/DeploymentManager/Services/SqlUtilityBackupArchive.cs" Link="SqlUtilityBackupArchive.cs" />
 <Compile Include="../../src/DeploymentManager/Services/SqlUtilityRestoreLayout.cs" Link="SqlUtilityRestoreLayout.cs" />
+<Compile Include="../../src/DeploymentManager/Services/SqlUtilitySecurityPolicy.cs" Link="SqlUtilitySecurityPolicy.cs" />
 <Compile Include="../../src/DeploymentManager/Services/IisHostingPathPolicy.cs" Link="IisHostingPathPolicy.cs" />
 <Compile Include="../../src/DeploymentManager/Services/DeploymentPathSafety.cs" Link="DeploymentPathSafety.cs" />
 <Compile Include="../../src/DeploymentManager/Services/IisInventoryReader.cs" Link="IisInventoryReader.cs" />

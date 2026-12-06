@@ -10,6 +10,8 @@ namespace GenericWeb.DeploymentManager.Services;
 internal sealed class SqlUtilityConnectionSpec(string server, bool integrated, string user, string password, bool trustCertificate)
 {
     internal string Server { get; } = server.Trim();
+    internal SqlUtilityConnectionSpec ForSqlLogin(string login, string candidatePassword) =>
+        new(Server, false, login, candidatePassword, trustCertificate);
     internal async Task<SqlConnection> OpenAsync(string database, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(Server) || (!integrated && (string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(password))))

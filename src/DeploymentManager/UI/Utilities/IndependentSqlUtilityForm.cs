@@ -76,6 +76,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         UtilityWindowUi.Tab(_workspace, "Databases", databasePanel);
         UtilityWindowUi.Tab(_workspace, "Physical files", _files);
         BuildInstanceAdministrationTab();
+        BuildSecurityAdministrationTab();
         var query = UtilityWindowUi.Stack(3);
         query.RowStyles.Add(new RowStyle(SizeType.AutoSize)); query.RowStyles.Add(new RowStyle(SizeType.Percent, 47)); query.RowStyles.Add(new RowStyle(SizeType.Percent, 53));
         var queryTools = UtilityWindowUi.Toolbar(); queryTools.Controls.AddRange([_run, _openScript, _saveScript, _queryTarget]);
@@ -93,6 +94,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         {
             if (_updatingSelection) return;
             _inspectedDatabase = null; _files.Rows.Clear(); _queryTarget.Text = "Target: " + (_database.SelectedItem as string ?? "none");
+            InvalidateSecurityInventory();
             RefreshState();
         };
         _inspect.Click += async (_, _) => await InspectAsync();
@@ -161,6 +163,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         _verifyBackup.Enabled = _restore.Enabled = MayMutate && _session is not null && IsVerifiedLocal();
         RefreshLifecycleCommands();
         RefreshInstanceCommands();
+        RefreshSecurityCommands();
         _editor.ReadOnly = Busy; _openScript.Enabled = _saveScript.Enabled = !Busy;
     }
 
@@ -168,6 +171,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
     {
         if (_updatingSelection) return;
         _session = null; _inventory = null; _inspectedDatabase = null;
+        InvalidateSecurityInventory();
         _database.Items.Clear(); _tree.Nodes.Clear(); _databases.Rows.Clear(); _files.Rows.Clear();
         _serverSummary.Text = "Not connected"; _queryTarget.Text = "Target: none";
         RefreshState();
@@ -335,6 +339,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
             _results.SelectedIndex = result.Completed && result.Results.Length > 0 ? 1 : 0;
             _runner.Report("SQL utility script outcome: " + (result.Completed ? "completed" : result.Cancelled ? "cancelled" : "failed") + "; inspect utility messages.");
             _files.Rows.Clear(); _inspectedDatabase = null;
+            InvalidateSecurityInventory();
             foreach (var dbNode in _tree.Nodes.Cast<TreeNode>().SelectMany(x => x.Nodes.Cast<TreeNode>()).SelectMany(x => x.Nodes.Cast<TreeNode>()))
                 if (dbNode.Tag is SqlUtilityDatabase db && db.Accessible)
                 { dbNode.Collapse(); dbNode.Nodes.Clear(); dbNode.Nodes.Add(new TreeNode("Expand to inspect")); }

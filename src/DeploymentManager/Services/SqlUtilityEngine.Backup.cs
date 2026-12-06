@@ -44,9 +44,10 @@ CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS'));
         catch { await connection.DisposeAsync(); throw; }
     }
 
-    private static async Task<CatalogStamp?> CatalogAsync(SqlConnection connection, string database, CancellationToken ct)
+    private static async Task<CatalogStamp?> CatalogAsync(SqlConnection connection, string database, CancellationToken ct, SqlTransaction? transaction = null)
     {
         await using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
         cmd.CommandTimeout = 15;
         cmd.CommandText = """
 SELECT d.database_id,d.create_date,r.database_guid,r.family_guid,d.state_desc,

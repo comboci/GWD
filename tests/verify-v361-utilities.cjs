@@ -84,3 +84,13 @@ assert(sqlSecurity.includes('containsPassword: true')&&sqlSecurity.includes('Sec
 
 assert(sqlInstances.includes('RequestMixedModeAsync')&&sqlInstances.includes('ReadRegisteredLoginMode')&&sqlInstances.includes('xp_instance_regwrite')&&sqlInstancesUi.includes('Enable Mixed Mode...')&&sqlInstances.includes('NOT active yet'));
 assert(sqlSecurity.includes('commitAttempted && created is not null')&&sqlSecurity.includes('await connection.DisposeAsync()')&&sqlSecurity.includes('Ambiguous role name'));
+
+// UTIL-01E: integration evidence, log preview and shutdown coordination.
+const wizardMain=read('WizardForm.cs'), utilityUi=read('UI/Utilities/UtilityWindowUi.cs'), logPreview=read('Services/LogUtilityPreview.cs'), logReader=read('Services/LogPreviewReader.cs');
+assert(owner.includes('HasActiveUtilityWork')&&owner.includes('!_utilityShutdownPending')&&wizardMain.includes('_utilityMutationRunning || HasActiveUtilityWork')&&utilityUi.includes('HasPendingWork => Busy'));
+assert(owner.includes('_v345CleanupCancellation?.Cancel()')&&wizardMain.includes('_utilityMutationRunning || _utilityShutdownPending || _cleanupWorker'));
+assert(iis.includes('_snapshot = null;\n            await _mutate(async token =>\n            {\n                var backup = await Task.Run(() => _cleanup.ExecuteAsync'));
+assert(sql.includes('InventoryVerifiedAsync(spec, server, token)')&&sql.includes('x.Id == previous.Id && x.Created == previous.Created')&&sql.includes('else _database.SelectedIndex = -1;')&&engine.includes('InventoryVerifiedAsync'));
+assert(log.includes('_view.VirtualMode = true')&&log.includes('Toggle bookmark')&&log.includes('Next bookmark')&&log.includes('CellFormatting')&&logPreview.includes('MaximumLines = 6000'));
+assert(log.includes('_generation++; _readRequested = _manualRequested = false;')&&log.includes('generation != _generation')&&logPreview.includes('_skipInitialFragment'));
+assert(log.includes('overwrite: false')&&log.includes('RequireSeparateLocalVolumePaths(managed, target)')&&logReader.includes('overwrite: overwrite')&&log.includes('Cancel export'));

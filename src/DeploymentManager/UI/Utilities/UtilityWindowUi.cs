@@ -70,6 +70,13 @@ internal static class UtilityWindowUi
                 graphics.DrawPolygon(pen, new Point[] { new(3, 17), new(5, 11), new(14, 2), new(18, 6), new(9, 15) });
                 graphics.DrawLine(pen, 12, 4, 16, 8);
                 break;
+            case "bookmark":
+                graphics.DrawPolygon(pen, new Point[] { new(5, 2), new(15, 2), new(15, 18), new(10, 14), new(5, 18) });
+                break;
+            case "copy":
+                graphics.DrawRectangle(pen, 6, 6, 11, 12);
+                graphics.DrawLines(pen, new Point[] { new(13, 4), new(13, 2), new(3, 2), new(3, 14), new(4, 14) });
+                break;
             case "save":
                 graphics.DrawRectangle(pen, 3, 2, 14, 16);
                 graphics.DrawRectangle(pen, 6, 3, 8, 5);

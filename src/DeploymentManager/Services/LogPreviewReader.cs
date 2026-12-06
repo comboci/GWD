@@ -58,7 +58,7 @@ public static class LogPreviewReader
     // A full, exact-length snapshot of the original file at open time. Appends
     // after that point remain in the original log. Never replace a good export
     // until its complete successor has been written.
-    public static async Task CopySnapshotAsync(string source, string destination, CancellationToken ct = default)
+    public static async Task CopySnapshotAsync(string source, string destination, CancellationToken ct = default, bool overwrite = true)
     {
         ct.ThrowIfCancellationRequested();
         if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
@@ -83,7 +83,7 @@ public static class LogPreviewReader
                 await output.FlushAsync(ct).ConfigureAwait(false);
             }
             ct.ThrowIfCancellationRequested();
-            File.Move(temporary, destination, overwrite: true);
+            File.Move(temporary, destination, overwrite: overwrite);
         }
         finally
         {

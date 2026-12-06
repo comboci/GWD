@@ -383,4 +383,28 @@ foreach (var kind in new[] { "site", "apppool" })
     Check(!SqlUtilitySecurityPolicy.IsOrdinarySqlLogin(10, "AppUser", "11223344", "SQL_LOGIN", false, "sysadmin"), "server-role login excluded");
     Check(!SqlUtilitySecurityPolicy.IsOrdinarySqlLogin(10, "AppUser", "11223344", "WINDOWS_LOGIN", false, ""), "Windows password excluded");
 }
+{
+    var preview = new LogUtilityPreview();
+    preview.Append("INFO first\r\n[ERR");
+    var partial = preview.Snapshot();
+    Check(partial.Length == 2 && !partial[1].Complete, "log preview retains one bounded incomplete line");
+    Check(!preview.ToggleBookmark(partial[1].Id), "incomplete log fragment is not bookmarkable");
+    preview.Append("OR] failed\r\nWarning: retry\nBuild successful\n");
+    var lines = preview.Snapshot();
+    Check(lines.Length == 4 && lines[1].Complete && lines[1].Id == partial[1].Id &&
+        lines[1].Level == "Error", "split lines retain stable preview identities");
+    Check(preview.ToggleBookmark(lines[1].Id) && preview.Filter("Bookmarks", "", false).Length == 1,
+        "log bookmark remains after filtering");
+    Check(preview.Filter("Warnings", "", false).Length == 1 && preview.Filter("Success", "build", true).Length == 1,
+        "log severity and text filters work");
+    preview.Append(new string('x', 30_000) + "\n");
+    Check(preview.Snapshot()[^1].Text.Contains("line preview truncated", StringComparison.Ordinal), "oversized preview line is bounded");
+    preview.Append(string.Concat(Enumerable.Repeat("extra line\n", LogUtilityPreview.MaximumLines + 1)));
+    Check(preview.Snapshot().Length <= LogUtilityPreview.MaximumLines && preview.BookmarkCount == 0 && preview.OlderLinesHidden,
+        "preview pruning also removes expired bookmarks");
+    preview.Reset(olderBytesHidden: true);
+    preview.Append("old suffix"); preview.Append(" continued\nfresh complete\n");
+    Check(preview.Snapshot().Single().Text == "fresh complete" && preview.OlderLinesHidden,
+        "initial partial log tail is not misrepresented as a complete line");
+}
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

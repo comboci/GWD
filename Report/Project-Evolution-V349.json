@@ -556,6 +556,17 @@
         }
       ],
       "stage6AuditDoc": "docs/GWD-AUD-60R-STAGE-6-INTEGRATED-AUDIT.md"
+    },
+    {
+      "id": "V360-IIS-CLEAN-01",
+      "title": "Verified Clean IIS and dedicated new-site physical root",
+      "request": "Owner 2026-12-06: remove eligible physical contents of inetpub including custerr/history/logs/temp/wwwroot after Clean IIS; next Full IIS deployment creates an application-specific directory under wwwroot, never deploy directly into shared wwwroot; ensure website binding and physical path refer to that dedicated directory. Audit and fix the entire local flow.",
+      "status": "OPEN",
+      "baseline": "1c72596b8bd70017378dd578a23efdc0161f6771",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "test": "NOT_RUN",
+      "runtime": "PENDING_USER"
     }
   ],
   "validation": {

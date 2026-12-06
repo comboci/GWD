@@ -47,3 +47,12 @@ assert(sqlBackup.includes('Database changed before backup')&&sqlBackup.includes(
 assert(sqlBackup.includes('media.BindingId != before.Guid')&&sqlBackup.includes('stamp.FamilyGuid != plan.Media.FamilyGuid')&&sqlBackup.includes('EncryptorThumbprint'));
 assert(sql.includes('DataGridView automatically selects its first row')&&sqlBackup.includes('RetainForReview')&&sqlBackup.includes('prepared.CleanupWarning'));
 assert(archive.includes('InspectArchiveAsync')&&archive.includes('FileAttributes.ReparsePoint | FileAttributes.Directory'));
+
+// UTIL-01C2A: independent SQL lifecycle and destructive-operation protection.
+const sqlLifecycle=read('Services/SqlUtilityEngine.Lifecycle.cs'), sqlLifecycleUi=read('UI/Utilities/IndependentSqlUtilityForm.Lifecycle.cs');
+assert(sql.includes('WireLifecycleCommands()')&&sqlLifecycleUi.includes('Create database...')&&sqlLifecycleUi.includes('Attach files...')&&sqlLifecycleUi.includes('Detach...')&&sqlLifecycleUi.includes('Drop database...')&&sqlLifecycleUi.includes('Move files...'));
+assert(sqlLifecycle.includes('CreateLifecycleSafetyAsync')&&sqlLifecycle.includes('BackupAsync(spec, server, approved.Selected')&&sqlLifecycle.includes('header.BindingId != approved.Stamp.Guid')&&sqlLifecycle.includes('IdentityGuard(approved)'));
+assert(sqlLifecycle.includes('RequireNoUserSessionsAsync')&&sqlLifecycle.includes('SINGLE_USER WITH NO_WAIT')&&!sqlLifecycle.includes('ROLLBACK IMMEDIATE'));
+assert(sqlLifecycle.includes('FOR ATTACH;')&&sqlLifecycle.includes('VerifyDetachedAsync')&&sqlLifecycle.includes('DROP DATABASE ')&&sqlLifecycle.includes('RequireAbsentPath(file.Path)'));
+assert(sqlLifecycle.includes('FileMode.CreateNew')&&sqlLifecycle.includes('FixedTimeEquals')&&sqlLifecycle.includes('plan.Destinations, approved.Stamp.FamilyGuid')&&!sqlLifecycle.includes('File.Delete('));
+assert(sqlLifecycleUi.includes('input.Text == requiredName')&&sqlLifecycleUi.includes('await _mutate(async token =>')&&sqlLifecycle.includes('RecoverAccessAsync'));

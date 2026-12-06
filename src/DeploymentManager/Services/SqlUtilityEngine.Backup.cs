@@ -8,7 +8,7 @@ namespace GenericWeb.DeploymentManager.Services;
 
 internal static partial class SqlUtilityEngine
 {
-    private sealed record CatalogStamp(int Id, DateTime Created, Guid Guid, Guid FamilyGuid, string State, bool Snapshot);
+    internal sealed record CatalogStamp(int Id, DateTime Created, Guid Guid, Guid FamilyGuid, string State, bool Snapshot);
     internal sealed record BackupMedia(string Database, string SourceServer, Guid BackupSetId, Guid BindingId, Guid FamilyGuid,
         DateTime Finished, bool CopyOnly, BackupMediaFile[] Files);
     internal sealed record BackupMediaFile(long Id, string LogicalName, string OriginalPath, string Kind, long Bytes);

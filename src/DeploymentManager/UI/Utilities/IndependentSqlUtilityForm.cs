@@ -5,7 +5,7 @@ using GenericWeb.DeploymentManager.Services;
 
 namespace GenericWeb.DeploymentManager.UI.Utilities;
 
-internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
+internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
 {
     private readonly CommandRunner _runner;
     private readonly SqlServerService _sql;
@@ -70,7 +70,7 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
         databasePanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         databasePanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var management = UtilityWindowUi.Toolbar();
-        management.Controls.AddRange([_backup, _verifyBackup, _restore]);
+        management.Controls.AddRange([_backup, _verifyBackup, _restore, _createDatabase, _attachDatabase, _detachDatabase, _dropDatabase, _moveDatabase]);
         databasePanel.Controls.Add(management, 0, 0);
         databasePanel.Controls.Add(_databases, 0, 1);
         UtilityWindowUi.Tab(_workspace, "Databases", databasePanel);
@@ -104,6 +104,7 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
         _backup.Click += async (_, _) => await BackupSelectedAsync();
         _verifyBackup.Click += async (_, _) => await VerifyBackupFileAsync();
         _restore.Click += async (_, _) => await RestoreBackupAsync();
+        WireLifecycleCommands();
         _tree.BeforeExpand += async (_, e) =>
         {
             if (e.Node.Tag is SqlUtilityDatabase db && e.Node.Nodes.Count == 1 && e.Node.Nodes[0].Tag is null && e.Node.Nodes[0].Text == "Expand to inspect")
@@ -153,6 +154,7 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
         var selected = SelectedBackupDatabase();
         _backup.Enabled = MayMutate && _session is not null && IsVerifiedLocal() && selected is { Id: > 4, State: "ONLINE", Accessible: true };
         _verifyBackup.Enabled = _restore.Enabled = MayMutate && _session is not null && IsVerifiedLocal();
+        RefreshLifecycleCommands();
         _editor.ReadOnly = Busy; _openScript.Enabled = _saveScript.Enabled = !Busy;
     }
 

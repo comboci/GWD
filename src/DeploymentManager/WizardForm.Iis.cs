@@ -25,6 +25,9 @@ public sealed partial class WizardForm
             :"Detect/enable IIS and manage dedicated sites. Full IIS Deploy can create a new dedicated target after verified build and explicit confirmation; existing sites and pools remain unchanged.";
         if (IisUtilityOpen)
             _pageDescription.Text = "Manage local IIS explicitly. Select a discovered target to adopt its actual settings in the profile, or confirm Apply to change live IIS. Save Profile records project settings; returning never deploys.";
+        if (!IsRemoteTarget && _profile.IisSiteSelection == "New" &&
+            (_profile.UseDefaultIisWebsite || IisHostingPathPolicy.IsSharedContainer(_profile.HostingRoot)))
+            SelectNewDedicatedIisTarget();
         var view = new IisManagementView(_iisState.Installed, _iisState.Detail, _profile.UseDefaultIisWebsite,
             _profile.HttpPort, _profile.HostHeader, _profile.HealthPath, _profile.HostingRoot, _profile.SiteName, _profile.AppPoolName);
         CancelIisPageReads();
@@ -37,7 +40,7 @@ public sealed partial class WizardForm
             readLifetime.Dispose();
         };
         var manualTarget = _loadedProjectProfile ? "Enter existing site name" : "Enter site name / create if missing";
-        const string newTarget = "Create a new dedicated site";
+        const string newTarget = "Create a new dedicated site (application folder)";
         const string existingTarget = "Existing site in profile";
         view.TargetIp.Text = _profile.IisBindingIp;
         view.Authentication.SelectedItem = _profile.IisAuthenticationMode;
@@ -283,9 +286,17 @@ public sealed partial class WizardForm
                 _profile.IisSiteSelection = Equals(view.SiteChoices.SelectedItem, existingTarget) ? "Existing" : Equals(view.SiteChoices.SelectedItem, newTarget) ? "New" : "By name";
                 if (_profile.IisSiteSelection == "New")
                 {
-                    _profile.UseDefaultIisWebsite = false;
-                    targetPort.Enabled = targetHost.Enabled = view.TargetIp.Enabled = true;
-                    view.TargetRoot.ReadOnly = false;
+                    SelectNewDedicatedIisTarget();
+                    applyingSiteChoice = true;
+                    try
+                    {
+                        view.TargetRoot.Text = _profile.HostingRoot;
+                        view.TargetSite.Text = _profile.SiteName;
+                        view.TargetPool.Text = _profile.AppPoolName;
+                        targetPort.Enabled = targetHost.Enabled = view.TargetIp.Enabled = true;
+                        view.TargetRoot.ReadOnly = false;
+                    }
+                    finally { applyingSiteChoice = false; }
                 }
                 InvalidateIisSelectionEvidence();
                 UpdateNavigationState();

@@ -254,4 +254,19 @@ foreach (var kind in new[] { "site", "apppool" })
         Check(!IisInventoryReader.IsLocallyEmpty("site", empty, System.Xml.Linq.XDocument.Parse(invalid)), "unsupported/shared redirection remains blocked");
 }
 
+{
+    // Pure path policy: no files created, no IIS or system folders inspected.
+    var volume = Path.GetPathRoot(Path.GetTempPath())!;
+    var inetpub = Path.Combine(volume, "inetpub");
+    var shared = Path.Combine(inetpub, "wwwroot");
+    var app = IisHostingPathPolicy.Suggest(shared, "NSPOffice");
+    Check(app == Path.Combine(shared, "NSPOffice"), "new site gets named application child folder");
+    Check(IisHostingPathPolicy.IsSharedContainer(shared) && IisHostingPathPolicy.IsSharedContainer(shared + Path.DirectorySeparatorChar), "shared web root rejected");
+    Check(IisHostingPathPolicy.IsSharedContainer(inetpub) && IisHostingPathPolicy.IsSharedContainer(Path.Combine(inetpub, "history", "site")), "IIS infrastructure rejected");
+    Check(!IisHostingPathPolicy.IsSharedContainer(app), "dedicated wwwroot child allowed");
+    Check(!IisHostingPathPolicy.IsSharedContainer(Path.Combine(volume, "DedicatedSites", "NSPOffice")), "explicit dedicated external hosting path allowed");
+    Check(IisHostingPathPolicy.Suggest(shared, "..") == Path.Combine(shared, "WebApplication"), "empty/dot folder cannot resolve to shared root");
+    Check(Path.GetFileName(IisHostingPathPolicy.Suggest(shared, "CON")) == "_CON", "reserved Windows device name sanitized");
+    Check(IisHostingPathPolicy.NeedsNewIdentity("Default Web Site") && !IisHostingPathPolicy.NeedsNewIdentity("NSPOffice"), "only missing/default site identities need replacement");
+}
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

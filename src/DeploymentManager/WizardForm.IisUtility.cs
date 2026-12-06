@@ -17,6 +17,7 @@ public sealed partial class WizardForm
         !string.IsNullOrWhiteSpace(_profile.SiteName) &&
         !string.IsNullOrWhiteSpace(_profile.AppPoolName) &&
         Path.IsPathFullyQualified(_profile.HostingRoot) &&
+        (_profile.BuildMode != "Full IIS Deploy" || (!_profile.UseDefaultIisWebsite && !IisHostingPathPolicy.IsSharedContainer(_profile.HostingRoot))) &&
         _profile.HttpPort is >= 1 and <= 65535 &&
         (!_profile.UseDefaultIisWebsite || (_profile.HttpPort == 80 &&
             string.IsNullOrWhiteSpace(_profile.HostHeader) &&

@@ -4,10 +4,13 @@ namespace GenericWeb.DeploymentManager.Services;
 // Site-configured paths, arbitrary user input and other volumes are not used.
 internal static class IisInetpubCleanup
 {
-    internal sealed record Inventory(string Root, int Files, int Directories)
+    internal sealed record Inventory(string Root, int Files, int Directories, string Breakdown, string[] RemainingPaths)
     {
         internal int Pending => checked(Files + Directories);
+        internal string Detail => Breakdown + (RemainingPaths.Length == 0 ? "" : " | Residual paths: " + string.Join("; ", RemainingPaths));
     }
+
+    private static readonly string[] Areas = ["wwwroot", "custerr", "history", "logs", "temp", "adminscripts", "ftproot", "mailroot", "other"];
 
     private sealed record Entry(string Path, bool IsDirectory, bool RetainShell);
 
@@ -22,7 +25,7 @@ internal static class IisInetpubCleanup
     {
         ".mdf", ".ndf", ".ldf", ".mdb", ".accdb", ".sdf", ".sqlite", ".sqlite3", ".db", ".db3",
         ".sqlite-wal", ".sqlite-shm", ".sqlite3-wal", ".sqlite3-shm", ".db-wal", ".db-shm", ".db-journal",
-        ".sqlite-journal", ".sqlite3-journal"
+        ".sqlite-journal", ".sqlite3-journal", ".bak", ".trn", ".bkp"
     };
 
     internal static string Root()
@@ -75,10 +78,19 @@ internal static class IisInetpubCleanup
         {
             var parent = pending.Pop();
             DeploymentPathSafety.Normalize(parent);
-            foreach (var item in Directory.EnumerateFileSystemEntries(parent))
+            string[] children;
+            // Live IIS may rotate a transient history/log/temp directory between
+            // enumeration and attribute reads. Missing entries are not failures;
+            // access errors, reparse points and protected files still block.
+            try { children = Directory.GetFileSystemEntries(parent); }
+            catch (DirectoryNotFoundException) { continue; }
+            foreach (var item in children)
             {
                 var path = RequireDescendant(root, item);
-                var attributes = File.GetAttributes(path);
+                FileAttributes attributes;
+                try { attributes = File.GetAttributes(path); }
+                catch (FileNotFoundException) { continue; }
+                catch (DirectoryNotFoundException) { continue; }
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                     throw new IOException("Inetpub contains a junction or symbolic link; no traversal is allowed: " + path);
                 var directory = (attributes & FileAttributes.Directory) != 0;
@@ -90,11 +102,25 @@ internal static class IisInetpubCleanup
         return entries;
     }
 
+    private static string Area(string root, string path)
+    {
+        var relative = Path.GetRelativePath(root, path);
+        var first = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
+        return Areas.FirstOrDefault(x => x.Equals(first, StringComparison.OrdinalIgnoreCase)) ?? "other";
+    }
+
     internal static Inventory Inspect()
     {
         var root = Root();
-        var entries = Capture(root);
-        return new(root, entries.Count(e => !e.IsDirectory), entries.Count(e => e.IsDirectory && !e.RetainShell));
+        var entries = Capture(root).Where(e => !e.RetainShell).ToArray();
+        var groups = entries.GroupBy(e => Area(root, e.Path)).ToDictionary(g => g.Key, g => g.ToArray());
+        var breakdown = string.Join(" | ", Areas.Select(area =>
+        {
+            var items = groups.GetValueOrDefault(area) ?? [];
+            return $"{area}: {items.Count(e => !e.IsDirectory)} files, {items.Count(e => e.IsDirectory)} folders";
+        }));
+        return new(root, entries.Count(e => !e.IsDirectory), entries.Count(e => e.IsDirectory),
+            breakdown, entries.Select(e => Path.GetRelativePath(root, e.Path)).Take(20).ToArray());
     }
 
     internal static void Clear(string approvedRoot, IProgress<(int Percent, string Detail)> progress, Action? ensureStopped = null)
@@ -102,75 +128,83 @@ internal static class IisInetpubCleanup
         var root = Root();
         if (!root.Equals(approvedRoot, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Inetpub root changed after confirmation.");
-        var entries = Capture(root);
-        // Children before parents. Never use recursive Directory.Delete, and never
-        // change file attributes that could affect another hard link to a file.
-        var plan = entries.Where(e => !e.RetainShell)
-            .OrderByDescending(e => e.Path.Length).ToArray();
-        var completed = 0;
-        var lastPercent = -1;
+        // A single snapshot is insufficient if a temporary writer or directory
+        // rotation adds children. Sweep again only while WAS/W3SVC remain stopped,
+        // always using the fixed root and the same protection checks.
         var failures = new List<string>();
         var failureCount = 0;
-        foreach (var item in plan)
+        for (var pass = 1; pass <= 3; pass++)
         {
-            var path = RequireDescendant(root, item.Path);
-            FileAttributes attributes;
-            try { attributes = File.GetAttributes(path); }
-            catch (FileNotFoundException) { completed++; continue; }
-            catch (DirectoryNotFoundException) { completed++; continue; }
-            var directory = (attributes & FileAttributes.Directory) != 0;
-            if ((attributes & FileAttributes.ReparsePoint) != 0 || directory != item.IsDirectory)
-                throw new IOException("Inetpub entry changed during cleanup: " + path);
-            RequireUnprotected(path, directory);
-            // Revalidate the parent chain immediately before the individual delete.
-            RequireDescendant(root, path);
             ensureStopped?.Invoke();
-            Exception? deletionFailure = null;
-            for (var attempt = 0; attempt < 4; attempt++)
+            var entries = Capture(root);
+            // Clean website payloads first; children before parents within every
+            // area. A locked log must not prevent unrelated wwwroot cleanup.
+            var plan = entries.Where(e => !e.RetainShell)
+                .OrderBy(e => Area(root, e.Path) == "wwwroot" ? 0 : 1)
+                .ThenByDescending(e => e.Path.Length).ToArray();
+            failures.Clear();
+            failureCount = 0;
+            var completed = 0;
+            var lastPercent = -1;
+            foreach (var item in plan)
             {
-                // Recheck path and type on every attempt; only retry sharing/lock violations.
-                RequireDescendant(root, path);
-                ensureStopped?.Invoke();
-                FileAttributes currentAttributes;
-                try { currentAttributes = File.GetAttributes(path); }
-                catch (FileNotFoundException) { deletionFailure = null; break; }
-                catch (DirectoryNotFoundException) { deletionFailure = null; break; }
-                if ((currentAttributes & FileAttributes.ReparsePoint) != 0 ||
-                    ((currentAttributes & FileAttributes.Directory) != 0) != directory)
-                    throw new IOException("Inetpub entry changed during cleanup: " + path);
-                RequireUnprotected(path, directory);
-                try
+                var path = RequireDescendant(root, item.Path);
+                Exception? deletionFailure = null;
+                for (var attempt = 0; attempt < 4; attempt++)
                 {
-                    if (directory) Directory.Delete(path, recursive: false);
-                    else File.Delete(path);
-                    deletionFailure = null;
-                    break;
+                    RequireDescendant(root, path);
+                    ensureStopped?.Invoke();
+                    FileAttributes currentAttributes;
+                    try { currentAttributes = File.GetAttributes(path); }
+                    catch (FileNotFoundException) { deletionFailure = null; break; }
+                    catch (DirectoryNotFoundException) { deletionFailure = null; break; }
+                    if ((currentAttributes & FileAttributes.ReparsePoint) != 0 ||
+                        ((currentAttributes & FileAttributes.Directory) != 0) != item.IsDirectory)
+                        throw new IOException("Inetpub entry changed during cleanup: " + path);
+                    RequireUnprotected(path, item.IsDirectory);
+                    try
+                    {
+                        if (item.IsDirectory) Directory.Delete(path, recursive: false);
+                        else File.Delete(path);
+                        deletionFailure = null;
+                        break;
+                    }
+                    catch (IOException ex) when (((ex.HResult & 0xffff) is 32 or 33 or 145) && attempt < 3)
+                    {
+                        deletionFailure = ex;
+                        Thread.Sleep(150 * (attempt + 1));
+                    }
+                    catch (IOException ex) { deletionFailure = ex; break; }
+                    catch (UnauthorizedAccessException ex) { deletionFailure = ex; break; }
                 }
-                catch (IOException ex) when (!directory && (ex.HResult & 0xffff) is 32 or 33 && attempt < 3)
+                if (deletionFailure is not null)
                 {
-                    deletionFailure = ex;
-                    Thread.Sleep(150 * (attempt + 1));
+                    failureCount++;
+                    if (failures.Count < 20) failures.Add(path + ": " + deletionFailure.Message);
                 }
-                catch (IOException ex) { deletionFailure = ex; break; }
-                catch (UnauthorizedAccessException ex) { deletionFailure = ex; break; }
+                completed++;
+                var percent = 80 + 17 * completed / Math.Max(1, plan.Length);
+                if (pass > 1) percent = 97;
+                if (percent != lastPercent)
+                {
+                    progress.Report((percent, $"Clearing inetpub, pass {pass}: {completed} / {plan.Length} entries"));
+                    lastPercent = percent;
+                }
             }
-            if (deletionFailure is not null)
+            ensureStopped?.Invoke();
+            var remaining = Inspect();
+            if (!remaining.Root.Equals(root, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Inetpub root changed during cleanup.");
+            if (remaining.Pending == 0)
             {
-                failureCount++;
-                if (failures.Count < 20) failures.Add(path + ": " + deletionFailure.Message);
-                // Continue with unrelated approved paths; never report partial deletion as success.
+                progress.Report((97, "All eligible inetpub contents removed. " + remaining.Breakdown));
+                return;
             }
-            completed++;
-            var percent = 80 + 17 * completed / Math.Max(1, plan.Length);
-            if (percent != lastPercent)
-            {
-                progress.Report((percent, $"Clearing inetpub: {completed} / {plan.Length} entries"));
-                lastPercent = percent;
-            }
+            progress.Report((97, $"Pass {pass}: {remaining.Pending} residual entries. " + remaining.Breakdown));
         }
-        var remaining = Inspect();
-        if (!remaining.Root.Equals(root, StringComparison.OrdinalIgnoreCase) || remaining.Pending != 0 || failureCount != 0)
-            throw new IOException($"Inetpub cleanup incomplete: {remaining.Files} files and {remaining.Directories} non-standard directories remain; {failureCount} deletion errors. " +
-                string.Join(" | ", failures));
+        var final = Inspect();
+        if (final.Pending != 0)
+            throw new IOException($"Inetpub cleanup incomplete after three passes: {final.Files} files and {final.Directories} non-standard directories remain; {failureCount} deletion errors in final pass. " +
+                final.Detail + " | " + string.Join(" | ", failures));
     }
 }

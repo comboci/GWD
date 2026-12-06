@@ -507,7 +507,7 @@ public sealed partial class WizardForm
         {
             var previous = _profile.ApplicationName;
             _profile.ApplicationName = app.Text.Trim();
-            if (!string.IsNullOrWhiteSpace(_profile.ApplicationName))
+            if (!string.IsNullOrWhiteSpace(_profile.ApplicationName) && !RequiresExistingIisTarget)
                 _profile.HostingRoot = UpdateAutoHostingRootForApplicationName(_profile.HostingRoot, previous, _profile.ApplicationName);
             UpdateNavigationState();
         };

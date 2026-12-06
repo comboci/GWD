@@ -70,6 +70,7 @@ public sealed partial class DeploymentService
         if(profile.IisSiteSelection == "Existing")throw new IOException("Selected existing IIS site is missing.");
         IisEndpoint.Validate(profile);
         IisHostingContract.ValidateNewIdentity(profile.SiteName,profile.AppPoolName,profile.HttpPort,profile.HostHeader);
+        RequireFullIisHostingPath(profile);
         ValidateDeploymentPaths(profile);
         var source=GenericSourceDiscovery.Inspect(profile.SourceFolder,profile.ApiProjectPath,ct);
         var package=GetTechnologyPackagePlan(source);
@@ -89,9 +90,7 @@ public sealed partial class DeploymentService
                 throw new IOException("Source runtime changed; recheck source selection.");
         }
         var target=DeploymentPathSafety.RequireExclusiveLocalTarget(profile.HostingRoot);
-        if(PathsEqual(target,Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!,"inetpub","wwwroot"))||
-            PathsEqual(target,@"C:\inetpub\wwwroot"))
-            throw new IOException("Automatic provisioning cannot use the IIS default web root.");
+        IisHostingPathPolicy.RequireDedicatedRoot(target);
         foreach(var path in new[]{profile.SourceFolder,profile.WorkspaceRoot,profile.DeploymentRepositoryFolder,
             profile.BackupRoot,profile.DatabaseFilePath,profile.DatabaseCreationDirectory,profile.DataProtectionKeyRingPath}
             .Where(x=>!string.IsNullOrWhiteSpace(x)))
@@ -342,6 +341,10 @@ function Overlaps([string]$a,[string]$b) { return $a -ieq $b -or $a.StartsWith($
 $manager = New-Object Microsoft.Web.Administration.ServerManager
 try {
     if ($op -eq 'create') {
+        $inetpub = Join-Path ([System.IO.Path]::GetPathRoot($root)) 'inetpub'
+        $wwwroot = Join-Path $inetpub 'wwwroot'
+        if ($root -ieq $inetpub -or $root -ieq $wwwroot -or
+            ($root.StartsWith($inetpub+'\',[StringComparison]::OrdinalIgnoreCase) -and -not $root.StartsWith($wwwroot+'\',[StringComparison]::OrdinalIgnoreCase))) { throw 'Shared IIS container is not an application directory.' }
         if ($null -ne $manager.Sites[$siteName] -or $null -ne $manager.ApplicationPools[$poolName]) { throw 'Site or pool already exists.' }
         if (-not [System.IO.Directory]::Exists($root) -or [System.IO.Directory]::GetFileSystemEntries($root).Length -ne 0) { throw 'Target must be empty.' }
         foreach ($other in $manager.Sites) {

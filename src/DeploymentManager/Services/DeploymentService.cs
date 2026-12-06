@@ -59,6 +59,7 @@ public sealed partial class DeploymentService
             throw new IOException("LOCAL_TARGET_SAFETY_BLOCK: a remote or unknown target profile cannot be executed by the local IIS engine.");
         var attemptSettings = ReadProtection();
         attemptSettings.ApplyOperationPolicy(profile);
+        RequireFullIisHostingPath(profile);
         ValidateDeploymentPaths(profile);
         if (disableAutomaticRollback) attemptSettings.AutomaticRollback = false;
         _attemptProtection = attemptSettings;
@@ -202,6 +203,7 @@ public sealed partial class DeploymentService
 
     public async Task ValidateIisPreflightAsync(DeploymentProfile profile, CancellationToken ct = default, bool requireExistingTarget = false)
     {
+        RequireFullIisHostingPath(profile);
         ValidateDeploymentPaths(profile);
         if (profile.DatabaseMode == DatabaseContract.External && _automaticRecoveryBackupForAttempt)
             throw new IOException("Coordinated snapshots are unavailable for this external provider. Review the recovery policy before deployment.");
@@ -4254,6 +4256,14 @@ public sealed partial class DeploymentService
         }
     }
 
+    internal static void RequireFullIisHostingPath(DeploymentProfile profile)
+    {
+        if (profile.BuildMode != "Full IIS Deploy" || profile.TargetMode != "Local Server") return;
+        if (profile.UseDefaultIisWebsite)
+            throw new IOException("IIS_SHARED_ROOT_FORBIDDEN: Full IIS Deploy requires a dedicated site and application folder. Select New or an existing dedicated site in IIS settings.");
+        IisHostingPathPolicy.RequireDedicatedRoot(profile.HostingRoot);
+    }
+
     // Advisory path validation only; not ownership or mutation authorization.
     internal static void ValidateLocationReadOnly(DeploymentProfile profile)
     {
@@ -4261,6 +4271,7 @@ public sealed partial class DeploymentService
             string.IsNullOrWhiteSpace(profile.SiteName))
             throw new InvalidOperationException("Local deployment identity is incomplete.");
         DatabaseContract.RequireSelection(profile);
+        RequireFullIisHostingPath(profile);
         if (profile.UseDefaultIisWebsite &&
             (!string.Equals(profile.HostingRoot.TrimEnd('\\'), @"C:\inetpub\wwwroot", StringComparison.OrdinalIgnoreCase) ||
                 profile.HttpPort != 80 || profile.DeploymentLayout != "Single Folder"))

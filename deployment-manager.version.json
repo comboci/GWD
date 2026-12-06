@@ -1,6 +1,6 @@
 {
-  "version": "359.0.0",
+  "version": "360.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V359 candidate: restore SQL wizard stage for modern local Full IIS Deploy, reuse fresh exact read-only background evidence, return to SQL stage on final failure. Windows acceptance pending — NOT ACCEPTED"
+  "commitNote": "V360 candidate: verified Clean IIS multi-pass physical inventory, reset deleted target selection, dedicated Full IIS hosting path and new-site binding safeguards. Windows acceptance pending — NOT ACCEPTED"
 }

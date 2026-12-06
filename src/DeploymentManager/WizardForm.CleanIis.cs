@@ -15,6 +15,7 @@ public sealed partial class WizardForm
 
         _pageActionRunning = true;
         var cleanupStarted = false;
+        var cleanupVerified = false;
         try
         {
             UpdateNavigationState();
@@ -23,7 +24,10 @@ public sealed partial class WizardForm
             var physical = await Task.Run(IisInetpubCleanup.Inspect);
             if (inventory.Sites.Length == 0 && inventory.Pools.Length == 0 && physical.Pending == 0)
             {
-                MessageBox.Show(this, "Verified: IIS contains 0 websites, 0 application pools and no remaining inetpub content.", "Clean IIS", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                cleanupVerified = true;
+                AppendLog("[CLEAN IIS] Already empty. " + physical.Breakdown);
+                MessageBox.Show(this, "Verified: IIS contains 0 websites, 0 application pools and no remaining inetpub content.\r\n" + physical.Breakdown +
+                    "\r\nThe current target selection will be reset to a new dedicated application site.", "Clean IIS", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -32,13 +36,15 @@ public sealed partial class WizardForm
             {
                 var banner = new Label
                 {
-                    Dock = DockStyle.Top, Height = 135, ForeColor = Color.Firebrick,
-                    Text = $"TEST SERVER ONLY: {Environment.MachineName}\r\nDelete ALL {inventory.Sites.Length} IIS websites, bindings and {inventory.Pools.Length} application pools, including defaults.\r\nPermanently erase physical content inside {physical.Root}, including wwwroot, logs and temporary files. Detected: {physical.Files} files and {physical.Directories} non-standard folders.\r\nIIS runtime services are temporarily stopped and restored. Outside paths, database servers and certificates are untouched. The configuration backup does not back up physical files."
+                    Dock = DockStyle.Top, Height = 155, ForeColor = Color.Firebrick,
+                    Text = $"TEST SERVER ONLY: {Environment.MachineName}\r\nDelete ALL {inventory.Sites.Length} IIS websites, bindings and {inventory.Pools.Length} application pools, including defaults.\r\nPermanently erase physical content inside {physical.Root}, including wwwroot, custerr, history, logs and temporary files. Detected: {physical.Files} files and {physical.Directories} non-standard folders.\r\nIIS runtime services are temporarily stopped and restored. Outside paths, database servers and certificates are untouched. The configuration backup does not back up physical files."
                 };
                 var info = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false };
                 info.Text = string.Join("\r\n\r\n", inventory.Sites.Select(site =>
                     $"{site.Name} (ID {site.Id})\r\n  Bindings: {string.Join(", ", site.Bindings)}\r\n  " + string.Join("\r\n  ", site.Applications))) +
-                    "\r\n\r\nAPPLICATION POOLS\r\n" + string.Join("\r\n", inventory.Pools);
+                    "\r\n\r\nAPPLICATION POOLS\r\n" + string.Join("\r\n", inventory.Pools) +
+                    "\r\n\r\nPHYSICAL CONTENT (standard directory shells excluded)\r\n" + physical.Breakdown +
+                    "\r\n\r\nSample paths:\r\n" + string.Join("\r\n", physical.RemainingPaths);
                 var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft };
                 var no = new Button { Text = "No — Cancel", AutoSize = true, DialogResult = DialogResult.No };
                 var yes = new Button { Text = "Yes — Continue", AutoSize = true, DialogResult = DialogResult.Yes, ForeColor = Color.Firebrick };
@@ -93,9 +99,10 @@ public sealed partial class WizardForm
             if (failure is not null)
                 throw new IOException("Clean IIS did not reach a verified empty inventory. Refresh and inspect IIS and the configuration backup before retrying. " + failure.Message, failure);
 
+            cleanupVerified = true;
             AppendLog("[CLEAN IIS] VERIFIED: 0 websites, 0 application pools, no remaining inetpub content. Configuration backup: " + (backup ?? "not needed"));
             MessageBox.Show(this,
-                "Clean IIS completed. Verified: 0 websites, 0 application pools and no remaining inetpub content.\r\nAll website bindings were removed; other processes may still use ports.\r\nCleaned: " + physical.Root + "\r\nConfiguration backup: " + (backup ?? "not needed") + "\r\nOutside folders, databases and certificates were retained. Standard IIS directory shells remain.",
+                "Clean IIS completed. Verified: 0 websites, 0 application pools and no remaining inetpub content.\r\nAll website bindings were removed; other processes may still use ports.\r\nCleaned: " + physical.Root + "\r\nConfiguration backup: " + (backup ?? "not needed") + "\r\nOutside folders, databases and certificates were retained. Standard IIS directory shells remain empty at verification; services may generate new logs/history later.\r\nThe current target selection will be reset to a new dedicated application site.",
                 "Clean IIS completed", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
@@ -108,10 +115,19 @@ public sealed partial class WizardForm
             _pageActionRunning = false;
             if (!IsDisposed && !Disposing)
             {
-                if (cleanupStarted)
+                if (cleanupStarted || cleanupVerified)
                 {
-                    // Never clear saved project profiles or existing recovery evidence.
+                    // A deleted target must never be treated as an existing
+                    // saved IIS selection. Change only the current unsaved profile
+                    // after complete verified cleanup, not after partial failure.
                     InvalidateEnvironmentEvidence();
+                    InvalidateIisSelectionEvidence();
+                    if (cleanupVerified)
+                    {
+                        SelectNewDedicatedIisTarget();
+                        AppendLog("[CLEAN IIS] Next target: new dedicated site, physical folder: " +
+                            (string.IsNullOrWhiteSpace(_profile.HostingRoot) ? "(choose application source/name)" : _profile.HostingRoot));
+                    }
                     if (_pageIndex == 3) RebuildCurrentPage();
                 }
                 UpdateNavigationState();

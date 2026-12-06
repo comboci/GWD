@@ -236,7 +236,16 @@ public sealed partial class WizardForm : Form
         _profile.CleanupPreviousDeployments = hostingSettings.CleanupPreviousDeployments;
         _profile.UseDefaultIisWebsite = hostingSettings.UseDefaultIisWebsite;
         RefreshSoftwareOperationPolicy();
-        if (_profile.UseDefaultIisWebsite) { _profile.HostingRoot = @"C:\inetpub\wwwroot"; _profile.DeploymentLayout = "Single Folder"; _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
+        // Legacy default-root registry settings are not permission to publish
+        // a new project into the shared root. Saved project profiles are loaded separately.
+        if (_profile.UseDefaultIisWebsite)
+        {
+            _profile.UseDefaultIisWebsite = false;
+            _profile.HostingRoot = IisHostingPathPolicy.Suggest(_profile.ApplicationName);
+            _profile.DeploymentLayout = "Single Folder";
+            _profile.HttpPort = 80;
+            _profile.HostHeader = string.Empty;
+        }
         _runner.Output += AppendLog;
 
         Text = $"Generic Web Deployment Manager {ProductInfo.DisplayVersion} — Unified Diagnostics & Smart Settings";
@@ -2067,29 +2076,37 @@ public sealed partial class WizardForm : Form
 
     private static string NormalizeAutoHostingRoot(string hostingRoot, string applicationName)
     {
-        if (string.IsNullOrWhiteSpace(hostingRoot))
-            return Path.Combine(@"C:\inetpub\wwwroot", SafeApplicationFolderName(applicationName));
+        if (string.IsNullOrWhiteSpace(hostingRoot) || IisHostingPathPolicy.IsSharedContainer(hostingRoot))
+            return IisHostingPathPolicy.Suggest(applicationName);
 
-        // A nonempty root may be an explicitly selected or existing IIS path.
-        // Never reinterpret a folder name as permission to change that path.
+        // A nonempty dedicated root may be explicitly selected.
         return hostingRoot;
     }
 
     private static string UpdateAutoHostingRootForApplicationName(string hostingRoot, string previousApplicationName, string newApplicationName)
     {
-        if (string.IsNullOrWhiteSpace(hostingRoot))
-            return Path.Combine(@"C:\inetpub\wwwroot", SafeApplicationFolderName(newApplicationName));
+        if (string.IsNullOrWhiteSpace(hostingRoot) ||
+            IisHostingPathPolicy.IsSharedContainer(hostingRoot) ||
+            string.Equals(Path.TrimEndingDirectorySeparator(hostingRoot), IisHostingPathPolicy.Suggest(previousApplicationName), StringComparison.OrdinalIgnoreCase))
+            return IisHostingPathPolicy.Suggest(newApplicationName);
 
-        // Source detection and name edits share this event path. Preserve any
-        // assigned hosting root; a physical path change must be explicit.
+        // Preserve a manually chosen dedicated directory.
         return hostingRoot;
     }
 
-    private static string SafeApplicationFolderName(string value)
+    // Only explicit New selection or a verified global Clean invokes this.
+    // It changes the current unsaved selection, not live IIS or a saved profile.
+    private void SelectNewDedicatedIisTarget()
     {
-        var name = string.IsNullOrWhiteSpace(value) ? "WebApplication" : value.Trim();
-        foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '-');
-        return name.Trim().TrimEnd('.');
+        _profile.IisSiteSelection = "New";
+        _profile.UseDefaultIisWebsite = false;
+        _profile.DeploymentLayout = "Single Folder";
+        var app = _profile.ApplicationName.Trim();
+        _profile.HostingRoot = app.Length == 0 ? "" : IisHostingPathPolicy.Suggest(app);
+        var identity = new string(app.Where(c => char.IsAsciiLetterOrDigit(c)).Take(80).ToArray());
+        if (identity.Length == 0 && app.Length != 0) identity = "WebApplication";
+        if (IisHostingPathPolicy.NeedsNewIdentity(_profile.SiteName)) _profile.SiteName = identity;
+        if (IisHostingPathPolicy.NeedsNewIdentity(_profile.AppPoolName)) _profile.AppPoolName = identity.Length == 0 ? "" : identity + "Pool";
     }
 
     private void ValidateDeploymentLocationPage()
@@ -2097,8 +2114,9 @@ public sealed partial class WizardForm : Form
         _appData.GetSettings().ApplyOperationPolicy(_profile);
         if (string.IsNullOrWhiteSpace(_profile.HostingRoot)) throw new InvalidOperationException("Choose a hosted site folder before continuing.");
         if (!Path.IsPathRooted(_profile.HostingRoot)) throw new InvalidOperationException("The hosted site folder must be an absolute Windows path.");
-        if (_profile.UseDefaultIisWebsite) { _profile.HostingRoot = @"C:\inetpub\wwwroot"; _profile.DeploymentLayout = "Single Folder"; _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
-        // Hosting selection is saved only with the project profile.
+        DeploymentService.RequireFullIisHostingPath(_profile);
+        // Hosting selection is saved only with the project profile. For other
+        // modes, do not silently rewrite an explicitly selected physical path.
     }
 
     private void BuildIisSitePage()
@@ -2152,6 +2170,12 @@ public sealed partial class WizardForm : Form
             await inventory.WaitAsync(ct);
             if (ReferenceEquals(inventory, _iisPageInventoryTask)) break;
         }
+        try { DeploymentService.RequireFullIisHostingPath(_profile); }
+        catch (IOException)
+        {
+            if (_pageIndex == 7 && !IsRemoteTarget) ShowPage(3);
+            throw;
+        }
         if (!ReuseSavedIisTarget && _profile.UseDefaultIisWebsite) { _profile.HttpPort = 80; _profile.HostHeader = string.Empty; }
         ct.ThrowIfCancellationRequested();
         // Review may reuse a fresh exact navigation result. The actual engine
@@ -2197,6 +2221,7 @@ public sealed partial class WizardForm : Form
         if (string.IsNullOrWhiteSpace(profile.SiteName)) throw new IOException("IIS site name is required.");
         if (string.IsNullOrWhiteSpace(profile.AppPoolName)) throw new IOException("Application pool name is required.");
         if (profile.TargetMode != "Local Server") throw new IOException("Remote IIS target verification is not supported.");
+        DeploymentService.RequireFullIisHostingPath(profile);
         IisEndpoint.Validate(profile);
         var port = await new IisPortSafety(_runner).InspectAsync(profile, ct);
         if (port.BlocksDeployment) throw new IOException(port.Detail);
@@ -2397,6 +2422,8 @@ public sealed partial class WizardForm : Form
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         var reuseIisTarget = ReuseSavedIisTarget;
         var requireExistingIisTarget = RequiresExistingIisTarget;
+        try { DeploymentService.RequireFullIisHostingPath(_profile); }
+        catch (IOException) { ShowPage(3); throw; }
         // Optional protections being OFF are an accepted project choice, not a reason to interrupt Deploy.
         // Validate storage before recording an attempted deployment or entering recovery handling.
         var storageProfile = _profile.SnapshotForHealth();

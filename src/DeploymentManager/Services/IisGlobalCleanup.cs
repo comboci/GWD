@@ -85,6 +85,7 @@ internal sealed class IisGlobalCleanup(CommandRunner runner, string appRoot)
             var physical = IisInetpubCleanup.Inspect();
             if (!physical.Root.Equals(approvedPhysical.Root, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Inetpub root changed after confirmation.");
+            runner.Report("[CLEAN IIS] Physical inventory: " + physical.Breakdown);
             if (current.Sites.Length == 0 && current.Pools.Length == 0 && physical.Pending == 0)
             {
                 progress.Report((100, "Verified empty IIS and inetpub inventory."));
@@ -129,6 +130,10 @@ internal sealed class IisGlobalCleanup(CommandRunner runner, string appRoot)
                 progress.Report((80, "Deleting physical contents inside " + inetpub));
                 IisInetpubCleanup.Clear(approvedPhysical.Root, progress, services.EnsureStopped);
                 services.EnsureStopped();
+                var stoppedPhysical = IisInetpubCleanup.Inspect();
+                if (stoppedPhysical.Pending != 0)
+                    throw new IOException("Physical content remained while IIS was stopped: " + stoppedPhysical.Detail);
+                runner.Report("[CLEAN IIS] Stopped-service physical verification: " + stoppedPhysical.Breakdown);
             }
             catch (Exception ex) { failure = ex; }
             finally
@@ -149,7 +154,8 @@ internal sealed class IisGlobalCleanup(CommandRunner runner, string appRoot)
             var finalInventory = await InspectAsync(CancellationToken.None);
             var finalPhysical = IisInetpubCleanup.Inspect();
             if (finalInventory.Sites.Length != 0 || finalInventory.Pools.Length != 0 || finalPhysical.Pending != 0)
-                throw new IOException($"IIS cleanup incomplete after service restoration: {finalInventory.Sites.Length} sites, {finalInventory.Pools.Length} pools, {finalPhysical.Files} files and {finalPhysical.Directories} non-standard directories remain. Configuration backup: {backup}");
+                throw new IOException($"IIS cleanup incomplete after service restoration: {finalInventory.Sites.Length} sites, {finalInventory.Pools.Length} pools, {finalPhysical.Files} files and {finalPhysical.Directories} non-standard directories remain or were recreated by services. {finalPhysical.Detail}. Configuration backup: {backup}");
+            runner.Report("[CLEAN IIS] Final physical verification after service restoration: " + finalPhysical.Breakdown);
             progress.Report((100, "Verified: 0 websites, 0 application pools and no remaining inetpub content."));
             return backup;
         }

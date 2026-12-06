@@ -128,7 +128,7 @@
     }
   ],
   "tasks": [
-    {"id": "CMP-AUD-01", "title": "جداسازی Compile Only از Deploy و Publish", "status": "OPEN", "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT", "runtime": "NOT_RUN"},
+    {"id":"CMP-AUD-01","title":"جداسازی Compile Only از Deploy و Publish","status":"IMPLEMENTED_PENDING_VALIDATION","request":"GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT","runtime":"NOT_RUN","implementationCommit":"d77dbd76757a628741854d5f55db594fdff8dd16","notes":"Independent GUI and CLI dispatch; native commands for established web technologies, no deployment history or package workflow. Nine static source assertions and diff check; Windows NOT_RUN. Generic project and solution selection remains CMP-AUD-02."},
     {"id": "CMP-AUD-02", "title": "انتخاب پروژه و راهکار و ابزار بومی", "status": "OPEN", "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT", "runtime": "NOT_RUN"},
     {"id": "CMP-AUD-03", "title": "قرارداد ابزارها و سیاست وابستگی", "status": "OPEN", "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT", "runtime": "NOT_RUN"},
     {"id": "CMP-AUD-04", "title": "حذف سربارهای غیرمرتبط", "status": "OPEN", "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT", "runtime": "NOT_RUN"},

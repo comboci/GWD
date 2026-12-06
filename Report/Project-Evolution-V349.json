@@ -41,9 +41,10 @@
       "id": "V359-SQL-STAGE-01",
       "title": "Restore SQL stage specifically to Full IIS Deploy",
       "status": "IMPLEMENTED_PENDING_VALIDATION",
-      "notes": "Owner request 2026-12-06 supersedes V349-UX-02 removal of the standard SQL stage for modern local Full only. Existing legacy SQL page reused with instance/download/install/reset/test; background exact application plus placement evidence and final fail-closed check, no implicit create/reset. Other modes unchanged. Baseline 1f49f5d7569eff44f4462ace8a580e18a2407052. Source candidate only; build and Windows SQL/IIS runtime NOT_RUN. Follow-up: re-render stopped Auto Deploy page, mask matching source password, discard credentials on connection identity changes, refresh evidence on accepted source preview and pin exact connection only after user confirmation.",
+      "notes": "Owner request 2026-12-06 supersedes V349-UX-02 removal of the standard SQL stage for modern local Full only. Existing legacy SQL page reused with instance/download/install/reset/test; background exact application plus placement evidence and final fail-closed check, no implicit create/reset. Other modes unchanged. Baseline 1f49f5d7569eff44f4462ace8a580e18a2407052. Source candidate only; build and Windows SQL/IIS runtime NOT_RUN. Follow-up: re-render stopped Auto Deploy page, mask matching source password, discard credentials on connection identity changes, refresh evidence on accepted source preview and pin exact connection only after user confirmation. Both Next and Auto Deploy join pending Source SQL checks before deciding whether to skip the SQL page; final Windows acceptance remains pending.",
       "commits": [
-        "7932d2f8cecf59800c71432035f560fdcb3755c2"
+        "7932d2f8cecf59800c71432035f560fdcb3755c2",
+        "b7ead2592a9e978f8da930356e05a62bb5285d89"
       ]
     }
   ],

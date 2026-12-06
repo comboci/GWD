@@ -39,6 +39,8 @@ check(deploy.indexOf('VerifySourceSqlBeforeBuildAsync(') < deploy.indexOf('Begin
     'Full checks exact target and placement, returns to SQL page on failure, and reuses only fresh background evidence');
 check(wizard.includes('5 => FullDeploySqlReady,') && wizard.includes('if (!await RequireFullDeploySqlStageAsync(ct)) return;') &&
     wizard.includes('if (!await RequireFullDeploySqlStageAsync()) return;') &&
+    wizard.includes('if (step == 5 && FullDeploySqlStage && !FullDeploySqlReady)') &&
+    wizard.includes('if (nextPage == 5 && FullDeploySqlStage && !FullDeploySqlReady)') &&
     installers.includes('await _sql.DetectInstancesAsync()') &&
     installers.includes('RefreshFullSqlAsync(force: true)') && installers.includes('Confirm SQL password reset') &&
     installers.includes('initialPassword = declared.IntegratedSecurity ? "" : declared.Password') &&

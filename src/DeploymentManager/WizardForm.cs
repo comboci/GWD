@@ -1243,6 +1243,10 @@ public sealed partial class WizardForm : Form
             {
                 ct.ThrowIfCancellationRequested();
                 if (!StageApplicable(step)) continue;
+                // Join the same read-only SQL task started by Source. Do not
+                // render a healthy SQL page just because its check was pending.
+                if (step == 5 && FullDeploySqlStage && !FullDeploySqlReady)
+                    await RequireFullDeploySqlStageAsync(ct);
                 if (step is >= 2 and <= 6 && CanSkipVerifiedStage(step))
                 {
                     AppendLog("[AUTO][REUSE] " + _steps[step] + " — current evidence reused.");
@@ -1532,6 +1536,10 @@ public sealed partial class WizardForm : Form
                     return;
             }
             var nextPage = AdjacentStage(_pageIndex, 1);
+            // Join, rather than duplicate, the SQL task when Next arrives
+            // before the Source page's background check has completed.
+            if (nextPage == 5 && FullDeploySqlStage && !FullDeploySqlReady)
+                await RequireFullDeploySqlStageAsync();
             while (nextPage is >= 2 and <= 6 && CanSkipVerifiedStage(nextPage))
             {
                 AppendLog("[AUTO-VERIFY][REUSE] " + _steps[nextPage] + " — current evidence reused.");

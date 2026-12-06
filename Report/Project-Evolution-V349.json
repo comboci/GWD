@@ -84,6 +84,16 @@
       ],
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "notes": "UTIL-01B2 source candidate: backup inventory and read-only current/target preview; two confirmations; exact reviewed standard native AppCmd file-set and current safety backup byte verification; exclusive operation and target locks; WAS/W3SVC stop and original-state recovery; native restore /stop:false; final configuration hashes, unchanged redirection and HTTP.sys SSL state, fresh site/pool readback. Restore deliberately supports modern local HTTP-only current/target configurations with supported files; no legacy metabase, shared/external configuration, HTTPS/FTP restore, private keys or website/database files. LocalMachine My/WebHosting certificate inventory and validation (private key, validity, server EKU and host match); create exclusive-port IPv4/all-addresses HTTPS (IP:port or SNI DNS), same-endpoint and same-store certificate replacement; before/after HTTP.sys mapping and IIS readback, IIS application GUID and immediate snapshot guard. Strict recognized English netsh output; shared ports, CCS, advanced SSL flags, IPv6-specific creation, importing/exporting PFX, TLS chain and live handshake remain unqualified. Scoped HTTPS deletion checks endpoint ownership and reports residual mappings; no forced HTTP.sys deletion. All 21 accumulated JS source guard assertions passed on fetched source at 7adc8e14b806ed0f5be5d28996bc3aefe2a9207e; added compiled synthetic parser fixtures NOT_RUN. No actual IIS/SQL action, build, deployment or Windows acceptance."
+    },
+    {
+      "id": "GWD-UTIL-01C1",
+      "title": "SQL native full backup, verified ZIP and restore-as-new",
+      "commits": [
+        "2bc0073a2aa2f1394b6d9495b5440d2001cb6e46",
+        "36daba289c2051079330a46b1c9d947e599661be"
+      ],
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "notes": "UTIL-01C1 source candidate: independent SQL database tab Full backup / ZIP, Verify backup and Restore as new. Explicit selected user database, local nonclustered exact SQL instance and sysadmin verified. Native COPY_ONLY, CHECKSUM, NOINIT, STOP_ON_ERROR; single full media header, BindingID/database GUID and family GUID matched, FILELISTONLY, RESTORE VERIFYONLY and SHA-256; optional strict two-entry ZIP/manifest, bounded extraction and hash validation, no existing output overwrite. Restore preview and approval under common operation lease with source handle, explicit MOVE paths, collision/free-space checks, checksum verification, no REPLACE, fresh ONLINE/family/file identity verification. Failed native backup workspace retained; uncertain native restore retains extracted media; cleanup warnings reported. Limits: one database at a time; ordinary single-device/full/checksummed/unencrypted local MDF/NDF/LDF media; SQL service account must access chosen directories; 128 GiB media cap. No differential/log/striped/TDE/FILESTREAM or in-place restore yet. VERIFYONLY is not actual recovery acceptance or logical CHECKDB. Thirty accumulated JS source guard assertions passed on fetched source at 36daba289c2051079330a46b1c9d947e599661be; added in-memory archive fixtures NOT_RUN. No build, actual SQL/IIS mutation, deployment or Windows acceptance."
     }
   ],
   "tasks": [
@@ -616,9 +626,9 @@
       "request": "Owner 2026-12-06: three independent native modeless utilities, usable without a project and during deployment; deployment wizard SQL/IIS stages remain distinct and share safe service functions. Professional icons, independent state, result/status logs. Open-source capability comparison (IIS Administration, dbatools, DBeaver, LogExpert). SQL: instance/service management, database inventory/physical file browse, object explorer, SQL script editor, backup/ZIP/restore, detach/attach/drop/move, login/user/database-scoped permissions. IIS: sites/pools/bindings CRUD, port scanner, verified cleanup and config backup/restore. Log: live and historical sessions, filtering, search, export.",
       "status": "PARTIAL",
       "baseline": "89336faae9036c44b0b420ec92578a7d60fb72a8",
-      "implementationCommit": "7adc8e14b806ed0f5be5d28996bc3aefe2a9207e",
+      "implementationCommit": "36daba289c2051079330a46b1c9d947e599661be",
       "build": "NOT_RUN",
-      "test": "ACCUMULATED_SOURCE_GUARDS_21_PASS; COMPILED_TESTS_NOT_RUN",
+      "test": "ACCUMULATED_SOURCE_GUARDS_30_PASS; COMPILED_TESTS_NOT_RUN",
       "runtime": "PENDING_USER",
       "stages": [
         {
@@ -648,7 +658,15 @@
         {
           "id": "UTIL-01C",
           "title": "SQL native backup/verified ZIP, restore, attach/detach/drop/move with physical file verification",
-          "status": "OPEN"
+          "status": "PARTIAL",
+          "implementationCommit": "2bc0073a2aa2f1394b6d9495b5440d2001cb6e46",
+          "reviewCommit": "36daba289c2051079330a46b1c9d947e599661be",
+          "sourceStatus": "UTIL-01C1_SUPPORTED_SCOPE_IMPLEMENTED_PENDING_VALIDATION",
+          "build": "NOT_RUN",
+          "test": "ACCUMULATED_SOURCE_GUARDS_30_PASS; COMPILED_TESTS_NOT_RUN",
+          "runtime": "PENDING_USER",
+          "notes": "UTIL-01C1 source candidate: independent SQL database tab Full backup / ZIP, Verify backup and Restore as new. Explicit selected user database, local nonclustered exact SQL instance and sysadmin verified. Native COPY_ONLY, CHECKSUM, NOINIT, STOP_ON_ERROR; single full media header, BindingID/database GUID and family GUID matched, FILELISTONLY, RESTORE VERIFYONLY and SHA-256; optional strict two-entry ZIP/manifest, bounded extraction and hash validation, no existing output overwrite. Restore preview and approval under common operation lease with source handle, explicit MOVE paths, collision/free-space checks, checksum verification, no REPLACE, fresh ONLINE/family/file identity verification. Failed native backup workspace retained; uncertain native restore retains extracted media; cleanup warnings reported. Limits: one database at a time; ordinary single-device/full/checksummed/unencrypted local MDF/NDF/LDF media; SQL service account must access chosen directories; 128 GiB media cap. No differential/log/striped/TDE/FILESTREAM or in-place restore yet. VERIFYONLY is not actual recovery acceptance or logical CHECKDB. Thirty accumulated JS source guard assertions passed on fetched source at 36daba289c2051079330a46b1c9d947e599661be; added in-memory archive fixtures NOT_RUN. No build, actual SQL/IIS mutation, deployment or Windows acceptance.",
+          "outstanding": "UTIL-01C2: attach/detach/drop/move and controlled restore over existing database, plus create database and physical-file workflow; advanced media/remote/bulk options and Windows acceptance remain open. Do not mark comprehensive SQL management accepted."
         },
         {
           "id": "UTIL-01D",
@@ -662,8 +680,8 @@
         }
       ],
       "safety": "Modeless read-only inspection remains available during deploy. For this initial architecture all arbitrary SQL scripts and mutations are conservatively exclusive with deploy/build; later target-scoped concurrency requires verified ownership. No background reset, automatic database destruction, or silent server/connection fallback. No live operations by the development agent.",
-      "sourceStatus": "UTIL-01A_AND_01B_SUPPORTED_SCOPE_IMPLEMENTED_PENDING_VALIDATION",
-      "outstanding": "Next source stage UTIL-01C: SQL native backup/verified ZIP, restore, attach/detach/drop/move. UTIL-01D/E remain OPEN. Advanced IIS cases and real Windows validation remain outstanding."
+      "sourceStatus": "UTIL-01A_01B_01C1_SUPPORTED_SCOPE_IMPLEMENTED_PENDING_VALIDATION",
+      "outstanding": "Next source stage UTIL-01C2 SQL lifecycle (attach/detach/drop/move/create and controlled in-place restore). UTIL-01D/E remain OPEN. Advanced IIS and SQL cases and actual Windows runtime validation remain outstanding."
     }
   ],
   "validation": {
@@ -684,7 +702,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "7adc8e14b806ed0f5be5d28996bc3aefe2a9207e",
+  "latestSourceCommit": "36daba289c2051079330a46b1c9d947e599661be",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",

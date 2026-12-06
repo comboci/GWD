@@ -185,7 +185,13 @@ public sealed partial class DeploymentService
             // contract. Unknown projects ignore the property; GWD never skips an
             // arbitrary project target or SDK restore. Fast/IIS and isolated native
             // publish retain their existing separately verified contracts.
-            var requestIncremental = !publishOnly && operationTrace is null && isolatedNativePath is null && preparedFrontend is null;
+            var requestedProjectOptIn = !compileOnly ||
+                (IsCompileProject(project) && ReadCompileXml(project).DescendantsAndSelf().Any(element =>
+                    element.Name.LocalName == "GwdIncrementalBuild" ||
+                    element.Attributes().Any(attribute => attribute.Name.LocalName == "Condition" &&
+                        attribute.Value.Contains("$(GwdIncrementalBuild)", StringComparison.OrdinalIgnoreCase))));
+            var requestIncremental = !publishOnly && operationTrace is null && isolatedNativePath is null &&
+                preparedFrontend is null && requestedProjectOptIn;
             if (publishOnly)
                 _runner.Report("[PUBLISH] Native SDK incrementality; project owns any frontend cache verification. No GWD skip decision.");
             var platform = compileOnly ? CompilePlatformProperty(options.Platform) : "";

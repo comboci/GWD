@@ -33,7 +33,6 @@ public sealed partial class DeploymentService
         if (compileOnly && IsCompileSolution(project))
         {
             _runner.Report("[PREFLIGHT] Solution frameworks and per-project toolchain contracts are evaluated by MSBuild.");
-            if (File.Exists(Path.Combine(root, "package.json"))) await CheckNodeToolchainAsync(Path.Combine(root, "package.json"), ct);
             return;
         }
         var xml = compileOnly ? ReadCompileXml(project) : XDocument.Load(project).Root;
@@ -50,8 +49,10 @@ public sealed partial class DeploymentService
             if (literal.Length > 0) _runner.Report("[PREFLIGHT] Literal runtime/platform declarations (not evaluated): " + string.Join(", ", literal));
         }
         var projectDir = Path.GetDirectoryName(project)!;
-        var packages = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            { Path.Combine(root, "package.json"), Path.Combine(projectDir, "package.json") };
+        var packages = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.Combine(projectDir, "package.json") };
+        // For compile, do not treat an unrelated repository-root package.json
+        // as a requirement for a nested SDK library.
+        if (!compileOnly) packages.Add(Path.Combine(root, "package.json"));
         foreach (var item in declarations.Where(e => e.Name.LocalName == "SpaRoot"))
         {
             var relative = item.Value.Trim();
@@ -81,7 +82,7 @@ public sealed partial class DeploymentService
     private static bool Exact(string? version) => version is not null &&
         Regex.IsMatch(version, @"\A[0-9]+\.[0-9]+\.[0-9]+\z", RegexOptions.CultureInvariant);
 
-    private async Task CheckNodeToolchainAsync(string path, CancellationToken ct)
+    private async Task CheckNodeToolchainAsync(string path, CancellationToken ct, string? npmExecutable = null)
     {
         ct.ThrowIfCancellationRequested();
         using var manifest = ReadToolchainJson(path);
@@ -114,10 +115,12 @@ public sealed partial class DeploymentService
         }
         // Ranges, arrays and dynamically evaluated project rules belong to npm/MSBuild.
         // Verify exact local pins, never install or select a generic MSI here.
+        var installedNode = npmExecutable is null ? null : Path.Combine(Path.GetDirectoryName(npmExecutable)!, "node.exe");
         if (node is not null || npm is not null)
-            await VerifyVersionAsync("node.exe", Path.GetDirectoryName(path)!, "Node", node, ct);
+            await VerifyVersionAsync(installedNode is not null && File.Exists(installedNode) ? installedNode : "node.exe",
+                Path.GetDirectoryName(path)!, "Node", node, ct);
         if (npm is not null)
-            await VerifyVersionAsync("npm.cmd", Path.GetDirectoryName(path)!, "npm", npm, ct);
+            await VerifyVersionAsync(npmExecutable ?? "npm.cmd", Path.GetDirectoryName(path)!, "npm", npm, ct);
     }
 
     private async Task VerifyVersionAsync(string executable, string directory, string label,

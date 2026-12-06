@@ -83,3 +83,15 @@ target, and this candidate does not introduce a second build graph or an
 expensive tree hash to claim correctness. Test a new marker in an assembly for
 same-timestamp edits, removed/renamed files, props/targets, references and
 package changes; verify the artifact before approving the incremental behavior.
+
+## CMP-AUD-06: project-owned frontend
+
+Compile Only does not run separate npm install, TypeScript or Vite for SDK
+projects. It offers the existing incremental property only when the selected
+project explicitly declares it in project XML or in a Condition; imported
+or unknown contracts do not authorize a GWD skip decision. A standalone
+npm entry calls its own scripts.build once. The compile preflight no longer
+treats a repository-root package.json as a requirement of a nested unrelated
+SDK project. NSPOffice source and its evolving optimization work were not
+modified. Pin its exact candidate SHA and project flags in the Windows
+comparison.

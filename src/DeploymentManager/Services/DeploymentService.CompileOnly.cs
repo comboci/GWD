@@ -111,7 +111,7 @@ public sealed partial class DeploymentService
                             throw new IOException("This Node project does not define scripts.build.");
                     tool = FindPackageTool("npm.cmd", root, root,
                         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "npm.cmd"));
-                    await trace.MeasureAsync("Toolchain preflight", () => CheckNodeToolchainAsync(selectedInput, ct));
+                    await trace.MeasureAsync("Toolchain preflight", () => CheckNodeToolchainAsync(selectedInput, ct, tool));
                     operation = "npm run build";
                     arguments = "run build";
                     break;

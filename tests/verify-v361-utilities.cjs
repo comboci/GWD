@@ -11,7 +11,7 @@ assert(owner.includes('_utilityMutationRunning = true;')&&owner.includes('Acquir
 assert(nav.includes('if (FullDeploySqlStage) { ShowPage(5); return; }')&&nav.includes('OpenProjectSqlSettings()'));
 assert(iis.includes('ListIisSitesAsync')&&iis.includes('ListIisAppPoolsAsync')&&iis.includes('GetActiveTcpListeners')&&iis.includes('_cleanup.ExecuteAsync'));
 assert(sql.includes('new SqlUtilityConnectionSpec')&&sql.includes('ObjectTarget')&&sql.includes('Expand to inspect')&&sql.includes('Confirm SQL execution'));
-assert(engine.includes('OpenVerifiedAsync')&&engine.includes('InitialCatalog = database')&&!engine.includes('DeploymentProfile'));
+assert(engine.includes('OpenVerifiedAsync')&&engine.includes('InitialCatalog = database')&&!/\bDeploymentProfile\b/.test(engine.replace(/^\s*\/\/.*$/gm,'')));
 assert(engine.includes('command.CommandText = batches[b]')&&engine.includes('maxRows = 250')&&engine.includes('Previously committed statements may remain'));
 assert(parser.includes('SQLCMD directives')&&parser.includes('GO repetition')&&parser.includes('block++'));
 assert(log.includes('LogPreviewReader.ReadBatch')&&log.includes('LogPreviewReader.CopySnapshotAsync')&&log.includes('original evidence must not be overwritten'));

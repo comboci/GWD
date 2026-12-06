@@ -1,6 +1,6 @@
 {
-  "version": "361.0.0",
+  "version": "362.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V361 candidate (UTIL-01E): independent IIS/SQL/Log utilities source integration and log workspace. Isolated Windows build/runtime acceptance NOT RUN; advanced scope limitations documented."
+  "commitNote": "V362 Publish Only candidate; isolated Windows acceptance NOT RUN."
 }

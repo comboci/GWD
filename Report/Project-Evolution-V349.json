@@ -131,8 +131,10 @@
     {
       "id": "PUB-AUD-01",
       "title": "حالت مستقل و رابط Publish Only",
-      "status": "OPEN",
-      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
+      "notes": "Standalone Publish Only chooser and dialog, with Release default, typed options, cancel and elapsed display. Static UI and legacy mode review; Windows NOT_RUN.",
+      "runtime": "NOT_RUN"
     },
     {
       "id": "PUB-AUD-02",

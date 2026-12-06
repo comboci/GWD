@@ -63,7 +63,7 @@ internal sealed class DeploymentSourceView : UserControl
         Disposed += (_, _) => _databaseDetail.Dispose();
         BuildMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300, FormattingEnabled = true };
         BuildMode.Format += (_, e) => { if (e.ListItem is string mode) e.Value = BuildDependencyModes.DisplayMode(mode); };
-        BuildMode.Items.AddRange(new object[] { "Fast Local Test", "Direct IIS Publish", "Fast IIS Update", "Full IIS Deploy", "Prepared IIS Publish" });
+        BuildMode.Items.AddRange(new object[] { "Fast Local Test", "Direct IIS Publish", "Fast IIS Update", "Full IIS Deploy", "Prepared IIS Publish", "Publish Only" });
         // Retired/unknown saved modes require an explicit choice, not a hidden fallback.
         BuildMode.SelectedItem = BuildMode.Items.Cast<object>().FirstOrDefault(x => string.Equals(x.ToString(), selectedBuildMode, StringComparison.OrdinalIgnoreCase));
         TargetMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };

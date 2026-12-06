@@ -536,9 +536,17 @@ public sealed partial class WizardForm
             UpdateNavigationState();
             RunSourcePreflight();
         };
+        // Publish Only opens a standalone workspace, not a persisted deployment mode.
+        buildMode.SelectionChangeCommitted += (_, _) =>
+        {
+            if (buildMode.SelectedItem is not "Publish Only") return;
+            buildMode.SelectedItem = buildMode.Items.Contains(_profile.BuildMode) ? _profile.BuildMode : null;
+            if (CanNavigateInteractively() && !IndependentUtilityOpen) OpenPublishOnly();
+        };
         buildMode.SelectedIndexChanged += (_, _) =>
         {
-            if (buildMode.SelectedItem is not string selected || !BuildDependencyModes.IsSelectableMode(selected)) return;
+            if (buildMode.SelectedItem is not string selected || !BuildDependencyModes.IsSelectableMode(selected) ||
+                string.Equals(selected, _profile.BuildMode, StringComparison.Ordinal)) return;
             SelectBuildMode(selected);
             InvalidateSqlAdvisory();
             InvalidateEnvironmentEvidence();

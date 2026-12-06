@@ -26,17 +26,17 @@ public sealed partial class DeploymentService
 
     public Task<StandardDotNetResult> PublishOnlyAsync(DeploymentProfile selected, string destination,
         StandardDotNetOptions? options = null, CancellationToken ct = default)
-        => PublishStandardFolderCoreAsync(selected, destination, options ?? new(), ct, publishOnly: true);
+        => PublishOwnedFolderAsync(selected, destination, options ?? new(), ct);
 
     // Folder-only publish is an explicit user destination, never a GWD archive.
     // Require a new directory so a failed operation can discard its own output
     // without deleting a previous or user-managed folder.
     public Task<StandardDotNetResult> PublishStandardDotNetAsync(DeploymentProfile selected,
         string destination, StandardDotNetOptions? options = null, CancellationToken ct = default)
-        => PublishStandardFolderCoreAsync(selected, destination, options ?? new(), ct, publishOnly: false);
+        => PublishStandardFolderCoreAsync(selected, destination, options ?? new(), ct);
 
     private async Task<StandardDotNetResult> PublishStandardFolderCoreAsync(DeploymentProfile selected,
-        string destination, StandardDotNetOptions options, CancellationToken ct, bool publishOnly)
+        string destination, StandardDotNetOptions options, CancellationToken ct)
     {
         var output = DeploymentPathSafety.RequireExclusiveLocalTarget(destination);
         RequireSeparateStandardOutput(selected, output);
@@ -57,7 +57,7 @@ public sealed partial class DeploymentService
         Directory.CreateDirectory(output);
         try
         {
-            return await RunStandardDotNetAsync(selected, output, options, ct, publishOnly: publishOnly);
+            return await RunStandardDotNetAsync(selected, output, options, ct);
         }
         catch
         {

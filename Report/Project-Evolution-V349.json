@@ -155,8 +155,10 @@
     {
       "id": "PUB-AUD-04",
       "title": "مالکیت و انتشار مجدد خروجی",
-      "status": "OPEN",
-      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
+      "notes": "Fixed destination ownership via folder receipt and hashes of files and directory inventory. Staging and rename preserve last good result on SDK failure; fail closed on unknown output and interrupted prior operation. No filesystem runtime exercised.",
+      "runtime": "NOT_RUN"
     },
     {
       "id": "PUB-AUD-05",

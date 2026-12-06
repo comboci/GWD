@@ -9,8 +9,15 @@ namespace GenericWeb.DeploymentManager.Services;
 
 // Configuration-only administration. Callers must hold the shared operation
 // lease through confirmation revalidation and completion. Never deletes payloads.
-internal sealed partial class IisUtilityManagementEngine(CommandRunner runner, string appRoot)
+internal sealed partial class IisUtilityManagementEngine
 {
+    private readonly CommandRunner runner;
+    private readonly string appRoot;
+    internal IisUtilityManagementEngine(CommandRunner runner, string appRoot)
+    {
+        this.runner = runner;
+        this.appRoot = appRoot;
+    }
     internal sealed record Snapshot(IisGlobalCleanup.Inventory Inventory, string RedirectionHash);
     internal sealed record SiteTarget(string Name, long Id);
     internal sealed record BindingTarget(string Site, long SiteId, string Protocol, string Information);
@@ -193,7 +200,7 @@ internal sealed partial class IisUtilityManagementEngine(CommandRunner runner, s
                     // HTTP.sys certificate mappings may be shared or external.
                     // Ordinary HTTP CRUD must not accidentally remove those mappings.
                     var tlsRemoval = await PrepareTlsRemovalAsync(approved, change, ct);
-                    await RunChangeAsync(approved, change);
+                    await RunChangeAsync(approved, change, tlsRemoval);
                     if (tlsRemoval is not null) await VerifyTlsRemovalAsync(tlsRemoval);
                 }
             }
@@ -219,13 +226,14 @@ internal sealed partial class IisUtilityManagementEngine(CommandRunner runner, s
             throw new IOException(result.Detail);
     }
 
-    private async Task RunChangeAsync(Snapshot approved, Change change)
+    private async Task RunChangeAsync(Snapshot approved, Change change, TlsRemoval? tlsRemoval)
     {
         var environment = new Dictionary<string, string?>
         {
             ["GWD_IIS_UTIL_REQUEST"] = JsonSerializer.Serialize(change),
             ["GWD_IIS_UTIL_HASH"] = approved.Inventory.Fingerprint,
-            ["GWD_IIS_UTIL_REDIRECT"] = approved.RedirectionHash
+            ["GWD_IIS_UTIL_REDIRECT"] = approved.RedirectionHash,
+            ["GWD_IIS_UTIL_SSL_HASH"] = tlsRemoval is null ? "" : Hash(Encoding.UTF8.GetBytes(tlsRemoval.Before.Raw))
         };
         var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         var result = await runner.RunAsync(shell, "-NoProfile -NonInteractive -EncodedCommand " +
@@ -245,6 +253,21 @@ $redirect = Join-Path $base 'config\redirection.config'
 function AssertSnapshot {
     if ((Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash -cne $env:GWD_IIS_UTIL_HASH -or
         (Get-FileHash -LiteralPath $redirect -Algorithm SHA256).Hash -cne $env:GWD_IIS_UTIL_REDIRECT) { throw 'IIS configuration changed after approval.' }
+}
+function AssertSslInventory([string]$expected) {
+    if (-not $expected) { throw 'TLS approval is missing.' }
+    $lines = @(& (Join-Path ([Environment]::SystemDirectory) 'netsh.exe') http show sslcert 2>&1)
+    if ($LASTEXITCODE -ne 0 -or @($lines | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }).Count -ne 0) { throw 'HTTP.sys SSL inventory is unavailable.' }
+    $raw = ($lines -join [char]10).Trim()
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $actual = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($raw)))).Replace('-','') }
+    finally { $sha.Dispose() }
+    if ($actual -cne $expected) { throw 'HTTP.sys SSL inventory changed after approval.' }
+}
+function RequireSimpleTlsRemoval($binding) {
+    if ($binding.Protocol -eq 'https' -and (-not $env:GWD_IIS_UTIL_SSL_HASH -or [int]$binding.SslFlags -notin @(0,1))) {
+        throw 'HTTPS removal requires a verified exclusive ordinary SSL mapping.'
+    }
 }
 function RequireSite($manager, [string]$name, [long]$id) {
     $s = $manager.Sites[$name]
@@ -286,6 +309,7 @@ AssertSnapshot
 $m = New-Object Microsoft.Web.Administration.ServerManager
 try {
     $configChange = $true
+    if ($env:GWD_IIS_UTIL_SSL_HASH) { AssertSslInventory $env:GWD_IIS_UTIL_SSL_HASH }
     switch ($r.Action) {
         'new-pool' {
             if ($null -ne $m.ApplicationPools[$r.Pool]) { throw 'Pool already exists.' }
@@ -307,6 +331,7 @@ try {
             foreach ($target in $r.Sites) {
                 $site = RequireSite $m $target.Name $target.Id
                 if ([string]$site.State -ne 'Stopped') { throw 'Stop selected websites before deleting them.' }
+                foreach ($binding in $site.Bindings) { RequireSimpleTlsRemoval $binding }
             }
             foreach ($target in $r.Sites) { [void]$m.Sites.Remove((RequireSite $m $target.Name $target.Id)) }
         }
@@ -334,7 +359,7 @@ try {
         }
         'delete-bindings' {
             if (@($r.Bindings).Count -eq 0) { throw 'No binding selected.' }
-            foreach ($target in $r.Bindings) { $null = RequireBinding $m $target }
+            foreach ($target in $r.Bindings) { RequireSimpleTlsRemoval (RequireBinding $m $target) }
             foreach ($target in $r.Bindings) {
                 $site = RequireSite $m $target.Site $target.SiteId
                 [void]$site.Bindings.Remove((RequireBinding $m $target))

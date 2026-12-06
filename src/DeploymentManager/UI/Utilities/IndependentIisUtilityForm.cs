@@ -381,7 +381,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         var snapshot = _snapshot; var backup = SelectedBackup();
         if (Busy || snapshot is null || backup is null) return;
         IisUtilityManagementEngine.RestorePreview? preview = null;
-        var complete = await WorkAsync(async ct => preview = await Task.Run(() => _management.PreviewRestore(snapshot, backup), ct));
+        var complete = await WorkAsync(async ct => { preview = await Task.Run(() => _management.PreviewRestore(snapshot, backup), ct); });
         if (complete && preview is not null && !ClosingOrDisposed)
             ReviewText("IIS configuration restore — read-only preview", preview.Description, false);
     }
@@ -391,7 +391,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         var snapshot = _snapshot; var backup = SelectedBackup();
         if (!MayMutate || snapshot is null || backup is null) return;
         IisUtilityManagementEngine.RestorePreview? preview = null;
-        var prepared = await WorkAsync(async ct => preview = await Task.Run(() => _management.PreviewRestore(snapshot, backup), ct));
+        var prepared = await WorkAsync(async ct => { preview = await Task.Run(() => _management.PreviewRestore(snapshot, backup), ct); });
         if (!prepared || preview is null || ClosingOrDisposed ||
             !ReviewText("IIS restore — review current and target configuration", preview.Description, true)) return;
         if (MessageBox.Show(this, "FINAL CONFIRMATION: replace server-wide IIS configuration using " + backup.Name +
@@ -433,9 +433,12 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         var endpoint = Endpoint(values[1], values[2]);
         var certificate = _certificateChoices.Single(x => x.ToString() == values[5]);
         IisUtilityManagementEngine.TlsPlan? plan = null;
-        var ready = await WorkAsync(async ct => plan = await Task.Run(() => _management.PreviewTlsAsync(snapshot,
-            new IisUtilityManagementEngine.SiteTarget(site.Name, site.Id), endpoint.Ip, endpoint.Port, values[3],
-            values[4] == modes[1] ? 1 : 0, certificate, old, ct), ct));
+        var ready = await WorkAsync(async ct =>
+        {
+            plan = await Task.Run(() => _management.PreviewTlsAsync(snapshot,
+                new IisUtilityManagementEngine.SiteTarget(site.Name, site.Id), endpoint.Ip, endpoint.Port, values[3],
+                values[4] == modes[1] ? 1 : 0, certificate, old, ct), ct);
+        });
         if (!ready || plan is null || ClosingOrDisposed) return;
         if (MessageBox.Show(this, $"Site: {plan.Site}\r\nHTTPS: {plan.Information}\r\n" +
             (plan.Replace ? "Previous thumbprint: " + plan.PriorThumbprint + "\r\n" : "") +

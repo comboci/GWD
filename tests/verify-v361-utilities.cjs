@@ -31,4 +31,6 @@ assert(iis.includes('Preview restore')&&iis.includes('Restore selected...')&&iis
 assert(iisRestore.includes('PreviewRestore(approved, selection)')&&iisRestore.includes('CreateBackupAsync(approved, ct)')&&iisRestore.includes('preview.CandidateSignature')&&iisRestore.includes('IisCleanupServiceLease')&&iisRestore.includes('/stop:false'));
 assert(iisRestore.includes('Restore of HTTPS, FTP')&&iisRestore.includes('Safety backup does not cover')&&iisRestore.includes('services.RestoreAsync()')&&iisRestore.includes('ReadSslRawAsync(CancellationToken.None)'));
 assert(iisTls.includes('HasPrivateKey')&&iisTls.includes('MatchesHostname(host)')&&iisTls.includes('SslFlags')&&iisTls.includes('IIS_TLS_VERIFIED')&&iisTls.includes('HTTP.sys mapping or unrelated SSL mappings differ'));
-assert(iisTls.includes('Only certificate replacement on an unchanged, exclusive HTTPS port')&&iisTls.includes('Unsupported or ambiguous HTTP.sys SSL/CCS configuration')&&iisManagement.includes('PrepareTlsRemovalAsync')&&!iisTls.includes('http delete sslcert'));
+assert(iisTls.includes('Only certificate replacement on an unchanged, exclusive HTTPS port')&&read('Services/IisHttpSslInventory.cs').includes('Unsupported or ambiguous HTTP.sys SSL/CCS configuration')&&iisManagement.includes('PrepareTlsRemovalAsync')&&!iisTls.includes('http delete sslcert'));
+
+assert(iisTls.includes('!entries[0].IisOwned')&&iisTls.includes('!selected[0].IisOwned')&&iisTls.includes('AssertSslInventory $env:GWD_TLS_SSL_HASH')&&iisManagement.includes('RequireSimpleTlsRemoval'));

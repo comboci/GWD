@@ -283,4 +283,25 @@ foreach (var kind in new[] { "site", "apppool" })
         Check(rejected, "SQL script unsupported directive or malformed lexical state rejected");
     }
 }
+{
+    const string header = "SSL Certificate bindings:\n-------------------------\n";
+    const string hash = "312bbb70898b5ae10753998c67bceeeb97d49f79";
+    string Entry(string key, string endpoint, string owner) =>
+        $"{key} : {endpoint}\nCertificate Hash : {hash}\nApplication ID : {{{owner}}}\nCertificate Store Name : MY\nVerify Client Certificate Revocation : Enabled\n";
+    var owner = IisHttpSslInventory.IisApplicationId.ToString();
+    var external = Guid.Empty.ToString();
+    var normal = header + Entry("IP:port", "0.0.0.0:443", owner) + Entry("Hostname:port", "demo.example:8443", external);
+    var parsed = IisHttpSslInventory.Parse(normal);
+    Check(parsed.Entries.Length == 2 && parsed.Entries[0].IisOwned && !parsed.Entries[1].IisOwned, "HTTP.sys mappings distinguish IIS application identity");
+    Check(parsed.Entries[1].Port == 8443 && parsed.Entries[0].Thumbprint == hash.ToUpperInvariant(), "HTTP.sys endpoint and certificate identity parsed");
+    Check(IisHttpSslInventory.Parse(header).Entries.Length == 0, "recognized empty SSL inventory");
+    foreach (var invalid in new[] { "unknown output", header + "Central Certificate Store : 443",
+        header + Entry("IP:port", "0.0.0.0:443", owner) + Entry("IP:port", "0.0.0.0:443", owner),
+        header + Entry("IP:port", "0.0.0.0:443", "not-a-guid"), header + "IP:port : 0.0.0.0:443\n" })
+    {
+        var rejected = false;
+        try { IisHttpSslInventory.Parse(invalid); } catch (IOException) { rejected = true; }
+        Check(rejected, "SSL unknown, incomplete, duplicate, or CCS layout fails closed");
+    }
+}
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

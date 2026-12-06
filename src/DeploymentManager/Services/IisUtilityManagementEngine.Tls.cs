@@ -63,8 +63,6 @@ internal sealed partial class IisUtilityManagementEngine
     // HTTP.sys is separate from applicationHost.config. Recognize the standard
     // English netsh inventory explicitly; reject unknown/CCS layouts rather than
     // assuming they describe an empty endpoint. Never execute its output.
-    private sealed record SslEntry(string Kind, string Endpoint, int Port, string Thumbprint, string Store, string Raw);
-    private sealed record SslInventory(string Raw, SslEntry[] Entries);
     private async Task<string> ReadSslRawAsync(CancellationToken ct)
     {
         var result = await runner.RunAsync(Path.Combine(Environment.SystemDirectory, "netsh.exe"), "http show sslcert",
@@ -73,53 +71,6 @@ internal sealed partial class IisUtilityManagementEngine
             result.Output.Contains("[... earlier process output omitted", StringComparison.Ordinal))
             throw new IOException("HTTP.sys SSL inventory is unavailable.");
         return result.Output.Replace("\r\n", "\n").Trim();
-    }
-
-    private static SslInventory ParseSsl(string raw)
-    {
-        var lines = raw.Split('\n').Select(x => x.Trim()).Where(x => x.Length != 0).ToArray();
-        if (lines.Length < 2 || !lines[0].Equals("SSL Certificate bindings:", StringComparison.OrdinalIgnoreCase) ||
-            !lines[1].All(x => x == '-'))
-            throw new IOException("Unrecognized HTTP.sys SSL inventory language or format; TLS changes blocked.");
-        var entries = new List<SslEntry>();
-        string kind = "", endpoint = "";
-        var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var block = new List<string>();
-        void Finish()
-        {
-            if (kind.Length == 0) return;
-            var colon = endpoint.LastIndexOf(':');
-            if (colon < 1 || !int.TryParse(endpoint[(colon + 1)..], out var port) || port is < 1 or > 65535 ||
-                !fields.TryGetValue("Certificate Hash", out var hash) || !Regex.IsMatch(hash, @"\A[0-9A-Fa-f]{40}\z") ||
-                !fields.TryGetValue("Certificate Store Name", out var store) || string.IsNullOrWhiteSpace(store) ||
-                !fields.ContainsKey("Application ID"))
-                throw new IOException("Incomplete or unsupported HTTP.sys certificate mapping.");
-            entries.Add(new(kind, endpoint, port, hash.ToUpperInvariant(), store, string.Join("\n", block)));
-        }
-        foreach (var line in lines.Skip(2))
-        {
-            var match = Regex.Match(line, @"\A(?<key>.+?)\s+:\s*(?<value>.*)\z");
-            if (!match.Success) throw new IOException("Unsupported HTTP.sys SSL inventory entry.");
-            var key = match.Groups["key"].Value.Trim();
-            var value = match.Groups["value"].Value.Trim();
-            if (key.Equals("IP:port", StringComparison.OrdinalIgnoreCase) || key.Equals("Hostname:port", StringComparison.OrdinalIgnoreCase))
-            {
-                Finish(); fields.Clear(); block.Clear();
-                kind = key.ToLowerInvariant(); endpoint = value; block.Add(line);
-            }
-            else
-            {
-                if (kind.Length == 0 || key.Contains("port", StringComparison.OrdinalIgnoreCase) ||
-                    key.Contains("Central Certificate Store", StringComparison.OrdinalIgnoreCase) ||
-                    !fields.TryAdd(key, value))
-                    throw new IOException("Unsupported or ambiguous HTTP.sys SSL/CCS configuration.");
-                block.Add(line);
-            }
-        }
-        Finish();
-        if (entries.Select(x => x.Kind + "|" + x.Endpoint).Distinct(StringComparer.OrdinalIgnoreCase).Count() != entries.Count)
-            throw new IOException("Duplicate HTTP.sys certificate endpoints.");
-        return new(raw, entries.ToArray());
     }
 
     internal sealed record TlsPlan(string Site, long SiteId, string Information, string Ip, int Port, string Host, int Flags,
@@ -157,11 +108,11 @@ internal sealed partial class IisUtilityManagementEngine
             await RequirePortAsync(new Change("add-binding", Site: site.Name, Ip: ip, Port: port, Host: host), true, ct);
         }
 
-        var ssl = ParseSsl(await ReadSslRawAsync(ct));
+        var ssl = IisHttpSslInventory.Parse(await ReadSslRawAsync(ct));
         var entries = ssl.Entries.Where(x => x.Port == port).ToArray();
         var key = SslKey(ip, port, host, flags);
         if (old is null && entries.Length != 0) throw new IOException("HTTP.sys already has a certificate mapping on this port.");
-        if (old is not null && (entries.Length != 1 || entries[0].Kind != key.Kind ||
+        if (old is not null && (entries.Length != 1 || !entries[0].IisOwned || entries[0].Kind != key.Kind ||
             !entries[0].Endpoint.Equals(key.Endpoint, StringComparison.OrdinalIgnoreCase) ||
             !entries[0].Store.Equals(certificate.Store, StringComparison.OrdinalIgnoreCase)))
             throw new IOException("Existing HTTPS mapping is shared, unsupported, or uses another store; no certificate replacement authorized.");
@@ -191,7 +142,8 @@ internal sealed partial class IisUtilityManagementEngine
                 {
                     ["GWD_TLS_REQUEST"] = JsonSerializer.Serialize(plan with { SslRaw = "" }),
                     ["GWD_TLS_CONFIG"] = approved.Inventory.Fingerprint,
-                    ["GWD_TLS_REDIRECT"] = approved.RedirectionHash
+                    ["GWD_TLS_REDIRECT"] = approved.RedirectionHash,
+                    ["GWD_TLS_SSL_HASH"] = Hash(Encoding.UTF8.GetBytes(plan.SslRaw))
                 };
                 var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
                 var result = await runner.RunAsync(shell, "-NoProfile -NonInteractive -EncodedCommand " +
@@ -199,11 +151,11 @@ internal sealed partial class IisUtilityManagementEngine
                     timeout: TimeSpan.FromMinutes(2), environment: environment);
                 if (result.ExitCode != 0 || !string.IsNullOrWhiteSpace(result.Error) || result.Output.Trim() != "IIS_TLS_VERIFIED")
                     throw new IOException("IIS binding/certificate change did not verify.");
-                var before = ParseSsl(plan.SslRaw);
-                var after = ParseSsl(await ReadSslRawAsync(CancellationToken.None));
+                var before = IisHttpSslInventory.Parse(plan.SslRaw);
+                var after = IisHttpSslInventory.Parse(await ReadSslRawAsync(CancellationToken.None));
                 var key = SslKey(plan.Ip, plan.Port, plan.Host, plan.Flags);
                 var selected = after.Entries.Where(x => x.Port == plan.Port).ToArray();
-                if (selected.Length != 1 || selected[0].Kind != key.Kind ||
+                if (selected.Length != 1 || !selected[0].IisOwned || selected[0].Kind != key.Kind ||
                     !selected[0].Endpoint.Equals(key.Endpoint, StringComparison.OrdinalIgnoreCase) ||
                     !selected[0].Thumbprint.Equals(plan.Certificate.Thumbprint, StringComparison.OrdinalIgnoreCase) ||
                     !selected[0].Store.Equals(plan.Certificate.Store, StringComparison.OrdinalIgnoreCase) ||
@@ -238,15 +190,20 @@ internal sealed partial class IisUtilityManagementEngine
     {
         if (change.Action is not ("delete-sites" or "delete-bindings")) return null;
         var all = IisPortSafety.ParseBindingRows(approved.Inventory.Sites.Select(s => (s.Name, "Unknown", string.Join(",", s.Bindings))));
+        var requested = change.Bindings ?? [];
         var selected = all.Where(x => x.Protocol == "https" && (change.Action == "delete-sites"
-            ? (change.Sites ?? []).Any(s => s.Name == x.Site)
-            : (change.Bindings ?? []).Any(b => b.Site == x.Site && b.Protocol == "https" && b.Information == x.Ip + ":" + x.Port + ":" + x.Host))).ToArray();
+            ? (change.Sites ?? []).Any(s => s.Name.Equals(x.Site, StringComparison.OrdinalIgnoreCase))
+            : requested.Any(b => b.Protocol.Equals("https", StringComparison.OrdinalIgnoreCase) &&
+                b.Site.Equals(x.Site, StringComparison.OrdinalIgnoreCase) &&
+                b.Information.Equals(x.Ip + ":" + x.Port + ":" + x.Host, StringComparison.OrdinalIgnoreCase)))).ToArray();
+        if (change.Action == "delete-bindings" && selected.Length != requested.Count(x => x.Protocol.Equals("https", StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("Selected HTTPS binding identity could not be established exactly.");
         if (selected.Length == 0) return null;
-        var ssl = ParseSsl(await ReadSslRawAsync(ct));
+        var ssl = IisHttpSslInventory.Parse(await ReadSslRawAsync(ct));
         foreach (var item in selected)
         {
             var mappings = ssl.Entries.Where(x => x.Port == item.Port).ToArray();
-            if (all.Count(x => x.Port == item.Port) != 1 || mappings.Length != 1 ||
+            if (all.Count(x => x.Port == item.Port) != 1 || mappings.Length != 1 || !mappings[0].IisOwned ||
                 !(mappings[0].Kind == "ip:port" && item.Host.Length == 0 &&
                     mappings[0].Endpoint.Equals((item.Ip == "*" ? "0.0.0.0" : item.Ip) + ":" + item.Port, StringComparison.OrdinalIgnoreCase) ||
                   mappings[0].Kind == "hostname:port" && item.Host.Length != 0 &&
@@ -259,7 +216,7 @@ internal sealed partial class IisUtilityManagementEngine
 
     private async Task VerifyTlsRemovalAsync(TlsRemoval removal)
     {
-        var after = ParseSsl(await ReadSslRawAsync(CancellationToken.None));
+        var after = IisHttpSslInventory.Parse(await ReadSslRawAsync(CancellationToken.None));
         if (!removal.Before.Entries.Where(x => !removal.Ports.Contains(x.Port)).Select(x => x.Raw).ToHashSet(StringComparer.Ordinal)
                 .SetEquals(after.Entries.Where(x => !removal.Ports.Contains(x.Port)).Select(x => x.Raw)))
             throw new IOException("Unrelated HTTP.sys certificate mappings changed.");
@@ -276,6 +233,16 @@ function AssertSnapshot {
         (Get-FileHash -LiteralPath (Join-Path $base 'config\redirection.config') -Algorithm SHA256).Hash -cne $env:GWD_TLS_REDIRECT) {
         throw 'IIS configuration changed after approval.'
     }
+}
+function AssertSslInventory([string]$expected) {
+    if (-not $expected) { throw 'TLS approval is missing.' }
+    $lines = @(& (Join-Path ([Environment]::SystemDirectory) 'netsh.exe') http show sslcert 2>&1)
+    if ($LASTEXITCODE -ne 0 -or @($lines | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }).Count -ne 0) { throw 'HTTP.sys SSL inventory is unavailable.' }
+    $raw = ($lines -join [char]10).Trim()
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $actual = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($raw)))).Replace('-','') }
+    finally { $sha.Dispose() }
+    if ($actual -cne $expected) { throw 'HTTP.sys SSL inventory changed after approval.' }
 }
 Add-Type -Path (Join-Path $base 'Microsoft.Web.Administration.dll')
 function RequireSite($manager) {
@@ -296,6 +263,7 @@ try {
         if ([int]$Matches.port -eq [int]$r.Port) { $b }
     }})
     AssertSnapshot
+    AssertSslInventory $env:GWD_TLS_SSL_HASH
     if ($r.Replace) {
         if ($onPort.Count -ne 1) { throw 'TLS port is no longer exclusive.' }
         $b = @($s.Bindings | Where-Object { $_.Protocol -eq 'https' -and $_.BindingInformation -ieq $r.Information })

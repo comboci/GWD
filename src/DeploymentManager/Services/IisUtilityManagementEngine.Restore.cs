@@ -74,6 +74,8 @@ internal sealed partial class IisUtilityManagementEngine
         if (sites.Elements().Any(x => x.Name.LocalName is not ("site" or "siteDefaults" or "applicationDefaults" or "virtualDirectoryDefaults")) ||
             pools.Elements().Any(x => x.Name.LocalName is not ("add" or "applicationPoolDefaults")))
             throw new IOException("Unsupported inherited IIS site or pool collection.");
+        if (sites.Descendants("binding").Any(x => x.Parent?.Name != "bindings" || x.Parent.Parent?.Name != "site" || x.Parent.Parent.Parent != sites))
+            throw new IOException("Inherited or nonliteral binding definitions require manual restore.");
         var poolNames = pools.Elements("add").Select(x => (string?)x.Attribute("name") ?? "").ToArray();
         if (poolNames.Any(string.IsNullOrWhiteSpace) || poolNames.Distinct(StringComparer.OrdinalIgnoreCase).Count() != poolNames.Length)
             throw new IOException("Pool identities are incomplete or ambiguous.");
@@ -87,6 +89,8 @@ internal sealed partial class IisUtilityManagementEngine
                 throw new IOException("Site identity is incomplete.");
             result.Add(new(name, id));
             summary.AppendLine($"Site {name} (ID {id})");
+            if (site.Elements("bindings").Count() > 1 || site.Elements("bindings").Elements().Any(x => x.Name != "binding"))
+                throw new IOException("Nonliteral IIS binding collection requires manual restore.");
             foreach (var binding in site.Elements("bindings").Elements("binding"))
             {
                 if ((string?)binding.Attribute("protocol") != "http")
@@ -197,7 +201,7 @@ internal sealed partial class IisUtilityManagementEngine
             if (failure is not null)
                 throw new IOException("Restore did not verify; configuration may have changed. No automatic retry or rollback. Safety backup: " + safety + ". " + SecretRedactor.Redact(failure.Message), failure);
             var final = await CaptureAsync(CancellationToken.None);
-            if (final.Inventory.Fingerprint != selection.Fingerprint ||
+            if (final.Inventory.Fingerprint != selection.Fingerprint || final.RedirectionHash != approved.RedirectionHash ||
                 Signature(LiveRestoreFiles(files.Keys)) != preview.CandidateSignature ||
                 await ReadSslRawAsync(CancellationToken.None) != priorSsl ||
                 !final.Inventory.Sites.Select(s => (s.Name, s.Id)).ToHashSet().SetEquals(preview.Sites.Select(s => (s.Name, s.Id))) ||

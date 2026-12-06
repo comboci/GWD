@@ -8,7 +8,7 @@ const utility=read('WizardForm.DatabaseUtility.cs'), probe=read('Services/SqlDat
 const sql=read('Services/SqlServerService.cs'), lifecycle=read('Services/DatabaseLifecycle.cs'), activation=read('Services/DeploymentService.DatabaseLifecycle.cs');
 const health=read('Services/BackgroundHealthMonitor.cs'), installers=read('WizardForm.InstallersAndSql.cs');
 function check(ok,label){if(!ok)throw Error(label);console.log('PASS '+label);}
-check(nav.includes('!IndependentSqlWorkflow && _profile.DatabaseMode') && wizard.includes('SQL Database Utility...'), 'modern local SQL stage optional; utility explicit');
+check(nav.includes('|| FullDeploySqlStage ||') && nav.includes('!IndependentSqlWorkflow && _profile.DatabaseMode') && wizard.includes('SQL Database Utility...'), 'Full SQL stage restored; independent utility retained for other modes');
 check(source.includes('if (result.Ready && IndependentSqlWorkflow && !DirectDotNetCompile && !SimpleIisCopyMode) _ = ShowSqlAdvisoryAsync()') &&
     utility.includes('_sqlAdvisoryKey == key && _sqlAdvisoryTask is not null') &&
     utility.includes('key != CurrentSqlAdvisoryKey()'), 'background advisory coalesces same input and rejects stale results');
@@ -19,9 +19,9 @@ check(health.includes('!sqlAdvisoryOnly && !string.IsNullOrWhiteSpace(source.Sql
     wizard.includes('if (IndependentSqlWorkflow || owner.BuildMode == "Fast Local Test"') &&
     installers.includes('showSqlPackage: !IndependentSqlWorkflow'), 'administrative background and installer gates skipped in modern local SQL');
 const deploy=wizard.slice(wizard.indexOf('private async Task DeployAsync()'),wizard.indexOf('private async Task NotifyDeploymentOutcomeAsync'));
-check(deploy.includes('if (IndependentSqlWorkflow && _profile.BuildMode == "Full IIS Deploy")') &&
-    deploy.indexOf('VerifySourceSqlBeforeBuildAsync(ct)') > 0 &&
-    deploy.indexOf('VerifySourceSqlBeforeBuildAsync(ct)') < deploy.indexOf('PublishAsync(_profile, ct)') &&
+check(deploy.includes('if (FullDeploySqlStage && !await VerifySourceSqlBeforeBuildAsync(') &&
+    deploy.indexOf('VerifySourceSqlBeforeBuildAsync(') > 0 &&
+    deploy.indexOf('VerifySourceSqlBeforeBuildAsync(') < deploy.indexOf('PublishAsync(_profile, ct)') &&
     deploy.includes('if (!IndependentSqlWorkflow && !isFastLocalTest && !isRemote && DatabaseContract.NeedsSql(_profile))') &&
     deploy.indexOf('PublishAsync(_profile, ct)') < deploy.indexOf('Existing database activation check') &&
     deploy.indexOf('Existing database activation check') < deploy.indexOf('ActivateStagingAsync(_profile'), 'Full IIS Deploy checks SQL before build; existing database checked before activation');
@@ -30,19 +30,19 @@ check(deploy.includes('requireExistingSqlDatabase: IndependentSqlWorkflow') && a
 check(utility.includes('Confirm explicit SQL creation') && utility.includes('CreateDatabaseFromUtilityAsync(selected)') &&
     utility.includes('new DatabaseRelocationForm(owner, _sql)'), 'explicit creation and existing relocation utility retained');
 const recovery=read('WizardForm.SqlPasswordRecovery.cs');
-check(deploy.indexOf('VerifySourceSqlBeforeBuildAsync(ct)') < deploy.indexOf('BeginIisAttempt(_profile') &&
-    recovery.includes('forProbe: false') && recovery.includes('EditFullDeploySqlConnection(failure') &&
-    recovery.includes('DescribeSqlPreflightFailure(ex)') && recovery.includes('SqlConnectionStrategy.IsPasswordRejection(ex.Number, ex.State)') &&
-    recovery.includes('InspectDatabasePlacementAsync(_profile, ct)') &&
-    !recovery.includes('DatabaseContract.ImportTarget(_profile, declared.ConnectionString)'),
-    'SQL failure can be corrected and retried before IIS or Build; typed password rejection only');
+check(deploy.indexOf('VerifySourceSqlBeforeBuildAsync(') < deploy.indexOf('BeginIisAttempt(_profile') &&
+    deploy.includes('ShowPage(5);') && recovery.includes('owner.SqlFullDeployConnectionString = result.Exact') &&
+    !recovery.includes('EditFullDeploySqlConnection') &&
+    utility.includes('forProbe: false') && utility.includes('InspectDatabasePlacementAsync(snapshot, ct)') &&
+    utility.includes('snapshot.SqlFullDeployConnectionString = declared.ConnectionString') &&
+    utility.includes('Environment.TickCount64 - _sqlAdvisoryCheckedAt < 120000'),
+    'Full checks exact target and placement, returns to SQL page on failure, and reuses only fresh background evidence');
+check(wizard.includes('5 => FullDeploySqlReady,') && wizard.includes('if (!await RequireFullDeploySqlStageAsync(ct)) return;') &&
+    wizard.includes('if (!await RequireFullDeploySqlStageAsync()) return;') &&
+    installers.includes('await _sql.DetectInstancesAsync()') &&
+    installers.includes('RefreshFullSqlAsync(force: true)') && installers.includes('Confirm SQL password reset'),
+    'manual and automatic paths share SQL gate; legacy inventory and explicit recovery available');
 const strategy=read('Services/SqlConnectionStrategy.cs');
-const fullPreflight=recovery.slice(recovery.indexOf('private async Task VerifySourceSqlBeforeBuildAsync'),recovery.indexOf('private static string DescribeSqlPreflightFailure'));
-check(fullPreflight.indexOf('_profile.SqlFullDeployConnectionString = declared.ConnectionString;') > fullPreflight.indexOf('await OpenApplicationAsync();') &&
-    fullPreflight.indexOf('_profile.SqlFullDeployConnectionString = declared.ConnectionString;') < fullPreflight.indexOf('InspectDatabasePlacementAsync(_profile, ct)') &&
-    fullPreflight.lastIndexOf('_profile.SqlFullDeployConnectionString = null;') < fullPreflight.indexOf('EditFullDeploySqlConnection(failure') &&
-    fullPreflight.includes('_sqlInstances = await _sql.DetectInstancesAsync(ct)'),
-    'verified SQL candidate pinned before placement, cleared on correction; local choices discovered on demand');
 const exactOpen=strategy.slice(strategy.indexOf('private async Task<SqlConnection> OpenExactFullDeployAsync'),strategy.indexOf('internal static SqlConnectionStringBuilder Build('));
 check(exactOpen.includes('ExactFullDeployBuilder(profile, database, exact)') && exactOpen.includes('builder.Pooling = false') &&
     !exactOpen.includes('OpenExplicitAsync') && !exactOpen.includes('_endpoints') &&

@@ -312,7 +312,7 @@ public sealed partial class WizardForm
             async Task ShowSqlAdvisoryAsync()
             {
                 var key = CurrentSqlAdvisoryKey();
-                view.DatabaseStatus.Text = "SQL Server — checking database (optional)";
+                view.DatabaseStatus.Text = FullDeploySqlStage ? "SQL Server — checking database for Full IIS Deploy" : "SQL Server — checking database (optional)";
                 var result = await RequestSqlAdvisoryAsync();
                 if (result is null || !Current() || key != CurrentSqlAdvisoryKey()) return;
                 ShowDatabaseStatus(result.Detail, SqlAdvisoryCaption(result));

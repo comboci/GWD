@@ -1,5 +1,6 @@
 using GenericWeb.DeploymentManager.Models;
 using GenericWeb.DeploymentManager.Services;
+using Microsoft.Data.SqlClient;
 
 namespace GenericWeb.DeploymentManager;
 
@@ -9,12 +10,19 @@ public sealed partial class WizardForm
     // providers and classic deployment retain their established setup contract.
     private bool IndependentSqlWorkflow => UsesModernDotNet && !IsRemoteTarget && DatabaseContract.NeedsSql(_profile);
 
-    private sealed record SqlAdvisoryKey(DeploymentProfile Owner, bool Prepared, string Folder, string Project, string Connection, string Fingerprint, string Mode, string Target);
+    // Restore the normal database stage for Full only; other modes keep the independent utility.
+    private bool FullDeploySqlStage => IndependentSqlWorkflow && _profile.BuildMode == "Full IIS Deploy";
+    private long _sqlAdvisoryCheckedAt;
+    private bool FullDeploySqlReady => FullDeploySqlStage && _sqlAdvisoryKey == CurrentSqlAdvisoryKey() &&
+        _sqlAdvisoryResult?.State == SqlDatabaseAdvisoryState.Reachable &&
+        Environment.TickCount64 - _sqlAdvisoryCheckedAt < 120000;
+
+    private sealed record SqlAdvisoryKey(DeploymentProfile Owner, bool Prepared, string Folder, string Project, string Connection, string Fingerprint, string Mode, string Target, string BuildMode);
     private SqlAdvisoryKey CurrentSqlAdvisoryKey()
     {
         var source = NavigationSourceKey();
         return new(_profile, source.Prepared, source.Folder, _profile.ApiProjectPath,
-            _profile.ConnectionStringName, _sql.Connections.Fingerprint(_profile), _profile.DatabaseMode, _profile.TargetMode);
+            _profile.ConnectionStringName, _sql.Connections.Fingerprint(_profile), _profile.DatabaseMode, _profile.TargetMode, _profile.BuildMode);
     }
 
     private SqlAdvisoryKey? _sqlAdvisoryKey;
@@ -29,6 +37,7 @@ public sealed partial class WizardForm
         _sqlAdvisoryTask = null;
         _sqlAdvisoryKey = null;
         _sqlAdvisoryResult = null;
+        _sqlAdvisoryCheckedAt = 0;
         if (!IsDisposed && !Disposing && IndependentSqlWorkflow) RenderSqlAdvisoryHeader();
     }
 
@@ -57,20 +66,23 @@ public sealed partial class WizardForm
         _sqlHealth.Text = "SQL: " + (current && _sqlAdvisoryRequest is not null ? "checking..." : SqlAdvisoryCaption(result));
         _sqlHealth.ForeColor = SqlAdvisoryColor(result);
         _healthTip.SetToolTip(_sqlHealth, (result?.Detail ?? "Independent, read-only database check.") +
-            " Not a compile prerequisite. Use Utilities / SQL Database Utility.");
+            (FullDeploySqlStage ? " Full IIS Deploy requires verified SQL before Build. Use the Database / Connection Settings stage." :
+            " Not a compile prerequisite. Use Utilities / SQL Database Utility."));
     }
 
     private Task<SqlDatabaseAdvisoryResult?> RequestSqlAdvisoryAsync(bool force = false)
     {
         if (!DatabaseContract.NeedsSql(_profile)) return Task.FromResult<SqlDatabaseAdvisoryResult?>(null);
         var key = CurrentSqlAdvisoryKey();
-        if (!force && _sqlAdvisoryKey == key && _sqlAdvisoryTask is not null)
+        if (!force && _sqlAdvisoryKey == key && _sqlAdvisoryTask is not null &&
+            (!FullDeploySqlStage || _sqlAdvisoryRequest is not null || Environment.TickCount64 - _sqlAdvisoryCheckedAt < 120000))
             return _sqlAdvisoryTask;
         InvalidateSqlAdvisory();
         var request = new CancellationTokenSource();
         _sqlAdvisoryKey = key;
         _sqlAdvisoryRequest = request;
         var snapshot = _profile.SnapshotForHealth();
+        var full = FullDeploySqlStage;
         if (IndependentSqlWorkflow) RenderSqlAdvisoryHeader();
         _sqlAdvisoryTask = RunAsync();
         return _sqlAdvisoryTask;
@@ -79,13 +91,17 @@ public sealed partial class WizardForm
         {
             try
             {
-                var result = await Task.Run(() => SqlDatabaseAdvisoryProbe.CheckAsync(snapshot, request.Token), request.Token);
+                var result = full
+                    ? (await Task.Run(() => CheckFullDeploySqlAsync(snapshot, request.Token), request.Token)).Result
+                    : await Task.Run(() => SqlDatabaseAdvisoryProbe.CheckAsync(snapshot, request.Token), request.Token);
                 if (request.IsCancellationRequested || IsDisposed || Disposing ||
                     !ReferenceEquals(_sqlAdvisoryRequest, request) || key != CurrentSqlAdvisoryKey()) return null;
                 _sqlAdvisoryResult = result;
+                _sqlAdvisoryCheckedAt = Environment.TickCount64;
                 _sqlAdvisoryRequest = null;
                 if (IndependentSqlWorkflow) RenderSqlAdvisoryHeader();
-                AppendLog("[SQL UTILITY] " + SqlAdvisoryCaption(result) + "; advisory only.");
+                AppendLog((full ? "[SQL STAGE] " : "[SQL UTILITY] ") + SqlAdvisoryCaption(result) + (full ? "; read-only verification." : "; advisory only."));
+                if (full) { UpdateStepIndicator(); UpdateNavigationState(); }
                 return result;
             }
             catch (OperationCanceledException) { return null; }
@@ -100,6 +116,57 @@ public sealed partial class WizardForm
                 request.Dispose();
             }
         }
+    }
+
+    // Both the Source background check and final deployment gate use this exact,
+    // read-only contract. The snapshot owns temporary credentials and SQL evidence.
+    private async Task<(SqlDatabaseAdvisoryResult Result, string? Exact)> CheckFullDeploySqlAsync(DeploymentProfile snapshot, CancellationToken ct)
+    {
+        SqlConnectionStringBuilder declared;
+        try
+        {
+            declared = SqlDatabaseAdvisoryProbe.BuildConnection(snapshot, DatabaseContract.SelectedConnection(snapshot), forProbe: false);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException)
+        {
+            return (new(SqlDatabaseAdvisoryState.NotConfigured, ex is ArgumentException ? "Invalid SQL connection declaration." : SecretRedactor.Redact(ex.Message)), null);
+        }
+        try
+        {
+            var probe = new SqlConnectionStringBuilder(declared.ConnectionString)
+            { Pooling = false, ConnectTimeout = 8, ConnectRetryCount = 0, PersistSecurityInfo = false };
+            await using (var connection = new SqlConnection(probe.ConnectionString))
+                await connection.OpenAsync(ct);
+            snapshot.SqlPassword = declared.IntegratedSecurity ? "" : declared.Password;
+            snapshot.SqlCredentialConfigured = !declared.IntegratedSecurity && !string.IsNullOrEmpty(declared.Password);
+            snapshot.SqlFullDeployConnectionString = declared.ConnectionString;
+            var placement = await _sql.InspectDatabasePlacementAsync(snapshot, ct);
+            if (!placement.Exists)
+                return (new(SqlDatabaseAdvisoryState.Absent, "Selected database is missing. Create it explicitly in SQL Database Utility."), null);
+            ct.ThrowIfCancellationRequested();
+            return (new(SqlDatabaseAdvisoryState.Reachable, "Selected database and placement verified using the exact application connection."), declared.ConnectionString);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (SqlException ex)
+        {
+            if (ex.Number is 4060 or 911 or 916)
+            {
+                var advisory = await SqlDatabaseAdvisoryProbe.CheckAsync(snapshot, ct);
+                if (advisory.State != SqlDatabaseAdvisoryState.Reachable) return (advisory, null);
+            }
+            return (new(SqlDatabaseAdvisoryState.ConnectionFailed, DescribeSqlPreflightFailure(ex)), null);
+        }
+        catch (Exception ex)
+        {
+            return (new(SqlDatabaseAdvisoryState.ConnectionFailed, SecretRedactor.Redact(ex.Message)), null);
+        }
+    }
+
+    private async Task<bool> RequireFullDeploySqlStageAsync(CancellationToken ct = default)
+    {
+        if (FullDeploySqlReady) return true;
+        await RequestSqlAdvisoryAsync().WaitAsync(ct);
+        return FullDeploySqlReady;
     }
 
     private void OpenSqlDatabaseUtility()

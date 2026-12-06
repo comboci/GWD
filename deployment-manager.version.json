@@ -1,6 +1,6 @@
 {
-  "version": "358.0.0",
+  "version": "359.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V358 candidate: Full IIS Deploy requests project-owned incremental frontend in reusable direct checkout; native publish/restore, static-asset repair and strict source-protection paths retained. Windows performance acceptance pending — NOT ACCEPTED"
+  "commitNote": "V359 candidate: restore SQL wizard stage for modern local Full IIS Deploy, reuse fresh exact read-only background evidence, return to SQL stage on final failure. Windows acceptance pending — NOT ACCEPTED"
 }

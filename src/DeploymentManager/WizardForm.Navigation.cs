@@ -38,7 +38,7 @@ public sealed partial class WizardForm
         (index != 1 || IsRemoteTarget) &&
         (!(index is 3 or 6) || !ReuseSavedIisTarget) &&
         (!(index is 2 or 4) || !SkipRoutinePrerequisites) &&
-        (index != 5 || _databaseStageRequested || _pageIndex == 5 || (!IndependentSqlWorkflow && _profile.DatabaseMode != Services.DatabaseContract.None));
+        (index != 5 || _databaseStageRequested || _pageIndex == 5 || FullDeploySqlStage || (!IndependentSqlWorkflow && _profile.DatabaseMode != Services.DatabaseContract.None));
     private int VisibleStageCount => StageOrder.Count(StageApplicable);
     private int VisibleStageNumber(int index) => StageOrder.Take(StagePosition(index)+1).Count(StageApplicable);
     private int AdjacentStage(int index, int direction)
@@ -50,6 +50,7 @@ public sealed partial class WizardForm
 
     private void OpenDatabaseStage()
     {
+        if (FullDeploySqlStage) { ShowPage(5); return; }
         if (UsesModernDotNet && !IsRemoteTarget) { OpenSqlDatabaseUtility(); return; }
         OpenAdvancedDatabaseStage();
     }

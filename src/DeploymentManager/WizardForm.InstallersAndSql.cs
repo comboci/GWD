@@ -298,12 +298,12 @@ public sealed partial class WizardForm
         _pageTitle.Text = "SQL Server & Database";
         _pageDescription.Text = "Configure and verify SQL Server and the application database in one place. Healthy connections are verified automatically; repair and recovery tools remain available under troubleshooting.";
         
-        var recentSql = _healthMonitor.HasRecentSuccessfulSql(TimeSpan.FromMinutes(10));
+        var recentSql = FullDeploySqlStage ? FullDeploySqlReady : _healthMonitor.HasRecentSuccessfulSql(TimeSpan.FromMinutes(10));
         var view = new UI.Pages.SqlConfigurationView(_sqlInstances.Cast<object>().ToArray(),
             _sqlInstances.FindIndex(x => string.Equals(x.ServerName, _profile.SqlInstance, StringComparison.OrdinalIgnoreCase)),
             _profile.SqlInstallerPath, _profile.UseWindowsAuthentication, _profile.SqlUserName, _profile.SqlPassword,
-            recentSql, recentSql ? _healthMonitor.Latest?.SqlDetail ?? "Not verified" : "Not verified",
-            _profile.DatabaseName, _databaseConnectionVerified);
+            recentSql, recentSql ? (FullDeploySqlStage ? "Exact application connection verified" : _healthMonitor.Latest?.SqlDetail ?? "Not verified") : "Not verified",
+            _profile.DatabaseName, FullDeploySqlStage ? FullDeploySqlReady : _databaseConnectionVerified);
         var body = view.Body;
         AddDatabaseTypeSelector(body);
         var existingRadio = view.ExistingRadio;
@@ -347,6 +347,17 @@ public sealed partial class WizardForm
             databaseName.Text=name;
         };
         var (invalidatePlacement, inspectPlacement) = AddSqlPlacementControls(body, view.DatabaseBox, databaseState);
+        async Task RefreshFullSqlAsync(bool force)
+        {
+            verified.Text = databaseState.Text = "Checking selected application database...";
+            verified.ForeColor = databaseState.ForeColor = Color.DarkOrange;
+            var result = await RequestSqlAdvisoryAsync(force);
+            if (body.IsDisposed || _pageIndex != 5) return;
+            verified.Text = databaseState.Text = result is null ? "Not verified — retry Test" : SqlAdvisoryCaption(result) + ": " + result.Detail;
+            verified.ForeColor = databaseState.ForeColor = SqlAdvisoryColor(result);
+            UpdateStepIndicator();
+            UpdateNavigationState();
+        }
         var key = new TextBox { Name = "DatabaseConnectionKey", Text = _profile.ConnectionStringName, Width = 350 };
         var server = new TextBox { Name = "DatabaseServer", Text = _profile.SqlInstance, Width = 500 };
         bool applyingServer = false;
@@ -382,10 +393,11 @@ public sealed partial class WizardForm
             if (IsRemoteTarget) return;
             _profile.SqlInstallerPath = installer.Text = await DownloadPackageAsync(_prereq.Sql(_profile.SqlExpressVersion));
         });
-        key.TextChanged += (_, _) => { _profile.ConnectionStringName = key.Text.Trim(); UpdateNavigationState(); };
-        databaseName.TextChanged += (_, _) => { _profile.DatabaseName = databaseName.Text.Trim(); invalidatePlacement(); databaseState.Text = "Not verified"; databaseState.ForeColor = Color.Firebrick; UpdateNavigationState(); };
+        key.TextChanged += (_, _) => { _profile.ConnectionStringName = key.Text.Trim(); if (FullDeploySqlStage) InvalidateSqlVerification(); else UpdateNavigationState(); };
+        databaseName.TextChanged += (_, _) => { _profile.DatabaseName = databaseName.Text.Trim(); invalidatePlacement(); databaseState.Text = "Not verified"; databaseState.ForeColor = Color.Firebrick; if (FullDeploySqlStage) InvalidateSqlVerification(); else UpdateNavigationState(); };
         verifyDatabase.Click += async (_, _) => await BusyAsync(verifyDatabase, async () =>
         {
+            if (FullDeploySqlStage) { await RefreshFullSqlAsync(force: true); return; }
             _sqlResetAttempted = false;
             try { await VerifySqlWithTimedRecoveryAsync(allowReset: !ClassicWorkflow && !_autoSelectedSqlInstance); }
             finally { if (!password.IsDisposed) password.Text = _profile.SqlPassword; }
@@ -399,6 +411,15 @@ public sealed partial class WizardForm
         void InvalidateSqlVerification()
         {
             invalidatePlacement();
+            if (FullDeploySqlStage)
+            {
+                _profile.SqlFullDeployConnectionString = null;
+                if (_sqlAdvisoryKey != CurrentSqlAdvisoryKey()) InvalidateSqlAdvisory();
+                verified.Text = databaseState.Text = FullDeploySqlReady ? "Exact application connection verified" : "Not verified — use Test";
+                verified.ForeColor = databaseState.ForeColor = FullDeploySqlReady ? Color.ForestGreen : Color.Firebrick;
+                UpdateNavigationState();
+                return;
+            }
             var current = _sql.Connections.State(_profile);
             verified.Text = current.Detail;
             verified.ForeColor = current.Verified ? Color.ForestGreen : Color.Firebrick;
@@ -592,6 +613,9 @@ public sealed partial class WizardForm
                 !string.Equals(selected.ServerName, _profile.SqlInstance, StringComparison.OrdinalIgnoreCase) ||
                 SqlServerService.LocalSaRecoveryInstance(_profile.SqlInstance) is null)
                 throw new InvalidOperationException("SA reset requires an explicitly selected local SQL instance.");
+            if (FullDeploySqlStage && MessageBox.Show(this,
+                "Reset the selected local SQL Server sa password? Other applications using the current password may stop connecting. Continue?",
+                "Confirm SQL password reset", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             _profile.SqlUserName = "sa";
             user.Text = "sa";
             _profile.SqlPassword = password.Text;
@@ -602,6 +626,7 @@ public sealed partial class WizardForm
             windowsAuth.Checked = false;
             sqlAuth.Checked = true;
             
+            if (FullDeploySqlStage) { await RefreshFullSqlAsync(force: true); return; }
             await _sql.TestConnectionWithSafeFallbackAsync(_profile);
             _healthMonitor.ReportSqlSuccess(_sql.Connections.State(_profile).Detail, _profile);
             verified.Text = "Verified — sa login works";
@@ -638,6 +663,7 @@ public sealed partial class WizardForm
             windowsAuth.Checked = false;
             sqlAuth.Checked = true;
             
+            if (FullDeploySqlStage) { await RefreshFullSqlAsync(force: true); return; }
             await _sql.TestConnectionWithSafeFallbackAsync(_profile);
             _healthMonitor.ReportSqlSuccess("Emergency recovery completed; sa verified", _profile);
             verified.Text = "Verified — emergency recovery completed; sa works";
@@ -654,6 +680,7 @@ public sealed partial class WizardForm
             _profile.UseWindowsAuthentication = windowsAuth.Checked;
             _profile.SqlUserName = user.Text.Trim();
             _profile.SqlPassword = password.Text;
+            if (FullDeploySqlStage) { await RefreshFullSqlAsync(force: true); return; }
             _sqlResetAttempted = false;
             try { await VerifySqlWithTimedRecoveryAsync(allowReset: !ClassicWorkflow && !_autoSelectedSqlInstance); }
             finally { if (!password.IsDisposed) password.Text = _profile.SqlPassword; }
@@ -684,7 +711,9 @@ public sealed partial class WizardForm
             {
                 await JoinBackgroundVerificationAsync(CancellationToken.None);
                 if (body.IsDisposed || _pageIndex != 5 || !CanNavigateInteractively()) return;
-                await ScanEnvironmentAsync(); // join the current inventory; no duplicate host scan
+                if (FullDeploySqlStage)
+                    _sqlInstances = await _sql.DetectInstancesAsync();
+                else await ScanEnvironmentAsync(); // join the current inventory; no duplicate host scan
             }
             catch (OperationCanceledException) { return; }
             catch (Exception ex) { AppendLog("[SQL] Inventory unavailable: " + SecretRedactor.Redact(ex.Message)); return; }
@@ -700,6 +729,11 @@ public sealed partial class WizardForm
                     existing.SelectedIndex = 0;
                 if (existing.SelectedIndex >= 0 || !string.IsNullOrWhiteSpace(selectedServer)) existingRadio.Checked = true;
                 SyncSelection();
+            }
+            if (FullDeploySqlStage)
+            {
+                await BusyAsync(test, () => RefreshFullSqlAsync(force: false));
+                return;
             }
             if (string.IsNullOrWhiteSpace(_profile.SqlInstance)) return;
             if (_sqlAdminConnectionVerified)

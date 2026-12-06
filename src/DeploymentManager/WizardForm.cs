@@ -945,7 +945,7 @@ public sealed partial class WizardForm : Form
             var checkedState = (i == 0 && _navigationSourceReady && _navigationSourceKey == NavigationSourceKey()) ||
                 (i == 2 && FreshEnvironment) || (i == 3 && FreshEnvironment && FreshIisTarget && !localOnly) ||
                 (i == 4 && FreshEnvironment && _runtimesAutoVerified && (IndependentSqlWorkflow || localOnly || !DatabaseContract.NeedsSql(_profile) || _sqlAdminConnectionVerified || _sqlInstances.Count > 0)) ||
-                (i == 5 && DatabaseContract.NeedsSql(_profile) && FreshSql && !localOnly) || (i == 6 && FreshLocation && !localOnly);
+                (i == 5 && (FullDeploySqlStage ? FullDeploySqlReady : DatabaseContract.NeedsSql(_profile) && FreshSql && !localOnly)) || (i == 6 && FreshLocation && !localOnly);
             var notRequired = localOnly && (i is 3 or 6);
             var checking = _backgroundVerifyCts is not null && (i is >= 2 and <= 6) && !checkedState && !notRequired;
             var state = checkedState ? "Checked" : notRequired ? "Not required" : checking ? "Checking" : current ? "Current" : StagePosition(i) < StagePosition(_pageIndex) ? "Earlier" : "Pending";
@@ -1087,7 +1087,7 @@ public sealed partial class WizardForm : Form
             2 => FreshEnvironment || _environmentScanTask is { IsCompleted: false },
             3 => localOnly || _iisState.Installed,
             4 => InstallersPageReady(),
-            5 => TechnologyDatabaseAllowed && _profile.DatabaseMode != DatabaseContract.Unknown && (localOnly || IsRemoteTarget || _profile.DatabaseMode == DatabaseContract.None || _profile.DatabaseMode is (DatabaseContract.Local or DatabaseContract.External) || (DatabaseContract.NeedsSql(_profile) && !string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified)),
+            5 => FullDeploySqlStage ? FullDeploySqlReady : TechnologyDatabaseAllowed && _profile.DatabaseMode != DatabaseContract.Unknown && (localOnly || IsRemoteTarget || _profile.DatabaseMode == DatabaseContract.None || _profile.DatabaseMode is (DatabaseContract.Local or DatabaseContract.External) || (DatabaseContract.NeedsSql(_profile) && !string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified)),
             6 => localOnly || !string.IsNullOrWhiteSpace(_profile.HostingRoot),
             7 => true,
             _ => false
@@ -1297,6 +1297,11 @@ public sealed partial class WizardForm : Form
                         break;
 
                     case 5:
+                        if (FullDeploySqlStage)
+                        {
+                            if (!await RequireFullDeploySqlStageAsync(ct)) return;
+                            break;
+                        }
                         if(!TechnologyDatabaseAllowed)throw new InvalidOperationException("Browser hosting requires No Database; classic SQL requires an existing local Windows-authenticated database.");
                         DatabaseContract.RequireSelection(_profile);
                         if(ClassicWorkflow || _profile.DatabaseMode==DatabaseContract.External || _profile.DatabaseProvider=="Access"){if(!await EnsureDatabasePlacementAsync(ct))return;break;}
@@ -1483,6 +1488,11 @@ public sealed partial class WizardForm : Form
                         throw new InvalidOperationException("No SQL Server engine is installed. Download or choose a SQL Server Express installer before continuing.");
                     break;
                 case 5:
+                    if (FullDeploySqlStage)
+                    {
+                        if (!await RequireFullDeploySqlStageAsync()) return;
+                        break;
+                    }
                     if(!TechnologyDatabaseAllowed)throw new InvalidOperationException("Browser hosting requires No Database; classic SQL requires an existing local Windows-authenticated database.");
                     DatabaseContract.RequireSelection(_profile);
                     if(ClassicWorkflow || _profile.DatabaseMode==DatabaseContract.External || _profile.DatabaseProvider=="Access"){if(!await EnsureDatabasePlacementAsync())return;break;}
@@ -1689,8 +1699,8 @@ public sealed partial class WizardForm : Form
             2 => FreshEnvironment,
             3 => localOnly || (FreshEnvironment && FreshIisTarget),
             4 => FreshEnvironment && _runtimesAutoVerified && (IndependentSqlWorkflow || localOnly || !DatabaseContract.NeedsSql(_profile) || _sqlAdminConnectionVerified || _sqlInstances.Count > 0),
-            // Connectivity alone does not establish database placement.
-            5 => false,
+            // Full's exact application and placement check may be reused; legacy connectivity alone cannot.
+            5 => FullDeploySqlReady,
             6 => localOnly || FreshLocation,
             _ => false
         };
@@ -2372,6 +2382,12 @@ public sealed partial class WizardForm : Form
         if(!StandardModeAllowed||!TechnologyDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible. Classic SQL requires existing local Windows Authentication.");
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         _profile.SqlFullDeployConnectionString = null;
+        // Final fail-closed read-only SQL gate before recording an attempt or touching IIS.
+        if (FullDeploySqlStage && !await VerifySourceSqlBeforeBuildAsync(_autoDeployCts?.Token ?? CancellationToken.None))
+        {
+            ShowPage(5);
+            return;
+        }
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         var reuseIisTarget = ReuseSavedIisTarget;
         var requireExistingIisTarget = RequiresExistingIisTarget;
@@ -2454,15 +2470,6 @@ public sealed partial class WizardForm : Form
             AppendLog("[PREPARE] Rechecking saved project profile; no duplicate snapshot is created.");
             RequireSavedProjectProfile();
             ct.ThrowIfCancellationRequested();
-            if (IndependentSqlWorkflow && _profile.BuildMode == "Full IIS Deploy")
-            {
-                SetDeploymentWork("Application SQL connection preflight");
-                await VerifySourceSqlBeforeBuildAsync(ct);
-                ct.ThrowIfCancellationRequested();
-                if (!ProjectProfileSaved && !await SaveSelectedProjectAsync(choosePath: false, allowDuringSqlPreflight: true))
-                    throw new IOException("Corrected SQL target could not be saved. Build not started.");
-                RequireSavedProjectProfile();
-            }
             SetDeploymentWork("Recording deployment history");
             AppendLog("[PREPARE] Recording deployment history...");
             try

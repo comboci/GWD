@@ -45,6 +45,7 @@ public sealed partial class DeploymentService
             Directory.CreateDirectory(staging);
             stageCreated = true;
             var result = await RunStandardDotNetAsync(selected, staging, options, ct, publishOnly: true);
+            VerifyPublishPayload(staging, result.SourceRoot, project, options, ct);
             var expected = new PublishReceipt(1, project, output, CapturePublishEntries(staging, false, ct));
             using (var stream = new FileStream(Path.Combine(staging, PublishReceiptName), FileMode.CreateNew,
                        FileAccess.Write, FileShare.None))

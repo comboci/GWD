@@ -163,8 +163,10 @@
     {
       "id": "PUB-AUD-05",
       "title": "اعتبارسنجی محتوای انتشار",
-      "status": "OPEN",
-      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
+      "notes": "Validates standard unbundled Web SDK hosting identity, managed assembly, runtime configuration, dependency/runtime target, declared SPA entry and local assets, static manifests and Office-style release manifest byte agreement before activation. Single-file/AOT not qualified.",
+      "runtime": "NOT_RUN"
     },
     {
       "id": "PUB-AUD-06",

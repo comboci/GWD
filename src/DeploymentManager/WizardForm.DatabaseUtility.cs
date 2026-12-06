@@ -142,7 +142,7 @@ public sealed partial class WizardForm
             snapshot.SqlFullDeployConnectionString = declared.ConnectionString;
             var placement = await _sql.InspectDatabasePlacementAsync(snapshot, ct);
             if (!placement.Exists)
-                return (new(SqlDatabaseAdvisoryState.Absent, "Selected database is missing. Create it explicitly in SQL Database Utility."), null);
+                return (new(SqlDatabaseAdvisoryState.Absent, "Selected database is missing. Open project database settings or SQL Server Utility to create it explicitly."), null);
             ct.ThrowIfCancellationRequested();
             return (new(SqlDatabaseAdvisoryState.Reachable, "Selected database and placement verified using the exact application connection."), declared.ConnectionString);
         }
@@ -200,7 +200,7 @@ public sealed partial class WizardForm
             busy = true;
             Render();
             try { await work(); }
-            catch (Exception ex) { if (!form.IsDisposed) MessageBox.Show(form, SecretRedactor.Redact(ex.Message), "SQL Database Utility", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { if (!form.IsDisposed) MessageBox.Show(form, SecretRedactor.Redact(ex.Message), "Project database settings", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             finally { busy = false; if (!form.IsDisposed) Render(); }
         }
         async Task CheckAsync(bool force)

@@ -217,7 +217,7 @@ public sealed partial class DeploymentService
         if(present is null)
         {
             if(requireExistingTarget || profile.IisSiteSelection == "Existing")
-                throw new IOException("IIS_SAVED_TARGET_MISSING: selected existing site is absent. Use Utilities / IIS Utility to select or explicitly set up a target. No site is created.");
+                throw new IOException("IIS_SAVED_TARGET_MISSING: selected existing site is absent. Use Project / Project IIS Target Settings to select or explicitly set up a target. No site is created.");
             if(profile.BuildMode=="Fast IIS Update")throw new IOException("FAST_BASELINE_MISSING: site Not Present. No update without a verified baseline.");
             await RequireAuthorizedAbsentTargetAsync(profile,ct);
             IisStage("PREFLIGHT","PASS");
@@ -258,7 +258,7 @@ public sealed partial class DeploymentService
         if (string.IsNullOrWhiteSpace(actualPath)) throw new IOException("IIS physical path is unknown; deployment blocked.");
         if (string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) &&
             !PathsEqual(Environment.ExpandEnvironmentVariables(actualPath), profile.HostingRoot))
-            throw new IOException($"IIS_PROFILE_PATH_MISMATCH: site='{profile.SiteName}'; configured_path='{profile.HostingRoot}'; actual_path='{actualPath}'. Use Utilities / IIS Utility to select the existing hosting folder; deployment blocked before backup.");
+            throw new IOException($"IIS_PROFILE_PATH_MISMATCH: site='{profile.SiteName}'; configured_path='{profile.HostingRoot}'; actual_path='{actualPath}'. Use Project / Project IIS Target Settings to select the existing hosting folder; deployment blocked before backup.");
         await iis.RequireRootPoolAsync(profile.SiteName, profile.AppPoolName, ct);
         await iis.RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
         await RequireSelectedHttpBindingAsync(profile, ct);
@@ -3355,7 +3355,7 @@ public sealed partial class DeploymentService
         if (!PathsEqual(existingPath, folder))
         {
             if (PreserveExistingIisConfiguration(profile))
-                throw new IOException("Repeat deployment cannot rewrite an existing IIS path; review IIS Utility.");
+                throw new IOException("Repeat deployment cannot rewrite an existing IIS path; review Project IIS Target Settings.");
             if (approvedPreviousPath is null || approvedNextPath is null || !PathsEqual(existingPath, approvedPreviousPath) || !PathsEqual(folder, approvedNextPath))
                 throw new IOException("Changing the IIS physical path requires confirmation of both paths.");
             await iis.CheckedAsync($"set vdir /vdir.name:\"{profile.SiteName}/\" /physicalPath:\"{publishFolder}\"", ct);

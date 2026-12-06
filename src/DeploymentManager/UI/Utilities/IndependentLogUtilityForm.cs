@@ -20,7 +20,7 @@ internal sealed class IndependentLogUtilityForm : Form
     private string _path = "", _buffer = "";
     private long _offset;
     private int _generation;
-    private bool _reading, _exporting;
+    private bool _reading, _exporting, _readRequested;
     private sealed record Choice(string Name, string? Path) { public override string ToString() => Name; }
 
     internal IndependentLogUtilityForm(string directory, Func<string> activePath)
@@ -54,7 +54,11 @@ internal sealed class IndependentLogUtilityForm : Form
             if (index < 0) index = _view.Find(_search.Text, 0, RichTextBoxFinds.None);
             if (index >= 0) { _view.Select(index, _search.TextLength); _view.ScrollToCaret(); }
         };
-        folder.Click += (_, _) => { if (Directory.Exists(_directory)) Process.Start(new ProcessStartInfo(_directory) { UseShellExecute = true }); };
+        folder.Click += (_, _) =>
+        {
+            try { if (Directory.Exists(_directory)) Process.Start(new ProcessStartInfo(_directory) { UseShellExecute = true }); }
+            catch (Exception ex) { _status.Text = SecretRedactor.Redact(ex.Message); }
+        };
         _export.Click += async (_, _) => await ExportAsync();
         _timer.Tick += async (_, _) => { if (_live.Checked) await ReadAsync(); };
         Shown += async (_, _) => { LoadSessions(); _timer.Start(); await ReadAsync(); };
@@ -83,15 +87,18 @@ internal sealed class IndependentLogUtilityForm : Form
     }
     private async Task ReadAsync()
     {
-        if (_reading || IsDisposed || Disposing) return;
+        if (IsDisposed || Disposing) return;
+        if (_reading) { _readRequested = true; return; }
         _reading = true;
+        _readRequested = false;
         var selected = SelectedPath();
         if (!string.Equals(selected, _path, StringComparison.OrdinalIgnoreCase))
         { _generation++; _path = selected; _offset = 0; _buffer = ""; }
         var generation = _generation; var offset = _offset;
+        var initial = offset == 0 && _buffer.Length == 0;
         try
         {
-            var batch = await Task.Run(() => LogPreviewReader.ReadBatch(selected, offset, offset == 0 && _buffer.Length == 0));
+            var batch = await Task.Run(() => LogPreviewReader.ReadBatch(selected, offset, initial));
             if (IsDisposed || Disposing || generation != _generation || selected != SelectedPath()) return;
             if (batch.Reset) _buffer = batch.OlderBytesHidden ? "[Earlier bytes are retained in the original file]\r\n" : "";
             _offset = batch.NextOffset;
@@ -104,7 +111,11 @@ internal sealed class IndependentLogUtilityForm : Form
             _status.Text = (batch.Exists ? Path.GetFileName(selected) : "No log yet") + " • bounded preview • original evidence unchanged";
         }
         catch (Exception ex) { if (!IsDisposed && !Disposing) _status.Text = SecretRedactor.Redact(ex.Message); }
-        finally { _reading = false; }
+        finally
+        {
+            _reading = false;
+            if (_readRequested && !IsDisposed && !Disposing) _ = ReadAsync();
+        }
     }
     private void Render()
     {

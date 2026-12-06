@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using GenericWeb.DeploymentManager.Services;
 
 namespace GenericWeb.DeploymentManager.UI.Utilities;
 
@@ -8,15 +9,15 @@ internal static class UtilityWindowUi
 {
     // Process-lifetime, original vector icons; no external assets, fonts or
     // dependencies. Buttons always retain a descriptive text label.
-    private static readonly Dictionary<(string, bool), Bitmap> Images = new();
-    internal static Bitmap Image(string key)
+    private static readonly Dictionary<(string, bool, bool), Bitmap> Images = new();
+    internal static Bitmap Image(string key, bool primary = false)
     {
         var highContrast = GwdUi.HighContrast;
-        if (Images.TryGetValue((key, highContrast), out var cached)) return cached;
+        if (Images.TryGetValue((key, highContrast, primary), out var cached)) return cached;
         var image = new Bitmap(20, 20);
         using var graphics = Graphics.FromImage(image);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var pen = new Pen(highContrast ? SystemColors.ControlText : GwdUi.Accent, 1.65f)
+        using var pen = new Pen(highContrast ? SystemColors.ControlText : primary ? Color.White : GwdUi.Accent, 1.65f)
         { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
         switch (key)
         {
@@ -70,7 +71,7 @@ internal static class UtilityWindowUi
                 for (var y = 6; y <= 14; y += 4) graphics.DrawLine(pen, 7, y, 13, y);
                 break;
         }
-        Images[(key, highContrast)] = image;
+        Images[(key, highContrast, primary)] = image;
         return image;
     }
 
@@ -78,7 +79,7 @@ internal static class UtilityWindowUi
     {
         var button = new Button
         {
-            Text = caption, AutoSize = true, Image = Image(icon),
+            Text = caption, AutoSize = true, Image = Image(icon, primary),
             TextImageRelation = TextImageRelation.ImageBeforeText,
             ImageAlign = ContentAlignment.MiddleLeft, Padding = new Padding(6, 3, 6, 3),
             MinimumSize = new Size(0, 34), AccessibleName = caption
@@ -208,7 +209,7 @@ internal abstract class UtilityWorkspaceForm : Form
         { SetStatus("Cancelled. Earlier committed operations may remain; inspect the current state.", GwdUi.Feedback.Warning); return false; }
         catch (Exception ex)
         {
-            var detail = Services.SecretRedactor.Redact(ex.Message);
+            var detail = SecretRedactor.Redact(ex.Message);
             SetStatus(detail, GwdUi.Feedback.Error);
             if (!ClosingOrDisposed) MessageBox.Show(this, detail, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;

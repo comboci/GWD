@@ -256,7 +256,11 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
         try
         {
             var path = Path.GetDirectoryName(file.Path);
-            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) throw new IOException("SQL physical folder is unavailable on this computer.");
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+                throw new IOException("SQL physical folder is unavailable on this computer.");
+            var volume = Path.GetPathRoot(path);
+            if (volume is null || volume.Length != 3 || new DriveInfo(volume).DriveType != DriveType.Fixed || !Directory.Exists(path))
+                throw new IOException("Only an existing local fixed-volume SQL folder can be opened here.");
             var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
             psi.ArgumentList.Add(path); Process.Start(psi);
         }

@@ -2225,7 +2225,7 @@ public sealed partial class WizardForm : Form
         if (present is null)
         {
             if (!allowInitialPlan || profile.BuildMode != "Full IIS Deploy")
-                throw new IOException("IIS site is not present. Open Utilities / IIS Utility to select an existing site or explicitly plan a new target for Full IIS Deploy.");
+                throw new IOException("IIS site is not present. Open Project / Project IIS Target Settings to select an existing site or explicitly plan a new target for Full IIS Deploy.");
             _ = await _deployment.PlanInitialIisTargetAsync(profile, ct);
             return false;
         }
@@ -2577,7 +2577,7 @@ public sealed partial class WizardForm : Form
                 {
                     SetDeploymentWork("Existing database activation check");
                     var placement = await Task.Run(() => _sql.InspectDatabasePlacementAsync(_profile, ct), ct);
-                    if (!placement.Exists) throw new IOException("Selected SQL database is missing. Create it explicitly in SQL Database Utility; build output was produced, no hosted files were changed.");
+                    if (!placement.Exists) throw new IOException("Selected SQL database is missing. Create it explicitly in project database settings or with SQL Server Utility; build output was produced, no hosted files were changed.");
                 }
                 SetDeploymentWork("Activation / staging validation");
                 AppendLog("Activating selected hosted site folder...");
@@ -2598,7 +2598,7 @@ public sealed partial class WizardForm : Form
                 var currentPath = await _deployment.GetSitePhysicalPathAsync(_profile, ct);
                 if (reuseIisTarget && (string.IsNullOrWhiteSpace(currentPath) ||
                     !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(currentPath)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(publish)), StringComparison.OrdinalIgnoreCase)))
-                    throw new IOException("Saved IIS path changed. No path rewrite is permitted for repeat deployment. Review IIS Utility.");
+                    throw new IOException("Saved IIS path changed. No path rewrite is permitted for repeat deployment. Review Project IIS Target Settings.");
                 if (!reuseIisTarget && currentPath is not null && !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(currentPath)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(publish)), StringComparison.OrdinalIgnoreCase) &&
                     MessageBox.Show(this, $"Change the physical path of {_profile.SiteName}?\r\n{currentPath} → {publish}", "Confirm IIS path change", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                     throw new OperationCanceledException("IIS physical path change declined.");

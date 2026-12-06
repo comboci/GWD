@@ -207,10 +207,10 @@ public sealed partial class WizardForm
         TextBox Add(string label,string value){var row=grid.RowCount++;var t=new TextBox{Text=value,Dock=DockStyle.Fill};grid.Controls.Add(new Label{Text=label,AutoSize=true},0,row);grid.Controls.Add(t,1,row);return t;}
         void Summary(string label,string value){var control=Add(label,value);control.ReadOnly=true;}
         Summary("Application (Project Source)",_profile.ApplicationName);
-        Summary("IIS site (IIS Utility)",_profile.SiteName);Summary("App pool (IIS Utility)",_profile.AppPoolName);
-        Summary("HTTP port (IIS Utility)",_profile.HttpPort.ToString());Summary("Host header (IIS Utility)",_profile.HostHeader);Summary("Health endpoint (IIS Utility)",_profile.HealthPath);
+        Summary("IIS site (Project IIS target)",_profile.SiteName);Summary("App pool (Project IIS target)",_profile.AppPoolName);
+        Summary("HTTP port (Project IIS target)",_profile.HttpPort.ToString());Summary("Host header (Project IIS target)",_profile.HostHeader);Summary("Health endpoint (Project IIS target)",_profile.HealthPath);
         Summary("Source folder (Project Source)",_profile.SourceFolder);
-        Summary("Hosting folder (IIS Utility)",_profile.HostingRoot);
+        Summary("Hosting folder (Project IIS target)",_profile.HostingRoot);
         var deployment=Add("Deployment work root",_profile.DeploymentRoot);
         var backup=Add("Legacy backup base",_profile.BackupRoot);
         var data=Add("Persistent data root",_profile.PersistentDataRoot);

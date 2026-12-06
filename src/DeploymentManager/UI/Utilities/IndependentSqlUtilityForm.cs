@@ -19,6 +19,9 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
     private readonly Button _connect = UtilityWindowUi.Action("Connect / Refresh", "refresh", primary: true);
     private readonly ComboBox _database = new() { Width = 220, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(4, 8, 4, 4) };
     private readonly Button _inspect = UtilityWindowUi.Action("Inspect database", "database");
+    private readonly Button _backup = UtilityWindowUi.Action("Full backup / ZIP...", "save");
+    private readonly Button _verifyBackup = UtilityWindowUi.Action("Verify backup...", "search");
+    private readonly Button _restore = UtilityWindowUi.Action("Restore as new...", "refresh", danger: true);
     private readonly Button _browse = UtilityWindowUi.Action("Open file folder", "folder");
     private readonly Button _preview = UtilityWindowUi.Action("Prepare SELECT", "script");
     private readonly Button _run = UtilityWindowUi.Action("Run script / selection", "run", primary: true);
@@ -63,7 +66,14 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
         var images = new ImageList { ImageSize = new Size(20, 20), ColorDepth = ColorDepth.Depth32Bit };
         foreach (var icon in new[] { "server", "database", "folder", "script" }) images.Images.Add(icon, UtilityWindowUi.Image(icon));
         _tree.ImageList = images; Disposed += (_, _) => images.Dispose();
-        UtilityWindowUi.Tab(_workspace, "Databases", _databases);
+        var databasePanel = UtilityWindowUi.Stack(2);
+        databasePanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        databasePanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var management = UtilityWindowUi.Toolbar();
+        management.Controls.AddRange([_backup, _verifyBackup, _restore]);
+        databasePanel.Controls.Add(management, 0, 0);
+        databasePanel.Controls.Add(_databases, 0, 1);
+        UtilityWindowUi.Tab(_workspace, "Databases", databasePanel);
         UtilityWindowUi.Tab(_workspace, "Physical files", _files);
         var query = UtilityWindowUi.Stack(3);
         query.RowStyles.Add(new RowStyle(SizeType.AutoSize)); query.RowStyles.Add(new RowStyle(SizeType.Percent, 47)); query.RowStyles.Add(new RowStyle(SizeType.Percent, 53));
@@ -85,6 +95,10 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
             RefreshState();
         };
         _inspect.Click += async (_, _) => await InspectAsync();
+        _databases.SelectionChanged += (_, _) => RefreshState();
+        _backup.Click += async (_, _) => await BackupSelectedAsync();
+        _verifyBackup.Click += async (_, _) => await VerifyBackupFileAsync();
+        _restore.Click += async (_, _) => await RestoreBackupAsync();
         _tree.BeforeExpand += async (_, e) =>
         {
             if (e.Node.Tag is SqlUtilityDatabase db && e.Node.Nodes.Count == 1 && e.Node.Nodes[0].Tag is null && e.Node.Nodes[0].Text == "Expand to inspect")
@@ -131,6 +145,9 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
             _files.SelectedRows.Count == 1 && _inventory is not null && IsVerifiedLocal();
         _preview.Enabled = !Busy && _tree.SelectedNode?.Tag is ObjectTarget objectTarget && objectTarget.Object.Kind is ("Tables" or "Views");
         _run.Enabled = MayMutate && HasTarget;
+        var selected = SelectedBackupDatabase();
+        _backup.Enabled = MayMutate && _session is not null && IsVerifiedLocal() && selected is { Id: > 4, State: "ONLINE", Accessible: true };
+        _verifyBackup.Enabled = _restore.Enabled = MayMutate && _session is not null && IsVerifiedLocal();
         _editor.ReadOnly = Busy; _openScript.Enabled = _saveScript.Enabled = !Busy;
     }
 
@@ -311,6 +328,160 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
             SetStatus(result.Completed ? "SQL execution completed. Refresh database inventory after any changes." : "SQL execution did not complete; review Messages and committed effects.",
                 result.Completed ? GwdUi.Feedback.Success : GwdUi.Feedback.Warning);
         });
+    }
+
+
+    private SqlUtilityDatabase? SelectedBackupDatabase()
+    {
+        if (_databases.SelectedRows.Count == 1 && _databases.SelectedRows[0].Tag is SqlUtilityDatabase row) return row;
+        if (_databases.SelectedRows.Count > 1) return null;
+        return _inventory?.Databases.SingleOrDefault(x => x.Name == _database.SelectedItem as string);
+    }
+
+    private IProgress<string> BackupProgress() => new Progress<string>(message =>
+    {
+        if (!ClosingOrDisposed) SetStatus(message, GwdUi.Feedback.Loading);
+    });
+
+    private async Task BackupSelectedAsync()
+    {
+        var spec = _session; var server = _inventory?.Server; var database = SelectedBackupDatabase();
+        if (!MayMutate || spec is null || server is null || !IsVerifiedLocal() || database is not { Id: > 4, State: "ONLINE" }) return;
+        using var save = new SaveFileDialog
+        {
+            Title = "New SQL full backup artifact", Filter = "Verified ZIP (*.zip)|*.zip|Native SQL backup (*.bak)|*.bak",
+            AddExtension = true, DefaultExt = "zip", OverwritePrompt = false,
+            FileName = "SQL-Full-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
+        };
+        if (save.ShowDialog(this) != DialogResult.OK) return;
+        var path = save.FileName;
+        if (MessageBox.Show(this, $"Instance: {server.Name}\r\nDatabase: {database.Name}\r\nOutput: {path}\r\n\r\n" +
+            "Create one COPY_ONLY full backup with SQL checksums, verify it, and optionally package it as ZIP with SHA-256 manifest? " +
+            "No existing output is overwritten. SQL Server must be able to access the selected local directory.",
+            "Confirm SQL backup", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        var progress = BackupProgress();
+        await WorkAsync(async ct =>
+        {
+            SqlUtilityEngine.BackupReceipt? receipt = null;
+            _runner.Report("[SQL UTILITY] Explicit full backup requested for " + server.Name + " / " + database.Name);
+            await _mutate(async token =>
+            {
+                receipt = await Task.Run(() => SqlUtilityEngine.BackupAsync(spec, server, database, path, progress, token), token);
+            }, ct, false);
+            if (receipt is null || ClosingOrDisposed) return;
+            _runner.Report("[SQL UTILITY] Verified backup: " + receipt.Path + "; SHA-256=" + receipt.Sha256);
+            var detail = $"Verified artifact: {receipt.Path}\r\nDatabase: {receipt.Database}\r\nBackup set: {receipt.BackupSetId}\r\n" +
+                $"Size: {receipt.Bytes / 1048576d:N1} MiB\r\nSHA-256: {receipt.Sha256}" +
+                (receipt.CleanupWarning is null ? "" : "\r\n" + receipt.CleanupWarning);
+            SetStatus(receipt.CleanupWarning is null ? "SQL backup verified." : "SQL backup verified; temporary cleanup needs attention.",
+                receipt.CleanupWarning is null ? GwdUi.Feedback.Success : GwdUi.Feedback.Warning);
+            MessageBox.Show(this, detail, "Verified SQL backup", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        });
+    }
+
+    private string? PickBackupFile()
+    {
+        using var picker = new OpenFileDialog { Filter = "SQL backup (*.bak;*.zip)|*.bak;*.zip", CheckFileExists = true, Multiselect = false };
+        return picker.ShowDialog(this) == DialogResult.OK ? picker.FileName : null;
+    }
+
+    private string? PickSqlDirectory(string purpose)
+    {
+        using var picker = new FolderBrowserDialog
+        { Description = purpose + " — use an existing local folder accessible to SQL Server.", ShowNewFolderButton = false };
+        return picker.ShowDialog(this) == DialogResult.OK ? picker.SelectedPath : null;
+    }
+
+    private async Task VerifyBackupFileAsync()
+    {
+        var spec = _session; var server = _inventory?.Server;
+        if (!MayMutate || spec is null || server is null || !IsVerifiedLocal()) return;
+        var file = PickBackupFile();
+        if (file is null) return;
+        var directory = Path.GetExtension(file).Equals(".zip", StringComparison.OrdinalIgnoreCase)
+            ? PickSqlDirectory("Temporary ZIP extraction directory") : Path.GetDirectoryName(file);
+        if (directory is null) return;
+        var progress = BackupProgress();
+        await WorkAsync(async ct =>
+        {
+            SqlUtilityEngine.MediaVerification? result = null;
+            await _mutate(async token =>
+            {
+                result = await Task.Run(() => SqlUtilityEngine.VerifyBackupAsync(spec, server, file, directory, progress, token), token);
+            }, ct, false);
+            if (result is null || ClosingOrDisposed) return;
+            SetStatus("SQL RESTORE VERIFYONLY with CHECKSUM succeeded.", GwdUi.Feedback.Success);
+            MessageBox.Show(this, $"Database: {result.Database}\r\nSource server: {result.SourceServer}\r\nBackup set: {result.BackupSetId}\r\n" +
+                $"Finished: {result.Finished:yyyy-MM-dd HH:mm:ss}\r\nFiles: {result.FileCount}\r\nSHA-256: {result.Sha256}\r\n\r\n" +
+                "Media verification succeeded. This does not prove a successful real restore or logical DBCC CHECKDB.",
+                "Verified backup media", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        });
+    }
+
+    private string? AskNewDatabaseName()
+    {
+        using var dialog = new Form { Text = "Restore as new database", Width = 540, Height = 190,
+            StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false };
+        GwdUi.ConfigureForm(dialog);
+        var box = new TextBox { Dock = DockStyle.Top, Text = "Restored_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") };
+        var note = new Label { Dock = DockStyle.Top, Height = 50, Text = "New, unused database name. Existing databases and files will not be overwritten.", Padding = new Padding(6) };
+        var bar = UtilityWindowUi.Toolbar(); bar.Dock = DockStyle.Bottom;
+        var okay = UtilityWindowUi.Action("Continue", "run", primary: true); okay.DialogResult = DialogResult.OK;
+        var cancel = UtilityWindowUi.Action("Cancel", "stop"); cancel.DialogResult = DialogResult.Cancel;
+        bar.Controls.AddRange([okay, cancel]); dialog.Controls.Add(bar); dialog.Controls.Add(box); dialog.Controls.Add(note);
+        dialog.AcceptButton = okay; dialog.CancelButton = cancel; GwdUi.StyleTree(dialog);
+        return dialog.ShowDialog(this) == DialogResult.OK ? box.Text.Trim() : null;
+    }
+
+    private bool ConfirmRestorePreview(string server, SqlUtilityEngine.PreparedRestore plan)
+    {
+        using var dialog = new Form { Text = "Review SQL restore", Width = 900, Height = 660, StartPosition = FormStartPosition.CenterParent };
+        GwdUi.ConfigureForm(dialog);
+        var text = new TextBox { ReadOnly = true, Multiline = true, WordWrap = false, ScrollBars = ScrollBars.Both, Dock = DockStyle.Fill,
+            Text = "Target SQL instance: " + server + "\r\n\r\n" + plan.Description, Font = GwdUi.MonoReading };
+        var bar = UtilityWindowUi.Toolbar(); bar.Dock = DockStyle.Bottom;
+        var okay = UtilityWindowUi.Action("Restore new database", "refresh", danger: true); okay.DialogResult = DialogResult.OK;
+        var cancel = UtilityWindowUi.Action("Cancel", "stop"); cancel.DialogResult = DialogResult.Cancel;
+        bar.Controls.AddRange([okay, cancel]); dialog.Controls.Add(text); dialog.Controls.Add(bar);
+        dialog.AcceptButton = cancel; dialog.CancelButton = cancel; GwdUi.StyleTree(dialog);
+        return dialog.ShowDialog(this) == DialogResult.OK;
+    }
+
+    private async Task RestoreBackupAsync()
+    {
+        var spec = _session; var server = _inventory?.Server;
+        if (!MayMutate || spec is null || server is null || !IsVerifiedLocal()) return;
+        var file = PickBackupFile(); if (file is null) return;
+        var database = AskNewDatabaseName(); if (database is null) return;
+        var directory = PickSqlDirectory("Destination directory for new data/log files"); if (directory is null) return;
+        var progress = BackupProgress();
+        bool restored = false;
+        var completed = await WorkAsync(async ct =>
+        {
+            // Hold the common mutation gate and verified source-file handle
+            // across the actual preview, explicit approval and native restore.
+            await _mutate(async token =>
+            {
+                using var plan = await Task.Run(() => SqlUtilityEngine.PrepareRestoreAsync(spec, server, file, database, directory, progress, token), token);
+                if (ClosingOrDisposed || !ConfirmRestorePreview(server.Name, plan)) return;
+                _runner.Report("[SQL UTILITY] Confirmed restore as new: " + server.Name + " / " + database);
+                await Task.Run(() => SqlUtilityEngine.RestoreNewAsync(spec, server, plan, progress, token), token);
+                restored = true;
+            }, ct, false);
+            if (restored)
+            {
+                _runner.Report("[SQL UTILITY] Restored new database and physical file inventory verified: " + database);
+                SetStatus("Restore verified: database ONLINE and approved file paths match.", GwdUi.Feedback.Success);
+                if (!ClosingOrDisposed) MessageBox.Show(this, "Database restored and verified ONLINE:\r\n" + database,
+                    "SQL restore", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }, cancellable: false);
+        if (completed && restored && !ClosingOrDisposed)
+        {
+            await ConnectAsync();
+            SelectDatabase(database);
+        }
+        else if (!completed && !ClosingOrDisposed) InvalidateConnection();
     }
 
     private async Task OpenScriptAsync()

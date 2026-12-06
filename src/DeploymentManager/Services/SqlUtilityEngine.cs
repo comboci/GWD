@@ -30,14 +30,14 @@ internal sealed class SqlUtilityConnectionSpec(string server, bool integrated, s
 }
 
 internal sealed record SqlUtilityServer(string Name, string Machine, string Version, string Edition);
-internal sealed record SqlUtilityDatabase(string Name, string State, string Recovery, bool ReadOnly, bool Accessible, double Megabytes);
+internal sealed record SqlUtilityDatabase(string Name, string State, string Recovery, bool ReadOnly, bool Accessible, double Megabytes, int Id, DateTime Created);
 internal sealed record SqlUtilityFile(string LogicalName, string Kind, string Path, double Megabytes);
 internal sealed record SqlUtilityObject(int Id, string Schema, string Name, string Kind);
 internal sealed record SqlUtilityInventory(SqlUtilityServer Server, SqlUtilityDatabase[] Databases);
 internal sealed record SqlUtilityDetails(SqlUtilityFile[] Files, SqlUtilityObject[] Objects, string[] Principals, bool Truncated);
 internal sealed record SqlUtilityScriptResult(DataTable[] Results, string Messages, bool Completed, bool Cancelled);
 
-internal static class SqlUtilityEngine
+internal static partial class SqlUtilityEngine
 {
     private static async Task<SqlUtilityServer> IdentityAsync(SqlConnection connection, CancellationToken ct)
     {
@@ -78,16 +78,16 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')),
         cmd.CommandTimeout = 20;
         cmd.CommandText = """
 SELECT d.name,d.state_desc,d.recovery_model_desc,d.is_read_only,HAS_DBACCESS(d.name),
-       COALESCE(SUM(CONVERT(bigint,f.size)),0)
+       COALESCE(SUM(CONVERT(bigint,f.size)),0),d.database_id,d.create_date
 FROM sys.databases AS d LEFT JOIN sys.master_files AS f ON f.database_id=d.database_id
-GROUP BY d.name,d.state_desc,d.recovery_model_desc,d.is_read_only
+GROUP BY d.name,d.state_desc,d.recovery_model_desc,d.is_read_only,d.database_id,d.create_date
 ORDER BY d.name;
 """;
         var databases = new List<SqlUtilityDatabase>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
             databases.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetBoolean(3),
-                !reader.IsDBNull(4) && reader.GetInt32(4) == 1, reader.GetInt64(5) / 128d));
+                !reader.IsDBNull(4) && reader.GetInt32(4) == 1, reader.GetInt64(5) / 128d, reader.GetInt32(6), reader.GetDateTime(7)));
         return new(identity, databases.ToArray());
     }
 

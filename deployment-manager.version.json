@@ -2,5 +2,5 @@
   "version": "361.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V361 candidate (UTIL-01B2): guarded local IIS configuration restore, certificate inventory and exclusive-port HTTPS management. SQL administration stages pending. Windows acceptance NOT RUN."
+  "commitNote": "V361 candidate (UTIL-01C1): local SQL full COPY_ONLY backup, verified BAK/ZIP, media verification and guarded restore-as-new. SQL lifecycle actions pending. Windows acceptance NOT RUN."
 }

@@ -580,6 +580,45 @@
       "implementationNotes": "Confirmed stale default-root assignments and selection reuse after Clean. New selection suggests application-named dedicated child of the system inetpub/wwwroot; explicit dedicated alternatives preserved. Local Full guards reject shared/infrastructure roots at wizard, initial provisioning and engine preflight/lease. Actual site root and HTTP binding remain independently verified. Clean now reports each inetpub area and residual paths, prioritizes wwwroot, performs up to three sweeps under stopped IIS services, verifies zero eligible content before and after restoring service states, and resets current unsaved site selection only after verified clean. Standard IIS shells/ACLs, potential database files/backups, recovery markers and external paths protected. Actual owner machine residual paths and Windows build/runtime remain unverified.",
       "auditDoc": "docs/V360-IIS-CLEAN-AND-DEDICATED-ROOT.md",
       "outstanding": "Owner Windows build and isolated Clean/Full IIS first-install/repeat acceptance; confirm actual physical directories and binding, handle protected or locked files explicitly. IIS can generate fresh history/logs after successful verification."
+    },
+    {
+      "id": "GWD-UTIL-01",
+      "title": "Independent IIS, SQL and Log utilities",
+      "request": "Owner 2026-12-06: three independent native modeless utilities, usable without a project and during deployment; deployment wizard SQL/IIS stages remain distinct and share safe service functions. Professional icons, independent state, result/status logs. Open-source capability comparison (IIS Administration, dbatools, DBeaver, LogExpert). SQL: instance/service management, database inventory/physical file browse, object explorer, SQL script editor, backup/ZIP/restore, detach/attach/drop/move, login/user/database-scoped permissions. IIS: sites/pools/bindings CRUD, port scanner, verified cleanup and config backup/restore. Log: live and historical sessions, filtering, search, export.",
+      "status": "OPEN",
+      "baseline": "89336faae9036c44b0b420ec92578a7d60fb72a8",
+      "implementationCommit": null,
+      "build": "NOT_RUN",
+      "test": "NOT_RUN",
+      "runtime": "PENDING_USER",
+      "stages": [
+        {
+          "id": "UTIL-01A",
+          "title": "Modeless window framework, live IIS inventory/port scan/Clean, SQL inventory/object explorer/files/script execution, log workspace",
+          "status": "OPEN"
+        },
+        {
+          "id": "UTIL-01B",
+          "title": "IIS binding/site/pool CRUD, configuration backup/restore, ownership and shared initial provisioning contract",
+          "status": "OPEN"
+        },
+        {
+          "id": "UTIL-01C",
+          "title": "SQL native backup/verified ZIP, restore, attach/detach/drop/move with physical file verification",
+          "status": "OPEN"
+        },
+        {
+          "id": "UTIL-01D",
+          "title": "SQL services, installation, authentication reset, login/user least-privilege management and role grant/revoke",
+          "status": "OPEN"
+        },
+        {
+          "id": "UTIL-01E",
+          "title": "Unified integration and isolated Windows acceptance: concurrency, error/cancel, deployment regression, UI/accessibility",
+          "status": "OPEN"
+        }
+      ],
+      "safety": "Modeless read-only inspection remains available during deploy. For this initial architecture all arbitrary SQL scripts and mutations are conservatively exclusive with deploy/build; later target-scoped concurrency requires verified ownership. No background reset, automatic database destruction, or silent server/connection fallback. No live operations by the development agent."
     }
   ],
   "validation": {

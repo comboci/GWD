@@ -22,7 +22,7 @@ public sealed partial class DeploymentService
 {
     public Task<StandardDotNetResult> CompileStandardDotNetAsync(DeploymentProfile selected,
         StandardDotNetOptions? options = null, CancellationToken ct = default)
-        => RunStandardDotNetAsync(selected, output: null, options ?? new(), ct);
+        => CompileOnlyAsync(selected, options, ct);
 
     public Task<StandardDotNetResult> PublishOnlyAsync(DeploymentProfile selected, string destination,
         StandardDotNetOptions? options = null, CancellationToken ct = default)

@@ -15,7 +15,7 @@ assert(env.includes('MachineToolchainReadiness.SdkKey(executable, major)') &&
     env.includes('MachineToolchainReadiness.NodeKey(node, npm)') && cache.includes('if (!result.Installed) Forget()'));
 assert(cache.includes('if (key is null) return await probe()') && cache.includes('LastWriteTimeUtc') &&
     cache.includes('Directory.EnumerateDirectories(sdkRoot)'));
-assert(entry.includes('CompileStandardDotNetAsync(selected,') &&
+assert(entry.includes('RunStandardDotNetAsync(profile, output: null,') &&
     compile.includes('BuildRestoreProperties(profile)') && compile.includes('dotnet build') &&
     !compile.includes('CheckDotNetSdkAsync') && !compile.includes('CheckNodeAsync'));
 console.log('Prerequisite utility source guards only; Windows runtime and timing not tested.');

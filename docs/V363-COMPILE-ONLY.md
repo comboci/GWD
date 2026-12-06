@@ -122,3 +122,29 @@ previews are bounded, with the original lines still in Current Log.
 The GUI and JSON report direct invocation wall time separately from the
 native MSBuild summary; unknown child timing is NOT_OBSERVED. No timing
 is inferred from mere presence of an output.
+
+## CMP-AUD-09: operator acceptance matrix
+
+Candidate status: **IMPLEMENTED_PENDING_VALIDATION**. Use detached clean
+test checkouts, pin the exact GWD and product SHAs, and record Windows/VS,
+SDK, Node/npm, native configuration, dependency policy, storage, and cache
+identity. Compare Compile Only, Native CLI Build and Visual Studio Build;
+do not include Publish in Build elapsed time. Run the same fixtures for
+NSPOffice and at least one other product; no operational services or data.
+
+| Scenario | Evidence required | Result |
+|---|---|---|
+| Cold, warm, unchanged | Artifact identity, repeated wall-time samples and median; include exact invocations, Csc, Restore, npm ci, tsc, Vite | NOT_RUN |
+| Backend edit including original timestamp | Actual assembly contains new marker; changed versus untouched graph nodes | NOT_RUN |
+| Frontend edit | Correct output bytes and page references; count project-owned npm/tsc/Vite | NOT_RUN |
+| Packages, references, props/targets | Required feed and lock honored; updated native graph and artifact verified | NOT_RUN |
+| Delete and rename | Retired artifact content and references absent, changed payload present | NOT_RUN |
+| Compiler failure | Real exit code, diagnostics, no retry and no deploy/publish I/O | NOT_RUN |
+| Cancel/timeout/abrupt termination | Process-tree evidence, isolated recovery marker and no cache clearing; same checkout conflict with Publish Only | NOT_RUN |
+| GUI and CLI entry points | SDK and mixed solutions, SDK library, classic Web, ASP.NET Web Site, npm, HTML validation | NOT_RUN |
+| Other GWD modes | Publish Only / Publish Folder, Prepared/Direct/Fast/Full workflows and utility regression, with disposable targets only | NOT_RUN |
+
+For every operation preserve timestamps and raw logs, differentiate direct GWD
+invocations from native child processes, and record missing metrics as
+NOT_OBSERVED. Do not silently drop a failing conditional or retained-cache
+fixture. No performance number or ACCEPTED status is claimed.

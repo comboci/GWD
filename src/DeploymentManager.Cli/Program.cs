@@ -239,7 +239,8 @@ internal static class CliApplication
                 ["requestedFramework"] = result.RequestedFramework, ["requestedRuntime"] = result.RequestedRuntime,
                 ["requestedSelfContained"] = result.RequestedSelfContained,
                 ["deploymentPerformed"] = false,
-                ["publishPerformance"] = publishOnly ? PublishPerformance(deployment.LastPerformanceSnapshot) : null
+                ["publishPerformance"] = publishOnly ? PublishPerformance(deployment.LastPerformanceSnapshot) : null,
+                ["compilePerformance"] = !publish ? PublishPerformance(deployment.LastPerformanceSnapshot) : null
             });
         }
         catch (StandardDotNetCommandException ex)
@@ -749,11 +750,12 @@ DeploymentManager.exe project show --project "My Web App" --output json
 DeploymentManager.exe validate --project "My Web App" --output json
 DeploymentManager.exe publish --project "My Web App" --destination "D:\Output\NewFolder" --output json
 DeploymentManager.exe compile --project "My Web App" --output json
+DeploymentManager.exe compile --source "C:\Source" --startup-project "C:\Source\App.sln" --timeout-minutes 30 --output json
 DeploymentManager.exe publish-only --source "D:\Source" --startup-project "D:\Source\App.csproj" --destination "D:\Output\App" --output json
 DeploymentManager.exe publish-folder --project "My Web App" --destination "D:\Output\NewFolder" --output json
 DeploymentManager.exe direct-publish --project "My Web App" --confirm-target "C:\inetpub\wwwroot\MyApp" --non-interactive --output json
 DeploymentManager.exe prepared-copy --project "My Web App" --prepared-folder "D:\Output\Prepared" --confirm-target "C:\inetpub\wwwroot\MyApp" --non-interactive --output json
-  Standard compile/publish-folder: use --project or both --source ABS_ROOT --startup-project ABS_CSPROJ.
+  Compile: use --project or --source ABS_ROOT [--startup-project ABS_ENTRY]. Publish Folder requires a web startup project.
   Options: --dependency-mode Neutral|Hybrid|Online|"Offline Only" (default Neutral),
   --configuration Debug|Release, --framework TFM, --runtime RID, --self-contained true|false.
   publish-folder requires a new explicit destination; no GWD output archive or generation receipt.

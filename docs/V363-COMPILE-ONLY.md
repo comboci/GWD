@@ -110,3 +110,15 @@ is not sufficient to claim proven termination, so the outcome is
 RECOVERY_REQUIRED when completion cannot be proved. The operator must verify
 all relevant processes are gone and native outputs are valid before clearing
 an exact marker; there is no automated recovery, retry or broad deletion.
+
+## CMP-AUD-08: Compile Only Workspace and telemetry
+
+Open **Project → Compile Only Workspace**. It uses a transient selection
+with native policy and Release defaults, explicit source/project/solution,
+optional Framework/Runtime/Platform, timeout, cancellation, live log and
+separate Error/Warning tabs. The output button activates only if a real
+compiler output in the selected source was observed and verified. Log
+previews are bounded, with the original lines still in Current Log.
+The GUI and JSON report direct invocation wall time separately from the
+native MSBuild summary; unknown child timing is NOT_OBSERVED. No timing
+is inferred from mere presence of an output.

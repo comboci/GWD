@@ -44,8 +44,10 @@ public sealed class CommandRunner
     {
         var performance = _performance.Value;
         var stage = performance?.CurrentWork?.Stage ?? "Unclassified";
-        var msBuildDiagnostics = Path.GetFileNameWithoutExtension(fileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
-            && arguments.Contains("-clp:PerformanceSummary", StringComparison.OrdinalIgnoreCase);
+        var nativeTool = Path.GetFileNameWithoutExtension(fileName);
+        var msBuildDiagnostics = (nativeTool.Equals("dotnet", StringComparison.OrdinalIgnoreCase) ||
+            nativeTool.Equals("MSBuild", StringComparison.OrdinalIgnoreCase)) &&
+            arguments.Contains("-clp:PerformanceSummary", StringComparison.OrdinalIgnoreCase);
         var startedAtUtc = DateTimeOffset.UtcNow;
         var performanceWatch = Stopwatch.StartNew();
         var invocationTimestamp = Stopwatch.GetTimestamp();

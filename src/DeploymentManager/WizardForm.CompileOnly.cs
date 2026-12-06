@@ -28,6 +28,32 @@ public sealed partial class WizardForm
         _reviewView?.ShowStatus(text, color);
     }
 
+    private bool _standaloneCompileOpen;
+
+    private void OpenCompileOnly()
+    {
+        if (!CanNavigateInteractively() || IndependentUtilityOpen) return;
+        var selected = _profile.SnapshotForHealth();
+        if (ExplicitCompileEntry is { } entry) selected.ApiProjectPath = entry;
+        CancelBackgroundVerification();
+        CancelEnvironmentScan();
+        _deployment.CancelSourceInventoryPrefetch();
+        _v345CleanupCancellation?.Cancel();
+        _operationRunning = _standaloneCompileOpen = true;
+        try
+        {
+            selected.BuildMode = "Fast Local Test";
+            _healthMonitor.SubmitProfile(selected, sqlAdvisoryOnly: false);
+            using var dialog = new UI.Pages.CompileOnlyForm(selected, _deployment, _runner);
+            dialog.ShowDialog(this);
+        }
+        finally
+        {
+            _operationRunning = _standaloneCompileOpen = false;
+            if (!IsDisposed && !Disposing) UpdateNavigationState();
+        }
+    }
+
     private async Task RunDirectCompileOnlyAsync()
     {
         if (!CanNavigateInteractively() || !DirectCompileOnly) return;

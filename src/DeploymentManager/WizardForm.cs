@@ -599,6 +599,9 @@ public sealed partial class WizardForm : Form
         projectMenu.DropDownItems.Add(new ToolStripMenuItem("Export Profile Copy...", null, (_, _) => ExportProfileCopy()));
         projectMenu.DropDownItems.Add(new ToolStripMenuItem("Project Settings...", null, (_, _) => OpenProjectSettings()));
         projectMenu.DropDownItems.Add(new ToolStripMenuItem("Project IIS Target Settings...", null, (_, _) => OpenProjectIisTargetSettings()));
+        var compileOnlyWorkspace = new ToolStripMenuItem("Compile Only Workspace…");
+        compileOnlyWorkspace.Click += (_, _) => OpenCompileOnly();
+        projectMenu.DropDownItems.Add(compileOnlyWorkspace);
         AddStandardFolderPublishMenu(projectMenu);
         var autoPolicy = new ToolStripMenuItem("Auto Deploy enabled") { CheckOnClick = false };
         autoPolicy.Click += (_, _) => { if (CanNavigateInteractively()) { _autoDeployAllowed = !_autoDeployAllowed; UpdateNavigationState(); } };
@@ -1074,7 +1077,7 @@ public sealed partial class WizardForm : Form
 
     private void UpdateNavigationState()
     {
-        _healthMonitor.SubmitProfile(_profile, sqlAdvisoryOnly: IndependentSqlWorkflow);
+        if (!_standaloneCompileOpen) _healthMonitor.SubmitProfile(_profile, sqlAdvisoryOnly: IndependentSqlWorkflow);
         if (IsDisposed || Disposing || _visualResourcesStopped) return;
         if (IndependentSqlWorkflow && !SimpleIisCopyMode && !DirectCompileOnly) RenderSqlAdvisoryHeader();
         _back.Enabled = _pageIndex > 0;

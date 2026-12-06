@@ -9,10 +9,14 @@ public sealed partial class WizardForm
     private (string Source, string Path)? _explicitCompileEntry;
     private string? ExplicitCompileEntry => _explicitCompileEntry is { } entry &&
         string.Equals(entry.Source, _profile.SourceFolder, StringComparison.OrdinalIgnoreCase) ? entry.Path : null;
-    private (string Source, string Project, string Configuration)? _directCompileResultKey;
+    private string? _directCompileResultKey;
     private string _directCompileResult = "Ready to compile";
     private Color _directCompileResultColor = Color.DimGray;
-    private (string Source, string Project, string Configuration) DirectCompileKey => (_profile.SourceFolder, ExplicitCompileEntry ?? _profile.ApiProjectPath, _profile.LocalBuildConfiguration);
+    // A prior result is display-only, never an input or a reason to suppress
+    // a compiler invocation; clearing a preview invalidates its status.
+    private string DirectCompileKey => string.Join("\n", _profile.SourceFolder,
+        ExplicitCompileEntry ?? _profile.ApiProjectPath, _profile.LocalBuildConfiguration,
+        NormalizeDependencyMode(_profile.DependencyResolutionMode), _profile.BuildMode);
     private string DirectCompileStatus => _directCompileResultKey == DirectCompileKey
         ? _directCompileResult : "Ready to compile";
 

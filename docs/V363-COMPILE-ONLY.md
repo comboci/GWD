@@ -56,3 +56,14 @@ network sandbox for arbitrary project scripts. No NuGet.Config is edited.
 CLI also accepts `--platform` for MSBuild/SDK builds; omitted settings retain
 the native defaults. Use an isolated project with a required non-default feed,
 SDK roll-forward, mismatched Node pin, and missing offline feed for acceptance.
+
+## CMP-AUD-04: no second deployment preflight
+
+An explicitly chosen compile entry can dispatch without deployment source
+preview or a second inspection from the Review page. Automatic source
+discovery still runs for a folder-only selection. Source watcher changes
+invalidate the status on the Source page, and the previous result is
+keyed by source/entry/configuration/dependency policy. No previous result
+suppresses the next invocation. A shared checkout lock and native
+incremental caches remain in place. Navigation and watcher behavior
+need Windows acceptance.

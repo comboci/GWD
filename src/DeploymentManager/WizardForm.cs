@@ -1079,9 +1079,9 @@ public sealed partial class WizardForm : Form
         if (IndependentSqlWorkflow && !SimpleIisCopyMode && !DirectCompileOnly) RenderSqlAdvisoryHeader();
         _back.Enabled = _pageIndex > 0;
         // Review of a direct compile never starts a second source inventory.
-        var navigationSourceReady = !IndependentUtilityOpen && ((DirectCompileOnly || SimpleIisCopyMode) && _pageIndex == 7
+        var navigationSourceReady = !IndependentUtilityOpen && (DirectCompileOnly && ExplicitCompileEntry is not null || ((DirectCompileOnly || SimpleIisCopyMode) && _pageIndex == 7
             ? (_profile.BuildMode == "Prepared IIS Publish" ? !string.IsNullOrWhiteSpace(_profile.ReadyPublishFolder) :
-                !string.IsNullOrWhiteSpace(DirectCompileOnly ? _profile.SourceFolder : _profile.ApiProjectPath)) : EnsureNavigationSourceReadiness());
+                !string.IsNullOrWhiteSpace(DirectCompileOnly ? _profile.SourceFolder : _profile.ApiProjectPath)) : EnsureNavigationSourceReadiness()));
         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         bool canNext = _pageIndex switch
         {

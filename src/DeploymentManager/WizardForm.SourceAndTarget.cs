@@ -234,6 +234,7 @@ public sealed partial class WizardForm
             if (stamp != observedStamp)
             {
                 observedStamp = stamp;
+                if (DirectCompileOnly) _directCompileResultKey = null;
                 InvalidateSqlAdvisory();
                 var key = NavigationSourceKey();
                 RememberNavigationSourceReadiness(key.Prepared, key.Folder, false);
@@ -241,6 +242,7 @@ public sealed partial class WizardForm
                 UpdateNavigationState();
             }
             if (stamp != scheduledStamp && sourcePreflightCts is null && CanNavigateInteractively() &&
+                !(DirectCompileOnly && ExplicitCompileEntry is not null) &&
                 now - Interlocked.Read(ref lastSignalAt) >= 300)
                 RunSourcePreflight();
         };
@@ -419,6 +421,8 @@ public sealed partial class WizardForm
                 if (!DeploymentPathSafety.Contains(root, path))
                     throw new IOException("Choose a build entry inside the selected source folder.");
                 _explicitCompileEntry = (_profile.SourceFolder, path);
+                StopSourcePreflight();
+                _directCompileResultKey = null;
                 RefreshModeMeaning();
                 UpdateNavigationState();
             }
@@ -580,13 +584,15 @@ public sealed partial class WizardForm
             InvalidateEnvironmentEvidence();
             RefreshModeMeaning();
             InvalidateDependencyReadiness("Build mode changed; dependency readiness must be rechecked if required.");
-            if (_profile.BuildMode == "Prepared IIS Publish") CommitAndValidatePreparedPublish(); else RunSourcePreflight();
+            if (_profile.BuildMode == "Prepared IIS Publish") CommitAndValidatePreparedPublish();
+            else if (!(DirectCompileOnly && ExplicitCompileEntry is not null)) RunSourcePreflight();
+            else UpdateNavigationState();
         };
         RefreshModeMeaning();
         RefreshDependencySummary();
         // Start only with a WinForms message pump; later page visits already have a handle.
-        if (IsHandleCreated) RunSourcePreflight();
-        else
+        if (IsHandleCreated && !(DirectCompileOnly && ExplicitCompileEntry is not null)) RunSourcePreflight();
+        else if (!IsHandleCreated)
         {
             void RunInitialSourceTests(object? sender, EventArgs args)
             {

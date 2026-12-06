@@ -129,6 +129,60 @@
   ],
   "tasks": [
     {
+      "id": "PUB-AUD-01",
+      "title": "حالت مستقل و رابط Publish Only",
+      "status": "OPEN",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+    },
+    {
+      "id": "PUB-AUD-02",
+      "title": "جداسازی از IIS و SQL",
+      "status": "OPEN",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+    },
+    {
+      "id": "PUB-AUD-03",
+      "title": "تشخیص نسخه ابزارهای پروژه",
+      "status": "OPEN",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+    },
+    {
+      "id": "PUB-AUD-04",
+      "title": "مالکیت و انتشار مجدد خروجی",
+      "status": "OPEN",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+    },
+    {
+      "id": "PUB-AUD-05",
+      "title": "اعتبارسنجی محتوای انتشار",
+      "status": "OPEN",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+    },
+    {
+      "id": "PUB-AUD-06",
+      "title": "استفاده از ساخت افزایشی معتبر",
+      "status": "OPEN",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+    },
+    {
+      "id": "PUB-AUD-07",
+      "title": "لغو و بازیابی",
+      "status": "OPEN",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+    },
+    {
+      "id": "PUB-AUD-08",
+      "title": "اندازه‌گیری زمان",
+      "status": "OPEN",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+    },
+    {
+      "id": "PUB-AUD-09",
+      "title": "ممیزی نهایی و پذیرش",
+      "status": "OPEN",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+    },
+    {
       "id": "V348-UX-01",
       "title": "Remove Automatic Source Preflight section from Project Source",
       "request": "Remove lower Automatic Source Preflight section and its Re-check and Prepare Technology Package controls from ordinary source page.",

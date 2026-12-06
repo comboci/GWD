@@ -65,6 +65,15 @@
       ],
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "notes": "Three independent owned modeless native windows, separate command runners, source-independent menus; actual IIS inventory/port scan/verified Clean; SQL independent exact authenticated session, database/object tree/files, script editor with lexical GO parsing, bounded result sets, cancellation; log workspace using existing bounded tail and snapshot export. Mutations conservative exclusive with deployment, read-only inventory remains available. No live SQL/IIS mutation. All later stages remain open."
+    },
+    {
+      "id": "GWD-UTIL-01B1",
+      "title": "Independent IIS site, pool and binding management with verified configuration backup",
+      "commits": [
+        "00bf82e194ad37c3ee4320c233265767e0a3c419"
+      ],
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "notes": "Independent IIS native tab toolbars and add/edit vector icons. Create empty stopped dedicated site and pool through the shared Full IIS initial configuration script; start/stop/restart site; edit stopped single-root physical path; delete selected stopped sites without deleting payloads or pools; create/edit unused stopped pool runtime, start/stop/recycle, delete selected unused stopped pools; add/edit HTTP and delete selected/all HTTP(S) bindings. Configuration snapshot hashes and site IDs, global mutation gate, target locks, unresolved marker guard, verified pre-change config backup and reopened ServerManager postconditions. Backup list and manual configuration backup. No changes to operational IIS/SQL. HTTPS creation/edit with explicit certificate handling and configuration restore remain open for UTIL-01B2."
     }
   ],
   "tasks": [
@@ -597,9 +606,9 @@
       "request": "Owner 2026-12-06: three independent native modeless utilities, usable without a project and during deployment; deployment wizard SQL/IIS stages remain distinct and share safe service functions. Professional icons, independent state, result/status logs. Open-source capability comparison (IIS Administration, dbatools, DBeaver, LogExpert). SQL: instance/service management, database inventory/physical file browse, object explorer, SQL script editor, backup/ZIP/restore, detach/attach/drop/move, login/user/database-scoped permissions. IIS: sites/pools/bindings CRUD, port scanner, verified cleanup and config backup/restore. Log: live and historical sessions, filtering, search, export.",
       "status": "PARTIAL",
       "baseline": "89336faae9036c44b0b420ec92578a7d60fb72a8",
-      "implementationCommit": "33796f6c6afd4315482c6b906f157d31dd99495d",
+      "implementationCommit": "00bf82e194ad37c3ee4320c233265767e0a3c419",
       "build": "NOT_RUN",
-      "test": "SOURCE_GUARDS_10_PASS; COMPILED_PARSER_TESTS_NOT_RUN",
+      "test": "UTIL-01A_SOURCE_GUARDS_10_PASS; UTIL-01B1_SOURCE_REVIEW_12_PASS; COMPILED_TESTS_NOT_RUN",
       "runtime": "PENDING_USER",
       "stages": [
         {
@@ -616,7 +625,14 @@
         {
           "id": "UTIL-01B",
           "title": "IIS binding/site/pool CRUD, configuration backup/restore, ownership and shared initial provisioning contract",
-          "status": "OPEN"
+          "status": "PARTIAL",
+          "implementationCommit": "00bf82e194ad37c3ee4320c233265767e0a3c419",
+          "sourceStatus": "UTIL-01B1_IMPLEMENTED_PENDING_VALIDATION",
+          "build": "NOT_RUN",
+          "test": "SOURCE_REVIEW_12_PASS; COMPILED_TESTS_NOT_RUN",
+          "runtime": "PENDING_USER",
+          "notes": "Independent IIS native tab toolbars and add/edit vector icons. Create empty stopped dedicated site and pool through the shared Full IIS initial configuration script; start/stop/restart site; edit stopped single-root physical path; delete selected stopped sites without deleting payloads or pools; create/edit unused stopped pool runtime, start/stop/recycle, delete selected unused stopped pools; add/edit HTTP and delete selected/all HTTP(S) bindings. Configuration snapshot hashes and site IDs, global mutation gate, target locks, unresolved marker guard, verified pre-change config backup and reopened ServerManager postconditions. Backup list and manual configuration backup. No changes to operational IIS/SQL. HTTPS creation/edit with explicit certificate handling and configuration restore remain open for UTIL-01B2.",
+          "outstanding": "UTIL-01B2: configuration restore with explicit restore preview and safe validation, HTTPS binding certificate workflow; Windows compile/runtime acceptance. Existing UTIL-01C/D/E remain OPEN."
         },
         {
           "id": "UTIL-01C",
@@ -635,8 +651,8 @@
         }
       ],
       "safety": "Modeless read-only inspection remains available during deploy. For this initial architecture all arbitrary SQL scripts and mutations are conservatively exclusive with deploy/build; later target-scoped concurrency requires verified ownership. No background reset, automatic database destruction, or silent server/connection fallback. No live operations by the development agent.",
-      "sourceStatus": "UTIL-01A_IMPLEMENTED_PENDING_VALIDATION",
-      "outstanding": "UTIL-01B/C/D/E remain OPEN; no compiled or Windows acceptance. No claim that IIS CRUD or SQL dedicated backup/restore/attach/detach/drop/move/service/login actions are complete. Existing Full SQL/IIS stages remain distinct."
+      "sourceStatus": "UTIL-01B1_IMPLEMENTED_PENDING_VALIDATION",
+      "outstanding": "UTIL-01B remains PARTIAL pending UTIL-01B2 configuration restore and HTTPS certificate workflow. UTIL-01C/D/E remain OPEN. No compiled tests or Windows acceptance."
     }
   ],
   "validation": {
@@ -657,7 +673,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "33796f6c6afd4315482c6b906f157d31dd99495d",
+  "latestSourceCommit": "00bf82e194ad37c3ee4320c233265767e0a3c419",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",

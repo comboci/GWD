@@ -735,6 +735,7 @@ DeploymentManager.exe project show --project "My Web App" --output json
 DeploymentManager.exe validate --project "My Web App" --output json
 DeploymentManager.exe publish --project "My Web App" --destination "D:\Output\NewFolder" --output json
 DeploymentManager.exe compile --project "My Web App" --output json
+DeploymentManager.exe publish-only --source "D:\Source" --startup-project "D:\Source\App.csproj" --destination "D:\Output\App" --output json
 DeploymentManager.exe publish-folder --project "My Web App" --destination "D:\Output\NewFolder" --output json
 DeploymentManager.exe direct-publish --project "My Web App" --confirm-target "C:\inetpub\wwwroot\MyApp" --non-interactive --output json
 DeploymentManager.exe prepared-copy --project "My Web App" --prepared-folder "D:\Output\Prepared" --confirm-target "C:\inetpub\wwwroot\MyApp" --non-interactive --output json

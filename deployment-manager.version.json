@@ -2,5 +2,5 @@
   "version": "362.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V362 Publish Only candidate; isolated Windows acceptance NOT RUN."
+  "commitNote": "V362 Publish Only source candidate (PUB-AUD-01 through PUB-AUD-09). Windows Build and acceptance NOT_RUN; see docs/V362-PUBLISH-ONLY.md."
 }

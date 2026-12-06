@@ -34,6 +34,10 @@ public sealed partial class DeploymentService
         ct.ThrowIfCancellationRequested();
         var output = DeploymentPathSafety.RequireExclusiveLocalTarget(destination);
         RequireSeparateStandardOutput(selected, output);
+        // This is a local filesystem boundary, not an IIS inventory probe.
+        var systemRoot = Path.GetPathRoot(Environment.SystemDirectory);
+        if (!string.IsNullOrWhiteSpace(systemRoot))
+            DeploymentPathSafety.RequireSeparateLocalVolumePaths(Path.Combine(systemRoot, "inetpub"), output);
         var name = Path.GetFileName(output);
         if (name.EndsWith(".gwd-stage", StringComparison.OrdinalIgnoreCase) ||
             name.EndsWith(".gwd-previous", StringComparison.OrdinalIgnoreCase) ||
@@ -112,7 +116,7 @@ public sealed partial class DeploymentService
                     var held = VerifyPublishOwner(previous, output, project, CancellationToken.None);
                     if (!held.Entries.SequenceEqual(prior!.Entries))
                         throw Recovery("The new output is present, but the prior output changed. It was preserved.");
-                    DeleteStandardPublishDirectory(previous);
+                    DeleteVerifiedPreviousPublish(previous, held);
                 }
                 File.Delete(interruptionMarker);
             });
@@ -178,6 +182,28 @@ public sealed partial class DeploymentService
             !receipt.Entries.SequenceEqual(CapturePublishEntries(directory, true, ct)))
             throw new IOException("The output folder contains unknown or changed content. Nothing was replaced.");
         return receipt;
+    }
+
+    private static void DeleteVerifiedPreviousPublish(string directory, PublishReceipt receipt)
+    {
+        // Never recursively delete an earlier valid generation. Unknown
+        // entries, including ones created after the last inventory, remain.
+        foreach (var item in receipt.Entries.Where(x => x.Sha256 is not null))
+        {
+            var path = DeploymentPathSafety.RelativeFile(directory, item.Path);
+            using (var stream = File.OpenRead(path))
+                if (Convert.ToHexString(SHA256.HashData(stream)) != item.Sha256)
+                    throw new IOException("An old publish file changed during cleanup.");
+            File.Delete(path);
+        }
+        foreach (var item in receipt.Entries.Where(x => x.Sha256 is null).OrderByDescending(x => x.Path.Length))
+            Directory.Delete(DeploymentPathSafety.RelativeFile(directory, item.Path), recursive: false);
+        var owner = DeploymentPathSafety.RelativeFile(directory, PublishReceiptName);
+        if (Directory.EnumerateFileSystemEntries(directory).Any(path =>
+                !string.Equals(path, owner, StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("Unrecognized prior-output content was left in place.");
+        File.Delete(owner);
+        Directory.Delete(directory, recursive: false);
     }
 
     private static PublishFile[] CapturePublishEntries(string root, bool hasReceipt, CancellationToken ct)

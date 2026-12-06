@@ -195,8 +195,10 @@
     {
       "id": "PUB-AUD-09",
       "title": "ممیزی نهایی و پذیرش",
-      "status": "OPEN",
-      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
+      "notes": "Final source review against a82d93d6, 10 source assertions including retained modes and scoped changed paths. No recursive deletion of prior payload; default inetpub is outside standalone output. Windows/runtime and Native vs Visual Studio comparisons NOT_RUN; not ACCEPTED.",
+      "runtime": "NOT_RUN"
     },
     {
       "id": "V348-UX-01",

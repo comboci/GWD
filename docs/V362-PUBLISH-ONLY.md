@@ -49,3 +49,29 @@ reported totals are diagnostic, not components to add to GWD wall time.
 Fingerprint, npm ci, TypeScript and Vite times are not guessed when the project
 does not report independently attributable durations. Use project-provided
 timing or isolated process observation for those columns in acceptance.
+
+## Windows acceptance matrix (operator; all NOT_RUN)
+
+Pin V362 and the exact application revision. Use a disposable Windows
+checkout and local output disk, with no deployed application data or database
+connection in any fixture. Compare GWD Publish Only, exactly equivalent native
+`dotnet publish` and Visual Studio Folder Publish. Record Release, SDK/runtimes,
+Node/npm, effective properties, package sources, SSD, SDK build-server state
+and projects' exact source IDs. Use separate cloned worktrees and outputs for
+each route to control caches. Do not mix first-run, warm and no-edit samples.
+
+| Case | Required observations |
+|---|---|
+| Cold, warm and unchanged | Exit, package/output verification, direct invocation count, actual Build/Restore/frontend work, stage/wall times and output hashes. |
+| Backend edit | Rebuild affected graph, unchanged UI asset correctness, no stale assembly. |
+| Frontend edit | Correct new HTML/assets, declared release metadata, no stale hashed asset referenced. |
+| Package edit | Correct tool versions and lock behavior, unchanged invalid/mismatched dependencies rejected without deployment. |
+| Delete/rename | No retired output overlaid from prior valid destination; native cache and source preserved. |
+| Cancel/timeout and external termination | Compare GUI Cancel and CLI Ctrl+C. Old output stays valid or recoverable; record any surviving child, marker, staging and explicit status. |
+| Build or verification failure | No previous replacement or false success; test bad output, missing referenced asset and wrong artifact identity. |
+| Busy output/source and unknown files | Concurrency fails closed; existing files, altered receipts, links and custom output remain intact. |
+| Legacy modes and utilities | Compile Only, Folder Publish, Prepared Copy, Direct/Fast/Full IIS paths, navigation and standalone SQL/IIS/Log stay available. Test operational modes solely on a separate authorized fixture. |
+
+Keep elapsed and child observation data for at least three repeats per
+performance case; report samples and median without subtracting overlapping
+child timings. Source-level verification is not a timing or runtime result.

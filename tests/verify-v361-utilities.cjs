@@ -43,3 +43,7 @@ assert(sqlBackup.includes('COPY_ONLY, CHECKSUM, NOINIT')&&sqlBackup.includes('RE
 assert(archive.includes('zip.Entries.Count != 2')&&archive.includes('CopyAndHashAsync')&&archive.includes('MaxMediaBytes')&&archive.includes('ZIP database SHA-256 verification failed'));
 assert(sqlBackup.includes('RequireRestoreDestinationsAsync')&&sqlBackup.includes('MOVE ')&&sqlBackup.includes('RECOVERY, STATS=5')&&!sqlBackup.includes('WITH REPLACE')&&sqlBackup.includes('Restored physical file inventory differs'));
 assert(sqlBackup.includes('Database changed before backup')&&sqlBackup.includes('No automatic DROP or retry')&&sqlBackup.includes('Directory.Delete(root, recursive: false)'));
+
+assert(sqlBackup.includes('media.BindingId != before.Guid')&&sqlBackup.includes('stamp.FamilyGuid != plan.Media.FamilyGuid')&&sqlBackup.includes('EncryptorThumbprint'));
+assert(sql.includes('DataGridView automatically selects its first row')&&sqlBackup.includes('RetainForReview')&&sqlBackup.includes('prepared.CleanupWarning'));
+assert(archive.includes('InspectArchiveAsync')&&archive.includes('FileAttributes.ReparsePoint | FileAttributes.Directory'));

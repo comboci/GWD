@@ -95,6 +95,11 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
             RefreshState();
         };
         _inspect.Click += async (_, _) => await InspectAsync();
+        _databases.CellClick += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && _databases.Rows[e.RowIndex].Tag is SqlUtilityDatabase db && db.Accessible)
+                SelectDatabase(db.Name);
+        };
         _databases.SelectionChanged += (_, _) => RefreshState();
         _backup.Click += async (_, _) => await BackupSelectedAsync();
         _verifyBackup.Click += async (_, _) => await VerifyBackupFileAsync();
@@ -333,9 +338,12 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
 
     private SqlUtilityDatabase? SelectedBackupDatabase()
     {
-        if (_databases.SelectedRows.Count == 1 && _databases.SelectedRows[0].Tag is SqlUtilityDatabase row) return row;
-        if (_databases.SelectedRows.Count > 1) return null;
-        return _inventory?.Databases.SingleOrDefault(x => x.Name == _database.SelectedItem as string);
+        // One explicit catalog selection shared by tree, combo and row click.
+        // DataGridView automatically selects its first row on initial render;
+        // that is not operator approval to back up that database.
+        return _database.SelectedItem is string name
+            ? _inventory?.Databases.SingleOrDefault(x => x.Name == name)
+            : null;
     }
 
     private IProgress<string> BackupProgress() => new Progress<string>(message =>
@@ -410,10 +418,13 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
                 result = await Task.Run(() => SqlUtilityEngine.VerifyBackupAsync(spec, server, file, directory, progress, token), token);
             }, ct, false);
             if (result is null || ClosingOrDisposed) return;
-            SetStatus("SQL RESTORE VERIFYONLY with CHECKSUM succeeded.", GwdUi.Feedback.Success);
+            SetStatus(result.CleanupWarning is null ? "SQL RESTORE VERIFYONLY with CHECKSUM succeeded." :
+                "Backup verified; temporary cleanup needs attention.", result.CleanupWarning is null ? GwdUi.Feedback.Success : GwdUi.Feedback.Warning);
+            if (result.CleanupWarning is not null) _runner.Report("[SQL UTILITY] " + result.CleanupWarning);
             MessageBox.Show(this, $"Database: {result.Database}\r\nSource server: {result.SourceServer}\r\nBackup set: {result.BackupSetId}\r\n" +
                 $"Finished: {result.Finished:yyyy-MM-dd HH:mm:ss}\r\nFiles: {result.FileCount}\r\nSHA-256: {result.Sha256}\r\n\r\n" +
-                "Media verification succeeded. This does not prove a successful real restore or logical DBCC CHECKDB.",
+                "Media verification succeeded. This does not prove a successful real restore or logical DBCC CHECKDB." +
+                (result.CleanupWarning is null ? "" : "\r\n" + result.CleanupWarning),
                 "Verified backup media", MessageBoxButtons.OK, MessageBoxIcon.Information);
         });
     }
@@ -456,6 +467,7 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
         var directory = PickSqlDirectory("Destination directory for new data/log files"); if (directory is null) return;
         var progress = BackupProgress();
         bool restored = false;
+        string? cleanupWarning = null;
         var completed = await WorkAsync(async ct =>
         {
             // Hold the common mutation gate and verified source-file handle
@@ -463,18 +475,32 @@ internal sealed class IndependentSqlUtilityForm : UtilityWorkspaceForm
             await _mutate(async token =>
             {
                 using var plan = await Task.Run(() => SqlUtilityEngine.PrepareRestoreAsync(spec, server, file, database, directory, progress, token), token);
-                if (ClosingOrDisposed || !ConfirmRestorePreview(server.Name, plan)) return;
-                _runner.Report("[SQL UTILITY] Confirmed restore as new: " + server.Name + " / " + database);
-                await Task.Run(() => SqlUtilityEngine.RestoreNewAsync(spec, server, plan, progress, token), token);
-                restored = true;
+                try
+                {
+                    if (ClosingOrDisposed || !ConfirmRestorePreview(server.Name, plan)) return;
+                    _runner.Report("[SQL UTILITY] Confirmed restore as new: " + server.Name + " / " + database);
+                    await Task.Run(() => SqlUtilityEngine.RestoreNewAsync(spec, server, plan, progress, token), token);
+                    restored = true;
+                }
+                finally
+                {
+                    plan.Dispose();
+                    cleanupWarning = plan.Input.CleanupWarning;
+                    if (cleanupWarning is not null) _runner.Report("[SQL UTILITY] " + cleanupWarning);
+                }
             }, ct, false);
             if (restored)
             {
                 _runner.Report("[SQL UTILITY] Restored new database and physical file inventory verified: " + database);
-                SetStatus("Restore verified: database ONLINE and approved file paths match.", GwdUi.Feedback.Success);
-                if (!ClosingOrDisposed) MessageBox.Show(this, "Database restored and verified ONLINE:\r\n" + database,
+                SetStatus(cleanupWarning is null ? "Restore verified: database ONLINE and approved file paths match." :
+                    "Restore verified; temporary cleanup needs attention.", cleanupWarning is null ? GwdUi.Feedback.Success : GwdUi.Feedback.Warning);
+                if (!ClosingOrDisposed) MessageBox.Show(this, "Database restored and verified ONLINE:\r\n" + database +
+                    (cleanupWarning is null ? "" : "\r\n" + cleanupWarning),
                     "SQL restore", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
+            else if (!ClosingOrDisposed)
+                SetStatus(cleanupWarning is null ? "Restore cancelled before native SQL restore." : cleanupWarning,
+                    cleanupWarning is null ? GwdUi.Feedback.Info : GwdUi.Feedback.Warning);
         }, cancellable: false);
         if (completed && restored && !ClosingOrDisposed)
         {

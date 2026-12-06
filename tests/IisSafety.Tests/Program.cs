@@ -304,4 +304,50 @@ foreach (var kind in new[] { "site", "apppool" })
         Check(rejected, "SSL unknown, incomplete, duplicate, or CCS layout fails closed");
     }
 }
+{
+    // Pure in-memory archive fixtures: never touch SQL, IIS or user files.
+    var payload = System.Text.Encoding.UTF8.GetBytes("synthetic backup media");
+    var manifest = new SqlUtilityBackupArchive.Manifest(1, "Sample", "LocalInstance", Guid.NewGuid(), payload.Length,
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)), DateTimeOffset.UtcNow);
+    using var media = new MemoryStream(payload);
+    using var archive = new MemoryStream();
+    await SqlUtilityBackupArchive.WriteAsync(media, archive, manifest, default);
+    archive.Position = 0;
+    Check(await SqlUtilityBackupArchive.InspectAsync(archive, default) == manifest, "ZIP bounded manifest inspection round trips");
+    archive.Position = 0;
+    using var extracted = new MemoryStream();
+    Check(await SqlUtilityBackupArchive.ReadAsync(archive, extracted, default) == manifest &&
+        extracted.ToArray().SequenceEqual(payload), "ZIP verification and literal extraction preserve media bytes");
+
+    MemoryStream Fixture(SqlUtilityBackupArchive.Manifest meta, string mediaName = "database.bak", bool extra = false, bool link = false)
+    {
+        var stream = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var data = zip.CreateEntry(mediaName);
+            if (link) data.ExternalAttributes = unchecked((int)0xA0000000);
+            using (var output = data.Open()) output.Write(payload);
+            using (var metadata = zip.CreateEntry("manifest.json").Open())
+                System.Text.Json.JsonSerializer.Serialize(metadata, meta);
+            if (extra) zip.CreateEntry("extra.txt");
+        }
+        stream.Position = 0;
+        return stream;
+    }
+    foreach (var invalid in new[] {
+        Fixture(manifest with { Sha256 = new string('0', 64) }),
+        Fixture(manifest with { Length = payload.Length + 1 }),
+        Fixture(manifest with { Length = SqlUtilityBackupArchive.MaxMediaBytes + 1 }),
+        Fixture(manifest, "../database.bak"), Fixture(manifest, extra: true), Fixture(manifest, link: true)
+    })
+    {
+        using (invalid)
+        {
+            var rejected = false;
+            try { await SqlUtilityBackupArchive.ReadAsync(invalid, null, default); }
+            catch (InvalidDataException) { rejected = true; }
+            Check(rejected, "SQL ZIP rejects wrong hash/size, unsafe entries or links");
+        }
+    }
+}
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

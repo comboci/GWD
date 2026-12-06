@@ -45,14 +45,13 @@ internal static class SqlUtilityBackupArchive
         return Convert.ToHexString(sha.GetHashAndReset());
     }
 
-    internal static async Task<Manifest> ReadAsync(Stream zipStream, Stream? extracted, CancellationToken ct)
+    private static async Task<Manifest> InspectArchiveAsync(ZipArchive zip, CancellationToken ct)
     {
-        using var zip = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
         // No arbitrary extraction: exactly these two literal, regular files.
         if (zip.Entries.Count != 2 || zip.Entries.Count(x => x.FullName == "database.bak") != 1 ||
             zip.Entries.Count(x => x.FullName == "manifest.json") != 1 ||
             zip.Entries.Any(e => ((e.ExternalAttributes >> 16) & 0xF000) == 0xA000 ||
-                ((FileAttributes)e.ExternalAttributes & FileAttributes.ReparsePoint) != 0))
+                ((FileAttributes)e.ExternalAttributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0))
             throw new InvalidDataException("Archive must contain exactly database.bak and manifest.json; links or additional entries are not supported.");
         var metadata = zip.GetEntry("manifest.json")!;
         if (metadata.Length is <= 0 or > MaxManifestBytes) throw new InvalidDataException("Manifest exceeds the read limit.");
@@ -73,7 +72,20 @@ internal static class SqlUtilityBackupArchive
         RequireManifest(manifest);
         var media = zip.GetEntry("database.bak")!;
         if (media.Length != manifest.Length) throw new InvalidDataException("ZIP media length differs from manifest.");
-        await using var input = media.Open();
+        return manifest;
+    }
+
+    internal static async Task<Manifest> InspectAsync(Stream zipStream, CancellationToken ct)
+    {
+        using var zip = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
+        return await InspectArchiveAsync(zip, ct);
+    }
+
+    internal static async Task<Manifest> ReadAsync(Stream zipStream, Stream? extracted, CancellationToken ct)
+    {
+        using var zip = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
+        var manifest = await InspectArchiveAsync(zip, ct);
+        await using var input = zip.GetEntry("database.bak")!.Open();
         var digest = await CopyAndHashAsync(input, extracted, manifest.Length, ct);
         if (!digest.Equals(manifest.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("ZIP database SHA-256 verification failed.");

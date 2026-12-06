@@ -8,14 +8,14 @@ namespace GenericWeb.DeploymentManager.Services;
 
 internal static partial class SqlUtilityEngine
 {
-    private sealed record CatalogStamp(int Id, DateTime Created, Guid Guid, string State, bool Snapshot);
-    internal sealed record BackupMedia(string Database, string SourceServer, Guid BackupSetId, DateTime Finished,
-        bool CopyOnly, BackupMediaFile[] Files);
+    private sealed record CatalogStamp(int Id, DateTime Created, Guid Guid, Guid FamilyGuid, string State, bool Snapshot);
+    internal sealed record BackupMedia(string Database, string SourceServer, Guid BackupSetId, Guid BindingId, Guid FamilyGuid,
+        DateTime Finished, bool CopyOnly, BackupMediaFile[] Files);
     internal sealed record BackupMediaFile(long Id, string LogicalName, string OriginalPath, string Kind, long Bytes);
     internal sealed record RestoreFile(BackupMediaFile Source, string Destination);
     internal sealed record BackupReceipt(string Path, string Database, Guid BackupSetId, long Bytes, string Sha256, string? CleanupWarning);
     internal sealed record MediaVerification(string Database, string SourceServer, Guid BackupSetId, DateTime Finished,
-        int FileCount, string Sha256);
+        int FileCount, string Sha256, string? CleanupWarning);
 
     // Utility file operations are local only. A typed local alias alone is
     // insufficient: confirm the actual connected instance and physical host.
@@ -49,7 +49,7 @@ CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS'));
         await using var cmd = connection.CreateCommand();
         cmd.CommandTimeout = 15;
         cmd.CommandText = """
-SELECT d.database_id,d.create_date,r.database_guid,d.state_desc,
+SELECT d.database_id,d.create_date,r.database_guid,r.family_guid,d.state_desc,
 CASE WHEN d.source_database_id IS NULL THEN CAST(0 AS bit) ELSE CAST(1 AS bit) END
 FROM sys.databases d LEFT JOIN sys.database_recovery_status r ON d.database_id=r.database_id
 WHERE d.name=@db;
@@ -57,14 +57,15 @@ WHERE d.name=@db;
         cmd.Parameters.Add("@db", SqlDbType.NVarChar, 128).Value = database;
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return null;
-        return new(reader.GetInt32(0), reader.GetDateTime(1), reader.IsDBNull(2) ? Guid.Empty : reader.GetGuid(2), reader.GetString(3), reader.GetBoolean(4));
+        return new(reader.GetInt32(0), reader.GetDateTime(1), reader.IsDBNull(2) ? Guid.Empty : reader.GetGuid(2),
+            reader.IsDBNull(3) ? Guid.Empty : reader.GetGuid(3), reader.GetString(4), reader.GetBoolean(5));
     }
 
     private static async Task<CatalogStamp> RequireBackupCatalogAsync(SqlConnection connection, SqlUtilityDatabase selected, CancellationToken ct)
     {
         var stamp = await CatalogAsync(connection, selected.Name, ct);
         if (selected.Id <= 4 || stamp is null || stamp.Id != selected.Id || stamp.Created != selected.Created ||
-            stamp.Guid == Guid.Empty || stamp.State != "ONLINE" || stamp.Snapshot)
+            stamp.Guid == Guid.Empty || stamp.FamilyGuid == Guid.Empty || stamp.State != "ONLINE" || stamp.Snapshot)
             throw new IOException("Selected user database identity, online state or recovery GUID changed. Refresh database inventory.");
         return stamp;
     }
@@ -160,7 +161,7 @@ WHERE d.name=@db;
         }
 
         string database, sourceServer;
-        Guid id;
+        Guid id, bindingId, familyGuid;
         DateTime finished;
         bool copyOnly;
         await using (var header = MediaCommand(connection, "RESTORE HEADERONLY FROM DISK=@media;", path))
@@ -169,14 +170,18 @@ WHERE d.name=@db;
             if (!await reader.ReadAsync(ct) || Convert.ToInt32(reader["Position"], CultureInfo.InvariantCulture) != 1 ||
                 Convert.ToInt32(reader["BackupType"], CultureInfo.InvariantCulture) != 1 ||
                 reader["HasBackupChecksums"] is not true || reader["IsDamaged"] is not false ||
-                reader["IsSnapshot"] is not false ||
+                reader["IsSnapshot"] is not false || reader["EncryptorThumbprint"] is not DBNull ||
+                reader["BindingID"] is not Guid binding || binding == Guid.Empty ||
+                reader["FamilyGUID"] is not Guid family || family == Guid.Empty ||
                 reader["BackupSetGUID"] is not Guid guid || guid == Guid.Empty ||
                 reader["BackupFinishDate"] is not DateTime end)
                 throw new IOException("Media must contain one completed, undamaged full SQL backup with checksums.");
             database = Convert.ToString(reader["DatabaseName"], CultureInfo.InvariantCulture) ?? "";
             sourceServer = Convert.ToString(reader["ServerName"], CultureInfo.InvariantCulture) ?? "";
-            id = guid; finished = end; copyOnly = reader["IsCopyOnly"] is true;
-            if (string.IsNullOrWhiteSpace(database) || string.IsNullOrWhiteSpace(sourceServer) || await reader.ReadAsync(ct))
+            id = guid; bindingId = binding; familyGuid = family; finished = end; copyOnly = reader["IsCopyOnly"] is true;
+            if (string.IsNullOrWhiteSpace(database) || string.IsNullOrWhiteSpace(sourceServer) ||
+                new[] { "master", "model", "msdb", "tempdb", "distribution" }.Contains(database, StringComparer.OrdinalIgnoreCase) ||
+                await reader.ReadAsync(ct))
                 throw new IOException("Multiple or incomplete backup sets are not supported.");
         }
 
@@ -202,7 +207,7 @@ WHERE d.name=@db;
             files.Select(x => x.Id).Distinct().Count() != files.Count ||
             files.Select(x => x.LogicalName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Count)
             throw new IOException("SQL media file identities are ambiguous.");
-        return new(database, sourceServer, id, finished, copyOnly, files.OrderBy(x => x.Id).ToArray());
+        return new(database, sourceServer, id, bindingId, familyGuid, finished, copyOnly, files.OrderBy(x => x.Id).ToArray());
     }
 
     private static string Literal(string value) => "N'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
@@ -257,6 +262,7 @@ WHERE d.name=@db;
             {
                 media = await ReadMediaAsync(connection, bak, ct);
                 if (media.Database != selected.Name || !media.CopyOnly ||
+                    media.BindingId != before.Guid || media.FamilyGuid != before.FamilyGuid ||
                     !media.SourceServer.Equals(server.Name, StringComparison.OrdinalIgnoreCase) ||
                     await RequireBackupCatalogAsync(connection, selected, ct) != before)
                     throw new IOException("Backup identity does not match the confirmed database and instance.");
@@ -276,8 +282,12 @@ WHERE d.name=@db;
             }
 
             var staged = Path.GetExtension(output).Equals(".zip", StringComparison.OrdinalIgnoreCase) ? zip : bak;
-            string stagedHash;
-            await using (var stream = OpenMediaRead(staged)) stagedHash = await MediaHashAsync(stream, ct);
+            var stagedHash = nativeHash;
+            if (staged == zip)
+            {
+                await using var stream = OpenMediaRead(staged);
+                stagedHash = await MediaHashAsync(stream, ct);
+            }
             ct.ThrowIfCancellationRequested();
             RequireAbsentPath(output);
             File.Move(staged, output, overwrite: false);
@@ -288,8 +298,8 @@ WHERE d.name=@db;
                 size = final.Length;
                 if (await MediaHashAsync(final, CancellationToken.None) != stagedHash)
                     throw new IOException("Final backup artifact hash differs from the verified staged media.");
-                if (staged == zip && (await SqlUtilityBackupArchive.ReadAsync(final, null, CancellationToken.None)).Sha256 != nativeHash)
-                    throw new IOException("Final ZIP content differs from the verified SQL backup.");
+                // The verified staged ZIP and final artifact have identical bytes;
+                // do not decompress and hash the same archive a second time.
             }
             var warning = CleanupWorkspace(workspace, "database.bak", "archive.zip");
             return new(output, selected.Name, media.BackupSetId, size, stagedHash, warning);
@@ -310,13 +320,19 @@ WHERE d.name=@db;
         internal readonly string Digest;
         internal readonly SqlUtilityBackupArchive.Manifest? Manifest;
         private readonly string? _workspace;
+        private bool _disposed, _retain;
         internal string? CleanupWarning { get; private set; }
+        internal void RetainForReview() => _retain = true;
         internal PreparedMedia(string path, FileStream guard, string digest, SqlUtilityBackupArchive.Manifest? manifest, string? workspace)
         { Path = path; Guard = guard; Digest = digest; Manifest = manifest; _workspace = workspace; }
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
             Guard.Dispose();
-            if (_workspace is not null) CleanupWarning = CleanupWorkspace(_workspace, "database.bak");
+            if (_workspace is not null)
+                CleanupWarning = _retain ? "Extracted SQL backup retained for recovery review: " + _workspace
+                    : CleanupWorkspace(_workspace, "database.bak");
         }
     }
 
@@ -338,9 +354,9 @@ WHERE d.name=@db;
         {
             await using var archive = OpenMediaRead(source);
             SqlUtilityBackupArchive.Manifest manifest;
-            // Validate the archive before extraction; do not allow an unbounded
-            // expansion or paths supplied by the ZIP.
-            manifest = await SqlUtilityBackupArchive.ReadAsync(archive, null, ct);
+            // Inspect the bounded manifest/entry lengths before checking disk
+            // space. Verify decompressed bytes while extracting, not twice.
+            manifest = await SqlUtilityBackupArchive.InspectAsync(archive, ct);
             if (new DriveInfo(Path.GetPathRoot(workspace)!).AvailableFreeSpace < manifest.Length + 128L * 1024 * 1024)
                 throw new IOException("Insufficient local disk space to extract the verified backup.");
             archive.Position = 0;
@@ -358,10 +374,11 @@ WHERE d.name=@db;
             retained = null;
             return result;
         }
-        catch
+        catch (Exception ex)
         {
             retained?.Dispose();
-            _ = CleanupWorkspace(workspace, "database.bak");
+            var warning = CleanupWorkspace(workspace, "database.bak");
+            if (warning is not null) throw new IOException(warning, ex);
             throw;
         }
     }
@@ -380,11 +397,21 @@ WHERE d.name=@db;
         await using var connection = await OpenLocalAdminAsync(spec, server, ct);
         progress.Report("Opening and hashing backup media.");
         using var prepared = await PrepareMediaAsync(input, extractionDirectory, ct);
-        var media = await ReadMediaAsync(connection, prepared.Path, ct);
-        RequireManifestMatches(prepared, media);
-        progress.Report("Running SQL RESTORE VERIFYONLY WITH CHECKSUM.");
-        await VerifyMediaAsync(connection, prepared.Path, [], ct);
-        return new(media.Database, media.SourceServer, media.BackupSetId, media.Finished, media.Files.Length, prepared.Digest);
+        try
+        {
+            var media = await ReadMediaAsync(connection, prepared.Path, ct);
+            RequireManifestMatches(prepared, media);
+            progress.Report("Running SQL RESTORE VERIFYONLY WITH CHECKSUM.");
+            await VerifyMediaAsync(connection, prepared.Path, [], ct);
+            prepared.Dispose();
+            return new(media.Database, media.SourceServer, media.BackupSetId, media.Finished, media.Files.Length, prepared.Digest, prepared.CleanupWarning);
+        }
+        catch (Exception ex)
+        {
+            prepared.Dispose();
+            if (prepared.CleanupWarning is not null) throw new IOException(prepared.CleanupWarning, ex);
+            throw;
+        }
     }
 
     internal sealed class PreparedRestore : IDisposable
@@ -462,7 +489,12 @@ WHERE d.name=@db;
             await VerifyMediaAsync(connection, prepared.Path, files, ct);
             return new(prepared, media, database, root, files);
         }
-        catch { prepared.Dispose(); throw; }
+        catch (Exception ex)
+        {
+            prepared.Dispose();
+            if (prepared.CleanupWarning is not null) throw new IOException(prepared.CleanupWarning, ex);
+            throw;
+        }
     }
 
     internal static async Task RestoreNewAsync(SqlUtilityConnectionSpec spec, SqlUtilityServer server, PreparedRestore plan,
@@ -471,8 +503,10 @@ WHERE d.name=@db;
         await using var connection = await OpenLocalAdminAsync(spec, server, ct);
         var media = await ReadMediaAsync(connection, plan.Input.Path, ct);
         RequireManifestMatches(plan.Input, media);
-        if (media.BackupSetId != plan.Media.BackupSetId || media.Database != plan.Media.Database ||
-            media.SourceServer != plan.Media.SourceServer || !media.Files.SequenceEqual(plan.Media.Files) ||
+        if (media.BackupSetId != plan.Media.BackupSetId || media.BindingId != plan.Media.BindingId ||
+            media.FamilyGuid != plan.Media.FamilyGuid || media.Database != plan.Media.Database ||
+            media.SourceServer != plan.Media.SourceServer || media.Finished != plan.Media.Finished ||
+            media.CopyOnly != plan.Media.CopyOnly || !media.Files.SequenceEqual(plan.Media.Files) ||
             await MediaHashAsync(plan.Input.Guard, ct) != plan.Input.Digest)
             throw new IOException("Restore media changed after approval.");
         await RequireRestoreDestinationsAsync(connection, plan.Database, plan.Directory, plan.Files, ct);
@@ -488,8 +522,9 @@ WHERE d.name=@db;
                 await ExecuteWithProgressAsync(connection, command, progress, CancellationToken.None);
             await using var verified = await OpenLocalAdminAsync(spec, server, CancellationToken.None);
             var stamp = await CatalogAsync(verified, plan.Database, CancellationToken.None);
-            if (stamp is null || stamp.Id <= 4 || stamp.State != "ONLINE" || stamp.Snapshot)
-                throw new IOException("Restored database did not verify ONLINE.");
+            if (stamp is null || stamp.Id <= 4 || stamp.State != "ONLINE" || stamp.Snapshot ||
+                stamp.Guid == Guid.Empty || stamp.FamilyGuid != plan.Media.FamilyGuid)
+                throw new IOException("Restored database did not verify ONLINE with the approved database family identity.");
             await using var read = verified.CreateCommand();
             read.CommandTimeout = 20;
             read.CommandText = "SELECT name,type_desc,physical_name FROM sys.master_files WHERE database_id=@id;";
@@ -505,6 +540,7 @@ WHERE d.name=@db;
         }
         catch (Exception ex)
         {
+            plan.Input.RetainForReview();
             throw new IOException("Restore did not verify; a partially restored database/files may remain. Inspect " + plan.Database +
                 " and the approved physical paths. No automatic DROP or retry was performed. " + SecretRedactor.Redact(ex.Message), ex);
         }

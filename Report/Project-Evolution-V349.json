@@ -147,8 +147,10 @@
     {
       "id": "PUB-AUD-03",
       "title": "تشخیص نسخه ابزارهای پروژه",
-      "status": "OPEN",
-      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
+      "notes": "Reads global.json, literal framework and SpaRoot, package and lock metadata; SDK resolver and exact Node/npm declarations checked without installation. Dynamic/range constraints remain owned by tools. Compared against Office 0f93d2d; not executed on Windows.",
+      "runtime": "NOT_RUN"
     },
     {
       "id": "PUB-AUD-04",

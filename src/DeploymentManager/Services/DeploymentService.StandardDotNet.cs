@@ -142,6 +142,8 @@ public sealed partial class DeploymentService
                     throw new IOException("Standard Publish requires an empty output folder.");
             }
 
+            if (publishOnly) await CheckPublishToolchainAsync(dotnet, root, project, ct);
+
             // Only Fast's already leased, private operation scratch may
             // redirect SDK native artifacts. Publish payload stays in a
             // separate sibling so compiler caches are never copied to IIS.

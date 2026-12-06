@@ -18,6 +18,11 @@ public sealed partial class DeploymentService
         ct.ThrowIfCancellationRequested();
         var output = DeploymentPathSafety.RequireExclusiveLocalTarget(destination);
         RequireSeparateStandardOutput(selected, output);
+        var name = Path.GetFileName(output);
+        if (name.EndsWith(".gwd-stage", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".gwd-previous", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".gwd-publish.lock", StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Choose a destination outside the reserved Publish Only recovery names.");
         var staging = DeploymentPathSafety.RequireExclusiveLocalTarget(output + ".gwd-stage");
         var previous = DeploymentPathSafety.RequireExclusiveLocalTarget(output + ".gwd-previous");
         foreach (var path in new[] { output, staging, previous })
@@ -35,14 +40,24 @@ public sealed partial class DeploymentService
         if (ExistsPublishPath(output) && !Directory.Exists(output))
             throw new IOException("The selected output is not a directory.");
         using var sourceLease = AcquireDirectCheckoutLease(selected);
+        var interruptionMarker = DeploymentPathSafety.Normalize(sourceLease.Name + ".publish-recovery");
+        if (ExistsPublishPath(interruptionMarker))
+            throw Recovery("The checkout has an unresolved earlier Publish Only run: " + interruptionMarker);
         var project = DeploymentPathSafety.Normalize(selected.ApiProjectPath);
         var prior = Directory.Exists(output) ? VerifyPublishOwner(output, output, project, ct) : null;
 
+        var markerCreated = false;
         var stageCreated = false;
         var movedPrevious = false;
         var activated = false;
         try
         {
+            using (var marker = new FileStream(interruptionMarker, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                markerCreated = true;
+                JsonSerializer.Serialize(marker, new { project, output, staging, previous, startedUtc = DateTimeOffset.UtcNow });
+                marker.Flush(flushToDisk: true);
+            }
             Directory.CreateDirectory(staging);
             stageCreated = true;
             var result = await RunStandardDotNetAsync(selected, staging, options, ct, checkoutLeaseHeld: true, publishOnly: true);
@@ -74,10 +89,14 @@ public sealed partial class DeploymentService
                     throw Recovery("The new output is present, but the prior output changed. It was preserved.");
                 DeleteStandardPublishDirectory(previous);
             }
+            File.Delete(interruptionMarker);
             return result with { PublishPath = output };
         }
         catch (Exception ex)
         {
+            if (ex is PublishRecoveryRequiredException && !activated && !movedPrevious)
+                throw Recovery("SDK completion is uncertain. Staging and checkout recovery marker were preserved: " +
+                    interruptionMarker, ex);
             if (activated) throw Recovery("The new output is present. Previous output or cleanup needs review.", ex);
             if (movedPrevious)
             {
@@ -95,6 +114,15 @@ public sealed partial class DeploymentService
                 {
                     throw Recovery("Prior output was preserved, but staging cleanup needs review.",
                         new AggregateException(ex, cleanupError));
+                }
+            }
+            if (markerCreated)
+            {
+                try { File.Delete(interruptionMarker); }
+                catch (Exception markerError)
+                {
+                    throw Recovery("The checkout recovery marker could not be removed.",
+                        new AggregateException(ex, markerError));
                 }
             }
             throw;

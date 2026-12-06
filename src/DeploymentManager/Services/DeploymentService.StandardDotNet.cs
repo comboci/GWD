@@ -216,8 +216,18 @@ public sealed partial class DeploymentService
                     ["NoRestore"] = null, ["GwdIncrementalBuild"] = null
                 }
                 : operationTrace is null ? null : new Dictionary<string, string?> { ["GwdFrontendPrepared"] = null };
-            var result = await trace.MeasureAsync(operation, () => _runner.RunAsync(dotnet, arguments, root, ct,
-                environment: invocationEnvironment));
+            CommandResult result;
+            try
+            {
+                result = await trace.MeasureAsync(operation, () => _runner.RunAsync(dotnet, arguments, root, ct,
+                    timeout: publishOnly ? TimeSpan.FromMinutes(30) : null, environment: invocationEnvironment));
+            }
+            catch (Exception ex) when (publishOnly)
+            {
+                // A failed wait or best-effort process-tree kill cannot prove
+                // detached tool children have stopped writing this checkout.
+                throw new PublishRecoveryRequiredException("SDK process completion could not be established.", ex);
+            }
             ct.ThrowIfCancellationRequested();
             if (result.ExitCode != 0) throw new StandardDotNetCommandException(operation, result.ExitCode);
 

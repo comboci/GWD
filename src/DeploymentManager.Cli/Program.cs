@@ -37,7 +37,7 @@ internal static class CliApplication
                 return 0;
             }
             AppContext.SetSwitch("Switch.Microsoft.Data.SqlClient.UseManagedNetworkingOnWindows", true);
-            if (parsed.Has("performance-baseline") && parsed.Command is ("compile" or "publish-folder" or "direct-publish" or "prepared-copy" or "publish" or "deploy") && !parsed.Has("dry-run"))
+            if (parsed.Has("performance-baseline") && parsed.Command is ("compile" or "publish-only" or "publish-folder" or "direct-publish" or "prepared-copy" or "publish" or "deploy") && !parsed.Has("dry-run"))
             {
                 baseline = OperationPerformanceBaseline.Begin("CLI " + parsed.Command);
                 baseline.MarkPhase("Profile loading / validation");
@@ -60,7 +60,7 @@ internal static class CliApplication
             finally { baseline.Dispose(); }
         }
         var json = JsonSerializer.Serialize(result, JsonOptions);
-        if (!(parsed?.Command == "backups" && parsed.Subcommand == "plan") && !string.IsNullOrWhiteSpace(parsed?.Get("result-file")))
+        if (parsed?.Command != "publish-only" && !(parsed?.Command == "backups" && parsed.Subcommand == "plan") && !string.IsNullOrWhiteSpace(parsed?.Get("result-file")))
         {
             var file = Path.GetFullPath(parsed.Get("result-file")!);
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -205,15 +205,20 @@ internal static class CliApplication
         OperationPerformanceBaseline.Current?.MarkPhase("Standard artifact production");
         var publish = args.Command != "compile";
         var publishOnly = args.Command == "publish-only";
+        if (publishOnly && args.Has("result-file"))
+            throw new CliFailure(2, "Publish Only writes its result to stdout; --result-file is not allowed.");
         if (publishOnly && !explicitSource)
             throw new CliFailure(2, "Publish Only requires explicit --source and --startup-project paths.");
         var destination = Value("destination");
         if (publish && destination is null) throw new CliFailure(2, "Publish Folder requires --destination NEW_ABSOLUTE_FOLDER.");
         if (!publish && destination is not null) throw new CliFailure(2, "Compile Only does not accept a publish destination.");
+        using var request = new CancellationTokenSource();
+        ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; request.Cancel(); };
+        if (publishOnly) Console.CancelKeyPress += cancel;
         try
         {
             var result = publishOnly
-                ? await deployment.PublishOnlyAsync(profile, destination!, options)
+                ? await deployment.PublishOnlyAsync(profile, destination!, options, request.Token)
                 : publish ? await deployment.PublishStandardDotNetAsync(profile, destination!, options)
                 : await deployment.CompileStandardDotNetAsync(profile, options);
             return CliResult.Ok(args.Command, profile.ApplicationName, new()
@@ -230,6 +235,18 @@ internal static class CliApplication
         {
             // Preserve the actual compiler exit code; no hidden retry or Full promotion.
             return CliResult.Fail(args.Command, profile.ApplicationName, Redact(ex.Message), ex.ExitCode);
+        }
+        catch (PublishRecoveryRequiredException ex) when (publishOnly)
+        {
+            return CliResult.Fail(args.Command, profile.ApplicationName, Redact(ex.Message), 3);
+        }
+        catch (OperationCanceledException) when (publishOnly && request.IsCancellationRequested)
+        {
+            return CliResult.Fail(args.Command, profile.ApplicationName, "CANCELLED", 130);
+        }
+        finally
+        {
+            if (publishOnly) Console.CancelKeyPress -= cancel;
         }
     }
 

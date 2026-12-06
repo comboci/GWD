@@ -179,8 +179,10 @@
     {
       "id": "PUB-AUD-07",
       "title": "لغو و بازیابی",
-      "status": "OPEN",
-      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
+      "notes": "Cancellation and bounded SDK wait, CLI Ctrl+C, source interruption marker, failure rollback, and explicit recovery status with conservative staging retention. Windows child termination and crash behavior NOT_RUN.",
+      "runtime": "NOT_RUN"
     },
     {
       "id": "PUB-AUD-08",

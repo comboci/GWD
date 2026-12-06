@@ -26,3 +26,14 @@ Use trusted source and a private staging/output parent. The receipt is local
 ownership/snapshot evidence, not a cryptographic signature against a user who
 can rewrite both the payload and receipt. Do not edit outputs or recovery
 directories during publication.
+
+## Interrupted publication
+
+Cancel/Esc and CLI Ctrl+C request cancellation. The SDK invocation has a
+30-minute bound. Process-tree termination is best-effort. If completion cannot
+be established, GWD returns RECOVERY_REQUIRED and leaves the checkout marker,
+staging and last good output intact. Do not retry on that checkout until a
+qualified operator confirms all children exited and inspects the paths listed
+in the result. If the final path is missing and a previous folder remains,
+inspect its ownership receipt and restore it before discarding staging.
+No automated restart or recovery deletes a folder from an earlier process.

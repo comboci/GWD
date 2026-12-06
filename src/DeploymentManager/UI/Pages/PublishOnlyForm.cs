@@ -63,6 +63,7 @@ internal sealed class PublishOnlyForm : Form
         Controls.Add(layout);
         AcceptButton = _publish;
         CancelButton = _cancel;
+        _cancel.DialogResult = DialogResult.None;
         _publish.Click += async (_, _) => await PublishAsync();
         _cancel.Click += (_, _) => { if (_active is { } active) active.Cancel(); else Close(); };
         _open.Click += (_, _) =>
@@ -143,6 +144,7 @@ internal sealed class PublishOnlyForm : Form
             _status.Text = "SUCCESS: " + _publishedPath;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { _status.Text = "CANCELLED"; }
+        catch (PublishRecoveryRequiredException ex) { _status.Text = SecretRedactor.Redact(ex.Message); }
         catch (Exception ex) { _status.Text = "FAILED: " + SecretRedactor.Redact(ex.Message); }
         finally
         {

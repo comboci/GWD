@@ -21,6 +21,7 @@ internal sealed class IndependentLogUtilityForm : Form
     private long _offset;
     private int _generation;
     private bool _reading, _exporting, _readRequested;
+    internal bool HasPendingExport => _exporting;
     private sealed record Choice(string Name, string? Path) { public override string ToString() => Name; }
 
     internal IndependentLogUtilityForm(string directory, Func<string> activePath)

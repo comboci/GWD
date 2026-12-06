@@ -100,8 +100,11 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         _inspect.Click += async (_, _) => await InspectAsync();
         _databases.CellClick += (_, e) =>
         {
-            if (e.RowIndex >= 0 && _databases.Rows[e.RowIndex].Tag is SqlUtilityDatabase db && db.Accessible)
-                SelectDatabase(db.Name);
+            if (e.RowIndex >= 0 && _databases.Rows[e.RowIndex].Tag is SqlUtilityDatabase db)
+            {
+                if (db.Accessible) SelectDatabase(db.Name);
+                else _database.SelectedIndex = -1;
+            }
         };
         _databases.SelectionChanged += (_, _) => RefreshState();
         _backup.Click += async (_, _) => await BackupSelectedAsync();
@@ -118,7 +121,11 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         };
         _tree.AfterSelect += (_, e) =>
         {
-            if (e.Node.Tag is SqlUtilityDatabase db && db.Accessible) SelectDatabase(db.Name);
+            if (e.Node.Tag is SqlUtilityDatabase db)
+            {
+                if (db.Accessible) SelectDatabase(db.Name);
+                else _database.SelectedIndex = -1;
+            }
             else if (e.Node.Tag is ObjectTarget target) SelectDatabase(target.Database);
             RefreshState();
         };
@@ -207,31 +214,46 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
             SetStatus("Connecting to the selected instance using only the selected authentication.", GwdUi.Feedback.Loading);
             var inventory = await Task.Run(() => SqlUtilityEngine.InventoryAsync(spec, ct), ct);
             ct.ThrowIfCancellationRequested(); if (ClosingOrDisposed) return;
-            _session = spec; _inventory = inventory;
-            _serverSummary.Text = inventory.Server.Name + " | " + inventory.Server.Version + " | " + inventory.Server.Edition;
-            var root = new TreeNode(inventory.Server.Name) { ImageKey = "server", SelectedImageKey = "server" };
-            var databases = new TreeNode("Databases (" + inventory.Databases.Length + ")") { ImageKey = "folder", SelectedImageKey = "folder" };
-            root.Nodes.Add(databases);
-            _updatingSelection = true;
-            try
-            {
-                _database.Items.Clear(); _databases.Rows.Clear(); _tree.Nodes.Clear();
-                foreach (var db in inventory.Databases)
-                {
-                    var row = _databases.Rows.Add(db.Name, db.State, db.Recovery, db.ReadOnly ? "Yes" : "No", db.Accessible ? "Yes" : "No", db.Megabytes.ToString("N1"));
-                    _databases.Rows[row].Tag = db;
-                    var node = new TreeNode(db.Name + (db.Accessible ? "" : " [" + db.State + "]"))
-                    { Tag = db, ImageKey = "database", SelectedImageKey = "database" };
-                    if (db.Accessible) { node.Nodes.Add(new TreeNode("Expand to inspect")); _database.Items.Add(db.Name); }
-                    databases.Nodes.Add(node);
-                }
-                _tree.Nodes.Add(root); root.Expand(); databases.Expand();
-                _database.SelectedIndex = -1;
-            }
-            finally { _updatingSelection = false; }
+            PublishCatalog(spec, inventory, null);
             _workspace.SelectedIndex = 0;
             SetStatus($"{inventory.Databases.Length} visible databases. Choose one explicitly; system and inaccessible databases are listed, not inferred absent.", GwdUi.Feedback.Success);
         });
+    }
+
+    // Catalog refresh must never keep stale identities after arbitrary SQL.
+    // Re-select only a previously explicit target with the same database ID
+    // and creation time, not the first row or a newly recreated name.
+    private void PublishCatalog(SqlUtilityConnectionSpec spec, SqlUtilityInventory inventory, SqlUtilityDatabase? previous)
+    {
+        _inspectedDatabase = null; _files.Rows.Clear();
+        InvalidateSecurityInventory();
+        _session = spec; _inventory = inventory;
+        _serverSummary.Text = inventory.Server.Name + " | " + inventory.Server.Version + " | " + inventory.Server.Edition;
+        var root = new TreeNode(inventory.Server.Name) { ImageKey = "server", SelectedImageKey = "server" };
+        var databases = new TreeNode("Databases (" + inventory.Databases.Length + ")") { ImageKey = "folder", SelectedImageKey = "folder" };
+        root.Nodes.Add(databases);
+        _updatingSelection = true;
+        try
+        {
+            _database.Items.Clear(); _databases.Rows.Clear(); _tree.Nodes.Clear();
+            foreach (var db in inventory.Databases)
+            {
+                var row = _databases.Rows.Add(db.Name, db.State, db.Recovery, db.ReadOnly ? "Yes" : "No", db.Accessible ? "Yes" : "No", db.Megabytes.ToString("N1"));
+                _databases.Rows[row].Tag = db;
+                var node = new TreeNode(db.Name + (db.Accessible ? "" : " [" + db.State + "]"))
+                { Tag = db, ImageKey = "database", SelectedImageKey = "database" };
+                if (db.Accessible) { node.Nodes.Add(new TreeNode("Expand to inspect")); _database.Items.Add(db.Name); }
+                databases.Nodes.Add(node);
+            }
+            _tree.Nodes.Add(root); root.Expand(); databases.Expand();
+            _database.SelectedIndex = -1;
+        }
+        finally { _updatingSelection = false; }
+        _databases.ClearSelection();
+        _queryTarget.Text = "Target: none";
+        if (previous is not null && inventory.Databases.Any(x => x.Name == previous.Name &&
+            x.Id == previous.Id && x.Created == previous.Created && x.Accessible && x.State == "ONLINE"))
+            SelectDatabase(previous.Name);
     }
 
     private void SelectDatabase(string name)
@@ -314,6 +336,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
     {
         if (!MayMutate || !HasTarget) return;
         var spec = _session!; var server = _inventory!.Server; var database = (string)_database.SelectedItem!;
+        var selectedBefore = SelectedBackupDatabase();
         var script = _editor.SelectionLength > 0 ? _editor.SelectedText : _editor.Text;
         string[] batches;
         try { batches = SqlUtilityScriptBatches.Parse(script); }
@@ -327,8 +350,25 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
             SetStatus("Executing explicitly confirmed SQL script.", GwdUi.Feedback.Loading);
             _runner.Report($"SQL utility script requested; batches={batches.Length}; script text and results not logged.");
             SqlUtilityScriptResult? result = null;
-            await _mutate(async token => { result = await Task.Run(() => SqlUtilityEngine.ExecuteAsync(spec, server, database, batches, token), token); }, ct, false);
+            // Fail closed on every attempted arbitrary batch. SQL may have
+            // committed catalog/principal changes even on cancellation/error.
+            InvalidateConnection();
+            _sqlServices.Rows.Clear();
+            _serviceSummary.Text = "Service inventory is stale after SQL script. Scan services to refresh.";
+            SqlUtilityInventory? refreshed = null;
+            string? refreshWarning = null;
+            await _mutate(async token =>
+            {
+                result = await Task.Run(() => SqlUtilityEngine.ExecuteAsync(spec, server, database, batches, token), token);
+                if (token.IsCancellationRequested || ClosingOrDisposed) return;
+                try
+                {
+                    refreshed = await Task.Run(() => SqlUtilityEngine.InventoryVerifiedAsync(spec, server, token), token);
+                }
+                catch (Exception ex) { refreshWarning = SecretRedactor.Redact(ex.Message); }
+            }, ct, false);
             if (result is null || ClosingOrDisposed) return;
+            if (refreshed is not null) PublishCatalog(spec, refreshed, selectedBefore);
             for (var i = _results.TabPages.Count - 1; i >= 1; i--) { var page = _results.TabPages[i]; _results.TabPages.RemoveAt(i); page.Dispose(); }
             _messages.Text = result.Messages;
             foreach (var table in result.Results)
@@ -338,13 +378,14 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
             }
             _results.SelectedIndex = result.Completed && result.Results.Length > 0 ? 1 : 0;
             _runner.Report("SQL utility script outcome: " + (result.Completed ? "completed" : result.Cancelled ? "cancelled" : "failed") + "; inspect utility messages.");
-            _files.Rows.Clear(); _inspectedDatabase = null;
-            InvalidateSecurityInventory();
-            foreach (var dbNode in _tree.Nodes.Cast<TreeNode>().SelectMany(x => x.Nodes.Cast<TreeNode>()).SelectMany(x => x.Nodes.Cast<TreeNode>()))
-                if (dbNode.Tag is SqlUtilityDatabase db && db.Accessible)
-                { dbNode.Collapse(); dbNode.Nodes.Clear(); dbNode.Nodes.Add(new TreeNode("Expand to inspect")); }
-            SetStatus(result.Completed ? "SQL execution completed. Refresh database inventory after any changes." : "SQL execution did not complete; review Messages and committed effects.",
-                result.Completed ? GwdUi.Feedback.Success : GwdUi.Feedback.Warning);
+            if (refreshed is null)
+                SetStatus("SQL execution ended; catalog not verified. Reconnect before any further SQL operation." +
+                    (refreshWarning is null ? "" : " " + refreshWarning), GwdUi.Feedback.Warning);
+            else
+                SetStatus(result.Completed ? (_database.SelectedItem is string
+                    ? "SQL execution completed; fresh catalog verified." : "SQL execution completed; select a current database.")
+                    : "SQL execution did not complete; refreshed catalog is available. Review Messages and committed effects.",
+                    result.Completed ? GwdUi.Feedback.Success : GwdUi.Feedback.Warning);
         });
     }
 

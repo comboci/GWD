@@ -146,6 +146,7 @@ internal abstract class UtilityWorkspaceForm : Form
     private CancellationTokenSource? _request;
     private bool _cancellable;
     protected bool Busy => _request is not null;
+    internal bool HasPendingWork => Busy;
     protected bool MayMutate => !Busy && _canMutate();
     protected bool ClosingOrDisposed => IsDisposed || Disposing;
     protected readonly Label Status = new() { Dock = DockStyle.Fill, AutoEllipsis = true, Padding = new Padding(8, 8, 8, 6) };
@@ -201,8 +202,10 @@ internal abstract class UtilityWorkspaceForm : Form
     }
     protected void RefreshState()
     {
-        Mode.Text = _canMutate() ? "Management available" : "READ ONLY — deployment or another management operation owns the mutation gate";
-        Mode.ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : _canMutate() ? GwdUi.Success : GwdUi.Warning;
+        if (ClosingOrDisposed) return;
+        var available = _canMutate();
+        Mode.Text = available ? "Management available" : "READ ONLY — deployment or another management operation owns the mutation gate";
+        Mode.ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : available ? GwdUi.Success : GwdUi.Warning;
         CancelWork.Enabled = Busy && _cancellable && _request?.IsCancellationRequested == false;
         RefreshCommands();
     }
@@ -212,8 +215,12 @@ internal abstract class UtilityWorkspaceForm : Form
         if (Busy || ClosingOrDisposed) return false;
         using var request = new CancellationTokenSource();
         _request = request; _cancellable = cancellable;
-        RefreshState();
-        try { await action(request.Token); return !request.IsCancellationRequested; }
+        try
+        {
+            RefreshState();
+            await action(request.Token);
+            return !request.IsCancellationRequested;
+        }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         { SetStatus("Cancelled. Earlier committed operations may remain; inspect the current state.", GwdUi.Feedback.Warning); return false; }
         catch (Exception ex)

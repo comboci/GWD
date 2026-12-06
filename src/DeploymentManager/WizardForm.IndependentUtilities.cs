@@ -9,12 +9,18 @@ public sealed partial class WizardForm
     private IndependentSqlUtilityForm? _sqlUtilityWindow;
     private IndependentLogUtilityForm? _logUtilityWindow;
     private bool _utilityMutationRunning;
+    private bool _utilityShutdownPending;
+
+    private bool HasActiveUtilityWork =>
+        _iisUtilityWindow is { IsDisposed: false, HasPendingWork: true } ||
+        _sqlUtilityWindow is { IsDisposed: false, HasPendingWork: true } ||
+        _logUtilityWindow is { IsDisposed: false, HasPendingExport: true };
 
     // Modeless windows never navigate the Wizard, borrow its profile, or
     // require a source selection. Read-only inspection has its own runners.
     private void OpenIisUtility()
     {
-        if (_ownedResourcesReleased || IsDisposed || Disposing) return;
+        if (_ownedResourcesReleased || _utilityShutdownPending || IsDisposed || Disposing) return;
         if (_iisUtilityWindow is { IsDisposed: false } existing) { ActivateUtility(existing); return; }
         var runner = NewUtilityRunner("IIS");
         var window = new IndependentIisUtilityForm(runner, _appData.Root, CanStartUtilityMutation, RunUtilityMutationAsync);
@@ -25,7 +31,7 @@ public sealed partial class WizardForm
 
     private void OpenSqlDatabaseUtility()
     {
-        if (_ownedResourcesReleased || IsDisposed || Disposing) return;
+        if (_ownedResourcesReleased || _utilityShutdownPending || IsDisposed || Disposing) return;
         if (_sqlUtilityWindow is { IsDisposed: false } existing) { ActivateUtility(existing); return; }
         var runner = NewUtilityRunner("SQL");
         var window = new IndependentSqlUtilityForm(runner, CanStartUtilityMutation, RunUtilityMutationAsync);
@@ -36,7 +42,7 @@ public sealed partial class WizardForm
 
     private void OpenIndependentLogUtility()
     {
-        if (_ownedResourcesReleased || IsDisposed || Disposing) return;
+        if (_ownedResourcesReleased || _utilityShutdownPending || IsDisposed || Disposing) return;
         if (_logUtilityWindow is { IsDisposed: false } existing) { ActivateUtility(existing); return; }
         var window = new IndependentLogUtilityForm(_appData.Logs, () => _logService.LogFile);
         _logUtilityWindow = window;
@@ -58,7 +64,8 @@ public sealed partial class WizardForm
         return runner;
     }
 
-    private bool CanStartUtilityMutation() => !_ownedResourcesReleased && !_diagnosticResetRunning && CanNavigateInteractively();
+    private bool CanStartUtilityMutation() => !_ownedResourcesReleased && !_utilityShutdownPending &&
+        !_diagnosticResetRunning && CanNavigateInteractively();
 
     // Conservative first-stage coordination: reads remain available during
     // deploy. Any arbitrary SQL script or administrative mutation is exclusive.
@@ -71,6 +78,9 @@ public sealed partial class WizardForm
         _utilityMutationRunning = true;
         try
         {
+            // Yield existing background cleanup to this explicit operator action.
+            // Its cross-process operation lease remains the authoritative disk gate.
+            _v345CleanupCancellation?.Cancel();
             UpdateNavigationState();
             using var lease = operationOwnsLease ? null : await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, ct);
             ct.ThrowIfCancellationRequested();

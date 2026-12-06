@@ -484,12 +484,15 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             var progress = new Progress<(int Percent, string Detail)>(x => SetStatus($"{x.Percent}% — {x.Detail}"));
             // The cleanup service obtains and verifies its existing global,
             // target and volume leases. The Wizard gate must not double-lock.
+            // Invalidate before invoking a destructive operation, not just on
+            // success: a failed Clean may already have changed server state.
+            _inventoryValid = false;
+            _snapshot = null;
             await _mutate(async token =>
             {
                 var backup = await Task.Run(() => _cleanup.ExecuteAsync(inventory, physical, progress, token), token);
                 _runner.Report("[CLEAN IIS] Verified. Configuration backup: " + (backup ?? "not needed"));
             }, ct, true);
-            _inventoryValid = false;
             SetStatus("Clean IIS verified; refresh inventory.", GwdUi.Feedback.Success);
         }, cancellable: false);
         if (complete && !ClosingOrDisposed) await ScanAsync();

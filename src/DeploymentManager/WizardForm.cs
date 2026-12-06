@@ -2359,7 +2359,7 @@ public sealed partial class WizardForm : Form
         {
             await Task.Yield();
             while (!IsDisposed && !Disposing && !_operationRunning &&
-                (_pageActionRunning || _navigationInProgress || _autoDeployRunning || _cleanupWorker is { IsCompleted: false }))
+                (_pageActionRunning || _navigationInProgress || _autoDeployRunning || _utilityMutationRunning || _cleanupWorker is { IsCompleted: false }))
                 await Task.Delay(100);
             StartV345Cleanup();
         }
@@ -2376,7 +2376,7 @@ public sealed partial class WizardForm : Form
     private void StartV345Cleanup()
     {
         if (IsDisposed || Disposing || _operationRunning || _pageActionRunning || _autoDeployRunning ||
-            _cleanupWorker is { IsCompleted: false }) return;
+            _utilityMutationRunning || _utilityShutdownPending || _cleanupWorker is { IsCompleted: false }) return;
         var settings = _appData.GetSettings();
         if (settings.IsReadOnlyFallback || !settings.BuildCleanup.BackgroundCleanupAfterSuccess) return;
         _v345CleanupCancellation?.Dispose();
@@ -3312,25 +3312,36 @@ public sealed partial class WizardForm : Form
 
     private void WizardForm_FormClosing(object? sender, FormClosingEventArgs e)
     {
-        if (_diagnosticResetRunning || _pageActionRunning || _utilityMutationRunning)
+        if (_utilityShutdownPending || _diagnosticResetRunning || _pageActionRunning || _utilityMutationRunning || HasActiveUtilityWork)
         {
             e.Cancel = true;
-            return; // Finish the bounded disk cleanup before tearing down its owner.
+            if (HasActiveUtilityWork || _utilityMutationRunning)
+                NotifyUi(UiNoticeKind.Warning, "A Utility operation is still active. Finish or cancel it in its own window before exiting.");
+            return;
         }
-        var warning = !CanNavigateInteractively()
-            ? "A deployment/install operation is currently running. Closing now may interrupt it.\r\n\r\nDo you want to exit?"
-            : "Do you want to close Deployment Manager?";
-        if (MessageBox.Show(this, warning, "Confirm exit", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-        { e.Cancel = true; return; }
-        if (ProjectHasUnsavedChanges && MessageBox.Show(this, "The project has unsaved changes. Close without saving this project profile?", "Unsaved project", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-        { e.Cancel = true; return; }
-        if (!DrainSettingsSaves(closing: true)) { e.Cancel = true; return; }
-        if (_settingsWriter.FailureCount > 0 && MessageBox.Show(this,
-            "Some settings could not be saved. Check Diagnostics. Close without those changes?",
-            "Settings not fully saved", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-        { _settingsWriter.ResumeAccepting(); e.Cancel = true; return; }
-        RecordClosingState();
-        ReleaseOwnedResources();
+        // Do not admit a utility mutation during nested confirmation dialogs.
+        _utilityShutdownPending = true;
+        try
+        {
+            var warning = !CanNavigateInteractively()
+                ? "A deployment/install operation is currently running. Closing now may interrupt it.\r\n\r\nDo you want to exit?"
+                : "Do you want to close Deployment Manager?";
+            if (MessageBox.Show(this, warning, "Confirm exit", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            { e.Cancel = true; return; }
+            if (ProjectHasUnsavedChanges && MessageBox.Show(this, "The project has unsaved changes. Close without saving this project profile?", "Unsaved project", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            { e.Cancel = true; return; }
+            if (!DrainSettingsSaves(closing: true)) { e.Cancel = true; return; }
+            if (_settingsWriter.FailureCount > 0 && MessageBox.Show(this,
+                "Some settings could not be saved. Check Diagnostics. Close without those changes?",
+                "Settings not fully saved", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            { _settingsWriter.ResumeAccepting(); e.Cancel = true; return; }
+            RecordClosingState();
+            ReleaseOwnedResources();
+        }
+        finally
+        {
+            if (!_ownedResourcesReleased) _utilityShutdownPending = false;
+        }
     }
 
     private void ReleaseOwnedResources()

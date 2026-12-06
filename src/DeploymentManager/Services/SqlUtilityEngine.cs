@@ -76,6 +76,21 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')),
     {
         await using var connection = await spec.OpenAsync("master", ct);
         var identity = await IdentityAsync(connection, ct);
+        return await ReadInventoryAsync(connection, identity, ct);
+    }
+
+    internal static async Task<SqlUtilityInventory> InventoryVerifiedAsync(SqlUtilityConnectionSpec spec, SqlUtilityServer expected, CancellationToken ct)
+    {
+        await using var connection = await OpenVerifiedAsync(spec, expected, "master", ct);
+        var identity = await IdentityAsync(connection, ct);
+        if (!identity.Name.Equals(expected.Name, StringComparison.OrdinalIgnoreCase) ||
+            !identity.Machine.Equals(expected.Machine, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("SQL identity changed after script. Reconnect explicitly.");
+        return await ReadInventoryAsync(connection, identity, ct);
+    }
+
+    private static async Task<SqlUtilityInventory> ReadInventoryAsync(SqlConnection connection, SqlUtilityServer identity, CancellationToken ct)
+    {
         await using var cmd = connection.CreateCommand();
         cmd.CommandTimeout = 20;
         cmd.CommandText = """

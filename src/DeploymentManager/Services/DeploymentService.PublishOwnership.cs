@@ -34,6 +34,7 @@ public sealed partial class DeploymentService
             throw Recovery("An earlier Publish Only staging or previous directory exists. No paths were removed.");
         if (ExistsPublishPath(output) && !Directory.Exists(output))
             throw new IOException("The selected output is not a directory.");
+        using var sourceLease = AcquireDirectCheckoutLease(selected);
         var project = DeploymentPathSafety.Normalize(selected.ApiProjectPath);
         var prior = Directory.Exists(output) ? VerifyPublishOwner(output, output, project, ct) : null;
 
@@ -44,7 +45,7 @@ public sealed partial class DeploymentService
         {
             Directory.CreateDirectory(staging);
             stageCreated = true;
-            var result = await RunStandardDotNetAsync(selected, staging, options, ct, publishOnly: true);
+            var result = await RunStandardDotNetAsync(selected, staging, options, ct, checkoutLeaseHeld: true, publishOnly: true);
             VerifyPublishPayload(staging, result.SourceRoot, project, options, ct);
             var expected = new PublishReceipt(1, project, output, CapturePublishEntries(staging, false, ct));
             using (var stream = new FileStream(Path.Combine(staging, PublishReceiptName), FileMode.CreateNew,

@@ -171,8 +171,10 @@
     {
       "id": "PUB-AUD-06",
       "title": "استفاده از ساخت افزایشی معتبر",
-      "status": "OPEN",
-      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
+      "notes": "One SDK publish retains source bin/obj and project-owned cache; no synthetic NO_CHANGES, skipped SDK build/restore or external npm. Clears inherited deployment-only skip hints, and coordinates checkout until output finalization. Validated source contract, not speed.",
+      "runtime": "NOT_RUN"
     },
     {
       "id": "PUB-AUD-07",

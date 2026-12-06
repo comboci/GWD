@@ -181,7 +181,9 @@ public sealed partial class DeploymentService
             // contract. Unknown projects ignore the property; GWD never skips an
             // arbitrary project target or SDK restore. Fast/IIS and isolated native
             // publish retain their existing separately verified contracts.
-            var requestIncremental = operationTrace is null && isolatedNativePath is null && preparedFrontend is null;
+            var requestIncremental = !publishOnly && operationTrace is null && isolatedNativePath is null && preparedFrontend is null;
+            if (publishOnly)
+                _runner.Report("[PUBLISH] Native SDK incrementality; project owns any frontend cache verification. No GWD skip decision.");
             var arguments = $"{(publish ? "publish" : "build")} \"{project}\" -c {configuration}" +
                 (framework is null ? "" : $" --framework {framework}") +
                 (runtime is null ? "" : $" --runtime {runtime}") +
@@ -207,8 +209,13 @@ public sealed partial class DeploymentService
             // An ambient GWD-owned prepared flag must not skip the
             // product target in an unproved Fast fallback. Only the exact
             // verified explicit command-line property above can authorize it.
-            var invocationEnvironment = operationTrace is null ? null :
-                new Dictionary<string, string?> { ["GwdFrontendPrepared"] = null };
+            var invocationEnvironment = publishOnly
+                ? new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["GwdFrontendPrepared"] = null, ["SkipClientBuild"] = null, ["NoBuild"] = null,
+                    ["NoRestore"] = null, ["GwdIncrementalBuild"] = null
+                }
+                : operationTrace is null ? null : new Dictionary<string, string?> { ["GwdFrontendPrepared"] = null };
             var result = await trace.MeasureAsync(operation, () => _runner.RunAsync(dotnet, arguments, root, ct,
                 environment: invocationEnvironment));
             ct.ThrowIfCancellationRequested();

@@ -128,6 +128,15 @@
     }
   ],
   "tasks": [
+    {"id": "CMP-AUD-01", "title": "جداسازی Compile Only از Deploy و Publish", "status": "OPEN", "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT", "runtime": "NOT_RUN"},
+    {"id": "CMP-AUD-02", "title": "انتخاب پروژه و راهکار و ابزار بومی", "status": "OPEN", "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT", "runtime": "NOT_RUN"},
+    {"id": "CMP-AUD-03", "title": "قرارداد ابزارها و سیاست وابستگی", "status": "OPEN", "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT", "runtime": "NOT_RUN"},
+    {"id": "CMP-AUD-04", "title": "حذف سربارهای غیرمرتبط", "status": "OPEN", "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT", "runtime": "NOT_RUN"},
+    {"id": "CMP-AUD-05", "title": "کامپایل افزایشی Backend", "status": "OPEN", "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT", "runtime": "NOT_RUN"},
+    {"id": "CMP-AUD-06", "title": "مالکیت Frontend توسط پروژه", "status": "OPEN", "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT", "runtime": "NOT_RUN"},
+    {"id": "CMP-AUD-07", "title": "لغو و قفل اجرای Compile Only", "status": "OPEN", "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT", "runtime": "NOT_RUN"},
+    {"id": "CMP-AUD-08", "title": "رابط و گزارش Compile Only", "status": "OPEN", "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT", "runtime": "NOT_RUN"},
+    {"id": "CMP-AUD-09", "title": "ممیزی و پذیرش مستقل", "status": "OPEN", "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT", "runtime": "NOT_RUN"},
     {
       "id": "PUB-AUD-01",
       "title": "حالت مستقل و رابط Publish Only",

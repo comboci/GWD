@@ -228,7 +228,8 @@ internal static class CliApplication
                 ["publishPath"] = result.PublishPath, ["compilerExitCode"] = result.ExitCode,
                 ["requestedFramework"] = result.RequestedFramework, ["requestedRuntime"] = result.RequestedRuntime,
                 ["requestedSelfContained"] = result.RequestedSelfContained,
-                ["deploymentPerformed"] = false
+                ["deploymentPerformed"] = false,
+                ["publishPerformance"] = publishOnly ? PublishPerformance(deployment.LastPerformanceSnapshot) : null
             });
         }
         catch (StandardDotNetCommandException ex)
@@ -249,6 +250,16 @@ internal static class CliApplication
             if (publishOnly) Console.CancelKeyPress -= cancel;
         }
     }
+
+    private static object? PublishPerformance(BuildPerformanceTrace? trace) => trace is null ? null : new
+    {
+        totalWallMilliseconds = trace.TotalElapsed.TotalMilliseconds,
+        stages = trace.Stages,
+        directInvocations = trace.Commands,
+        childAndTargetEvidence = trace.MsBuildTimingSummaries,
+        unobservedChildTiming = "NOT_OBSERVED unless independently reported by the project",
+        overlappingChildTimesAreNotAdded = true
+    };
 
     private static async Task<CliResult> RunStandardCopyCommandAsync(AppDataService appData, Arguments args)
     {

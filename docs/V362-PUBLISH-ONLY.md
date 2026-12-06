@@ -37,3 +37,15 @@ qualified operator confirms all children exited and inspects the paths listed
 in the result. If the final path is missing and a previous folder remains,
 inspect its ownership receipt and restore it before discarding staging.
 No automated restart or recovery deletes a folder from an earlier process.
+
+## Timing evidence
+
+The GWD log records measured preflight, prior-output verification, SDK publish,
+output verification, finalization and cleanup, plus total wall time. The CLI
+JSON carries these stage records, direct commands (including version probes)
+and the captured SDK target/task timing summary. Under MSBuild, NuGet Restore,
+backend compile and frontend Exec can overlap other target timings. Their
+reported totals are diagnostic, not components to add to GWD wall time.
+Fingerprint, npm ci, TypeScript and Vite times are not guessed when the project
+does not report independently attributable durations. Use project-provided
+timing or isolated process observation for those columns in acceptance.

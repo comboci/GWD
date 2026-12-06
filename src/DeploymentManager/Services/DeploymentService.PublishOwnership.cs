@@ -15,6 +15,22 @@ public sealed partial class DeploymentService
     private async Task<StandardDotNetResult> PublishOwnedFolderAsync(DeploymentProfile selected, string destination,
         StandardDotNetOptions options, CancellationToken ct)
     {
+        var trace = new BuildPerformanceTrace("Publish Only", options.DependencyMode);
+        LastPerformanceSnapshot = trace;
+        try { return await PublishOwnedFolderCoreAsync(selected, destination, options, ct, trace); }
+        finally
+        {
+            trace.Complete();
+            foreach (var stage in trace.Stages)
+                _runner.Report($"[PUBLISH PERF] {stage.Name}: {stage.Elapsed.TotalMilliseconds:F0} ms ({stage.Status}).");
+            _runner.Report($"[PUBLISH PERF] Total wall time: {trace.TotalElapsed.TotalMilliseconds:F0} ms.");
+            _runner.Report("[PUBLISH PERF] MSBuild target/child timings are overlapping evidence, not summed into total.");
+        }
+    }
+
+    private async Task<StandardDotNetResult> PublishOwnedFolderCoreAsync(DeploymentProfile selected, string destination,
+        StandardDotNetOptions options, CancellationToken ct, BuildPerformanceTrace trace)
+    {
         ct.ThrowIfCancellationRequested();
         var output = DeploymentPathSafety.RequireExclusiveLocalTarget(destination);
         RequireSeparateStandardOutput(selected, output);
@@ -44,7 +60,8 @@ public sealed partial class DeploymentService
         if (ExistsPublishPath(interruptionMarker))
             throw Recovery("The checkout has an unresolved earlier Publish Only run: " + interruptionMarker);
         var project = DeploymentPathSafety.Normalize(selected.ApiProjectPath);
-        var prior = Directory.Exists(output) ? VerifyPublishOwner(output, output, project, ct) : null;
+        var prior = trace.Measure("Prior output verification", () =>
+            Directory.Exists(output) ? VerifyPublishOwner(output, output, project, ct) : null);
 
         var markerCreated = false;
         var stageCreated = false;
@@ -60,9 +77,12 @@ public sealed partial class DeploymentService
             }
             Directory.CreateDirectory(staging);
             stageCreated = true;
-            var result = await RunStandardDotNetAsync(selected, staging, options, ct, checkoutLeaseHeld: true, publishOnly: true);
-            VerifyPublishPayload(staging, result.SourceRoot, project, options, ct);
-            var expected = new PublishReceipt(1, project, output, CapturePublishEntries(staging, false, ct));
+            var result = await RunStandardDotNetAsync(selected, staging, options, ct, checkoutLeaseHeld: true, operationTrace: trace, publishOnly: true);
+            var expected = trace.Measure("Output verification", () =>
+            {
+                VerifyPublishPayload(staging, result.SourceRoot, project, options, ct);
+                return new PublishReceipt(1, project, output, CapturePublishEntries(staging, false, ct));
+            });
             using (var stream = new FileStream(Path.Combine(staging, PublishReceiptName), FileMode.CreateNew,
                        FileAccess.Write, FileShare.None))
             {
@@ -72,24 +92,30 @@ public sealed partial class DeploymentService
             ct.ThrowIfCancellationRequested();
 
             // From here cancellation cannot interrupt a two-rename finalization.
-            if (prior is not null)
+            trace.Measure("Finalization", () =>
             {
-                var current = VerifyPublishOwner(output, output, project, ct);
-                if (!current.Entries.SequenceEqual(prior.Entries))
-                    throw new IOException("The prior publish output changed during staging.");
-                Directory.Move(output, previous);
-                movedPrevious = true;
-            }
-            Directory.Move(staging, output);
-            activated = true;
-            if (movedPrevious)
+                if (prior is not null)
+                {
+                    var current = VerifyPublishOwner(output, output, project, ct);
+                    if (!current.Entries.SequenceEqual(prior.Entries))
+                        throw new IOException("The prior publish output changed during staging.");
+                    Directory.Move(output, previous);
+                    movedPrevious = true;
+                }
+                Directory.Move(staging, output);
+                activated = true;
+            });
+            trace.Measure("Cleanup", () =>
             {
-                var held = VerifyPublishOwner(previous, output, project, CancellationToken.None);
-                if (!held.Entries.SequenceEqual(prior!.Entries))
-                    throw Recovery("The new output is present, but the prior output changed. It was preserved.");
-                DeleteStandardPublishDirectory(previous);
-            }
-            File.Delete(interruptionMarker);
+                if (movedPrevious)
+                {
+                    var held = VerifyPublishOwner(previous, output, project, CancellationToken.None);
+                    if (!held.Entries.SequenceEqual(prior!.Entries))
+                        throw Recovery("The new output is present, but the prior output changed. It was preserved.");
+                    DeleteStandardPublishDirectory(previous);
+                }
+                File.Delete(interruptionMarker);
+            });
             return result with { PublishPath = output };
         }
         catch (Exception ex)
@@ -109,7 +135,7 @@ public sealed partial class DeploymentService
             }
             if (stageCreated)
             {
-                try { DeleteStandardPublishDirectory(staging); }
+                try { trace.Measure("Failed staging cleanup", () => DeleteStandardPublishDirectory(staging)); }
                 catch (Exception cleanupError)
                 {
                     throw Recovery("Prior output was preserved, but staging cleanup needs review.",

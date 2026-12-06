@@ -187,8 +187,10 @@
     {
       "id": "PUB-AUD-08",
       "title": "اندازه‌گیری زمان",
-      "status": "OPEN",
-      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
+      "notes": "Stage and wall-clock measurements, direct command telemetry and separate overlapping MSBuild evidence. Child fingerprint/npm/TS/Vite timings reported only when observed; no universal child instrumentation or measured Windows results.",
+      "runtime": "NOT_RUN"
     },
     {
       "id": "PUB-AUD-09",

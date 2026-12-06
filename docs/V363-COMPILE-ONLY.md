@@ -95,3 +95,18 @@ treats a repository-root package.json as a requirement of a nested unrelated
 SDK project. NSPOffice source and its evolving optimization work were not
 modified. Pin its exact candidate SHA and project flags in the Windows
 comparison.
+
+## CMP-AUD-07: interruption and checkout ownership
+
+A compiler invocation creates a durable checkout recovery marker while
+holding the existing exclusive checkout lease. Only a normally returned
+process result removes it; interruption, timeout or unknown wait outcome
+preserves the marker and all native outputs/caches. A later direct checkout
+operation encountering the marker refuses to proceed. Compile also refuses
+an unresolved Publish Only marker. CLI supports Ctrl+C and
+`--timeout-minutes 1..180` (default 30). Cancellation before starting the
+compiler can report CANCELLED; after start, best-effort process-tree kill
+is not sufficient to claim proven termination, so the outcome is
+RECOVERY_REQUIRED when completion cannot be proved. The operator must verify
+all relevant processes are gone and native outputs are valid before clearing
+an exact marker; there is no automated recovery, retry or broad deletion.

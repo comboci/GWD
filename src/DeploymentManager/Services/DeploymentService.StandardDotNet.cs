@@ -6,7 +6,7 @@ namespace GenericWeb.DeploymentManager.Services;
 // Requested SDK parameters only; MSBuild's evaluated properties can differ.
 // Native/Neutral leaves NuGet and frontend target ownership with the project.
 public sealed record StandardDotNetOptions(string DependencyMode = "Neutral", string? Configuration = null,
-    string? TargetFramework = null, string? RuntimeIdentifier = null, bool? SelfContained = null, string? Platform = null);
+    string? TargetFramework = null, string? RuntimeIdentifier = null, bool? SelfContained = null, string? Platform = null, int? TimeoutMinutes = null);
 
 public sealed record StandardDotNetResult(string Configuration, string DependencyMode, string SourceRoot,
     string ProjectPath, string? PublishPath, int ExitCode, string? RequestedFramework,
@@ -90,7 +90,7 @@ public sealed partial class DeploymentService
     private async Task<StandardDotNetResult> RunStandardDotNetAsync(DeploymentProfile selected, string? output,
         StandardDotNetOptions options, CancellationToken ct, bool checkoutLeaseHeld = false,
         string? isolatedNativePath = null, StandardFastInputs? preparedFrontend = null,
-        BuildPerformanceTrace? operationTrace = null, bool publishOnly = false, bool compileInputVerified = false, bool compileOnly = false)
+        BuildPerformanceTrace? operationTrace = null, bool publishOnly = false, bool compileInputVerified = false, bool compileOnly = false, string? compileRecoveryMarker = null)
     {
         var publish = output is not null;
         ct.ThrowIfCancellationRequested();
@@ -197,6 +197,7 @@ public sealed partial class DeploymentService
             var platform = compileOnly ? CompilePlatformProperty(options.Platform) : "";
             var arguments = $"{(publish ? "publish" : "build")} \"{project}\" -c {configuration}" +
                 (!publish ? " -p:DeployOnBuild=false" : "") +
+                (compileOnly ? " -nr:false" : "") +
                 (framework is null ? "" : $" --framework {framework}") +
                 (runtime is null ? "" : $" --runtime {runtime}") +
                 (options.SelfContained.HasValue ? $" --self-contained {options.SelfContained.Value.ToString().ToLowerInvariant()}" : "") +
@@ -233,8 +234,11 @@ public sealed partial class DeploymentService
             CommandResult result;
             try
             {
-                result = await trace.MeasureAsync(operation, () => _runner.RunAsync(dotnet, arguments, root, ct,
-                    timeout: publishOnly ? TimeSpan.FromMinutes(30) : null, environment: invocationEnvironment));
+                result = await trace.MeasureAsync(operation, () => compileOnly
+                    ? RunOwnedCompileCommandAsync(compileRecoveryMarker ?? throw new IOException("Missing compile checkout lease."),
+                        dotnet, arguments, root, ct, TimeSpan.FromMinutes(options.TimeoutMinutes ?? 30), invocationEnvironment)
+                    : _runner.RunAsync(dotnet, arguments, root, ct,
+                        timeout: publishOnly ? TimeSpan.FromMinutes(30) : null, environment: invocationEnvironment));
             }
             catch (Exception ex) when (publishOnly)
             {

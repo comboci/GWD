@@ -1618,7 +1618,15 @@ public sealed partial class DeploymentService
         DeploymentPathSafety.Normalize(locks);
         Directory.CreateDirectory(locks);
         var key = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root.ToUpperInvariant())));
-        return new FileStream(Path.Combine(locks, key + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var lease = new FileStream(Path.Combine(locks, key + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        try
+        {
+            var marker = DeploymentPathSafety.Normalize(lease.Name + ".compile-recovery");
+            if (ExistsPublishPath(marker))
+                throw new CompileRecoveryRequiredException("An earlier Compile Only run on this checkout requires review: " + marker);
+            return lease;
+        }
+        catch { lease.Dispose(); throw; }
     }
 
     private static FileStream? AcquireWorkspaceLease(DeploymentProfile profile, string? selectedRoot = null)

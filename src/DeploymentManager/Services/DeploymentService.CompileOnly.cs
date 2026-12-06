@@ -3,6 +3,8 @@ using GenericWeb.DeploymentManager.Models;
 
 namespace GenericWeb.DeploymentManager.Services;
 
+public sealed class CompileRecoveryRequiredException(string message, Exception? inner = null) : IOException(message, inner);
+
 public sealed partial class DeploymentService
 {
     // One source operation for both GUI and CLI. Never prepare a deployment package.
@@ -12,6 +14,8 @@ public sealed partial class DeploymentService
         if (_iisAttempt is { IsDisposed: false })
             throw new IOException("Compile Only cannot run inside a deployment attempt.");
         options ??= new();
+        var timeoutMinutes = options.TimeoutMinutes ?? 30;
+        if (timeoutMinutes is < 1 or > 180) throw new IOException("Timeout must be between 1 and 180 minutes.");
         var profile = selected.SnapshotForHealth();
         var configuration = options.Configuration ?? "Release";
         if (configuration is not ("Debug" or "Release"))
@@ -26,6 +30,9 @@ public sealed partial class DeploymentService
         options = options with { Configuration = configuration, DependencyMode = mode };
         _sourceInventoryPrefetch.Cancel();
         using var lease = AcquireDirectCheckoutLease(profile);
+        if (ExistsPublishPath(lease.Name + ".publish-recovery"))
+            throw new CompileRecoveryRequiredException("An earlier Publish Only run on this checkout needs operator review.");
+        var marker = DeploymentPathSafety.Normalize(lease.Name + ".compile-recovery");
         ct.ThrowIfCancellationRequested();
 
         var explicitInput = !string.IsNullOrWhiteSpace(profile.ApiProjectPath)
@@ -37,14 +44,14 @@ public sealed partial class DeploymentService
             ? SelectCompileTool(root, explicitInput, ct) : null;
         if (explicitKind == CompileProjectKind.Sdk)
             return await RunStandardDotNetAsync(profile, output: null, options, ct, checkoutLeaseHeld: true,
-                compileInputVerified: true, compileOnly: true);
+                compileInputVerified: true, compileOnly: true, compileRecoveryMarker: marker);
 
         var autoDetect = explicitInput is null;
         var discovery = autoDetect ? GenericSourceDiscovery.Inspect(root, null, ct) : null;
         if (discovery is { Ready: true, StartupProject: { } sdkProject })
         {
             profile.ApiProjectPath = RequireCompileInput(root, sdkProject);
-            return await RunStandardDotNetAsync(profile, output: null, options, ct, checkoutLeaseHeld: true, compileOnly: true);
+            return await RunStandardDotNetAsync(profile, output: null, options, ct, checkoutLeaseHeld: true, compileOnly: true, compileRecoveryMarker: marker);
         }
         var technology = discovery?.Technology;
         var kind = explicitKind == CompileProjectKind.Classic ? WebTechnologyKind.AspNetFramework :
@@ -82,7 +89,7 @@ public sealed partial class DeploymentService
                     var solutionRoot = Path.GetDirectoryName(selectedInput)!;
                     while (!PathsEqual(solutionRoot, root) && !Directory.EnumerateFiles(solutionRoot, "*.sln", SearchOption.TopDirectoryOnly).Any())
                         solutionRoot = Path.GetDirectoryName(solutionRoot)!;
-                    arguments = $"\"{selectedInput}\" /restore /t:Build /p:RestorePackagesConfig=true /p:Configuration={configuration} /p:DeployOnBuild=false /nologo /verbosity:minimal" +
+                    arguments = $"\"{selectedInput}\" /restore /t:Build /p:RestorePackagesConfig=true /p:Configuration={configuration} /p:DeployOnBuild=false /nodeReuse:false /nologo /verbosity:minimal -clp:PerformanceSummary;DisableConsoleColor" +
                         (IsCompileSolution(selectedInput) ? "" :
                             $" \"-p:RestoreSolutionDirectory={solutionRoot}\" \"-p:SolutionDir={solutionRoot}/\"") +
                         CompilePlatformProperty(options.Platform) + CompileRestoreProperties(profile);
@@ -127,13 +134,38 @@ public sealed partial class DeploymentService
 
             ct.ThrowIfCancellationRequested();
             _runner.Report("[COMPILE] " + operation + "; no package or deployment preparation.");
-            var result = await trace.MeasureAsync(operation, () => _runner.RunAsync(tool, arguments, work, ct,
-                TimeSpan.FromMinutes(30)));
+            var result = await trace.MeasureAsync(operation, () => RunOwnedCompileCommandAsync(marker, tool, arguments,
+                work, ct, TimeSpan.FromMinutes(timeoutMinutes)));
             ct.ThrowIfCancellationRequested();
             if (result.ExitCode != 0) throw new StandardDotNetCommandException(operation, result.ExitCode);
             return new(configuration, mode, root, selectedInput, null, result.ExitCode, null, null, null);
         }
         finally { trace.Complete(); }
+    }
+
+    private async Task<CommandResult> RunOwnedCompileCommandAsync(string marker, string tool, string arguments,
+        string work, CancellationToken ct, TimeSpan timeout, IReadOnlyDictionary<string, string?>? environment = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        using (var stream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(stream, new { ownerPid = Environment.ProcessId, startedUtc = DateTimeOffset.UtcNow, tool = Path.GetFileName(tool) });
+            stream.Flush(flushToDisk: true);
+        }
+        try
+        {
+            // A normal returned result establishes root exit (including nonzero).
+            // On interrupted waits CommandRunner only attempts to kill the tree;
+            // it cannot prove that detached children no longer own build outputs.
+            var result = await _runner.RunAsync(tool, arguments, work, ct, timeout, environment);
+            File.Delete(marker);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            throw new CompileRecoveryRequiredException(
+                "Build completion could not be established. Check the process tree and outputs before clearing " + marker, ex);
+        }
     }
 
     private static string CompilePlatformProperty(string? platform)

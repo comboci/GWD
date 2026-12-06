@@ -165,7 +165,7 @@ internal static class CliApplication
     {
         if (args.Has("dry-run")) throw new CliFailure(2, "Standard artifact commands do not support --dry-run.");
         args.RequireOnlyOptions("project", "source", "startup-project", "dependency-mode", "configuration",
-            "framework", "runtime", "self-contained", "output", "result-file", "performance-baseline", "artifact-only", "destination", "platform");
+            "framework", "runtime", "self-contained", "output", "result-file", "performance-baseline", "artifact-only", "destination", "platform", "timeout-minutes");
         if (args.Has("artifact-only") && args.Command != "publish")
             throw new CliFailure(2, "--artifact-only is an alias option for publish only.");
         bool explicitSource = args.Has("source") || args.Has("startup-project");
@@ -200,8 +200,15 @@ internal static class CliApplication
             selfContained = parsed;
         }
         if (args.Command != "compile" && args.Has("platform")) throw new CliFailure(2, "--platform is available only for Compile Only.");
+        int? timeout = null;
+        if (Value("timeout-minutes") is { } timeoutText)
+        {
+            if (args.Command != "compile" || !int.TryParse(timeoutText, out var minutes) || minutes is < 1 or > 180)
+                throw new CliFailure(2, "Compile Only --timeout-minutes requires 1–180.");
+            timeout = minutes;
+        }
         var options = new StandardDotNetOptions(Value("dependency-mode") ?? "Neutral", Value("configuration"),
-            Value("framework"), Value("runtime"), selfContained, Value("platform"));
+            Value("framework"), Value("runtime"), selfContained, Value("platform"), timeout);
         var (runner, deployment, _) = CreateEngine();
         runner.Output += line => Console.Error.WriteLine(Redact(line));
         OperationPerformanceBaseline.Current?.MarkPhase("Standard artifact production");
@@ -216,13 +223,13 @@ internal static class CliApplication
         if (!publish && destination is not null) throw new CliFailure(2, "Compile Only does not accept a publish destination.");
         using var request = new CancellationTokenSource();
         ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; request.Cancel(); };
-        if (publishOnly) Console.CancelKeyPress += cancel;
+        if (publishOnly || !publish) Console.CancelKeyPress += cancel;
         try
         {
             var result = publishOnly
                 ? await deployment.PublishOnlyAsync(profile, destination!, options, request.Token)
                 : publish ? await deployment.PublishStandardDotNetAsync(profile, destination!, options)
-                : await deployment.CompileOnlyAsync(profile, options);
+                : await deployment.CompileOnlyAsync(profile, options, request.Token);
             return CliResult.Ok(args.Command, profile.ApplicationName, new()
             {
                 ["configuration"] = result.Configuration, ["dependencyMode"] = result.DependencyMode,
@@ -244,13 +251,17 @@ internal static class CliApplication
         {
             return CliResult.Fail(args.Command, profile.ApplicationName, Redact(ex.Message), 3);
         }
-        catch (OperationCanceledException) when (publishOnly && request.IsCancellationRequested)
+        catch (CompileRecoveryRequiredException ex) when (!publish)
+        {
+            return CliResult.Fail(args.Command, profile.ApplicationName, "RECOVERY_REQUIRED: " + Redact(ex.Message), 3);
+        }
+        catch (OperationCanceledException) when ((publishOnly || !publish) && request.IsCancellationRequested)
         {
             return CliResult.Fail(args.Command, profile.ApplicationName, "CANCELLED", 130);
         }
         finally
         {
-            if (publishOnly) Console.CancelKeyPress -= cancel;
+            if (publishOnly || !publish) Console.CancelKeyPress -= cancel;
         }
     }
 

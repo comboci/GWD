@@ -74,6 +74,14 @@ public sealed partial class WizardForm
             _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = 100;
         }
+        catch (CompileRecoveryRequiredException ex)
+        {
+            baseline?.Complete("RECOVERY_REQUIRED");
+            SetDirectCompileStatus("RECOVERY_REQUIRED — check build processes and outputs", Color.DarkOrange);
+            AppendLog("[COMPILE] RECOVERY_REQUIRED: " + SecretRedactor.Redact(ex.Message));
+            _progress.Style = ProgressBarStyle.Continuous;
+            _progress.Value = 0;
+        }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
             baseline?.Complete("CANCELLED");

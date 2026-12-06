@@ -61,6 +61,15 @@ internal static class UtilityWindowUi
                 graphics.DrawEllipse(pen, 10, 6, 8, 8);
                 graphics.DrawLine(pen, 7, 10, 13, 10);
                 break;
+            case "add":
+                graphics.DrawEllipse(pen, 2, 2, 16, 16);
+                graphics.DrawLine(pen, 6, 10, 14, 10);
+                graphics.DrawLine(pen, 10, 6, 10, 14);
+                break;
+            case "edit":
+                graphics.DrawPolygon(pen, new Point[] { new(3, 17), new(5, 11), new(14, 2), new(18, 6), new(9, 15) });
+                graphics.DrawLine(pen, 12, 4, 16, 8);
+                break;
             case "save":
                 graphics.DrawRectangle(pen, 3, 2, 14, 16);
                 graphics.DrawRectangle(pen, 6, 3, 8, 5);

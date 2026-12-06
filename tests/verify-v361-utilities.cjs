@@ -16,3 +16,11 @@ assert(engine.includes('command.CommandText = batches[b]')&&engine.includes('max
 assert(parser.includes('SQLCMD directives')&&parser.includes('GO repetition')&&parser.includes('block++'));
 assert(log.includes('LogPreviewReader.ReadBatch')&&log.includes('LogPreviewReader.CopySnapshotAsync')&&log.includes('original evidence must not be overwritten'));
 console.log('UTIL-01A source guards; Windows build and IIS/SQL runtime not tested.');
+
+// UTIL-01B1: independent management uses exact approved inventory and shared initial provisioner.
+const iisManagement=read('Services/IisUtilityManagementEngine.cs'), initialIis=read('Services/DeploymentService.InitialIis.cs');
+assert(iis.includes('Delete all HTTP(S)')&&iis.includes('New website + pool')&&iis.includes('Configuration backups'));
+assert(iisManagement.includes('RequireCurrent(approved)')&&iisManagement.includes('AcquireTargetLocks')&&iisManagement.includes('*.unresolved')&&iisManagement.includes('CreateBackupAsync(approved, ct)'));
+assert(iisManagement.includes('DeploymentService.RunInitialIisConfigurationAsync(runner, plan')&&initialIis.includes('internal static async Task<long> RunInitialIisConfigurationAsync')&&initialIis.includes('AssertApprovedConfiguration'));
+assert(iisManagement.includes('RequireNoBindingConflict')&&iisManagement.includes('RequireUnusedPool')&&iisManagement.includes('Root application changed.')===false&&iisManagement.includes('Physical path verification failed.'));
+assert(iisManagement.includes('IIS_UTILITY_VERIFIED')&&iisManagement.includes('Binding deletion not verified.')&&!iisManagement.includes('Directory.Delete('));

@@ -297,7 +297,13 @@ public sealed partial class DeploymentService
         _iisAttempt.Observe("INITIAL_TARGET_RECOVERY: verified new objects retained; autostart disabled; existing payload recovery follows; no database deleted.");
     }
 
-    private async Task<long> RunInitialIisConfigurationAsync(InitialIisTargetPlan plan,string operation,long expectedId,CancellationToken ct)
+    private Task<long> RunInitialIisConfigurationAsync(InitialIisTargetPlan plan,string operation,long expectedId,CancellationToken ct)
+        => RunInitialIisConfigurationAsync(_runner, plan, operation, expectedId, ct);
+
+    // Independent IIS management can create an empty stopped site using exactly
+    // the same configuration contract as Full IIS Deploy. It never authorizes activation.
+    internal static async Task<long> RunInitialIisConfigurationAsync(CommandRunner runner, InitialIisTargetPlan plan,
+        string operation,long expectedId,CancellationToken ct,string expectedConfigHash = "",string expectedRedirectionHash = "")
     {
         var windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         var powershell=Path.Combine(windows,"System32","WindowsPowerShell","v1.0","powershell.exe");
@@ -309,10 +315,11 @@ public sealed partial class DeploymentService
             ["GWD_IIS_INIT_ROOT"]=plan.Root,["GWD_IIS_INIT_PORT"]=plan.Port.ToString(CultureInfo.InvariantCulture),
             ["GWD_IIS_INIT_IP"]=plan.Ip,["GWD_IIS_INIT_AUTH"]=plan.Authentication,
             ["GWD_IIS_INIT_HOST"]=plan.Host,["GWD_IIS_INIT_CLR"]=plan.Runtime,
-            ["GWD_IIS_INIT_OPERATION"]=operation,["GWD_IIS_INIT_ID"]=expectedId.ToString(CultureInfo.InvariantCulture)
+            ["GWD_IIS_INIT_OPERATION"]=operation,["GWD_IIS_INIT_ID"]=expectedId.ToString(CultureInfo.InvariantCulture),
+            ["GWD_IIS_INIT_CONFIG_HASH"]=expectedConfigHash,["GWD_IIS_INIT_REDIRECT_HASH"]=expectedRedirectionHash
         };
         var encoded=Convert.ToBase64String(Encoding.Unicode.GetBytes(InitialIisConfigurationScript));
-        var result=await _runner.RunAsync(powershell,"-NoLogo -NoProfile -NonInteractive -EncodedCommand "+encoded,ct:ct,
+        var result=await runner.RunAsync(powershell,"-NoLogo -NoProfile -NonInteractive -EncodedCommand "+encoded,ct:ct,
             timeout:TimeSpan.FromSeconds(90),environment:environment);
         if(result.ExitCode!=0||!string.IsNullOrWhiteSpace(result.Error))
             throw new IOException("Initial IIS configuration operation failed or is uncertain: "+SecretRedactor.Redact(result.Error));
@@ -338,6 +345,16 @@ $expected = [long]$env:GWD_IIS_INIT_ID
 if ($runtime -notin @('', 'v4.0')) { throw 'Unsupported CLR.' }
 function FullPath([string]$p) { return [System.IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($p)).TrimEnd('\') }
 function Overlaps([string]$a,[string]$b) { return $a -ieq $b -or $a.StartsWith($b+'\',[StringComparison]::OrdinalIgnoreCase) -or $b.StartsWith($a+'\',[StringComparison]::OrdinalIgnoreCase) }
+function AssertApprovedConfiguration {
+    if ($env:GWD_IIS_INIT_CONFIG_HASH) {
+        $configDir = Join-Path ([Environment]::SystemDirectory) 'inetsrv\config'
+        if ((Get-FileHash -LiteralPath (Join-Path $configDir 'applicationHost.config') -Algorithm SHA256).Hash -cne $env:GWD_IIS_INIT_CONFIG_HASH -or
+            (Get-FileHash -LiteralPath (Join-Path $configDir 'redirection.config') -Algorithm SHA256).Hash -cne $env:GWD_IIS_INIT_REDIRECT_HASH) {
+            throw 'IIS configuration changed after approval.'
+        }
+    }
+}
+AssertApprovedConfiguration
 $manager = New-Object Microsoft.Web.Administration.ServerManager
 try {
     if ($op -eq 'create') {
@@ -376,6 +393,7 @@ try {
             $anon.SetAttributeValue('enabled',($env:GWD_IIS_INIT_AUTH -eq 'Anonymous'))
         }
         $id = $site.Id
+        AssertApprovedConfiguration
         $manager.CommitChanges()
         Write-Output ("GWD_IIS_SITE_ID=" + $id)
     } else {

@@ -42,15 +42,15 @@ public sealed partial class WizardForm
     private void BuildReviewPage()
     {
         if (!_operationRunning && !_autoDeployRunning) RefreshSoftwareOperationPolicy();
-        _pageTitle.Text = DirectDotNetCompile ? "Compile Only" : SimpleIisCopyMode ? BuildDependencyModes.DisplayMode(_profile.BuildMode) : "Review and deploy";
-        _pageDescription.Text = DirectDotNetCompile ? "Build the selected .NET project directly. No IIS, SQL or deployment operation is required." :
+        _pageTitle.Text = DirectCompileOnly ? "Compile Only" : SimpleIisCopyMode ? BuildDependencyModes.DisplayMode(_profile.BuildMode) : "Review and deploy";
+        _pageDescription.Text = DirectCompileOnly ? "Build the selected source with its own tool, or validate static HTML. No IIS, SQL or deployment operation is required." :
             SimpleIisCopyMode ? "Copy to the existing saved IIS folder. No IIS restart, SQL operation, automatic backup or retained Publish output. Setup is separate in Utilities." :
             ReuseSavedIisTarget ? "Use the saved IIS target. Deployment builds or uses prepared files, verifies the existing target, and activates the release without changing the saved binding, pool or path. Manage changes in Utilities / IIS Utility." :
             "Review the plan. Depending on Build mode, Deploy either builds the source or uses prepared publish files, then prepares the database, configures IIS, and performs runtime verification when required by the selected protection policy.";
-        var summary = DirectDotNetCompile ? $"Source: {_profile.SourceFolder}\r\nProject: {_profile.ApiProjectPath}\r\nConfiguration: {_profile.LocalBuildConfiguration}\r\nOperation: dotnet build (project-owned targets remain active)" : SimpleIisCopyMode
+        var summary = DirectCompileOnly ? $"Source: {_profile.SourceFolder}\r\nProject: {_profile.ApiProjectPath}\r\nConfiguration: {_profile.LocalBuildConfiguration}\r\nOperation: native compile or static validation (project-owned targets remain active)" : SimpleIisCopyMode
             ? $"Mode: {BuildDependencyModes.DisplayMode(_profile.BuildMode)}\r\nSource: {(_profile.BuildMode == "Prepared IIS Publish" ? _profile.ReadyPublishFolder : _profile.ApiProjectPath)}\r\nDependency policy: {_profile.DependencyResolutionMode}\r\nIIS site: {_profile.SiteName}\r\nDestination: {_profile.HostingRoot}\r\nRuntime verification: independent"
             : DescribeReview();
-        var state = new ReviewStageState(_profile.BuildMode, summary, DirectDotNetCompile ? DirectCompileStatus : SimpleIisCopyMode ? "Ready for selected file transfer" : _deploymentStatus,
+        var state = new ReviewStageState(_profile.BuildMode, summary, DirectCompileOnly ? DirectCompileStatus : SimpleIisCopyMode ? "Ready for selected file transfer" : _deploymentStatus,
             !SimpleIisCopyMode && _profile.CreateBackupBeforeDeployment, !SimpleIisCopyMode && _profile.KeepPreviousDeploymentForRollback,
             _operationRunning,
             _activity.Text, _deploymentElapsedText, ReviewElapsedColor(), _reviewSplitRatio,
@@ -59,7 +59,7 @@ public sealed partial class WizardForm
         _reviewView = view;
         _content.Controls.Add(view);
         view.Activate(new ReviewStageActions(ratio => _reviewSplitRatio = ratio));
-        if (DirectDotNetCompile && _directCompileResultKey == DirectCompileKey)
+        if (DirectCompileOnly && _directCompileResultKey == DirectCompileKey)
             view.ShowStatus(DirectCompileStatus, _directCompileResultColor);
     }
 

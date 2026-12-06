@@ -1,0 +1,26 @@
+# GWD V363 Compile Only — source candidate
+
+This is not Windows acceptance. V362 Publish Only was source-complete at
+`b06cb83aaa924df47f99bf712216b1baa510d16e`; its execution acceptance remains
+separate. No compile, build, publish, tests, or deployment were executed by
+the source author in this workspace.
+
+## CMP-AUD-01: independent entry
+
+GUI and explicit CLI enter `CompileOnlyAsync`. GUI routes both the Source and
+Review actions away from the Deploy pipeline, skips the deployment-profile
+save gate, and writes no Deployment History attempt for Compile Only. The
+Deploy entry independently rejects Compile Only. Web SDK builds use
+`dotnet build`; classic Web Application projects use MSBuild Build and both
+force `DeployOnBuild=false`. ASP.NET Web Site precompiles without a package
+destination; npm projects run the declared build; plain static HTML checks
+its entry and distinctly reports validation without calling a compiler.
+Existing Publish and deployment paths remain separate. The compiled project
+is trusted source: its own arbitrary build targets/scripts are not sandboxed.
+
+Operator acceptance: in an authorized Windows fixture, cover GUI and CLI
+with Web SDK, classic Web Application with DeployOnBuild set true, Web Site,
+npm and static HTML projects. Inspect native command counts, absence of
+publish/deploy output and history writes, absence of IIS/SQL/HTTP probes,
+and distinct static validation status. Preserve existing source and caches;
+verify deployment/publish actions from their existing modes separately.

@@ -5,7 +5,7 @@ namespace GenericWeb.DeploymentManager;
 
 public sealed partial class WizardForm
 {
-    private bool DirectDotNetCompile => _profile.BuildMode == "Fast Local Test" && UsesModernDotNet;
+    private bool DirectCompileOnly => _profile.BuildMode == "Fast Local Test";
     private (string Source, string Project, string Configuration)? _directCompileResultKey;
     private string _directCompileResult = "Ready to compile";
     private Color _directCompileResultColor = Color.DimGray;
@@ -21,9 +21,9 @@ public sealed partial class WizardForm
         _reviewView?.ShowStatus(text, color);
     }
 
-    private async Task RunDirectDotNetCompileAsync()
+    private async Task RunDirectCompileOnlyAsync()
     {
-        if (!CanNavigateInteractively() || !DirectDotNetCompile) return;
+        if (!CanNavigateInteractively() || !DirectCompileOnly) return;
         using var baseline = BeginSelectedPerformanceBaseline("GUI Compile Only");
         baseline?.MarkPhase("Compile selection / preparation");
         // The source presenter has already identified the selected project.
@@ -34,11 +34,6 @@ public sealed partial class WizardForm
         _deployment.CancelSourceInventoryPrefetch();
         _v345CleanupCancellation?.Cancel();
         var selected = _profile.SnapshotForHealth();
-        var historyProfile = selected.SnapshotForHealth();
-        historyProfile.BuildMode = "Compile Only";
-        historyProfile.HostingRoot = string.Empty;
-        DeploymentHistoryRecord? historyAttempt = null;
-        var historyResult = "Failed";
         using var request = new CancellationTokenSource();
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         using var timer = new System.Windows.Forms.Timer { Interval = 500 };
@@ -49,9 +44,9 @@ public sealed partial class WizardForm
             ShowPage(7);
             _deployment.ResetPerformanceSnapshot();
             _deploymentElapsedText = "Elapsed: 00:00:00";
-            _activity.Text = "Compiling selected .NET project...";
+            _activity.Text = "Checking the selected source and build tool...";
             Interlocked.Exchange(ref _lastDeploymentLogStamp, System.Diagnostics.Stopwatch.GetTimestamp());
-            SetDeploymentWork("dotnet build");
+            SetDeploymentWork("Native compile / validation");
             SetDirectCompileStatus("COMPILE IN PROGRESS", Color.RoyalBlue);
             UpdateNavigationState();
             timer.Tick += (_, _) =>
@@ -61,27 +56,18 @@ public sealed partial class WizardForm
                 RenderDeploymentWork();
             };
             timer.Start();
-            try
-            {
-                historyAttempt = await Task.Run(() => _history.BeginAttempt(historyProfile, _logService.LogFile));
-                AppendLog("[HISTORY] Compile Only attempt started: " + historyAttempt.AttemptId);
-            }
-            catch (Exception historyEx)
-            {
-                AppendLog("[HISTORY] Warning: compile history start failed: " + SecretRedactor.Redact(historyEx.Message));
-            }
-            await Task.Run(() => _deployment.CompileSelectedDotNetOnlyAsync(selected, request.Token));
-            historyResult = "Successful";
+            var result = await Task.Run(() => _deployment.CompileOnlyAsync(selected,
+                new StandardDotNetOptions(NormalizeDependencyMode(selected.DependencyResolutionMode),
+                    selected.LocalBuildConfiguration), request.Token));
             baseline?.Complete("SUCCESS");
-            SetDirectCompileStatus("COMPILE PASSED — no deployment performed", Color.ForestGreen);
-            _activity.Text = "Compile completed";
-            _reviewView?.ShowWorkProgress("Compile completed");
+            SetDirectCompileStatus(result.ValidationOnly ? "VALIDATION PASSED — no compiler invoked" : "COMPILE PASSED — no deployment performed", Color.ForestGreen);
+            _activity.Text = result.ValidationOnly ? "Static validation completed" : "Compile completed";
+            _reviewView?.ShowWorkProgress(_activity.Text);
             _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = 100;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
-            historyResult = "Cancelled";
             baseline?.Complete("CANCELLED");
             SetDirectCompileStatus("COMPILE CANCELLED", Color.DarkOrange);
             _reviewView?.ShowWorkProgress("Compile cancelled");
@@ -104,19 +90,6 @@ public sealed partial class WizardForm
         {
             timer.Stop();
             stopwatch.Stop();
-            if (historyAttempt is not null)
-            {
-                try
-                {
-                    await Task.Run(() => _history.CompleteAttempt(historyAttempt, historyProfile,
-                        historyResult, stopwatch.Elapsed, string.Empty, _deployment.LastPerformanceSnapshot));
-                    AppendLog("[HISTORY] Compile Only attempt finalized: " + historyResult + "; IIS unchanged.");
-                }
-                catch (Exception historyEx)
-                {
-                    AppendLog("[HISTORY] Warning: compile history completion failed: " + SecretRedactor.Redact(historyEx.Message));
-                }
-            }
             _deploymentElapsedText = $"Elapsed: {stopwatch.Elapsed:hh\\:mm\\:ss}";
             _deploymentCts = null;
             _operationRunning = false;

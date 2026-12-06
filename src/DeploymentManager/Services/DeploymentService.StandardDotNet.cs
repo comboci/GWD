@@ -10,7 +10,7 @@ public sealed record StandardDotNetOptions(string DependencyMode = "Neutral", st
 
 public sealed record StandardDotNetResult(string Configuration, string DependencyMode, string SourceRoot,
     string ProjectPath, string? PublishPath, int ExitCode, string? RequestedFramework,
-    string? RequestedRuntime, bool? RequestedSelfContained);
+    string? RequestedRuntime, bool? RequestedSelfContained, bool ValidationOnly = false);
 
 public sealed class StandardDotNetCommandException(string operation, int exitCode)
     : IOException($"{operation} exited with code {exitCode}. See the build log.")
@@ -104,7 +104,7 @@ public sealed partial class DeploymentService
         using var commandTrace = _runner.BeginPerformanceTrace(trace);
         try
         {
-            var settings = publishOnly ? null : _appData.GetSettings();
+            var settings = publishOnly || (!publish && options.Configuration is not null) ? null : _appData.GetSettings();
             if (settings?.IsReadOnlyFallback == true) throw new IOException("Software Settings are unreadable.");
             var configuration = options.Configuration ?? (publish ? "Release" : settings!.BuildCleanup.LocalBuildConfiguration);
             if (configuration is not ("Debug" or "Release"))
@@ -185,6 +185,7 @@ public sealed partial class DeploymentService
             if (publishOnly)
                 _runner.Report("[PUBLISH] Native SDK incrementality; project owns any frontend cache verification. No GWD skip decision.");
             var arguments = $"{(publish ? "publish" : "build")} \"{project}\" -c {configuration}" +
+                (!publish ? " -p:DeployOnBuild=false" : "") +
                 (framework is null ? "" : $" --framework {framework}") +
                 (runtime is null ? "" : $" --runtime {runtime}") +
                 (options.SelfContained.HasValue ? $" --self-contained {options.SelfContained.Value.ToString().ToLowerInvariant()}" : "") +

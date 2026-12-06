@@ -376,7 +376,7 @@ public sealed partial class WizardForm : Form
         _healthTip.SetToolTip(_deploymentIndicator, needsReview
             ? "Do not infer successful recovery from IIS status or HTTP response. Review the attempt Journal, recovery markers, backups and actual site/API/frontend state before retrying."
             : "Recorded process outcome only; check actual IIS target, HTTP endpoint and running release identity independently.");
-        if (!DirectDotNetCompile) _reviewView?.ShowStatus(_deploymentStatus, _deploymentIndicator.ForeColor);
+        if (!DirectCompileOnly) _reviewView?.ShowStatus(_deploymentStatus, _deploymentIndicator.ForeColor);
         ObserveRecordedStatus(needsReview);
         UpdateDashboard();
     }
@@ -951,7 +951,7 @@ public sealed partial class WizardForm : Form
             var notRequired = localOnly && (i is 3 or 6);
             var checking = _backgroundVerifyCts is not null && (i is >= 2 and <= 6) && !checkedState && !notRequired;
             var state = checkedState ? "Checked" : notRequired ? "Not required" : checking ? "Checking" : current ? "Current" : StagePosition(i) < StagePosition(_pageIndex) ? "Earlier" : "Pending";
-            var stageCaption = DirectDotNetCompile && i == 7 ? "Compile Result" : _steps[i];
+            var stageCaption = DirectCompileOnly && i == 7 ? "Compile Result" : _steps[i];
             var caption = $"{(checkedState ? "✓ " : current ? "▶ " : notRequired ? "– " : checking ? "… " : "")}{VisibleStageNumber(i):00}  {stageCaption}";
             // Never label an earlier step as passed solely because of position.
             if (button.Text != caption) button.Text = caption;
@@ -1075,16 +1075,16 @@ public sealed partial class WizardForm : Form
     {
         _healthMonitor.SubmitProfile(_profile, sqlAdvisoryOnly: IndependentSqlWorkflow);
         if (IsDisposed || Disposing || _visualResourcesStopped) return;
-        if (IndependentSqlWorkflow && !SimpleIisCopyMode && !DirectDotNetCompile) RenderSqlAdvisoryHeader();
+        if (IndependentSqlWorkflow && !SimpleIisCopyMode && !DirectCompileOnly) RenderSqlAdvisoryHeader();
         _back.Enabled = _pageIndex > 0;
         // Review of a direct compile never starts a second source inventory.
-        var navigationSourceReady = !IndependentUtilityOpen && ((DirectDotNetCompile || SimpleIisCopyMode) && _pageIndex == 7
+        var navigationSourceReady = !IndependentUtilityOpen && ((DirectCompileOnly || SimpleIisCopyMode) && _pageIndex == 7
             ? (_profile.BuildMode == "Prepared IIS Publish" ? !string.IsNullOrWhiteSpace(_profile.ReadyPublishFolder) :
-                !string.IsNullOrWhiteSpace(_profile.ApiProjectPath)) : EnsureNavigationSourceReadiness());
+                !string.IsNullOrWhiteSpace(DirectCompileOnly ? _profile.SourceFolder : _profile.ApiProjectPath)) : EnsureNavigationSourceReadiness());
         var localOnly = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         bool canNext = _pageIndex switch
         {
-            0 => navigationSourceReady && StandardModeAllowed && !string.IsNullOrWhiteSpace(_profile.ApplicationName),
+            0 => navigationSourceReady && (DirectCompileOnly || (StandardModeAllowed && !string.IsNullOrWhiteSpace(_profile.ApplicationName))),
             1 => CanLeaveTargetPage(),
             2 => FreshEnvironment || _environmentScanTask is { IsCompleted: false },
             3 => localOnly || _iisState.Installed,
@@ -1103,7 +1103,7 @@ public sealed partial class WizardForm : Form
         else
         {
             _next.Enabled = canNext && CanNavigateInteractively();
-            if (_pageIndex == 0) _next.Text = DirectDotNetCompile ? "Compile" : "Next >";
+            if (_pageIndex == 0) _next.Text = DirectCompileOnly ? "Compile" : "Next >";
         }
         _back.Enabled = _pageIndex > 0 && CanNavigateInteractively();
         if (_autoDeployRunning)
@@ -1111,10 +1111,10 @@ public sealed partial class WizardForm : Form
                 _deploymentCts?.IsCancellationRequested != true && !_deploymentCancelConfirmationOpen;
         else
         {
-            _autoDeploy.Enabled = !DirectDotNetCompile && !IndependentUtilityOpen && CanNavigateInteractively() && CanAutoDeployStart() && _autoDeployAllowed;
+            _autoDeploy.Enabled = !DirectCompileOnly && !IndependentUtilityOpen && CanNavigateInteractively() && CanAutoDeployStart() && _autoDeployAllowed;
             _autoDeploy.Text = _autoDeployAllowed ? "Auto Deploy" : "Auto Deploy: OFF";
         }
-        _autoDeploy.Visible = !DirectDotNetCompile && !IndependentUtilityOpen && !(_pageIndex == 5 && _databaseStageRequested);
+        _autoDeploy.Visible = !DirectCompileOnly && !IndependentUtilityOpen && !(_pageIndex == 5 && _databaseStageRequested);
         if (IndependentUtilityOpen)
         {
             _next.Enabled = CanNavigateInteractively();
@@ -1128,7 +1128,7 @@ public sealed partial class WizardForm : Form
         if (_pageIndex == _steps.Length - 1 && !_operationRunning && !_autoDeployRunning)
         {
             _next.Enabled = CanNavigateInteractively();
-            _next.Text = DirectDotNetCompile ? "Compile" : ProjectProfileSaved
+            _next.Text = DirectCompileOnly ? "Compile" : ProjectProfileSaved
                 ? (SimpleIisCopyMode ? (_profile.BuildMode == "Prepared IIS Publish" ? "Copy" : "Publish / Copy") : localOnly ? "Compile" : "Deploy")
                 : "Save Project Profile";
         }
@@ -1222,7 +1222,7 @@ public sealed partial class WizardForm : Form
     private async Task AutoDeployAsync()
     {
         if (!CanNavigateInteractively() || !_autoDeployAllowed || IndependentUtilityOpen) return;
-        if (DirectDotNetCompile) { await RunDirectDotNetCompileAsync(); return; }
+        if (DirectCompileOnly) { await RunDirectCompileOnlyAsync(); return; }
         if (BuildDependencyModes.IsSimpleIisMode(_profile.BuildMode)) { await RunSelectedStandardIisModeAsync(); return; }
         // Auto Deploy joins the existing read-only worker instead of cancelling it.
         _autoDeployCts?.Dispose();
@@ -1443,9 +1443,9 @@ public sealed partial class WizardForm : Form
         if (PrerequisiteUtilityOpen) { ReturnFromPrerequisiteUtility(); return; }
         if (IisUtilityOpen) { ReturnFromIisUtility(); return; }
         if (_pageIndex == 5 && _databaseStageRequested) { ShowPage(0); return; }
-        if (DirectDotNetCompile && _pageIndex is (0 or 7))
+        if (DirectCompileOnly && _pageIndex is (0 or 7))
         {
-            await RunDirectDotNetCompileAsync();
+            await RunDirectCompileOnlyAsync();
             return;
         }
         if (BuildDependencyModes.IsSimpleIisMode(_profile.BuildMode) && _pageIndex is (0 or 7))
@@ -1724,7 +1724,7 @@ public sealed partial class WizardForm : Form
     {
         // The IIS page owns its explicit inventory/port queries. Do not start
         // another full background target check for each field edit.
-        if (DirectDotNetCompile || BuildDependencyModes.IsSimpleIisMode(_profile.BuildMode))
+        if (DirectCompileOnly || BuildDependencyModes.IsSimpleIisMode(_profile.BuildMode))
         {
             if (_backgroundVerifyCts is not null) CancelBackgroundVerification();
             if (_environmentScanCts is not null) CancelEnvironmentScan();
@@ -2296,16 +2296,16 @@ public sealed partial class WizardForm : Form
         {
             var answer = MessageBox.Show(this,
                 _standardFolderPublishRunning ? "Cancel the current Publish / Copy? Already copied files are not rolled back; temporary output will be removed." :
-                DirectDotNetCompile ? "Cancel the current compilation? The compiler process will be stopped. No deployment or recovery will run." :
+                DirectCompileOnly ? "Cancel the current compilation? The compiler process will be stopped. No deployment or recovery will run." :
                 "Cancel the current deployment? Running build processes will be stopped and Deployment Manager will clean staging/failed files and restore the previous hosted site where possible.",
-                DirectDotNetCompile ? "Cancel compile" : "Cancel deployment", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                DirectCompileOnly ? "Cancel compile" : "Cancel deployment", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             // WinForms modal loops pump async continuations. The original
             // deployment may already have finished while the prompt was open.
             if (answer != DialogResult.Yes || !_operationRunning || !ReferenceEquals(request, _deploymentCts)) return;
             if (request.IsCancellationRequested || IsDisposed || Disposing) return;
             request.Cancel();
             AppendLog(_standardFolderPublishRunning ? "[CANCEL] Operator requested Publish / Copy cancellation." :
-                DirectDotNetCompile ? "[CANCEL] Operator requested compile cancellation." : "[CANCEL] Operator requested deployment cancellation. Stopping active process tree and preparing cleanup...");
+                DirectCompileOnly ? "[CANCEL] Operator requested compile cancellation." : "[CANCEL] Operator requested deployment cancellation. Stopping active process tree and preparing cleanup...");
         }
         finally
         {
@@ -2403,6 +2403,8 @@ public sealed partial class WizardForm : Form
 
     private async Task DeployAsync()
     {
+        if (DirectCompileOnly)
+            throw new InvalidOperationException("Compile Only must use its independent source operation.");
         if (BuildDependencyModes.IsSimpleIisMode(_profile.BuildMode))
             throw new InvalidOperationException("The selected standard copy mode must use its independent operation. For other technologies choose Full.");
         using var baseline = BeginSelectedPerformanceBaseline("GUI " + _profile.BuildMode);

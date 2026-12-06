@@ -9,7 +9,7 @@ const modes=read('Models/BuildDependencyModes.cs'), ui=read('UI/Pages/Deployment
 assert(modes.includes('DirectIisPublish = "Neutral"') && modes.includes('IsSimpleIisMode'));
 assert(ui.includes('"Fast Local Test", "Direct IIS Publish", "Fast IIS Update", "Full IIS Deploy", "Prepared IIS Publish"'));
 assert(profiles.includes('BuildDependencyModes.IsSelectableMode(profile.BuildMode)'));
-assert(nav.includes('DirectDotNetCompile || SimpleIisCopyMode') && wizard.includes('await RunSelectedStandardIisModeAsync();'));
+assert(nav.includes('DirectCompileOnly || SimpleIisCopyMode') && wizard.includes('await RunSelectedStandardIisModeAsync();'));
 assert(wizard.includes('if (BuildDependencyModes.IsSimpleIisMode(_profile.BuildMode))') && wizard.includes('BeginTemporaryPublishCleanup(_profile)'));
 assert(!standard.includes('new ToolStripMenuItem("Direct IIS Publish")') && standard.includes('PreparedIisCopyAsync') && standard.includes('DirectIisPublishAsync'));
 assert(cli.includes('args.Command is "compile" or "publish-folder" or "publish"') && cli.includes('is ("direct" or "prepared" or "fast")') && cli.includes('BeginTemporaryPublishCleanup(profile)'));

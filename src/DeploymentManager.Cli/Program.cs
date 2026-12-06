@@ -220,12 +220,13 @@ internal static class CliApplication
             var result = publishOnly
                 ? await deployment.PublishOnlyAsync(profile, destination!, options, request.Token)
                 : publish ? await deployment.PublishStandardDotNetAsync(profile, destination!, options)
-                : await deployment.CompileStandardDotNetAsync(profile, options);
+                : await deployment.CompileOnlyAsync(profile, options);
             return CliResult.Ok(args.Command, profile.ApplicationName, new()
             {
                 ["configuration"] = result.Configuration, ["dependencyMode"] = result.DependencyMode,
                 ["sourcePath"] = result.SourceRoot, ["projectPath"] = result.ProjectPath,
-                ["publishPath"] = result.PublishPath, ["compilerExitCode"] = result.ExitCode,
+                ["publishPath"] = result.PublishPath, ["compilerExitCode"] = result.ValidationOnly ? (int?)null : result.ExitCode,
+                ["operation"] = result.ValidationOnly ? "VALIDATION_ONLY" : args.Command,
                 ["requestedFramework"] = result.RequestedFramework, ["requestedRuntime"] = result.RequestedRuntime,
                 ["requestedSelfContained"] = result.RequestedSelfContained,
                 ["deploymentPerformed"] = false,

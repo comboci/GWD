@@ -374,7 +374,7 @@ public sealed partial class WizardForm
                     acceptedStamp = scannedStamp;
                     RememberNavigationSourceReadiness(prepared, input, result.Ready);
                     if (result.Ready && FullDeploySqlStage) InvalidateSqlAdvisory(); // accepted source preview may include changed connection declaration
-                    if (result.Ready && IndependentSqlWorkflow && !DirectDotNetCompile && !SimpleIisCopyMode) _ = ShowSqlAdvisoryAsync();
+                    if (result.Ready && IndependentSqlWorkflow && !DirectCompileOnly && !SimpleIisCopyMode) _ = ShowSqlAdvisoryAsync();
                     UpdateNavigationState();
                     if (!prepared) AppendLog($"Source preflight completed: {Math.Max(0, result.Lines.Length - result.Failures)} passed, {result.Failures} failed.");
                     if (followWithEnvironment && result.Ready && Current())

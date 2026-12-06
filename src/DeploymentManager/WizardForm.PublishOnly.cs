@@ -18,7 +18,7 @@ public sealed partial class WizardForm
         try
         {
             UpdateNavigationState();
-            using var dialog = new PublishOnlyForm(defaults, _deployment.PublishStandardDotNetAsync);
+            using var dialog = new PublishOnlyForm(defaults, _deployment.PublishOnlyAsync);
             dialog.ShowDialog(this);
         }
         finally

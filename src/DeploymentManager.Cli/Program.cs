@@ -114,7 +114,7 @@ internal static class CliApplication
             return CliResult.Ok("projects list", null, new() { ["projects"] = projects });
         }
 
-        if (args.Command is "compile" or "publish-folder" or "publish")
+        if (args.Command is "compile" or "publish-only" or "publish-folder" or "publish")
             return await RunStandardArtifactCommandAsync(appData, args);
         if (args.Command is "direct-publish" or "prepared-copy")
             return await RunStandardCopyCommandAsync(appData, args);
@@ -204,13 +204,17 @@ internal static class CliApplication
         runner.Output += line => Console.Error.WriteLine(Redact(line));
         OperationPerformanceBaseline.Current?.MarkPhase("Standard artifact production");
         var publish = args.Command != "compile";
+        var publishOnly = args.Command == "publish-only";
+        if (publishOnly && !explicitSource)
+            throw new CliFailure(2, "Publish Only requires explicit --source and --startup-project paths.");
         var destination = Value("destination");
         if (publish && destination is null) throw new CliFailure(2, "Publish Folder requires --destination NEW_ABSOLUTE_FOLDER.");
         if (!publish && destination is not null) throw new CliFailure(2, "Compile Only does not accept a publish destination.");
         try
         {
-            var result = publish
-                ? await deployment.PublishStandardDotNetAsync(profile, destination!, options)
+            var result = publishOnly
+                ? await deployment.PublishOnlyAsync(profile, destination!, options)
+                : publish ? await deployment.PublishStandardDotNetAsync(profile, destination!, options)
                 : await deployment.CompileStandardDotNetAsync(profile, options);
             return CliResult.Ok(args.Command, profile.ApplicationName, new()
             {

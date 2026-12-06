@@ -92,3 +92,10 @@ Actual deploy and rollback require `--non-interactive` and an elevated PowerShel
 - The shared engine stops the IIS site/application pool before file activation.
 - Health check uses timeout and retry; failed health triggers rollback unless `--no-auto-rollback` is supplied.
 - Logs and JSON are redacted for password/token/connection-string labels.
+
+### Publish Only (V362)
+
+`publish-only --source ABSOLUTE_CHECKOUT --startup-project ABSOLUTE_CSPROJ --destination ABSOLUTE_FOLDER`
+uses the local SDK project directly. Use optional `--configuration`, `--dependency-mode`,
+`--framework`, `--runtime`, and `--self-contained` as needed. Release and Native (Neutral)
+are the defaults. This is separate from Direct IIS Publish and does not deploy.

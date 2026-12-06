@@ -24,11 +24,19 @@ public sealed partial class DeploymentService
         StandardDotNetOptions? options = null, CancellationToken ct = default)
         => RunStandardDotNetAsync(selected, output: null, options ?? new(), ct);
 
+    public Task<StandardDotNetResult> PublishOnlyAsync(DeploymentProfile selected, string destination,
+        StandardDotNetOptions? options = null, CancellationToken ct = default)
+        => PublishStandardFolderCoreAsync(selected, destination, options ?? new(), ct, publishOnly: true);
+
     // Folder-only publish is an explicit user destination, never a GWD archive.
     // Require a new directory so a failed operation can discard its own output
     // without deleting a previous or user-managed folder.
-    public async Task<StandardDotNetResult> PublishStandardDotNetAsync(DeploymentProfile selected,
+    public Task<StandardDotNetResult> PublishStandardDotNetAsync(DeploymentProfile selected,
         string destination, StandardDotNetOptions? options = null, CancellationToken ct = default)
+        => PublishStandardFolderCoreAsync(selected, destination, options ?? new(), ct, publishOnly: false);
+
+    private async Task<StandardDotNetResult> PublishStandardFolderCoreAsync(DeploymentProfile selected,
+        string destination, StandardDotNetOptions options, CancellationToken ct, bool publishOnly)
     {
         var output = DeploymentPathSafety.RequireExclusiveLocalTarget(destination);
         RequireSeparateStandardOutput(selected, output);
@@ -49,7 +57,7 @@ public sealed partial class DeploymentService
         Directory.CreateDirectory(output);
         try
         {
-            return await RunStandardDotNetAsync(selected, output, options ?? new(), ct);
+            return await RunStandardDotNetAsync(selected, output, options, ct, publishOnly: publishOnly);
         }
         catch
         {
@@ -82,7 +90,7 @@ public sealed partial class DeploymentService
     private async Task<StandardDotNetResult> RunStandardDotNetAsync(DeploymentProfile selected, string? output,
         StandardDotNetOptions options, CancellationToken ct, bool checkoutLeaseHeld = false,
         string? isolatedNativePath = null, StandardFastInputs? preparedFrontend = null,
-        BuildPerformanceTrace? operationTrace = null)
+        BuildPerformanceTrace? operationTrace = null, bool publishOnly = false)
     {
         var publish = output is not null;
         ct.ThrowIfCancellationRequested();
@@ -96,9 +104,9 @@ public sealed partial class DeploymentService
         using var commandTrace = _runner.BeginPerformanceTrace(trace);
         try
         {
-            var settings = _appData.GetSettings();
-            if (settings.IsReadOnlyFallback) throw new IOException("Software Settings are unreadable.");
-            var configuration = options.Configuration ?? (publish ? "Release" : settings.BuildCleanup.LocalBuildConfiguration);
+            var settings = publishOnly ? null : _appData.GetSettings();
+            if (settings?.IsReadOnlyFallback == true) throw new IOException("Software Settings are unreadable.");
+            var configuration = options.Configuration ?? (publish ? "Release" : settings!.BuildCleanup.LocalBuildConfiguration);
             if (configuration is not ("Debug" or "Release"))
                 throw new IOException("Choose Debug or Release.");
             var root = DeploymentPathSafety.Normalize(profile.SourceFolder);

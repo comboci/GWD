@@ -139,8 +139,10 @@
     {
       "id": "PUB-AUD-02",
       "title": "جداسازی از IIS و SQL",
-      "status": "OPEN",
-      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT"
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-V362-PUBLISH-ONLY-COMPLETE-DEVELOPMENT",
+      "notes": "GUI and explicit CLI share a PublishOnly entry independent of deployment settings reads, IIS and SQL preflight. Existing modes retained. Static source reviewed.",
+      "runtime": "NOT_RUN"
     },
     {
       "id": "PUB-AUD-03",

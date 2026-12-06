@@ -269,4 +269,18 @@ foreach (var kind in new[] { "site", "apppool" })
     Check(Path.GetFileName(IisHostingPathPolicy.Suggest(shared, "CON")) == "_CON", "reserved Windows device name sanitized");
     Check(IisHostingPathPolicy.NeedsNewIdentity("Default Web Site") && !IisHostingPathPolicy.NeedsNewIdentity("NSPOffice"), "only missing/default site identities need replacement");
 }
+{
+    var simple = SqlUtilityScriptBatches.Parse("SELECT 1;\r\nGO\r\nSELECT 2;");
+    Check(simple.Length == 2 && simple[1].Contains("SELECT 2"), "SQL client separates actual GO batches");
+    var quoted = SqlUtilityScriptBatches.Parse("SELECT 'line\nGO\nline';\nGO -- comment\nSELECT [a]]b] FROM [T];");
+    Check(quoted.Length == 2 && quoted[0].Contains("\nGO\n"), "GO inside quoted text is not a batch separator");
+    var comments = SqlUtilityScriptBatches.Parse("/* outer\n/* inner */\nGO\n*/\nSELECT 1;\nGO\nSELECT 2;");
+    Check(comments.Length == 2, "nested comments preserve embedded GO");
+    foreach (var invalid in new[] { "GO 2\nSELECT 1", ":r file.sql\nSELECT 1", "!! echo hi", "SELECT 'unclosed", "/* unclosed" })
+    {
+        var rejected = false;
+        try { SqlUtilityScriptBatches.Parse(invalid); } catch (ArgumentException) { rejected = true; }
+        Check(rejected, "SQL script unsupported directive or malformed lexical state rejected");
+    }
+}
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

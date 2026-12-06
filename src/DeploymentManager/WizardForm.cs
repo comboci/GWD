@@ -585,17 +585,8 @@ public sealed partial class WizardForm : Form
         settingsMenu.Click += (_, _) => OpenGlobalSettingsHub();
 
         fileMenu.DropDownItems.Add(settingsMenu);
-        var databaseMenu = new ToolStripMenuItem("Database Management");
-        databaseMenu.Click += (_, _) =>
-        {
-            if (!CanNavigateInteractively())
-            {
-                MessageBox.Show(this, "Stop the current operation before opening Database Management.");
-                return;
-            }
-            using var dialog = new DatabaseRelocationForm(_profile, _sql);
-            dialog.ShowDialog(this);
-        };
+        var databaseMenu = new ToolStripMenuItem("SQL Server Utility...");
+        databaseMenu.Click += (_, _) => OpenSqlDatabaseUtility();
         fileMenu.DropDownItems.Add(databaseMenu);
         // Legacy application-specific UI is reachable only from validated source evidence.
         // No independent File menu entry can bypass project detection.
@@ -607,6 +598,7 @@ public sealed partial class WizardForm : Form
         projectMenu.DropDownItems.Add(new ToolStripMenuItem("Manage Projects...", null, async (_, _) => await ManageProjectsAsync()));
         projectMenu.DropDownItems.Add(new ToolStripMenuItem("Export Profile Copy...", null, (_, _) => ExportProfileCopy()));
         projectMenu.DropDownItems.Add(new ToolStripMenuItem("Project Settings...", null, (_, _) => OpenProjectSettings()));
+        projectMenu.DropDownItems.Add(new ToolStripMenuItem("Project IIS Target Settings...", null, (_, _) => OpenProjectIisTargetSettings()));
         AddStandardFolderPublishMenu(projectMenu);
         var autoPolicy = new ToolStripMenuItem("Auto Deploy enabled") { CheckOnClick = false };
         autoPolicy.Click += (_, _) => { if (CanNavigateInteractively()) { _autoDeployAllowed = !_autoDeployAllowed; UpdateNavigationState(); } };
@@ -617,8 +609,8 @@ public sealed partial class WizardForm : Form
         var cleanupMenu = new ToolStripMenuItem("Clean Previous Versions");
         cleanupMenu.Click += async (_, _) => { if (CanNavigateInteractively()) await CleanupPreviousVersionsAsync(); };
         actionsMenu.DropDownItems.Add(cleanupMenu);
-        var cleanIisMenu = new ToolStripMenuItem("Clean IIS Websites...");
-        cleanIisMenu.Click += async (_, _) => { if (CanNavigateInteractively()) await ShowCleanIisInventoryAsync(); };
+        var cleanIisMenu = new ToolStripMenuItem("IIS Utility / Clean IIS...");
+        cleanIisMenu.Click += (_, _) => OpenIisUtility();
         actionsMenu.DropDownItems.Add(cleanIisMenu);
         var deploymentCleanupMenu = new ToolStripMenuItem("Deployment Cleanup...");
         deploymentCleanupMenu.Click += async (_, _) => { if (CanNavigateInteractively()) await ShowDeploymentCleanupAsync(); };
@@ -628,6 +620,7 @@ public sealed partial class WizardForm : Form
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("IIS Utility...", null, (_, _) => OpenIisUtility()));
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("Prerequisite Utility...", null, (_, _) => OpenPrerequisiteUtility()));
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("SQL Database Utility...", null, (_, _) => OpenSqlDatabaseUtility()));
+        utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("Log Utility...", null, (_, _) => OpenIndependentLogUtility()));
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("Advanced database setup...", null, (_, _) => OpenAdvancedDatabaseStage()));
         menu.Items.Add(utilitiesMenu);
         actionsMenu.DropDownItems.Add(new ToolStripSeparator());
@@ -679,7 +672,7 @@ public sealed partial class WizardForm : Form
         menu.Items.Add(dependenciesMenu);
         AddReviewBackupMenu(menu);
         var logMenu = new ToolStripMenuItem("&Log");
-        logMenu.DropDownItems.Add(new ToolStripMenuItem("Live Log", null, (_, _) => OpenLiveLog()) { ShortcutKeys = Keys.Control | Keys.L });
+        logMenu.DropDownItems.Add(new ToolStripMenuItem("Live Log", null, (_, _) => OpenIndependentLogUtility()) { ShortcutKeys = Keys.Control | Keys.L });
         logMenu.DropDownItems.Add(new ToolStripSeparator());
         var logModes = Enum.GetValues<LogViewMode>().Select(mode =>
         {
@@ -3319,7 +3312,7 @@ public sealed partial class WizardForm : Form
 
     private void WizardForm_FormClosing(object? sender, FormClosingEventArgs e)
     {
-        if (_diagnosticResetRunning || _pageActionRunning)
+        if (_diagnosticResetRunning || _pageActionRunning || _utilityMutationRunning)
         {
             e.Cancel = true;
             return; // Finish the bounded disk cleanup before tearing down its owner.
@@ -3344,6 +3337,7 @@ public sealed partial class WizardForm : Form
     {
         if (_ownedResourcesReleased) return;
         _ownedResourcesReleased = true;
+        CloseIndependentUtilities();
         _acceptUiLogLines = false;
         CancelIisPageReads();
         _deployment.CancelSourceInventoryPrefetch();

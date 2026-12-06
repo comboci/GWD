@@ -169,13 +169,13 @@ public sealed partial class WizardForm
         return FullDeploySqlReady;
     }
 
-    private void OpenSqlDatabaseUtility()
+    private void OpenProjectSqlSettings()
     {
         if (!CanNavigateInteractively() || !EnsureNavigationSourceReadiness()) return;
         CancelBackgroundVerification();
         _pageActionRunning = true;
         var owner = _profile;
-        using var form = new Form { Text = "SQL Database Utility", StartPosition = FormStartPosition.CenterParent, Width = 690, Height = 410 };
+        using var form = new Form { Text = "Project database settings", StartPosition = FormStartPosition.CenterParent, Width = 690, Height = 410 };
         GwdUi.ConfigureForm(form);
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(16) };
         var detail = new Label { AutoSize = true, MaximumSize = new Size(620, 0) };

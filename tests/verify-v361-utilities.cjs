@@ -1,0 +1,18 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const root=path.join(__dirname,'..','src','DeploymentManager');
+const read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const owner=read('WizardForm.IndependentUtilities.cs'),nav=read('WizardForm.Navigation.cs');
+const sql=read('UI/Utilities/IndependentSqlUtilityForm.cs'),engine=read('Services/SqlUtilityEngine.cs');
+const parser=read('Services/SqlUtilityScriptBatches.cs'),iis=read('UI/Utilities/IndependentIisUtilityForm.cs'),log=read('UI/Utilities/IndependentLogUtilityForm.cs');
+assert((owner.match(/window\.Show\(this\);/g)||[]).length===3 && !owner.includes('ShowDialog(') && !owner.includes('ShowPage('));
+assert(!owner.includes('EnsureNavigationSourceReadiness') && !owner.includes('_profile.'));
+assert(owner.includes('_utilityMutationRunning = true;')&&owner.includes('AcquireOperationLeaseAsync')&&nav.includes('!_utilityMutationRunning'));
+assert(nav.includes('if (FullDeploySqlStage) { ShowPage(5); return; }')&&nav.includes('OpenProjectSqlSettings()'));
+assert(iis.includes('ListIisSitesAsync')&&iis.includes('ListIisAppPoolsAsync')&&iis.includes('GetActiveTcpListeners')&&iis.includes('_cleanup.ExecuteAsync'));
+assert(sql.includes('new SqlUtilityConnectionSpec')&&sql.includes('ObjectTarget')&&sql.includes('Expand to inspect')&&sql.includes('Confirm SQL execution'));
+assert(engine.includes('OpenVerifiedAsync')&&engine.includes('InitialCatalog = database')&&!engine.includes('DeploymentProfile'));
+assert(engine.includes('command.CommandText = batches[b]')&&engine.includes('maxRows = 250')&&engine.includes('Previously committed statements may remain'));
+assert(parser.includes('SQLCMD directives')&&parser.includes('GO repetition')&&parser.includes('block++'));
+assert(log.includes('LogPreviewReader.ReadBatch')&&log.includes('LogPreviewReader.CopySnapshotAsync')&&log.includes('original evidence must not be overwritten'));
+console.log('UTIL-01A source guards; Windows build and IIS/SQL runtime not tested.');

@@ -1,0 +1,30 @@
+# V361 — Independent management utilities / stage UTIL-01A
+
+Owner request: independent IIS, SQL Server and Log utilities available even with no project selected and while a deployment is in progress. Full IIS Deploy retains its own SQL and IIS setup stages.
+
+## Reference patterns
+
+- IIS Administration: https://github.com/microsoft/IIS.Administration — independent resources for sites, bindings and pools; inventory and management are separate.
+- dbatools: https://dbatools.io/ — backup, restore, instance administration, migration and security operations.
+- DBeaver: https://github.com/dbeaver/dbeaver — connection-local object navigator, SQL script editor, result tabs and confirmations.
+- LogExpert: https://github.com/LogExperts/LogExpert — tailing, filtering, search, sessions and export patterns.
+- NSPOffice's DatabaseBackupBundle.cs is a later-stage reference for native SQL backup verification and ZIP manifests. No application-specific code copied into GWD.
+
+## Implemented source slice
+
+Three native WinForms owned modeless windows, one per utility; no Wizard navigation or source readiness prerequisite. Explicit project IIS target settings and project SQL settings remain separate. Use local, separate command runners to avoid attaching utility commands to deployment build performance/code-quality state. Read-only inventory and log viewing remain available during deploy. For this stage, all management mutations, including arbitrary scripts, are conservatively exclusive with deployment/build via the Wizard flag and existing global operation lease. Clean IIS obtains its own existing lease. Utility mutation invalidates observations but never rewrites the selected project or source credentials.
+
+IIS: websites, HTTP(S) bindings, pools, active TCP listeners; port-specific read-only conflict/reservation checks; verified existing Clean IIS service with two confirmations. No claim that matching a port proves process ownership. The independent clean does not adopt a new project target.
+
+SQL: separate endpoint/authentication/session, explicit encryption and optional certificate trust, local instance discovery, visible sys.databases including inaccessible/system catalog states, server identity check on re-open, object tree with tables/views/procedures/functions/synonyms/users/roles, physical SQL file list and local verified folder browsing. Generate a SELECT preview, paste/load/save SQL, execute selected text or whole script with explicit target confirmation, GO lexical batch splitting, bounded results and messages, cancellation; no query text/credentials/results in the deployment audit log. No script sandbox; login permissions govern cross-catalog access. Earlier committed statements may survive errors/cancellation. SQLCMD directives, repeated GO, multi-tab editors, columns/DDL and advanced syntax features remain outside this slice.
+
+Log: current or historical session, bounded UTF-8 tail, live pause, text/category filter, find, export complete original snapshot outside managed logs; no deletion. Uses existing reader and export code.
+
+## Remaining stages — not implemented or accepted in V361
+
+UTIL-01B: site/pool/binding CRUD and configuration backup/restore with identity/conflict/lease checks; share the existing verified initial provisioning contract with Full IIS Deploy.
+UTIL-01C: native backup, verified ZIP, restore, attach, detach, drop, move, safe physical storage workflows.
+UTIL-01D: SQL installation/services/reset and login/user/role management. No implicit sysadmin grants.
+UTIL-01E: additional log functions (bookmarks/highlighting), integration and real Windows acceptance, including modeless windows, UI/DPI, deployment concurrency, cancel/failure and regression coverage.
+
+Run the pure parser/source tests and Windows build. On isolated SQL/IIS only, validate three windows can open during deployment, read operations work while arbitrary mutation commands stay blocked, no utility changes wizard profile, query results and errors accurately reported, two selected SQL servers never share credentials/evidence, and log rotation follows the active session. V361 is a source candidate; no operational database or IIS changes, build or Windows acceptance performed by the source agent.

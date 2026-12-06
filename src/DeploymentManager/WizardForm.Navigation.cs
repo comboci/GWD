@@ -29,7 +29,7 @@ public sealed partial class WizardForm
 
     private bool CanNavigateInteractively() =>
         !IsDisposed && !Disposing && !_operationRunning && !_autoDeployRunning &&
-        !_dependencySyncRunning && !_navigationInProgress && !_pageActionRunning;
+        !_dependencySyncRunning && !_navigationInProgress && !_pageActionRunning && !_utilityMutationRunning;
 
     private bool IsRemoteTarget => string.Equals(_profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase);
     private bool StageApplicable(int index) =>
@@ -51,7 +51,7 @@ public sealed partial class WizardForm
     private void OpenDatabaseStage()
     {
         if (FullDeploySqlStage) { ShowPage(5); return; }
-        if (UsesModernDotNet && !IsRemoteTarget) { OpenSqlDatabaseUtility(); return; }
+        if (UsesModernDotNet && !IsRemoteTarget) { OpenProjectSqlSettings(); return; }
         OpenAdvancedDatabaseStage();
     }
 

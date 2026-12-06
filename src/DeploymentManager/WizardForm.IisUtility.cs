@@ -23,11 +23,11 @@ public sealed partial class WizardForm
             string.IsNullOrWhiteSpace(_profile.HostHeader) &&
             string.Equals(Path.TrimEndingDirectorySeparator(_profile.HostingRoot), @"C:\inetpub\wwwroot", StringComparison.OrdinalIgnoreCase)));
 
-    private string WorkflowPositionCaption => IisUtilityOpen ? "IIS Utility — independent of deployment workflow" :
+    private string WorkflowPositionCaption => IisUtilityOpen ? "Project IIS target settings" :
         PrerequisiteUtilityOpen ? "Prerequisite Utility — independent of deployment workflow" :
         $"Step {VisibleStageNumber(_pageIndex)} of {VisibleStageCount}";
 
-    private void OpenIisUtility()
+    private void OpenProjectIisTargetSettings()
     {
         if (!CanNavigateInteractively() || IndependentUtilityOpen) return;
         if (IsRemoteTarget)

@@ -1,0 +1,99 @@
+using GenericWeb.DeploymentManager.Services;
+using GenericWeb.DeploymentManager.UI.Utilities;
+
+namespace GenericWeb.DeploymentManager;
+
+public sealed partial class WizardForm
+{
+    private IndependentIisUtilityForm? _iisUtilityWindow;
+    private IndependentSqlUtilityForm? _sqlUtilityWindow;
+    private IndependentLogUtilityForm? _logUtilityWindow;
+    private bool _utilityMutationRunning;
+
+    // Modeless windows never navigate the Wizard, borrow its profile, or
+    // require a source selection. Read-only inspection has its own runners.
+    private void OpenIisUtility()
+    {
+        if (_ownedResourcesReleased || IsDisposed || Disposing) return;
+        if (_iisUtilityWindow is { IsDisposed: false } existing) { ActivateUtility(existing); return; }
+        var runner = NewUtilityRunner("IIS");
+        var window = new IndependentIisUtilityForm(runner, _appData.Root, CanStartUtilityMutation, RunUtilityMutationAsync);
+        _iisUtilityWindow = window;
+        window.FormClosed += (_, _) => { if (ReferenceEquals(_iisUtilityWindow, window)) _iisUtilityWindow = null; };
+        window.Show(this);
+    }
+
+    private void OpenSqlDatabaseUtility()
+    {
+        if (_ownedResourcesReleased || IsDisposed || Disposing) return;
+        if (_sqlUtilityWindow is { IsDisposed: false } existing) { ActivateUtility(existing); return; }
+        var runner = NewUtilityRunner("SQL");
+        var window = new IndependentSqlUtilityForm(runner, CanStartUtilityMutation, RunUtilityMutationAsync);
+        _sqlUtilityWindow = window;
+        window.FormClosed += (_, _) => { if (ReferenceEquals(_sqlUtilityWindow, window)) _sqlUtilityWindow = null; };
+        window.Show(this);
+    }
+
+    private void OpenIndependentLogUtility()
+    {
+        if (_ownedResourcesReleased || IsDisposed || Disposing) return;
+        if (_logUtilityWindow is { IsDisposed: false } existing) { ActivateUtility(existing); return; }
+        var window = new IndependentLogUtilityForm(_appData.Logs, () => _logService.LogFile);
+        _logUtilityWindow = window;
+        window.FormClosed += (_, _) => { if (ReferenceEquals(_logUtilityWindow, window)) _logUtilityWindow = null; };
+        window.Show(this);
+    }
+
+    private static void ActivateUtility(Form window)
+    {
+        if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
+        window.Activate();
+        window.BringToFront();
+    }
+
+    private CommandRunner NewUtilityRunner(string area)
+    {
+        var runner = new CommandRunner();
+        runner.Output += line => AppendLog("[UTILITY][" + area + "] " + line);
+        return runner;
+    }
+
+    private bool CanStartUtilityMutation() => !_ownedResourcesReleased && !_diagnosticResetRunning && CanNavigateInteractively();
+
+    // Conservative first-stage coordination: reads remain available during
+    // deploy. Any arbitrary SQL script or administrative mutation is exclusive.
+    // The global operation lease also coordinates supported GWD processes.
+    // Clean IIS already owns that lease; do not acquire it twice.
+    private async Task RunUtilityMutationAsync(Func<CancellationToken, Task> work, CancellationToken ct, bool operationOwnsLease)
+    {
+        if (!CanStartUtilityMutation())
+            throw new InvalidOperationException("Deployment or another operation owns the management mutation gate. Read-only utilities remain available.");
+        _utilityMutationRunning = true;
+        try
+        {
+            UpdateNavigationState();
+            using var lease = operationOwnsLease ? null : await PostSuccessArtifactCleanup.AcquireOperationLeaseAsync(_appData.Root, ct);
+            ct.ThrowIfCancellationRequested();
+            await work(ct);
+        }
+        finally
+        {
+            _utilityMutationRunning = false;
+            if (!_ownedResourcesReleased && !IsDisposed && !Disposing)
+            {
+                // Invalidate observations, never change the selected project,
+                // credentials, physical root or saved profile from a utility.
+                InvalidateEnvironmentEvidence();
+                InvalidateIisSelectionEvidence();
+                InvalidateSqlAdvisory();
+                UpdateNavigationState();
+            }
+        }
+    }
+
+    private void CloseIndependentUtilities()
+    {
+        foreach (var window in new Form?[] { _iisUtilityWindow, _sqlUtilityWindow, _logUtilityWindow })
+            if (window is { IsDisposed: false }) window.Dispose();
+    }
+}

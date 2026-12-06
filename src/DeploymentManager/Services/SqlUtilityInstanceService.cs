@@ -5,6 +5,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using Microsoft.Data.SqlClient;
 using Microsoft.Win32.SafeHandles;
 
 namespace GenericWeb.DeploymentManager.Services;
@@ -217,6 +218,98 @@ internal sealed class SqlUtilityInstanceService(CommandRunner runner)
             catch { observed = "Unknown"; }
             throw new IOException("SQL service action did not verify; current SCM state: " + observed +
                 ". No automatic retry or forced dependent-service stop. " + SecretRedactor.Redact(ex.Message), ex);
+        }
+    }
+
+    private static int ReadRegisteredLoginMode(Registration registration)
+    {
+        var modes = new List<int>();
+        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+        {
+            using var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view);
+            using var names = root.OpenSubKey(@"SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL", false);
+            if (!string.Equals(names?.GetValue(registration.Name) as string, registration.Id, StringComparison.OrdinalIgnoreCase)) continue;
+            using var settings = root.OpenSubKey(@"SOFTWARE\Microsoft\Microsoft SQL Server\" + registration.Id + @"\MSSQLServer", false);
+            if (settings is null || !settings.GetValueNames().Contains("LoginMode", StringComparer.OrdinalIgnoreCase)) continue;
+            if (settings.GetValueKind("LoginMode") != RegistryValueKind.DWord ||
+                settings.GetValue("LoginMode") is not int mode || mode is not (1 or 2))
+                throw new IOException("Registered SQL authentication mode is invalid.");
+            modes.Add(mode);
+        }
+        if (modes.Count != 1)
+            throw new IOException("Cannot establish one unambiguous local SQL LoginMode registry location.");
+        return modes[0];
+    }
+
+    private static async Task<(bool WindowsOnly, bool SaEnabled)> VerifyWindowsAdminAsync(
+        SqlConnection connection, Registration registration, CancellationToken ct)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandTimeout = 15;
+        cmd.CommandText = """
+SELECT CONVERT(nvarchar(128),SERVERPROPERTY('MachineName')),
+       CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')),
+       COALESCE(CONVERT(nvarchar(128),SERVERPROPERTY('InstanceName')),N'MSSQLSERVER'),
+       CONVERT(int,SERVERPROPERTY('IsClustered')),
+       IS_SRVROLEMEMBER('sysadmin'),
+       CONVERT(int,SERVERPROPERTY('IsIntegratedSecurityOnly')),
+       CASE WHEN EXISTS(SELECT 1 FROM sys.sql_logins WHERE sid=0x01 AND is_disabled=0) THEN 1 ELSE 0 END;
+""";
+        await using var row = await cmd.ExecuteReaderAsync(ct);
+        if (!await row.ReadAsync(ct) || Enumerable.Range(0, 7).Any(row.IsDBNull) ||
+            !row.GetString(0).Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase) ||
+            !row.GetString(1).Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase) ||
+            !row.GetString(2).Equals(registration.Name, StringComparison.OrdinalIgnoreCase) ||
+            row.GetInt32(3) != 0 || row.GetInt32(4) != 1 || row.GetInt32(5) is not (0 or 1))
+            throw new IOException("Exact running local nonclustered SQL instance and Windows sysadmin identity could not be established.");
+        return (row.GetInt32(5) == 1, row.GetInt32(6) == 1);
+    }
+
+    internal static async Task<string> RequestMixedModeAsync(ServiceRow approved, bool trustCertificate, CancellationToken ct)
+    {
+        if (approved is not { Kind: "Database Engine", State: "Running", Instance: { } registration })
+            throw new IOException("Select a running local SQL Database Engine service.");
+        RequireCurrent(approved, ct);
+        var spec = new SqlUtilityConnectionSpec(registration.Endpoint, true, "", "", trustCertificate);
+        await using var connection = await spec.OpenAsync("master", ct);
+        var before = await VerifyWindowsAdminAsync(connection, registration, ct);
+        var mode = ReadRegisteredLoginMode(registration);
+        if (!before.WindowsOnly && mode == 2) return "Mixed Mode already active. No change.";
+        if (before.WindowsOnly && mode == 2)
+            return "Mixed Mode already configured; SQL Server restart and fresh verification are pending.";
+        if (!before.WindowsOnly || mode != 1)
+            throw new IOException("Live authentication mode and registry disagree. Inspect manually.");
+        RequireCurrent(approved, ct);
+        if (await VerifyWindowsAdminAsync(connection, registration, ct) != before ||
+            ReadRegisteredLoginMode(registration) != 1)
+            throw new IOException("SQL identity or authentication settings changed after approval.");
+        ct.ThrowIfCancellationRequested();
+        // Microsoft-documented instance-relative LoginMode operation. No
+        // arbitrary registry path/value supplied by the UI. No automatic
+        // restart, protocol changes, password reset or sa enablement.
+        try
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandTimeout = 30;
+            command.CommandText = """
+EXECUTE master.dbo.xp_instance_regwrite N'HKEY_LOCAL_MACHINE',
+    N'Software\Microsoft\MSSQLServer\MSSQLServer', N'LoginMode', REG_DWORD, 2;
+""";
+            await command.ExecuteNonQueryAsync(CancellationToken.None);
+            if (ReadRegisteredLoginMode(registration) != 2)
+                throw new IOException("Configured LoginMode did not verify.");
+            RequireCurrent(approved, CancellationToken.None);
+            var after = await VerifyWindowsAdminAsync(connection, registration, CancellationToken.None);
+            if (after.SaEnabled != before.SaEnabled)
+                throw new IOException("Built-in sa state changed during authentication configuration.");
+            return after.WindowsOnly
+                ? "Mixed Mode configured (registry verified), NOT active yet. Explicitly restart this SQL Engine, then reconnect and refresh Security."
+                : "Mixed Mode active and built-in sa state unchanged.";
+        }
+        catch (Exception ex)
+        {
+            throw new IOException("Authentication configuration did not verify. Registry may already have changed; inspect before retrying. No restart or sa enablement attempted. " +
+                SecretRedactor.Redact(ex.Message), ex);
         }
     }
 

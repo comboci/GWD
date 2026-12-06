@@ -52,7 +52,9 @@ JOIN sys.database_principals p ON p.principal_id=m.role_principal_id ORDER BY m.
             if (++count > 20000) throw new IOException("Security role inventory exceeds the supported limit; no partial mutation plan.");
             var id = row.GetInt32(0);
             if (!roles.TryGetValue(id, out var list)) roles.Add(id, list = new());
-            list.Add(row.GetString(1));
+            var role = row.GetString(1);
+            if (role.Contains('\u001F')) throw new IOException("Ambiguous role name; security inventory cannot be used for mutation.");
+            list.Add(role);
         }
         // Use an internal unambiguous separator (new principal names cannot
         // contain control characters); role names are displayed separately.
@@ -305,7 +307,9 @@ FROM sys.database_principals ORDER BY name;
         {
             await using var connection = await OpenLocalAdminAsync(spec, approved.Server, CancellationToken.None);
             var actual = (await ReadSecurityLoginsAsync(connection, CancellationToken.None)).SingleOrDefault(x => x.Id == expected.Id);
-            if (actual is null || !SameLogin(actual, expected) || actual.Roles.Length != 0)
+            if (actual is null)
+                return "The newly created login ID is not present in the fresh inventory; no disable performed.";
+            if (!SameLogin(actual, expected) || actual.Roles.Length != 0)
                 return "New login identity changed; automatic disable blocked. Inspect security immediately.";
             if (!actual.Disabled)
                 await SecurityCommandAsync(connection, LoginIdentityGuard(expected) + "ALTER LOGIN " +
@@ -335,6 +339,7 @@ FROM sys.database_principals ORDER BY name;
 
         SecurityLogin? created = null;
         SecurityUser? mapped = null;
+        bool transactionFailed = false, commitAttempted = false;
         await using (var transaction = (SqlTransaction)await connection.BeginTransactionAsync(CancellationToken.None))
         {
             try
@@ -350,15 +355,25 @@ FROM sys.database_principals ORDER BY name;
                 if (created is null || !created.Ordinary || !created.PasswordPolicy || created.Expiration || created.DefaultDatabase != defaultDb)
                     throw new IOException("Created login did not verify its requested identity, policy and lack of server roles.");
                 if (mapDatabase) mapped = await CreateMappedUserAsync(connection, approved, created, name, roles, transaction);
+                commitAttempted = true;
                 await transaction.CommitAsync(CancellationToken.None);
             }
             catch
             {
+                transactionFailed = true;
                 try { await transaction.RollbackAsync(CancellationToken.None); } catch { }
-                // A failed/uncertain commit can have succeeded. Never retry or
-                // remove a login by name. Report uncertainty to operator.
-                throw new IOException("Login/user transaction did not confirm. Inspect actual security state; no automatic retry or DROP.");
             }
+        }
+        if (transactionFailed)
+        {
+            // Close the original transaction session before checking an
+            // uncertain commit. Only the exact captured new SID/ID can be
+            // disabled, as already authorized by the creation preview.
+            await connection.DisposeAsync();
+            var recovery = commitAttempted && created is not null
+                ? await DisableNewLoginAsync(spec, approved, created)
+                : "No committed login identity was established; review the catalog.";
+            throw new IOException("Login/user transaction did not confirm. " + recovery + " No automatic retry or DROP.");
         }
 
         if (created is null) throw new IOException("Created login identity was not established.");

@@ -2,5 +2,5 @@
   "version": "361.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V361 candidate (UTIL-01D2): independent SQL instance/service and scoped login/user/role administration. Integration and Windows acceptance pending."
+  "commitNote": "V361 candidate (UTIL-01D): independent SQL instance/services, Express setup, explicit Mixed Mode, verified password reset and scoped SQL login/user/role administration. Integration and Windows acceptance pending."
 }

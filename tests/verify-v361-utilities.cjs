@@ -81,3 +81,6 @@ assert(sqlSecurity.includes('BeginTransactionAsync')&&sqlSecurity.includes('CREA
 assert(sqlSecurityPolicy.includes('role is "db_datareader" or "db_datawriter"')&&!sqlSecurity.includes('ALTER SERVER ROLE ')&&!sqlSecurity.includes('ADD MEMBER [db_owner]'));
 assert(sqlSecurity.includes('RequireFreshLoginIdentityAsync')&&sqlSecurity.includes('HAS_DBACCESS(@db)')&&sqlSecurity.includes('DisableNewLoginAsync')&&sqlSecurity.includes('LoginIdentityGuard(expected)')&&!sqlSecurity.includes('DROP LOGIN '));
 assert(sqlSecurity.includes('containsPassword: true')&&sqlSecurity.includes('SecretRedactor.Register(password)')&&sqlSecurityUi.includes('AskAdminPassword')&&sqlSecurityUi.includes('await _mutate(')&&sql.includes('InvalidateSecurityInventory()'));
+
+assert(sqlInstances.includes('RequestMixedModeAsync')&&sqlInstances.includes('ReadRegisteredLoginMode')&&sqlInstances.includes('xp_instance_regwrite')&&sqlInstancesUi.includes('Enable Mixed Mode...')&&sqlInstances.includes('NOT active yet'));
+assert(sqlSecurity.includes('commitAttempted && created is not null')&&sqlSecurity.includes('await connection.DisposeAsync()')&&sqlSecurity.includes('Ambiguous role name'));

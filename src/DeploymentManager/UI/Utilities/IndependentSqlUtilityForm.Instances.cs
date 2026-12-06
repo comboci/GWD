@@ -11,6 +11,7 @@ internal sealed partial class IndependentSqlUtilityForm
     private readonly Button _stopService = UtilityWindowUi.Action("Stop", "stop", danger: true);
     private readonly Button _restartService = UtilityWindowUi.Action("Restart", "refresh", danger: true);
     private readonly Button _resetSa = UtilityWindowUi.Action("Reset sa password...", "edit", danger: true);
+    private readonly Button _mixedMode = UtilityWindowUi.Action("Enable Mixed Mode...", "edit", danger: true);
     private readonly Button _downloadExpress = UtilityWindowUi.Action("Download Express...", "save");
     private readonly Button _installExpress = UtilityWindowUi.Action("Install new Express...", "add");
     private readonly Label _serviceSummary = new() { AutoSize = true, Padding = new Padding(6), Text = "Scan local Windows services. SQL authentication not required." };
@@ -23,7 +24,7 @@ internal sealed partial class IndependentSqlUtilityForm
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var toolbar = UtilityWindowUi.Toolbar();
-        toolbar.Controls.AddRange([_scanServices, _useInstance, _startService, _stopService, _restartService, _resetSa,
+        toolbar.Controls.AddRange([_scanServices, _useInstance, _startService, _stopService, _restartService, _resetSa, _mixedMode,
             _downloadExpress, _installExpress]);
         panel.Controls.Add(toolbar, 0, 0); panel.Controls.Add(_serviceSummary, 0, 1); panel.Controls.Add(_sqlServices, 0, 2);
         UtilityWindowUi.Tab(_workspace, "Instances & services", panel);
@@ -40,6 +41,7 @@ internal sealed partial class IndependentSqlUtilityForm
         _stopService.Click += async (_, _) => await LifecycleClickAsync(() => ChangeSqlServiceAsync("stop"));
         _restartService.Click += async (_, _) => await LifecycleClickAsync(() => ChangeSqlServiceAsync("restart"));
         _resetSa.Click += async (_, _) => await LifecycleClickAsync(ResetSaFromUtilityAsync);
+        _mixedMode.Click += async (_, _) => await LifecycleClickAsync(EnableMixedModeFromUtilityAsync);
         _downloadExpress.Click += async (_, _) => await LifecycleClickAsync(DownloadExpressFromUtilityAsync);
         _installExpress.Click += async (_, _) => await LifecycleClickAsync(InstallExpressFromUtilityAsync);
     }
@@ -56,7 +58,7 @@ internal sealed partial class IndependentSqlUtilityForm
         _startService.Enabled = MayMutate && selected is { State: "Stopped", StartMode: not 4 };
         _stopService.Enabled = MayMutate && selected is { State: "Running" };
         _restartService.Enabled = MayMutate && selected is { State: "Running", StartMode: not 4 };
-        _resetSa.Enabled = MayMutate && selected is { Kind: "Database Engine", State: "Running", Instance: not null };
+        _mixedMode.Enabled = _resetSa.Enabled = MayMutate && selected is { Kind: "Database Engine", State: "Running", Instance: not null };
         _downloadExpress.Enabled = _installExpress.Enabled = MayMutate;
     }
 
@@ -137,6 +139,35 @@ internal sealed partial class IndependentSqlUtilityForm
         return value;
     }
 
+    private async Task EnableMixedModeFromUtilityAsync()
+    {
+        var row = SelectedService();
+        if (!MayMutate || row is not { Kind: "Database Engine", State: "Running", Instance: { } registration }) return;
+        var trust = _trust.Checked;
+        if (!ConfirmInstanceAction("Confirm SQL authentication configuration",
+            $"Local instance: {registration.Endpoint}\r\n\r\nEnable SQL Server and Windows Authentication (Mixed Mode) using a verified Windows sysadmin connection? " +
+            "This can allow existing enabled SQL logins to authenticate after a separately confirmed restart. " +
+            "The built-in sa enablement, passwords and network protocols will not be changed. " +
+            (trust ? "The currently selected Trust server certificate option applies to this local SQL connection." :
+                "SQL connection requires trusted server certificate."))) return;
+        var ok = await WorkAsync(async ct =>
+        {
+            string? detail = null;
+            await _mutate(async token =>
+            {
+                detail = await Task.Run(() => SqlUtilityInstanceService.RequestMixedModeAsync(row, trust, token), token);
+            }, ct, false);
+            if (detail is null || ClosingOrDisposed) return;
+            _runner.Report("[SQL UTILITY] " + registration.Endpoint + ": " + detail);
+            SetStatus(detail, detail.Contains("pending", StringComparison.OrdinalIgnoreCase) || detail.Contains("NOT active", StringComparison.OrdinalIgnoreCase)
+                ? GwdUi.Feedback.Warning : GwdUi.Feedback.Success);
+            MessageBox.Show(this, detail, "SQL authentication mode", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }, cancellable: false);
+        if (ClosingOrDisposed) return;
+        InvalidateConnection();
+        if (!ok) _serviceSummary.Text = "Authentication configuration uncertain; inspect SQL and registry before another change.";
+    }
+
     private async Task ResetSaFromUtilityAsync()
     {
         var row = SelectedService();
@@ -208,7 +239,7 @@ internal sealed partial class IndependentSqlUtilityForm
     {
         if (!MayMutate) return;
         var version = AskExpressVersion(); if (version is null) return;
-        var name = AskLifecycleName("New SQL instance name", "SQLEXPRESS"); if (name is null) return;
+        var name = AskLifecycleName("New SQL instance name", "SQLEXPRESS", "Enter an unused local SQL Server instance name."); if (name is null) return;
         SqlUtilityInstanceService.ValidateInstanceName(name);
         using var picker = new OpenFileDialog { Title = "Select setup.exe from complete official Express installation media",
             Filter = "SQL setup executable (setup.exe)|setup.exe", CheckFileExists = true, Multiselect = false };

@@ -41,12 +41,12 @@ internal sealed partial class IndependentSqlUtilityForm
             local && target is { Id: > 4, State: "ONLINE", Accessible: true, ReadOnly: false };
     }
 
-    private string? AskLifecycleName(string title, string initial)
+    private string? AskLifecycleName(string title, string initial, string description = "Enter an unused name for the new user database.")
     {
         using var dialog = new Form { Text = title, Width = 560, Height = 190, StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(dialog);
         var input = new TextBox { Dock = DockStyle.Top, Text = initial };
-        var note = new Label { Dock = DockStyle.Top, Height = 48, Text = "Enter an unused name for the new user database.", Padding = new Padding(6) };
+        var note = new Label { Dock = DockStyle.Top, Height = 48, Text = description, Padding = new Padding(6) };
         var bar = UtilityWindowUi.Toolbar(); bar.Dock = DockStyle.Bottom;
         var okay = UtilityWindowUi.Action("Continue", "run", primary: true); okay.DialogResult = DialogResult.OK;
         var cancel = UtilityWindowUi.Action("Cancel", "stop"); cancel.DialogResult = DialogResult.Cancel;

@@ -207,6 +207,8 @@ public sealed partial class DeploymentService
                 : "[STANDARD] Verified explicit frontend preparation contract; only its build target is bypassed. Native publish item registration remains active.");
             if (requestIncremental)
                 _runner.Report("[STANDARD] Requested project-owned incremental build; unsupported projects retain native behavior. No automatic --no-build or --no-restore.");
+            if (compileOnly)
+                _runner.Report("[COMPILE] Native MSBuild graph and caches are authoritative. GWD never asserts NO_CHANGES or forces a rebuild.");
             _runner.Report("[STANDARD] No GWD deployment, IIS/SQL, broad cache cleaning or automatic retry.");
             if (isolatedNativePath is not null)
                 _runner.Report("[STANDARD] One native Publish with clean, operation-owned SDK intermediates; ordinary bin/obj preserved.");
@@ -215,7 +217,7 @@ public sealed partial class DeploymentService
             // An ambient GWD-owned prepared flag must not skip the
             // product target in an unproved Fast fallback. Only the exact
             // verified explicit command-line property above can authorize it.
-            var invocationEnvironment = publishOnly
+            var invocationEnvironment = publishOnly || compileOnly
                 ? new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["GwdFrontendPrepared"] = null, ["SkipClientBuild"] = null, ["NoBuild"] = null,

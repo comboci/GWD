@@ -67,3 +67,19 @@ keyed by source/entry/configuration/dependency policy. No previous result
 suppresses the next invocation. A shared checkout lock and native
 incremental caches remain in place. Navigation and watcher behavior
 need Windows acceptance.
+
+## CMP-AUD-05: native graph and cache boundaries
+
+A normal SDK build still runs for every request. Neither the last GUI result
+nor a timestamp-only GWD fingerprint can skip it. The CLI does not inject
+`--no-restore`, Rebuild, or cache deletion. Ambient GWD prepared/skip and
+NoBuild/NoRestore overrides are cleared for this entry; declared project
+targets still apply. The actual dependency graph and compiler task counts
+are Windows acceptance evidence, not inferred from source.
+
+A particularly important unresolved acceptance case is a source edit with
+its original timestamp restored. Native MSBuild's behavior depends on the
+target, and this candidate does not introduce a second build graph or an
+expensive tree hash to claim correctness. Test a new marker in an assembly for
+same-timestamp edits, removed/renamed files, props/targets, references and
+package changes; verify the artifact before approving the incremental behavior.

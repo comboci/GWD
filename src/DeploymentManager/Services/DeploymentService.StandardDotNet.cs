@@ -6,7 +6,7 @@ namespace GenericWeb.DeploymentManager.Services;
 // Requested SDK parameters only; MSBuild's evaluated properties can differ.
 // Native/Neutral leaves NuGet and frontend target ownership with the project.
 public sealed record StandardDotNetOptions(string DependencyMode = "Neutral", string? Configuration = null,
-    string? TargetFramework = null, string? RuntimeIdentifier = null, bool? SelfContained = null);
+    string? TargetFramework = null, string? RuntimeIdentifier = null, bool? SelfContained = null, string? Platform = null);
 
 public sealed record StandardDotNetResult(string Configuration, string DependencyMode, string SourceRoot,
     string ProjectPath, string? PublishPath, int ExitCode, string? RequestedFramework,
@@ -90,7 +90,7 @@ public sealed partial class DeploymentService
     private async Task<StandardDotNetResult> RunStandardDotNetAsync(DeploymentProfile selected, string? output,
         StandardDotNetOptions options, CancellationToken ct, bool checkoutLeaseHeld = false,
         string? isolatedNativePath = null, StandardFastInputs? preparedFrontend = null,
-        BuildPerformanceTrace? operationTrace = null, bool publishOnly = false, bool compileInputVerified = false)
+        BuildPerformanceTrace? operationTrace = null, bool publishOnly = false, bool compileInputVerified = false, bool compileOnly = false)
     {
         var publish = output is not null;
         ct.ThrowIfCancellationRequested();
@@ -134,7 +134,9 @@ public sealed partial class DeploymentService
                 throw new IOException("Standard artifact production currently supports literal Microsoft.NET.Sdk.Web C# projects. Use the existing technology-specific workflow for other projects.");
             using var offlineNpm = profile.OfflineBuild
                 ? _runner.BeginOfflineNpmEnvironment(GetOfflinePaths(profile).NpmCache) : null;
-            var dotnet = EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
+            var dotnet = compileOnly
+                ? FindPackageTool("dotnet.exe", root, root, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "dotnet.exe"))
+                : EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
 
             if (output is not null)
             {
@@ -144,7 +146,7 @@ public sealed partial class DeploymentService
                     throw new IOException("Standard Publish requires an empty output folder.");
             }
 
-            if (publishOnly) await trace.MeasureAsync("Toolchain preflight", () => CheckPublishToolchainAsync(dotnet, root, project, ct));
+            if (publishOnly || compileOnly) await trace.MeasureAsync("Toolchain preflight", () => CheckPublishToolchainAsync(dotnet, root, project, ct, compileOnly));
 
             // Only Fast's already leased, private operation scratch may
             // redirect SDK native artifacts. Publish payload stays in a
@@ -186,6 +188,7 @@ public sealed partial class DeploymentService
             var requestIncremental = !publishOnly && operationTrace is null && isolatedNativePath is null && preparedFrontend is null;
             if (publishOnly)
                 _runner.Report("[PUBLISH] Native SDK incrementality; project owns any frontend cache verification. No GWD skip decision.");
+            var platform = compileOnly ? CompilePlatformProperty(options.Platform) : "";
             var arguments = $"{(publish ? "publish" : "build")} \"{project}\" -c {configuration}" +
                 (!publish ? " -p:DeployOnBuild=false" : "") +
                 (framework is null ? "" : $" --framework {framework}") +
@@ -195,7 +198,7 @@ public sealed partial class DeploymentService
                 (isolatedNativePath is null ? "" : $" --artifacts-path \"{isolatedNativePath}\"") +
                 (preparedFrontend is null ? "" : " -p:GwdFrontendPrepared=true") +
                 (requestIncremental ? " -p:GwdIncrementalBuild=true" : "") +
-                BuildRestoreProperties(profile) + " --verbosity minimal -clp:PerformanceSummary;DisableConsoleColor";
+                platform + (compileOnly ? CompileRestoreProperties(profile) : BuildRestoreProperties(profile)) + " --verbosity minimal -clp:PerformanceSummary;DisableConsoleColor";
 
             _runner.Report("[MSBUILD] Standard console performance summary enabled; project/target/task times may overlap. No additional build.");
             _runner.Report($"[STANDARD] {operation}; dependency policy={mode}. SDK/MSBuild owns required targets and restore.");

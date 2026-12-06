@@ -1,7 +1,7 @@
 namespace GenericWeb.DeploymentManager.Models;
 
 // Persist independent defaults. Prepared publish never consumes package restore.
-public sealed record BuildDependencyModes(string FastLocalTest = "Hybrid", string FastIisUpdate = "Offline Only",
+public sealed record BuildDependencyModes(string FastLocalTest = "Neutral", string FastIisUpdate = "Offline Only",
     string FullIisDeploy = "Hybrid", string VisualStudioPrepared = "Hybrid", string DirectIisPublish = "Neutral")
 {
     public static readonly string[] Choices=["Offline Only","Hybrid","Online","Neutral"];
@@ -28,7 +28,7 @@ public sealed record BuildDependencyModes(string FastLocalTest = "Hybrid", strin
         return fallback;
     }
 
-    public BuildDependencyModes Normalized() => new(Valid(FastLocalTest, "Hybrid"), Valid(FastIisUpdate, "Offline Only"),
+    public BuildDependencyModes Normalized() => new(Valid(FastLocalTest, "Neutral"), Valid(FastIisUpdate, "Offline Only"),
         Valid(FullIisDeploy, "Hybrid"), Valid(VisualStudioPrepared, "Hybrid"), Valid(DirectIisPublish, "Neutral"));
 
     // Preserve a previously explicit ordinary preference when upgrading V298.

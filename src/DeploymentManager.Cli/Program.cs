@@ -165,7 +165,7 @@ internal static class CliApplication
     {
         if (args.Has("dry-run")) throw new CliFailure(2, "Standard artifact commands do not support --dry-run.");
         args.RequireOnlyOptions("project", "source", "startup-project", "dependency-mode", "configuration",
-            "framework", "runtime", "self-contained", "output", "result-file", "performance-baseline", "artifact-only", "destination");
+            "framework", "runtime", "self-contained", "output", "result-file", "performance-baseline", "artifact-only", "destination", "platform");
         if (args.Has("artifact-only") && args.Command != "publish")
             throw new CliFailure(2, "--artifact-only is an alias option for publish only.");
         bool explicitSource = args.Has("source") || args.Has("startup-project");
@@ -199,8 +199,9 @@ internal static class CliApplication
             if (!bool.TryParse(value, out var parsed)) throw new CliFailure(2, "--self-contained must be true or false.");
             selfContained = parsed;
         }
+        if (args.Command != "compile" && args.Has("platform")) throw new CliFailure(2, "--platform is available only for Compile Only.");
         var options = new StandardDotNetOptions(Value("dependency-mode") ?? "Neutral", Value("configuration"),
-            Value("framework"), Value("runtime"), selfContained);
+            Value("framework"), Value("runtime"), selfContained, Value("platform"));
         var (runner, deployment, _) = CreateEngine();
         runner.Output += line => Console.Error.WriteLine(Redact(line));
         OperationPerformanceBaseline.Current?.MarkPhase("Standard artifact production");

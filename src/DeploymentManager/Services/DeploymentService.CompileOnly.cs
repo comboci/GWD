@@ -37,14 +37,14 @@ public sealed partial class DeploymentService
             ? SelectCompileTool(root, explicitInput, ct) : null;
         if (explicitKind == CompileProjectKind.Sdk)
             return await RunStandardDotNetAsync(profile, output: null, options, ct, checkoutLeaseHeld: true,
-                compileInputVerified: true);
+                compileInputVerified: true, compileOnly: true);
 
         var autoDetect = explicitInput is null;
         var discovery = autoDetect ? GenericSourceDiscovery.Inspect(root, null, ct) : null;
         if (discovery is { Ready: true, StartupProject: { } sdkProject })
         {
             profile.ApiProjectPath = RequireCompileInput(root, sdkProject);
-            return await RunStandardDotNetAsync(profile, output: null, options, ct, checkoutLeaseHeld: true);
+            return await RunStandardDotNetAsync(profile, output: null, options, ct, checkoutLeaseHeld: true, compileOnly: true);
         }
         var technology = discovery?.Technology;
         var kind = explicitKind == CompileProjectKind.Classic ? WebTechnologyKind.AspNetFramework :
@@ -57,6 +57,9 @@ public sealed partial class DeploymentService
             throw new IOException("No safe native compile entry was established. " + discovery?.Detail);
         if (options.TargetFramework is not null || options.RuntimeIdentifier is not null || options.SelfContained.HasValue)
             throw new IOException("Framework, runtime and self-contained overrides are only supported by the SDK project build.");
+
+        if (options.Platform is not null && kind != WebTechnologyKind.AspNetFramework)
+            throw new IOException("Platform override requires an MSBuild project or solution.");
 
         var trace = new BuildPerformanceTrace("Compile Only", mode);
         LastPerformanceSnapshot = trace;
@@ -82,7 +85,7 @@ public sealed partial class DeploymentService
                     arguments = $"\"{selectedInput}\" /restore /t:Build /p:RestorePackagesConfig=true /p:Configuration={configuration} /p:DeployOnBuild=false /nologo /verbosity:minimal" +
                         (IsCompileSolution(selectedInput) ? "" :
                             $" \"-p:RestoreSolutionDirectory={solutionRoot}\" \"-p:SolutionDir={solutionRoot}/\"") +
-                        BuildRestoreProperties(profile);
+                        CompilePlatformProperty(options.Platform) + CompileRestoreProperties(profile);
                     break;
                 case WebTechnologyKind.AspNetWebsite:
                     tool = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
@@ -108,6 +111,7 @@ public sealed partial class DeploymentService
                             throw new IOException("This Node project does not define scripts.build.");
                     tool = FindPackageTool("npm.cmd", root, root,
                         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "npm.cmd"));
+                    await trace.MeasureAsync("Toolchain preflight", () => CheckNodeToolchainAsync(selectedInput, ct));
                     operation = "npm run build";
                     arguments = "run build";
                     break;
@@ -132,9 +136,43 @@ public sealed partial class DeploymentService
         finally { trace.Complete(); }
     }
 
+    private static string CompilePlatformProperty(string? platform)
+    {
+        if (platform is null) return "";
+        if (platform.Equals("Any CPU", StringComparison.OrdinalIgnoreCase)) return " \"-p:Platform=Any CPU\"";
+        return $" -p:Platform={StandardSdkIdentifier(platform, "platform")}";
+    }
+
+    private static string CompileRestoreProperties(DeploymentProfile profile)
+    {
+        var mode = StandardDependencyMode(profile.DependencyResolutionMode);
+        if (mode is "Neutral" or "Online") return "";
+        var cache = GetOfflinePaths(profile);
+        var packages = CompileLiteralPath(cache.NugetPackages);
+        if (mode == "Hybrid")
+        {
+            // Prefer a local package cache without overriding native project feeds,
+            // source mapping, credentials or hierarchical NuGet.Config selection.
+            return $" \"-p:RestorePackagesPath={packages}\"";
+        }
+        var feed = CompileLiteralPath(cache.NugetFeed);
+        if (!Directory.Exists(feed))
+            throw new IOException("Offline Only requires a prepared local NuGet feed. It will not use online sources.");
+        return $" \"-p:RestorePackagesPath={packages}\" \"-p:RestoreSources={feed}\"" +
+            " -p:RestoreAdditionalProjectSources= -p:RestoreNoHttpCache=true -p:NuGetAudit=false";
+    }
+
+    private static string CompileLiteralPath(string path)
+    {
+        var normalized = DeploymentPathSafety.Normalize(path);
+        if (normalized.IndexOfAny([';', '"', '\r', '\n']) >= 0)
+            throw new IOException("Build paths must not contain command or MSBuild property delimiters.");
+        return normalized;
+    }
+
     private static string RequireCompileInput(string root, string input)
     {
-        var path = DeploymentPathSafety.Normalize(input);
+        var path = CompileLiteralPath(input);
         if (!DeploymentPathSafety.Contains(root, path) ||
             WorkspaceSynchronizer.IsExcluded(Path.GetRelativePath(root, path)))
             throw new IOException("The selected compile entry must remain inside the original source folder.");

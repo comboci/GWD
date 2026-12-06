@@ -40,3 +40,19 @@ Add operator fixtures for a solution folder, a mixed solution, SDK library,
 missing solution member, Node declaration without scripts.build and changed
 source after selection. Confirm the selected build entry rather than the
 previous deployment startup project is passed to the tool.
+
+## CMP-AUD-03: toolchains and restore policy
+
+Compile preflight shares the Publish toolchain reader (global.json, literal
+framework/runtime/platform, npm engines/devEngines and lockfile metadata).
+It reports literal evidence, not resolved project properties. SDK, npm and
+MSBuild retain authority over their project graphs and evaluation; exact npm
+pins are checked without installing tooling. Native/Neutral is the default
+for new preferences. Explicit Online leaves native NuGet configuration
+intact; Hybrid uses the configured local package cache while keeping native
+feeds and mappings. Explicit Offline Only requires a prepared local feed and
+restricts native NuGet and npm dependency fetching; it is not an OS-level
+network sandbox for arbitrary project scripts. No NuGet.Config is edited.
+CLI also accepts `--platform` for MSBuild/SDK builds; omitted settings retain
+the native defaults. Use an isolated project with a required non-default feed,
+SDK roll-forward, mismatched Node pin, and missing offline feed for acceptance.

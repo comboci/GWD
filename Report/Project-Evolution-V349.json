@@ -104,6 +104,17 @@
       ],
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "notes": "UTIL-01C2 supported-scope source candidate: independent native SQL Utility database lifecycle toolbar; new database with explicit MDF/LDF, attach trusted explicit complete detached MDF/NDF/LDF selection with SHA-256 preview/revalidation and fresh registered-file readback; DETACH verifies catalog absent and files retained; DROP requires typed database name and mandatory new verified safety BAK, verifies SQL removed catalog and files; MOVE detaches, copies all files without overwrite, byte/SHA-256 checks, attaches copies, verifies same family/physical paths and MULTI_USER while retaining originals and safety backup. Local literal nonclustered exact SQL instance and sysadmin; ordinary writable standalone online DB only, no snapshots/AG/mirroring/replication/CDC/TDE/async stats; reject active sessions/locks and use SINGLE_USER WITH NO_WAIT, same-batch database GUID/family/access/session guards, existing physical path and cross-database path ownership checks. No forced disconnect, no blind retry, automatic reattach, DROP or external file deletion on uncertain outcome. Existing RESTORE has separate command/typed confirmation, same exact database name/family and file ID/logical/type matching, explicit MOVE paths to verified current files, free-space and media hash checks, mandatory new verified safety BAK, no tail-log/point-in-time recovery; explicit WITH REPLACE only under those guards. Fresh ONLINE, family, exact file and MULTI_USER readback. External clients must remain stopped; safety BAK is a pre-mutation full snapshot, not protection of later writes. Ordinary FOR ATTACH can resolve embedded paths and can modify supplied files; complete trusted input is operator responsibility and actual path set is verified only after attach. Limits: local supported standalone simple-name ordinary SQL databases and supported full media, no arbitrary different-family overwrite, automatic old-copy deletion, missing-log rebuild workflow, bulk/remote/special file groups/advanced backup chains. 41 accumulated JS source guard assertions passed on fetched source at bbfe0e591699d4583f99880e9b89f0945e565149; added pure file-layout fixtures NOT_RUN. No actual SQL/IIS mutation, build, deployment or Windows acceptance."
+    },
+    {
+      "id": "GWD-UTIL-01D",
+      "title": "SQL instance, service, authentication and scoped principal administration",
+      "commits": [
+        "10660e8cf27864071fe5f77e20ec361926a9617b",
+        "240bc2d9e964ea919c8cf36703ac688b15f99f64",
+        "e6659edc798122a0fa8ec350246d7348cb48c657"
+      ],
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "notes": "UTIL-01D source candidate: independent native Instances & services tab with local SQL registry discovery, exact SCM registration/state/PID and startup checks; explicitly selected Engine/Agent/Browser Start/Stop/Restart, no forced dependent-service stop, automatic retry or startup-type changes. Microsoft-signed Express 2019/2022 downloader saved without executing; explicitly selected complete official Express setup.exe metadata/version/signature and new-instance absence checks, Windows authentication/current administrator and disabled network protocols, registration/SCM readback and separate pending reboot/authentication report. Explicit selected local running Engine Mixed Mode request uses fresh Windows sysadmin, exact local nonclustered identity, unambiguous LoginMode registry location, fixed Microsoft-documented instance-relative operation and readback; no automatic restart or sa enablement. Existing enabled built-in sa reset reuses verified local Windows-sysadmin/Mixed Mode/nonpooled identity path; no emergency single-user recovery. Security workspace server/database principals and direct roles, exact local verified admin/session/catalog/SID guards. Create login alone or mapped user in selected database with transactional DDL, CHECK_POLICY=ON, expiration OFF; CONNECT only/reader/writer presets, no server roles or db_owner. Fresh nonpooled login checks identity/non-sysadmin and observed access to currently online user databases; explicit preview authorizes disabling only exact new principal if proof/uncertain commit fails, no DROP. Map existing ordinary SQL login, grant/revoke explicit reader/writer, verified password reset, masked input/no password or query text logging. Source guards A+B=21 and C+D=33 (54 total) passed on fetched source at e6659edc798122a0fa8ec350246d7348cb48c657; added pure security policy fixtures not compiled/run. No actual SQL/IIS mutation, installer execution, Windows build or runtime acceptance by agent."
     }
   ],
   "tasks": [
@@ -636,9 +647,9 @@
       "request": "Owner 2026-12-06: three independent native modeless utilities, usable without a project and during deployment; deployment wizard SQL/IIS stages remain distinct and share safe service functions. Professional icons, independent state, result/status logs. Open-source capability comparison (IIS Administration, dbatools, DBeaver, LogExpert). SQL: instance/service management, database inventory/physical file browse, object explorer, SQL script editor, backup/ZIP/restore, detach/attach/drop/move, login/user/database-scoped permissions. IIS: sites/pools/bindings CRUD, port scanner, verified cleanup and config backup/restore. Log: live and historical sessions, filtering, search, export.",
       "status": "PARTIAL",
       "baseline": "89336faae9036c44b0b420ec92578a7d60fb72a8",
-      "implementationCommit": "bbfe0e591699d4583f99880e9b89f0945e565149",
+      "implementationCommit": "e6659edc798122a0fa8ec350246d7348cb48c657",
       "build": "NOT_RUN",
-      "test": "ACCUMULATED_SOURCE_GUARDS_41_PASS; COMPILED_TESTS_NOT_RUN",
+      "test": "ACCUMULATED_SOURCE_GUARDS_54_PASS; COMPILED_TESTS_NOT_RUN",
       "runtime": "PENDING_USER",
       "stages": [
         {
@@ -681,7 +692,16 @@
         {
           "id": "UTIL-01D",
           "title": "SQL services, installation, authentication reset, login/user least-privilege management and role grant/revoke",
-          "status": "OPEN"
+          "status": "IMPLEMENTED_PENDING_VALIDATION",
+          "implementationCommit": "10660e8cf27864071fe5f77e20ec361926a9617b",
+          "securityCommit": "240bc2d9e964ea919c8cf36703ac688b15f99f64",
+          "reviewCommit": "e6659edc798122a0fa8ec350246d7348cb48c657",
+          "sourceStatus": "UTIL-01D_SUPPORTED_SCOPE_IMPLEMENTED_PENDING_VALIDATION",
+          "build": "NOT_RUN",
+          "test": "ACCUMULATED_SOURCE_GUARDS_54_PASS; COMPILED_TESTS_NOT_RUN",
+          "runtime": "PENDING_USER",
+          "notes": "UTIL-01D source candidate: independent native Instances & services tab with local SQL registry discovery, exact SCM registration/state/PID and startup checks; explicitly selected Engine/Agent/Browser Start/Stop/Restart, no forced dependent-service stop, automatic retry or startup-type changes. Microsoft-signed Express 2019/2022 downloader saved without executing; explicitly selected complete official Express setup.exe metadata/version/signature and new-instance absence checks, Windows authentication/current administrator and disabled network protocols, registration/SCM readback and separate pending reboot/authentication report. Explicit selected local running Engine Mixed Mode request uses fresh Windows sysadmin, exact local nonclustered identity, unambiguous LoginMode registry location, fixed Microsoft-documented instance-relative operation and readback; no automatic restart or sa enablement. Existing enabled built-in sa reset reuses verified local Windows-sysadmin/Mixed Mode/nonpooled identity path; no emergency single-user recovery. Security workspace server/database principals and direct roles, exact local verified admin/session/catalog/SID guards. Create login alone or mapped user in selected database with transactional DDL, CHECK_POLICY=ON, expiration OFF; CONNECT only/reader/writer presets, no server roles or db_owner. Fresh nonpooled login checks identity/non-sysadmin and observed access to currently online user databases; explicit preview authorizes disabling only exact new principal if proof/uncertain commit fails, no DROP. Map existing ordinary SQL login, grant/revoke explicit reader/writer, verified password reset, masked input/no password or query text logging. Source guards A+B=21 and C+D=33 (54 total) passed on fetched source at e6659edc798122a0fa8ec350246d7348cb48c657; added pure security policy fixtures not compiled/run. No actual SQL/IIS mutation, installer execution, Windows build or runtime acceptance by agent.",
+          "outstanding": "Windows build and isolated SQL service/setup/Mixed Mode/password/security acceptance, including dependent services, restart failure, uncertain login commit, actual permissions and nonpooled authentication. Local supported Express 2019/2022 installer only, existing enabled sa with verified Windows sysadmin and Mixed Mode; no implicit enablement/lockout emergency recovery, Windows/elevated/contained principal mutation, remote service control, arbitrary server roles or effective-permission certification beyond observed access."
         },
         {
           "id": "UTIL-01E",
@@ -690,8 +710,8 @@
         }
       ],
       "safety": "Modeless read-only inspection remains available during deploy. For this initial architecture all arbitrary SQL scripts and mutations are conservatively exclusive with deploy/build; later target-scoped concurrency requires verified ownership. No background reset, automatic database destruction, or silent server/connection fallback. No live operations by the development agent.",
-      "sourceStatus": "UTIL-01A_01B_01C_SUPPORTED_SCOPE_IMPLEMENTED_PENDING_VALIDATION",
-      "outstanding": "Next source stage UTIL-01D: SQL instance/service installation and management, password reset and login/user/role least-privilege management. UTIL-01E remains OPEN. Advanced IIS/SQL cases and actual Windows runtime validation remain outstanding."
+      "sourceStatus": "UTIL-01A_01B_01C_01D_SUPPORTED_SCOPE_IMPLEMENTED_PENDING_VALIDATION",
+      "outstanding": "Next source stage UTIL-01E: unified integration audit and isolated Windows acceptance requirements, concurrency, error/cancel, deployment regression, UI/accessibility. Advanced IIS/SQL cases and actual Windows runtime validation remain outstanding."
     }
   ],
   "validation": {
@@ -712,7 +732,7 @@
       "notes": "Initial IIS pool/path mismatches, later successful target preflight after reconciliation. Exact running GWD source SHA not established by version label. No independent Windows test executed by this agent."
     }
   },
-  "latestSourceCommit": "bbfe0e591699d4583f99880e9b89f0945e565149",
+  "latestSourceCommit": "e6659edc798122a0fa8ec350246d7348cb48c657",
   "limitations": [
     "Compile Only on existing non-Core package-validation routes may still create package artifacts; the new global Debug/Release selection does not replace those routes. ASP.NET Core incremental build remains compile-only.",
     "Existing versioned-release cleanup remains constrained by ownership checks; this task changes policy location, not authorization to delete unknown folders.",

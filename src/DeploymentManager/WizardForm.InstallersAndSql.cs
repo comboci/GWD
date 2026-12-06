@@ -298,10 +298,23 @@ public sealed partial class WizardForm
         _pageTitle.Text = "SQL Server & Database";
         _pageDescription.Text = "Configure and verify SQL Server and the application database in one place. Healthy connections are verified automatically; repair and recovery tools remain available under troubleshooting.";
         
+        // Display the actual selected source credential masked, without copying
+        // it to a different target or writing it into the saved profile.
+        var initialPassword = _profile.SqlPassword;
+        if (FullDeploySqlStage && !_profile.SqlCredentialConfigured)
+        {
+            try
+            {
+                var declared = SqlDatabaseAdvisoryProbe.BuildConnection(_profile,
+                    DatabaseContract.SelectedConnection(_profile), forProbe: false);
+                initialPassword = declared.IntegratedSecurity ? "" : declared.Password;
+            }
+            catch (Exception) { initialPassword = ""; } // incomplete selection stays editable
+        }
         var recentSql = FullDeploySqlStage ? FullDeploySqlReady : _healthMonitor.HasRecentSuccessfulSql(TimeSpan.FromMinutes(10));
         var view = new UI.Pages.SqlConfigurationView(_sqlInstances.Cast<object>().ToArray(),
             _sqlInstances.FindIndex(x => string.Equals(x.ServerName, _profile.SqlInstance, StringComparison.OrdinalIgnoreCase)),
-            _profile.SqlInstallerPath, _profile.UseWindowsAuthentication, _profile.SqlUserName, _profile.SqlPassword,
+            _profile.SqlInstallerPath, _profile.UseWindowsAuthentication, _profile.SqlUserName, initialPassword,
             recentSql, recentSql ? (FullDeploySqlStage ? "Exact application connection verified" : _healthMonitor.Latest?.SqlDetail ?? "Not verified") : "Not verified",
             _profile.DatabaseName, FullDeploySqlStage ? FullDeploySqlReady : _databaseConnectionVerified);
         var body = view.Body;
@@ -393,8 +406,8 @@ public sealed partial class WizardForm
             if (IsRemoteTarget) return;
             _profile.SqlInstallerPath = installer.Text = await DownloadPackageAsync(_prereq.Sql(_profile.SqlExpressVersion));
         });
-        key.TextChanged += (_, _) => { _profile.ConnectionStringName = key.Text.Trim(); if (FullDeploySqlStage) InvalidateSqlVerification(); else UpdateNavigationState(); };
-        databaseName.TextChanged += (_, _) => { _profile.DatabaseName = databaseName.Text.Trim(); invalidatePlacement(); databaseState.Text = "Not verified"; databaseState.ForeColor = Color.Firebrick; if (FullDeploySqlStage) InvalidateSqlVerification(); else UpdateNavigationState(); };
+        key.TextChanged += (_, _) => { _profile.ConnectionStringName = key.Text.Trim(); if (FullDeploySqlStage) { ClearFullSqlPassword(); InvalidateSqlVerification(); } else UpdateNavigationState(); };
+        databaseName.TextChanged += (_, _) => { _profile.DatabaseName = databaseName.Text.Trim(); invalidatePlacement(); databaseState.Text = "Not verified"; databaseState.ForeColor = Color.Firebrick; if (FullDeploySqlStage) { ClearFullSqlPassword(); InvalidateSqlVerification(); } else UpdateNavigationState(); };
         verifyDatabase.Click += async (_, _) => await BusyAsync(verifyDatabase, async () =>
         {
             if (FullDeploySqlStage) { await RefreshFullSqlAsync(force: true); return; }
@@ -408,6 +421,12 @@ public sealed partial class WizardForm
 
 
 
+        void ClearFullSqlPassword()
+        {
+            _profile.SqlPassword = "";
+            _profile.SqlCredentialConfigured = false;
+            password.Clear();
+        }
         void InvalidateSqlVerification()
         {
             invalidatePlacement();
@@ -505,7 +524,7 @@ public sealed partial class WizardForm
         existing.SelectionChangeCommitted += (_, _) => { _autoSelectedSqlInstance = false; };
         windowsAuth.CheckedChanged += (_, _) => { SyncAuth(); InvalidateSqlVerification(); };
         sqlAuth.CheckedChanged += (_, _) => { SyncAuth(); InvalidateSqlVerification(); };
-        user.TextChanged += (_, _) => { _profile.SqlUserName = user.Text.Trim(); InvalidateSqlVerification(); };
+        user.TextChanged += (_, _) => { _profile.SqlUserName = user.Text.Trim(); if (FullDeploySqlStage) ClearFullSqlPassword(); InvalidateSqlVerification(); };
         password.TextChanged += (_, _) => { _profile.SqlPassword = password.Text; InvalidateSqlVerification(); };
         showPassword.CheckedChanged += (_, _) => password.UseSystemPasswordChar = !showPassword.Checked;
 
@@ -616,9 +635,11 @@ public sealed partial class WizardForm
             if (FullDeploySqlStage && MessageBox.Show(this,
                 "Reset the selected local SQL Server sa password? Other applications using the current password may stop connecting. Continue?",
                 "Confirm SQL password reset", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            var requestedPassword = password.Text;
             _profile.SqlUserName = "sa";
             user.Text = "sa";
-            _profile.SqlPassword = password.Text;
+            password.Text = requestedPassword;
+            _profile.SqlPassword = requestedPassword;
             AppendLog("Testing Windows SQL sysadmin access, then configuring/enabling SQL login 'sa' (password is never written to the log)...");
             await _sql.ConfigureOrResetSaAsync(_profile.SqlInstance, _profile.SqlPassword);
             _profile.SqlCredentialConfigured = true;
@@ -654,9 +675,11 @@ public sealed partial class WizardForm
                 MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.Yes) return;
 
+            var requestedPassword = password.Text;
             _profile.SqlUserName = "sa";
             user.Text = "sa";
-            _profile.SqlPassword = password.Text;
+            password.Text = requestedPassword;
+            _profile.SqlPassword = requestedPassword;
             await _sql.EmergencyRecoverSqlAccessAsync(_profile.SqlInstance, _profile.SqlPassword);
             _profile.SqlCredentialConfigured = true;
             _profile.UseWindowsAuthentication = false;

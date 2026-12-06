@@ -40,7 +40,11 @@ check(deploy.indexOf('VerifySourceSqlBeforeBuildAsync(') < deploy.indexOf('Begin
 check(wizard.includes('5 => FullDeploySqlReady,') && wizard.includes('if (!await RequireFullDeploySqlStageAsync(ct)) return;') &&
     wizard.includes('if (!await RequireFullDeploySqlStageAsync()) return;') &&
     installers.includes('await _sql.DetectInstancesAsync()') &&
-    installers.includes('RefreshFullSqlAsync(force: true)') && installers.includes('Confirm SQL password reset'),
+    installers.includes('RefreshFullSqlAsync(force: true)') && installers.includes('Confirm SQL password reset') &&
+    installers.includes('initialPassword = declared.IntegratedSecurity ? "" : declared.Password') &&
+    installers.includes('ClearFullSqlPassword();') &&
+    wizard.includes('if (_pageIndex == 5 && FullDeploySqlStage && !IsDisposed && !Disposing)') &&
+    source.includes('if (result.Ready && FullDeploySqlStage) InvalidateSqlAdvisory();'),
     'manual and automatic paths share SQL gate; legacy inventory and explicit recovery available');
 const strategy=read('Services/SqlConnectionStrategy.cs');
 const exactOpen=strategy.slice(strategy.indexOf('private async Task<SqlConnection> OpenExactFullDeployAsync'),strategy.indexOf('internal static SqlConnectionStringBuilder Build('));

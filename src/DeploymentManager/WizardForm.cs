@@ -1400,7 +1400,11 @@ public sealed partial class WizardForm : Form
             _autoDeploy.Text = originalText;
             _autoDeployCts?.Dispose();
             _autoDeployCts = null;
-            UpdateNavigationState();
+            // Auto Deploy owns the navigation until this point. Render the
+            // stopped SQL page again so its read-only inventory/status loads.
+            if (_pageIndex == 5 && FullDeploySqlStage && !IsDisposed && !Disposing)
+                RebuildCurrentPage();
+            else UpdateNavigationState();
         }
     }
 
@@ -2382,12 +2386,6 @@ public sealed partial class WizardForm : Form
         if(!StandardModeAllowed||!TechnologyDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible. Classic SQL requires existing local Windows Authentication.");
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         _profile.SqlFullDeployConnectionString = null;
-        // Final fail-closed read-only SQL gate before recording an attempt or touching IIS.
-        if (FullDeploySqlStage && !await VerifySourceSqlBeforeBuildAsync(_autoDeployCts?.Token ?? CancellationToken.None))
-        {
-            ShowPage(5);
-            return;
-        }
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         var reuseIisTarget = ReuseSavedIisTarget;
         var requireExistingIisTarget = RequiresExistingIisTarget;
@@ -2417,6 +2415,12 @@ public sealed partial class WizardForm : Form
                 var text=$"Create new dedicated IIS website '{initialTarget.Site}', pool '{initialTarget.Pool}', HTTP {initialTarget.Ip}:{initialTarget.Port}:{initialTarget.Host}, authentication {initialTarget.Authentication}, folder {initialTarget.Root}?\r\n\r\nBoth names and port must still be free; creation occurs only after verified build output. No existing site or pool is modified.";
                 if(MessageBox.Show(this,text,"Confirm first IIS installation",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             }
+        }
+        // Final fail-closed read-only SQL gate before recording an attempt or touching IIS.
+        if (FullDeploySqlStage && !await VerifySourceSqlBeforeBuildAsync(_autoDeployCts?.Token ?? CancellationToken.None))
+        {
+            ShowPage(5);
+            return;
         }
         CancelBackgroundVerification();
         _v345CleanupCancellation?.Cancel();

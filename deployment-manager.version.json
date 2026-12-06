@@ -2,5 +2,5 @@
   "version": "361.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V361 candidate (UTIL-01C2A): independent SQL create/attach/detach/drop and verified move with mandatory safety BAK. In-place restore and SQL administration pending. Windows acceptance NOT RUN."
+  "commitNote": "V361 candidate (UTIL-01C2): independent SQL database lifecycle and guarded same-family restore over existing database; SQL service/login administration pending. Windows acceptance NOT RUN."
 }

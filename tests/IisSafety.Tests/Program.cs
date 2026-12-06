@@ -350,4 +350,22 @@ foreach (var kind in new[] { "site", "apppool" })
         }
     }
 }
+{
+    // Pure restore layout fixtures. No SQL or filesystem access.
+    var family = Guid.NewGuid();
+    SqlUtilityRestoreLayout.MediaFile[] media = [new(1, "Data", "D", 2048), new(2, "Log", "L", 1024)];
+    SqlUtilityRestoreLayout.CurrentFile[] current = [new(2, "Log", "LOG", @"D:\SQL\current.ldf", 1024), new(1, "Data", "ROWS", @"D:\SQL\current.mdf", 1024)];
+    var plan = SqlUtilityRestoreLayout.Match("Database", family, "Database", family, media, current);
+    Check(plan[0].Path == current[1].Path && plan[1].Path == current[0].Path, "existing restore maps exact file identities, not original media paths");
+    async Task Reject(string name, Guid sourceFamily, SqlUtilityRestoreLayout.MediaFile[] source, SqlUtilityRestoreLayout.CurrentFile[] dest, string reason)
+    {
+        await Fails(() => { SqlUtilityRestoreLayout.Match("Database", family, name, sourceFamily, source, dest); return Task.CompletedTask; }, reason);
+    }
+    await Reject("OtherDatabase", family, media, current, "existing restore rejects another database name");
+    await Reject("Database", Guid.NewGuid(), media, current, "existing restore rejects another database family");
+    await Reject("Database", family, [media[0]], current, "existing restore rejects missing log file");
+    await Reject("Database", family, [media[0], media[1] with { Logical = "OtherLog" }], current, "existing restore rejects changed logical file identity");
+    await Reject("Database", family, [media[0], media[1] with { Kind = "D" }], current, "existing restore rejects changed file type");
+    await Reject("Database", family, media, [current[0], current[1] with { Path = current[0].Path }], "existing restore rejects duplicate physical paths");
+}
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

@@ -56,3 +56,11 @@ assert(sqlLifecycle.includes('RequireNoUserSessionsAsync')&&sqlLifecycle.include
 assert(sqlLifecycle.includes('FOR ATTACH;')&&sqlLifecycle.includes('VerifyDetachedAsync')&&sqlLifecycle.includes('DROP DATABASE ')&&sqlLifecycle.includes('RequireAbsentPath(file.Path)'));
 assert(sqlLifecycle.includes('FileMode.CreateNew')&&sqlLifecycle.includes('FixedTimeEquals')&&sqlLifecycle.includes('plan.Destinations, approved.Stamp.FamilyGuid')&&!sqlLifecycle.includes('File.Delete('));
 assert(sqlLifecycleUi.includes('input.Text == requiredName')&&sqlLifecycleUi.includes('await _mutate(async token =>')&&sqlLifecycle.includes('RecoverAccessAsync'));
+
+// UTIL-01C2B: constrained in-place restore and same-family file mapping.
+const sqlExistingRestore=read('Services/SqlUtilityEngine.RestoreExisting.cs'), sqlRestoreLayout=read('Services/SqlUtilityRestoreLayout.cs');
+assert(sqlLifecycleUi.includes('Restore existing...')&&sqlLifecycleUi.includes('Confirm destructive existing database RESTORE')&&sqlLifecycleUi.includes('PickSafetyBackup()'));
+assert(sqlRestoreLayout.includes('selectedFamily != mediaFamily')&&sqlRestoreLayout.includes('f.Id == m.Id && f.Logical == m.Logical')&&sqlRestoreLayout.includes('Distinct(StringComparer.OrdinalIgnoreCase)'));
+assert(sqlExistingRestore.includes('CreateLifecycleSafetyAsync')&&sqlExistingRestore.includes('RequireExistingRestorePathsAsync')&&sqlExistingRestore.includes('RECOVERY, REPLACE, STATS=5')&&sqlExistingRestore.includes('IdentityGuard(target)'));
+assert(sqlExistingRestore.includes('VerifyRegisteredAsync')&&sqlExistingRestore.includes('RetainForReview')&&sqlExistingRestore.includes('Native RESTORE was attempted; manual catalog/media review required.'));
+assert(sqlLifecycle.includes('d.user_access_desc=')&&sqlLifecycle.includes('RequireUnregisteredPathsAsync(connection, files.Select(x => x.Path), ct, stamp.Id)')&&sqlLifecycle.includes('markAttempt()'));

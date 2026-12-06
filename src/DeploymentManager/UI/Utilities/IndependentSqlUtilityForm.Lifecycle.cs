@@ -9,6 +9,7 @@ internal sealed partial class IndependentSqlUtilityForm
     private readonly Button _detachDatabase = UtilityWindowUi.Action("Detach...", "stop", danger: true);
     private readonly Button _dropDatabase = UtilityWindowUi.Action("Drop database...", "trash", danger: true);
     private readonly Button _moveDatabase = UtilityWindowUi.Action("Move files...", "folder", danger: true);
+    private readonly Button _restoreExisting = UtilityWindowUi.Action("Restore existing...", "refresh", danger: true);
 
     private void WireLifecycleCommands()
     {
@@ -17,6 +18,7 @@ internal sealed partial class IndependentSqlUtilityForm
         _detachDatabase.Click += async (_, _) => await LifecycleClickAsync(() => DetachOrDropAsync(false));
         _dropDatabase.Click += async (_, _) => await LifecycleClickAsync(() => DetachOrDropAsync(true));
         _moveDatabase.Click += async (_, _) => await LifecycleClickAsync(MoveDatabaseAsync);
+        _restoreExisting.Click += async (_, _) => await LifecycleClickAsync(RestoreExistingDatabaseAsync);
     }
 
     private async Task LifecycleClickAsync(Func<Task> work)
@@ -35,7 +37,7 @@ internal sealed partial class IndependentSqlUtilityForm
         var local = MayMutate && _session is not null && IsVerifiedLocal();
         var target = SelectedBackupDatabase();
         _createDatabase.Enabled = _attachDatabase.Enabled = local;
-        _detachDatabase.Enabled = _dropDatabase.Enabled = _moveDatabase.Enabled =
+        _detachDatabase.Enabled = _dropDatabase.Enabled = _moveDatabase.Enabled = _restoreExisting.Enabled =
             local && target is { Id: > 4, State: "ONLINE", Accessible: true, ReadOnly: false };
     }
 
@@ -158,6 +160,36 @@ internal sealed partial class IndependentSqlUtilityForm
                 (drop ? "SQL DROP permanently removes the database and its registered physical files. Recovery relies on the retained backup." :
                     "DETACH removes the catalog registration, not the physical files."), selected.Name)) return null;
             return await Task.Run(() => SqlUtilityEngine.DetachOrDropAsync(spec, server, plan, safety, drop, progress, ct), ct);
+        });
+    }
+
+    private async Task RestoreExistingDatabaseAsync()
+    {
+        var spec = _session; var server = _inventory?.Server; var selected = SelectedBackupDatabase();
+        if (!MayMutate || spec is null || server is null || !IsVerifiedLocal() || selected is not { Id: > 4, State: "ONLINE" }) return;
+        var source = PickBackupFile(); if (source is null) return;
+        var directory = Path.GetExtension(source).Equals(".zip", StringComparison.OrdinalIgnoreCase)
+            ? PickSqlDirectory("Temporary ZIP extraction directory") : Path.GetDirectoryName(source);
+        if (directory is null) return;
+        var safety = PickSafetyBackup(); if (safety is null) return;
+        var progress = BackupProgress();
+        await RunLifecycleAsync("Restore existing database", selected.Name, async ct =>
+        {
+            using var plan = await Task.Run(() => SqlUtilityEngine.PrepareExistingRestoreAsync(spec, server, selected,
+                source, directory, progress, ct), ct);
+            try
+            {
+                if (!ReviewLifecycle("Confirm destructive existing database RESTORE", "Instance: " + server.Name +
+                    "\r\n" + plan.Description + "\r\n\r\nSafety backup: " + safety +
+                    "\r\nSQL WITH REPLACE discards current contents in favor of selected backup. " +
+                    "Changes after the safety backup may be lost. This is not a tail-log or point-in-time workflow.", selected.Name)) return null;
+                return await Task.Run(() => SqlUtilityEngine.RestoreExistingAsync(spec, server, plan, safety, progress, ct), ct);
+            }
+            finally
+            {
+                plan.Dispose();
+                if (plan.Input.CleanupWarning is not null) _runner.Report("[SQL UTILITY] " + plan.Input.CleanupWarning);
+            }
         });
     }
 

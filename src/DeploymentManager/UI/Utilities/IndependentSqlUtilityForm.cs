@@ -70,7 +70,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         databasePanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         databasePanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var management = UtilityWindowUi.Toolbar();
-        management.Controls.AddRange([_backup, _verifyBackup, _restore, _createDatabase, _attachDatabase, _detachDatabase, _dropDatabase, _moveDatabase]);
+        management.Controls.AddRange([_backup, _verifyBackup, _restore, _restoreExisting, _createDatabase, _attachDatabase, _detachDatabase, _dropDatabase, _moveDatabase]);
         databasePanel.Controls.Add(management, 0, 0);
         databasePanel.Controls.Add(_databases, 0, 1);
         UtilityWindowUi.Tab(_workspace, "Databases", databasePanel);

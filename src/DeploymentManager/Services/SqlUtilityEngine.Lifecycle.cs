@@ -99,6 +99,13 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
         var stamp = await RequireBackupCatalogAsync(connection, selected, ct);
         await RequireOrdinaryDatabaseAsync(connection, stamp, access, ct);
         var files = await ReadLifecycleFilesAsync(connection, stamp.Id, ct);
+        foreach (var file in files)
+        {
+            var attributes = File.GetAttributes(file.Path);
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                throw new IOException("Registered SQL file is not an ordinary local file: " + file.Path);
+        }
+        await RequireUnregisteredPathsAsync(connection, files.Select(x => x.Path), ct, stamp.Id);
         if (await CatalogAsync(connection, selected.Name, ct) != stamp)
             throw new IOException("Database identity changed during inspection.");
         return new(selected, stamp, files);
@@ -122,7 +129,7 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
         return target;
     }
 
-    private static async Task RequireUnregisteredPathsAsync(SqlConnection connection, IEnumerable<string> paths, CancellationToken ct)
+    private static async Task RequireUnregisteredPathsAsync(SqlConnection connection, IEnumerable<string> paths, CancellationToken ct, int? exceptDatabaseId = null)
     {
         var requested = paths.ToArray();
         if (requested.Length == 0 || requested.Distinct(StringComparer.OrdinalIgnoreCase).Count() != requested.Length)
@@ -132,7 +139,8 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
                 DeploymentPathSafety.RequireSeparateLocalVolumePaths(requested[i], requested[j]);
         await using var cmd = connection.CreateCommand();
         cmd.CommandTimeout = 20;
-        cmd.CommandText = "SELECT physical_name FROM sys.master_files;";
+        cmd.CommandText = "SELECT physical_name FROM sys.master_files WHERE @except IS NULL OR database_id<>@except;";
+        cmd.Parameters.Add("@except", SqlDbType.Int).Value = exceptDatabaseId.HasValue ? (object)exceptDatabaseId.Value : DBNull.Value;
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
@@ -152,19 +160,31 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
 
     // Keep an exact identity check in the same SQL batch as the access-mode
     // change. SQL Server remains authoritative for exclusive access; do not kill sessions.
-    private static string IdentityGuard(LifecycleTarget approved) =>
-        "IF NOT EXISTS (SELECT 1 FROM sys.databases d JOIN sys.database_recovery_status r ON d.database_id=r.database_id " +
-        "WHERE d.database_id=" + approved.Stamp.Id.ToString(CultureInfo.InvariantCulture) +
-        " AND d.name=" + Literal(approved.Selected.Name) + " AND r.database_guid=CONVERT(uniqueidentifier," +
-        Literal(approved.Stamp.Guid.ToString("D")) + ") AND r.family_guid=CONVERT(uniqueidentifier," +
-        Literal(approved.Stamp.FamilyGuid.ToString("D")) + ") AND d.state_desc=N'ONLINE') " +
-        "THROW 51000, 'Confirmed database identity changed', 1;\r\n";
+    private static string IdentityGuard(LifecycleTarget approved, string access = "SINGLE_USER") =>
+        IdentityGuard(approved.Selected.Name, approved.Stamp, access);
 
-    private static async Task EnterSingleUserAsync(SqlConnection connection, LifecycleTarget approved)
+    private static string IdentityGuard(string database, CatalogStamp stamp, string access)
+    {
+        if (access is not ("MULTI_USER" or "SINGLE_USER" or "RESTRICTED_USER"))
+            throw new IOException("Unexpected database access mode.");
+        var id = stamp.Id.ToString(CultureInfo.InvariantCulture);
+        return "IF NOT EXISTS (SELECT 1 FROM sys.databases d JOIN sys.database_recovery_status r ON d.database_id=r.database_id " +
+            "WHERE d.database_id=" + id + " AND d.name=" + Literal(database) + " AND r.database_guid=CONVERT(uniqueidentifier," +
+            Literal(stamp.Guid.ToString("D")) + ") AND r.family_guid=CONVERT(uniqueidentifier," +
+            Literal(stamp.FamilyGuid.ToString("D")) + ") AND d.state_desc=N'ONLINE' AND d.user_access_desc=" + Literal(access) + ") " +
+            "THROW 51000, 'Confirmed database identity or access changed', 1;\r\n" +
+            "IF EXISTS (SELECT 1 FROM sys.dm_exec_sessions s WHERE s.is_user_process=1 AND s.session_id<>@@SPID AND " +
+            "(s.database_id=" + id + " OR EXISTS(SELECT 1 FROM sys.dm_exec_requests r WHERE r.session_id=s.session_id AND r.database_id=" + id +
+            ") OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session_id AND l.resource_database_id=" + id +
+            "))) THROW 51001, 'Database has user sessions or locks', 1;\r\n";
+    }
+
+    private static async Task EnterSingleUserAsync(SqlConnection connection, LifecycleTarget approved, Action markAttempt)
     {
         await RequireTargetAsync(connection, approved, "MULTI_USER", CancellationToken.None);
         await RequireNoUserSessionsAsync(connection, approved.Stamp.Id, CancellationToken.None);
-        await ExecuteLifecycleCommandAsync(connection, IdentityGuard(approved) + "ALTER DATABASE " +
+        markAttempt();
+        await ExecuteLifecycleCommandAsync(connection, IdentityGuard(approved, "MULTI_USER") + "ALTER DATABASE " +
             QuoteIdentifier(approved.Selected.Name) + " SET SINGLE_USER WITH NO_WAIT;", CancellationToken.None);
         await RequireTargetAsync(connection, approved, "SINGLE_USER", CancellationToken.None);
         await RequireNoUserSessionsAsync(connection, approved.Stamp.Id, CancellationToken.None);
@@ -178,7 +198,7 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
         {
             await using var connection = await OpenLocalAdminAsync(spec, server, CancellationToken.None);
             var stamp = await CatalogAsync(connection, target.Selected.Name, CancellationToken.None);
-            if (stamp != target.Stamp) return "Original catalog identity/state not established; no automatic recovery.";
+            if (stamp is null || stamp != target.Stamp) return "Original catalog identity/state not established; no automatic recovery.";
             await using var cmd = connection.CreateCommand();
             cmd.CommandTimeout = 15;
             cmd.CommandText = "SELECT user_access_desc FROM sys.databases WHERE database_id=@id;";
@@ -277,7 +297,6 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
         try
         {
             await ExecuteLifecycleCommandAsync(connection,
-                "IF DB_ID(" + Literal(database) + ") IS NOT NULL THROW 51000, 'Database already exists', 1;\r\n" +
                 "CREATE DATABASE " + QuoteIdentifier(database) + " ON PRIMARY (NAME=" + Literal(database + "_data") +
                 ",FILENAME=" + Literal(paths[0]) + ") LOG ON (NAME=" + Literal(database + "_log") + ",FILENAME=" + Literal(paths[1]) + ");",
                 CancellationToken.None);
@@ -337,8 +356,7 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
         await RequireUnregisteredPathsAsync(connection, paths, ct);
         ct.ThrowIfCancellationRequested();
         var list = string.Join(", ", paths.Select(p => "(FILENAME=" + Literal(p) + ")"));
-        await ExecuteLifecycleCommandAsync(connection, "IF DB_ID(" + Literal(database) +
-            ") IS NOT NULL THROW 51000, 'Database already exists', 1;\r\nCREATE DATABASE " + QuoteIdentifier(database) +
+        await ExecuteLifecycleCommandAsync(connection, "CREATE DATABASE " + QuoteIdentifier(database) +
             " ON " + list + " FOR ATTACH;", CancellationToken.None, 7200);
     }
 
@@ -385,9 +403,10 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
         await using var connection = await OpenLocalAdminAsync(spec, server, ct);
         if (!drop) await CheckIntegrityAsync(connection, approved, progress, ct);
         ct.ThrowIfCancellationRequested();
+        bool accessAttempted = false;
         try
         {
-            await EnterSingleUserAsync(connection, approved);
+            await EnterSingleUserAsync(connection, approved, () => accessAttempted = true);
             progress.Report(drop ? "Dropping the confirmed database (SQL Server deletes its physical files)." : "Detaching database without deleting its files.");
             var command = drop ? "DROP DATABASE " + QuoteIdentifier(approved.Selected.Name) + ";" :
                 "EXEC master.dbo.sp_detach_db @dbname=" + Literal(approved.Selected.Name) + ", @skipchecks=N'false';";
@@ -404,10 +423,29 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
         }
         catch (Exception ex)
         {
-            var recovery = await RecoverAccessAsync(spec, server, approved);
+            var recovery = accessAttempted ? await RecoverAccessAsync(spec, server, approved) : "No access-mode mutation attempted.";
             throw new IOException((drop ? "DROP" : "DETACH") + " did not verify. Safety backup: " + safety.Receipt.Path +
                 ". " + recovery + " No retry or additional file deletion. " + SecretRedactor.Redact(ex.Message), ex);
         }
+    }
+
+    private static async Task ReturnToMultiUserAsync(SqlConnection connection, string database, CatalogStamp stamp, CancellationToken ct)
+    {
+        if (await CatalogAsync(connection, database, ct) != stamp)
+            throw new IOException("Catalog identity changed before restoring access.");
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandTimeout = 15;
+        cmd.CommandText = "SELECT user_access_desc FROM sys.databases WHERE database_id=@id;";
+        cmd.Parameters.Add("@id", SqlDbType.Int).Value = stamp.Id;
+        var access = Convert.ToString(await cmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
+        if (access == "MULTI_USER") return;
+        if (access is not ("SINGLE_USER" or "RESTRICTED_USER"))
+            throw new IOException("Restored database access state is not recognized.");
+        await RequireNoUserSessionsAsync(connection, stamp.Id, ct);
+        await ExecuteLifecycleCommandAsync(connection, IdentityGuard(database, stamp, access) + "ALTER DATABASE " +
+            QuoteIdentifier(database) + " SET MULTI_USER WITH NO_WAIT;", ct);
+        if (await CatalogAsync(connection, database, ct) != stamp)
+            throw new IOException("Database changed while returning to MULTI_USER.");
     }
 
     internal sealed record MovePlan(LifecycleTarget Target, string Directory, LifecycleFile[] Destinations)
@@ -475,9 +513,10 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
         await CheckIntegrityAsync(connection, approved, progress, ct);
         await RequireMoveDestinationsAsync(connection, plan, ct);
         ct.ThrowIfCancellationRequested();
+        bool accessAttempted = false;
         try
         {
-            await EnterSingleUserAsync(connection, approved);
+            await EnterSingleUserAsync(connection, approved, () => accessAttempted = true);
             await ExecuteLifecycleCommandAsync(connection, IdentityGuard(approved) + "EXEC master.dbo.sp_detach_db @dbname=" +
                 Literal(approved.Selected.Name) + ", @skipchecks=N'false';", CancellationToken.None, 7200);
             await VerifyDetachedAsync(connection, approved);
@@ -491,15 +530,14 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
             await VerifyRegisteredAsync(verified, approved.Selected.Name, plan.Destinations, approved.Stamp.FamilyGuid, CancellationToken.None);
             var stamp = await CatalogAsync(verified, approved.Selected.Name, CancellationToken.None)
                 ?? throw new IOException("Moved database disappeared.");
-            await ExecuteLifecycleCommandAsync(verified, "ALTER DATABASE " + QuoteIdentifier(approved.Selected.Name) +
-                " SET MULTI_USER WITH NO_WAIT;", CancellationToken.None);
+            await ReturnToMultiUserAsync(verified, approved.Selected.Name, stamp, CancellationToken.None);
             await RequireOrdinaryDatabaseAsync(verified, stamp, "MULTI_USER", CancellationToken.None);
             await VerifyRegisteredAsync(verified, approved.Selected.Name, plan.Destinations, approved.Stamp.FamilyGuid, CancellationToken.None);
             return new("Moved database ONLINE at approved paths; original files retained.", safety.Receipt.Path);
         }
         catch (Exception ex)
         {
-            var recovery = await RecoverAccessAsync(spec, server, approved);
+            var recovery = accessAttempted ? await RecoverAccessAsync(spec, server, approved) : "No access-mode mutation attempted.";
             throw new IOException("MOVE did not verify. Original files, any copies and safety backup retained. Backup: " + safety.Receipt.Path +
                 ". " + recovery + " Inspect catalog and actual files before retrying; no automatic reattach or delete. " + SecretRedactor.Redact(ex.Message), ex);
         }

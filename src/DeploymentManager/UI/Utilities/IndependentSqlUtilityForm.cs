@@ -75,6 +75,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         databasePanel.Controls.Add(_databases, 0, 1);
         UtilityWindowUi.Tab(_workspace, "Databases", databasePanel);
         UtilityWindowUi.Tab(_workspace, "Physical files", _files);
+        BuildInstanceAdministrationTab();
         var query = UtilityWindowUi.Stack(3);
         query.RowStyles.Add(new RowStyle(SizeType.AutoSize)); query.RowStyles.Add(new RowStyle(SizeType.Percent, 47)); query.RowStyles.Add(new RowStyle(SizeType.Percent, 53));
         var queryTools = UtilityWindowUi.Toolbar(); queryTools.Controls.AddRange([_run, _openScript, _saveScript, _queryTarget]);
@@ -136,7 +137,11 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         _openScript.Click += async (_, _) => await OpenScriptAsync();
         _saveScript.Click += async (_, _) => await SaveScriptAsync();
         GwdUi.StyleTree(this);
-        Shown += async (_, _) => await DiscoverAsync();
+        Shown += async (_, _) =>
+        {
+            await DiscoverAsync();
+            if (!ClosingOrDisposed) await ScanInstanceServicesAsync();
+        };
     }
 
     private bool HasTarget => _session is not null && _inventory is not null && _database.SelectedItem is string;
@@ -155,6 +160,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         _backup.Enabled = MayMutate && _session is not null && IsVerifiedLocal() && selected is { Id: > 4, State: "ONLINE", Accessible: true };
         _verifyBackup.Enabled = _restore.Enabled = MayMutate && _session is not null && IsVerifiedLocal();
         RefreshLifecycleCommands();
+        RefreshInstanceCommands();
         _editor.ReadOnly = Busy; _openScript.Enabled = _saveScript.Enabled = !Busy;
     }
 

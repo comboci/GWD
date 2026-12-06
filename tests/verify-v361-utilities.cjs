@@ -64,3 +64,11 @@ assert(sqlRestoreLayout.includes('selectedFamily != mediaFamily')&&sqlRestoreLay
 assert(sqlExistingRestore.includes('CreateLifecycleSafetyAsync')&&sqlExistingRestore.includes('RequireExistingRestorePathsAsync')&&sqlExistingRestore.includes('RECOVERY, REPLACE, STATS=5')&&sqlExistingRestore.includes('IdentityGuard(target)'));
 assert(sqlExistingRestore.includes('VerifyRegisteredAsync')&&sqlExistingRestore.includes('RetainForReview')&&sqlExistingRestore.includes('Native RESTORE was attempted; manual catalog/media review required.'));
 assert(sqlLifecycle.includes('d.user_access_desc=')&&sqlLifecycle.includes('RequireUnregisteredPathsAsync(connection, files.Select(x => x.Path), ct, stamp.Id)')&&sqlLifecycle.includes('markAttempt()'));
+
+// UTIL-01D1: local exact service and installer administration, no project borrowing.
+const sqlInstances=read('Services/SqlUtilityInstanceService.cs'), sqlInstancesUi=read('UI/Utilities/IndependentSqlUtilityForm.Instances.cs');
+assert(sql.includes('BuildInstanceAdministrationTab()')&&sqlInstancesUi.includes('Instances & services')&&sqlInstancesUi.includes('Scan services')&&sqlInstancesUi.includes('Reset sa password...'));
+assert(sqlInstances.includes('QueryServiceStatusEx')&&sqlInstances.includes('RequireCurrent(approved, ct)')&&sqlInstances.includes('error == 1051')&&sqlInstances.includes('No automatic retry or forced dependent-service stop'));
+assert(sqlInstances.includes('Get-AuthenticodeSignature -LiteralPath')&&sqlInstances.includes('MICROSOFT_SIGNATURE_VERIFIED')&&sqlInstances.includes('RequireNewInstance(name)')&&sqlInstances.includes('/TCPENABLED=0 /NPENABLED=0'));
+assert(sqlInstancesUi.includes('ValidateTimedSaResetAsync')&&sqlInstancesUi.includes('ResetVerifiedLocalSaPasswordAsync')&&sqlInstancesUi.includes('VerifyFreshLocalSaPasswordAsync')&&!sqlInstancesUi.includes('EmergencyRecoverSqlAccessAsync'));
+assert(sqlInstancesUi.includes('await _mutate(')&&sqlInstancesUi.includes('UseSystemPasswordChar = true')&&sqlInstancesUi.includes('InvalidateConnection()'));

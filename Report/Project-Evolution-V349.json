@@ -128,32 +128,240 @@
     }
   ],
   "tasks": [
-    {"id":"GWD-V380-BUILD-RECOVERY","title":"رفع خطاهای کامپایل و هشدارهای V379","status":"IMPLEMENTED_PENDING_VALIDATION","request":"Owner V379 Fast Release Build failure 2026-12-07","baseline":"0464d8bc93a34b9317537632f8fdb34f030a16ac","runtime":"NOT_RUN","notes":"V380: array Length for service inventory (CS1503); await separately before FixedTimeEquals and catalog SequenceEqual (two CS4007); restore historical IIS folder name helper and guard empty/dot-only name (CS0103); rename form lifetime predicate (CS0108); nullable TreeNode checks (two CS8602). Preserve SQL identity, hashing, length checks and IIS approval boundaries. Source review only; .NET/Windows Build, Publish and runtime NOT_RUN."},
-    {"id": "GWD-REC-07", "title": "حفظ هویت تأییدشدهٔ دیتابیس در پایان Restore و Move", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V372-RECOVERY-AUDIT", "runtime": "NOT_RUN", "notes": "V379 preserves the first verified catalog stamp across MULTI_USER and final inventory checks for Restore Existing and Move. No change to native RESTORE, recovery fallback, or media policy. Windows/SQL NOT_RUN.", "implementationCommit": "0464d8bc93a34b9317537632f8fdb34f030a16ac"},
-    {"id": "GWD-REC-06", "title": "تازه‌سازی شواهد IIS پس از واگذاری قفل Cleanup", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V372-RECOVERY-AUDIT", "runtime": "NOT_RUN", "notes": "V378 ordinary artifact cleanup refreshes IIS inventory under each bounded lease and at finalization; foreground intent, owner, recovery and policy checked before each entry. Application-backup worker retains its previous per-entry gates. NOT_RUN.", "implementationCommit": "031cc8c8f82b004bd414dbbc065874475ac7a42c"},
-    {"id": "GWD-REC-05", "title": "بررسی هویت فیزیکی مسیر IIS پیش از پاک‌سازی", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V372-RECOVERY-AUDIT", "runtime": "NOT_RUN", "notes": "V377 IIS inventory paths in both cleanup engines require separate physical fixed-volume identities as well as separate spelling. Unverifiable cases retain data. Windows/IIS NOT_RUN.", "implementationCommit": "6cec3a62df61120ec25c609d826681d88b9ed0ce"},
-    {"id": "GWD-REC-04", "title": "حفظ دسترسی به Backup تا مرز واقعی شروع پاک‌سازی", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V372-RECOVERY-AUDIT", "runtime": "NOT_RUN", "notes": "V376: planning/lease deferral no longer hides intact application backups; first mutation checks full inventory under the existing leases before durable retirement marker. Existing markers preserved; Windows/IIS NOT_RUN.", "implementationCommit": "a0243e124b3a681049e36238b987d28d9a66c7c0"},
-    {"id": "GWD-REC-03", "title": "اعتبارسنجی دوباره کپی Restore و حفاظت از داده ایجادشده پس از جانمایی", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V372-RECOVERY-AUDIT", "runtime": "NOT_RUN", "notes": "V375 shared GUI/CLI file restore re-verifies exact prepared backup after STOP and before live overlay, preserves live mutable files during compensation, refuses an unexpected replacement. Windows/IIS NOT_RUN.", "implementationCommit": "dc0bf029783c5c50d21582225a69647cd5dd2265"},
-    {"id": "GWD-REC-02", "title": "تفکیک بازگشت فایل از سلامت HTTP و هویت نسخه", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V372-RECOVERY-AUDIT", "runtime": "NOT_RUN", "notes": "V374 shared evidence finalizer for automatic displaced/backup/versioned folder rollback. File recovery, IIS states, HTTP and release identity stay separate. Windows/IIS NOT_RUN.", "implementationCommit": "28bd39be91c15b0dbbe66eecc0e17e574548353c"},
-    {"id": "GWD-REC-01", "title": "یکسان‌سازی حفاظت فایل داده در Rollback دستی و خودکار", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V372-RECOVERY-AUDIT", "runtime": "NOT_RUN", "notes": "V373 shared detection in release rollback covers conventional local database/key files, configured database and historical-only counterparts. Added isolated synthetic regression cases; NOT_RUN.", "implementationCommit": "698cd23c28b672843c4eb804af3caba6ded6bd71"},
-    {"id": "GWD-A01", "title": "تفکیک سطح دسترسی ساخت مستقل", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN", "notes": "V364 source candidate: ordinary launcher and standalone GUI/CLI token checks. Internal builds in explicitly elevated Deploy remain out of this boundary. Windows NOT_RUN; docs/V364-PRIVILEGE-BOUNDARY.md.", "implementationCommit": "0c83d7e76ab91d6de31577d4de8c99d56c752bcb"},
-    {"id": "GWD-A02", "title": "هویت یکتای قفل ساخت", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN", "notes": "V365 stable checkout identity independent of entry, with prior lock and both recovery checks. Scope: same app-data root and same canonical checkout path. Windows NOT_RUN.", "implementationCommit": "ba7f0fb9781f5fc5caac5713781cf861a3b44afd"},
-    {"id": "GWD-A03", "title": "گزارش قابل اثبات لغو", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN", "notes": "V366 removes unbounded output drain and distinguishes observed root exit from unverified children on Cancel/timeout. Windows NOT_RUN; Job Object containment not claimed.", "implementationCommit": "8d0c7e368f0c8172c00909dea52b1206adab3991"},
-    {"id": "GWD-A04", "title": "زمینه انتخاب SDK", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN", "notes": "V367 both resolver probe and invocation use selected project/solution directory for Compile Only and Publish Only; protected root stays separate. Windows NOT_RUN.", "implementationCommit": "266f5a8c1c09a2b7963405c12975ad3b7b3513ec"},
-    {"id": "GWD-A05", "title": "هزینه بازخوانی خروجی Publish", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN", "notes": "V368 first prior-output read checks receipt and layout only; exact hashes still required before replacement and during prior cleanup. One full byte pass removed from repeat Publish; real timing NOT_RUN.", "implementationCommit": "e8afe90f347fcd631a7314309e2975d0bb329a67"},
-    {"id": "GWD-A06", "title": "هویت ورودی انتشار", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN", "notes": "V369 publish-latest.ps1 packages exported pinned Git bytes and records executable SHA-256. Explicit local preview cannot overwrite official outputs and omits claimed source SHA. Packaging NOT_RUN.", "implementationCommit": "85944b994dd2c105bda309dcf59f220cb11124fd"},
-    {"id": "GWD-A07", "title": "تشخیص خروجی کامپایل", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN", "notes": "V370 removes last-log-line output guessing; only one evidenced directory of the selected project is exposed. Solution/multi-output and truncated evidence fail closed. Windows NOT_RUN.", "implementationCommit": "8c36317cfc57751fd9dc014c7054d6340191be71"},
-    {"id": "GWD-A08", "title": "پوشش پذیرش Windows", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN", "notes": "V371 connects standalone source contract to manual workflow and adds isolated standard-user Windows CLI acceptance script. No workflow/test execution; GUI/concurrency still operator-only.", "implementationCommit": "a4761a36f49ec9412bfe4658101d87b34de23f5d"},
-    {"id": "GWD-A09", "title": "هزینه ایندکس تاریخچه", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN", "notes": "V372 partial: persist and validate chronological index ordering, avoid repeating full sort on page fetch. Full prefix verification intentionally retained until equally safe generation validation exists. Windows/benchmark NOT_RUN.", "implementationCommit": "064fce32547a800b750ee54abf9276a1b78a768a"},
-    {"id":"CMP-AUD-01","title":"جداسازی Compile Only از Deploy و Publish","status":"IMPLEMENTED_PENDING_VALIDATION","request":"GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT","runtime":"NOT_RUN","implementationCommit":"d77dbd76757a628741854d5f55db594fdff8dd16","notes":"Independent GUI and CLI dispatch; native commands for established web technologies, no deployment history or package workflow. Nine static source assertions and diff check; Windows NOT_RUN. Generic project and solution selection remains CMP-AUD-02."},
-    {"id":"CMP-AUD-02","title":"انتخاب پروژه و راهکار و ابزار بومی","status":"IMPLEMENTED_PENDING_VALIDATION","request":"GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT","runtime":"NOT_RUN","implementationCommit":"38919b453b55666d4f707e08d35e20c89fc3a675","notes":"Transient GUI and explicit CLI entry; SDK and classic project/solution selection without packaging; unsupported entries fail explicitly. Nine static source assertions; Windows NOT_RUN."},
-    {"id":"CMP-AUD-03","title":"قرارداد ابزارها و سیاست وابستگی","status":"IMPLEMENTED_PENDING_VALIDATION","request":"GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT","runtime":"NOT_RUN","implementationCommit":"849b08665c5a1617735586386798f79d1cb1c89b","notes":"Shared toolchain preflight, typed platform, Native default and explicit dependency modes. Native/Hybrid preserve project feeds, no automatic installer or config rewrite. Nine static source assertions; Windows NOT_RUN."},
-    {"id":"CMP-AUD-04","title":"حذف سربارهای غیرمرتبط","status":"IMPLEMENTED_PENDING_VALIDATION","request":"GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT","runtime":"NOT_RUN","implementationCommit":"fbe1108bbc99f8ebe7d16fd1d35ea3d94a748b7b","notes":"Explicit entry bypasses redundant deployment preview; source/policy selection invalidates display evidence and never suppresses native build. Six static assertions; Windows NOT_RUN."},
-    {"id":"CMP-AUD-05","title":"کامپایل افزایشی Backend","status":"IMPLEMENTED_PENDING_VALIDATION","request":"GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT","runtime":"NOT_RUN","implementationCommit":"3729b326c096526cef0594e14097fd672f126bfe","notes":"Native graph owns incrementality; cleared ambient skip overrides, no fabricated no-changes / Rebuild / cache deletion. Same timestamp and graph/artifact acceptance remain not run. Four static assertions."},
-    {"id":"CMP-AUD-06","title":"مالکیت Frontend توسط پروژه","status":"IMPLEMENTED_PENDING_VALIDATION","request":"GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT","runtime":"NOT_RUN","implementationCommit":"1353e8831e55e759cfa8cbd4f079d5e75e27c61b","notes":"No separate GWD npm install or build for SDK projects; opt-in incremental property only when explicitly declared. Separate npm uses scripts.build. Five source assertions; exact Office runtime counts NOT_RUN."},
-    {"id":"CMP-AUD-07","title":"لغو و قفل اجرای Compile Only","status":"IMPLEMENTED_PENDING_VALIDATION","request":"GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT","runtime":"NOT_RUN","implementationCommit":"a4c75a95c432b834f0dd43d44822797fb3581af6","notes":"Checkout lock and durable recovery marker, CLI Ctrl+C and bounded timeout; conservative recovery when child stop cannot be proven, no data/cache clearing. Seven static assertions; Windows NOT_RUN."},
-    {"id":"CMP-AUD-08","title":"رابط و گزارش Compile Only","status":"IMPLEMENTED_PENDING_VALIDATION","request":"GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT","runtime":"NOT_RUN","implementationCommit":"a14449c12bb63cbdf646ef9f9fe0621473f41b33","notes":"Workspace GUI with typed controls, cancellation, bounded log/error/warning panes, verified output and direct versus native timing. CLI compile timing with unknown child metrics distinguished. Eight source assertions; Windows NOT_RUN."},
-    {"id":"CMP-AUD-09","title":"ممیزی و پذیرش مستقل","status":"IMPLEMENTED_PENDING_VALIDATION","request":"GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT","runtime":"NOT_RUN","implementationCommit":"3e833fb7c15b7e36dcc8ffd8bd262ce0367eee57","notes":"Final static review, source guard anchors updated without relaxing boundaries, operator acceptance matrix added. Twelve static assertions; all Windows builds, regressions, timings and VS comparisons NOT_RUN. Same timestamp native behavior remains an important acceptance risk."},
+    {
+      "id": "GWD-V380-BUILD-RECOVERY",
+      "title": "رفع خطاهای کامپایل و هشدارهای V379",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "Owner V379 Fast Release Build failure 2026-12-07",
+      "baseline": "0464d8bc93a34b9317537632f8fdb34f030a16ac",
+      "runtime": "NOT_RUN",
+      "notes": "V380: array Length for service inventory (CS1503); await separately before FixedTimeEquals and catalog SequenceEqual (two CS4007); restore historical IIS folder name helper and guard empty/dot-only name (CS0103); rename form lifetime predicate (CS0108); nullable TreeNode checks (two CS8602). Preserve SQL identity, hashing, length checks and IIS approval boundaries. Source review only; .NET/Windows Build, Publish and runtime NOT_RUN."
+    },
+    {
+      "id": "GWD-REC-07",
+      "title": "حفظ هویت تأییدشدهٔ دیتابیس در پایان Restore و Move",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V372-RECOVERY-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V379 preserves the first verified catalog stamp across MULTI_USER and final inventory checks for Restore Existing and Move. No change to native RESTORE, recovery fallback, or media policy. Windows/SQL NOT_RUN.",
+      "implementationCommit": "0464d8bc93a34b9317537632f8fdb34f030a16ac"
+    },
+    {
+      "id": "GWD-REC-06",
+      "title": "تازه‌سازی شواهد IIS پس از واگذاری قفل Cleanup",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V372-RECOVERY-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V378 ordinary artifact cleanup refreshes IIS inventory under each bounded lease and at finalization; foreground intent, owner, recovery and policy checked before each entry. Application-backup worker retains its previous per-entry gates. NOT_RUN.",
+      "implementationCommit": "031cc8c8f82b004bd414dbbc065874475ac7a42c"
+    },
+    {
+      "id": "GWD-REC-05",
+      "title": "بررسی هویت فیزیکی مسیر IIS پیش از پاک‌سازی",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V372-RECOVERY-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V377 IIS inventory paths in both cleanup engines require separate physical fixed-volume identities as well as separate spelling. Unverifiable cases retain data. Windows/IIS NOT_RUN.",
+      "implementationCommit": "6cec3a62df61120ec25c609d826681d88b9ed0ce"
+    },
+    {
+      "id": "GWD-REC-04",
+      "title": "حفظ دسترسی به Backup تا مرز واقعی شروع پاک‌سازی",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V372-RECOVERY-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V376: planning/lease deferral no longer hides intact application backups; first mutation checks full inventory under the existing leases before durable retirement marker. Existing markers preserved; Windows/IIS NOT_RUN.",
+      "implementationCommit": "a0243e124b3a681049e36238b987d28d9a66c7c0"
+    },
+    {
+      "id": "GWD-REC-03",
+      "title": "اعتبارسنجی دوباره کپی Restore و حفاظت از داده ایجادشده پس از جانمایی",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V372-RECOVERY-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V375 shared GUI/CLI file restore re-verifies exact prepared backup after STOP and before live overlay, preserves live mutable files during compensation, refuses an unexpected replacement. Windows/IIS NOT_RUN.",
+      "implementationCommit": "dc0bf029783c5c50d21582225a69647cd5dd2265"
+    },
+    {
+      "id": "GWD-REC-02",
+      "title": "تفکیک بازگشت فایل از سلامت HTTP و هویت نسخه",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V372-RECOVERY-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V374 shared evidence finalizer for automatic displaced/backup/versioned folder rollback. File recovery, IIS states, HTTP and release identity stay separate. Windows/IIS NOT_RUN.",
+      "implementationCommit": "28bd39be91c15b0dbbe66eecc0e17e574548353c"
+    },
+    {
+      "id": "GWD-REC-01",
+      "title": "یکسان‌سازی حفاظت فایل داده در Rollback دستی و خودکار",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V372-RECOVERY-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V373 shared detection in release rollback covers conventional local database/key files, configured database and historical-only counterparts. Added isolated synthetic regression cases; NOT_RUN.",
+      "implementationCommit": "698cd23c28b672843c4eb804af3caba6ded6bd71"
+    },
+    {
+      "id": "GWD-A01",
+      "title": "تفکیک سطح دسترسی ساخت مستقل",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V363-INDEPENDENT-SOURCE-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V364 source candidate: ordinary launcher and standalone GUI/CLI token checks. Internal builds in explicitly elevated Deploy remain out of this boundary. Windows NOT_RUN; docs/V364-PRIVILEGE-BOUNDARY.md.",
+      "implementationCommit": "0c83d7e76ab91d6de31577d4de8c99d56c752bcb"
+    },
+    {
+      "id": "GWD-A02",
+      "title": "هویت یکتای قفل ساخت",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V363-INDEPENDENT-SOURCE-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V365 stable checkout identity independent of entry, with prior lock and both recovery checks. Scope: same app-data root and same canonical checkout path. Windows NOT_RUN.",
+      "implementationCommit": "ba7f0fb9781f5fc5caac5713781cf861a3b44afd"
+    },
+    {
+      "id": "GWD-A03",
+      "title": "گزارش قابل اثبات لغو",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V363-INDEPENDENT-SOURCE-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V366 removes unbounded output drain and distinguishes observed root exit from unverified children on Cancel/timeout. Windows NOT_RUN; Job Object containment not claimed.",
+      "implementationCommit": "8d0c7e368f0c8172c00909dea52b1206adab3991"
+    },
+    {
+      "id": "GWD-A04",
+      "title": "زمینه انتخاب SDK",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V363-INDEPENDENT-SOURCE-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V367 both resolver probe and invocation use selected project/solution directory for Compile Only and Publish Only; protected root stays separate. Windows NOT_RUN.",
+      "implementationCommit": "266f5a8c1c09a2b7963405c12975ad3b7b3513ec"
+    },
+    {
+      "id": "GWD-A05",
+      "title": "هزینه بازخوانی خروجی Publish",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V363-INDEPENDENT-SOURCE-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V368 first prior-output read checks receipt and layout only; exact hashes still required before replacement and during prior cleanup. One full byte pass removed from repeat Publish; real timing NOT_RUN.",
+      "implementationCommit": "e8afe90f347fcd631a7314309e2975d0bb329a67"
+    },
+    {
+      "id": "GWD-A06",
+      "title": "هویت ورودی انتشار",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V363-INDEPENDENT-SOURCE-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V369 publish-latest.ps1 packages exported pinned Git bytes and records executable SHA-256. Explicit local preview cannot overwrite official outputs and omits claimed source SHA. Packaging NOT_RUN.",
+      "implementationCommit": "85944b994dd2c105bda309dcf59f220cb11124fd"
+    },
+    {
+      "id": "GWD-A07",
+      "title": "تشخیص خروجی کامپایل",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V363-INDEPENDENT-SOURCE-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V370 removes last-log-line output guessing; only one evidenced directory of the selected project is exposed. Solution/multi-output and truncated evidence fail closed. Windows NOT_RUN.",
+      "implementationCommit": "8c36317cfc57751fd9dc014c7054d6340191be71"
+    },
+    {
+      "id": "GWD-A08",
+      "title": "پوشش پذیرش Windows",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "V363-INDEPENDENT-SOURCE-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V371 connects standalone source contract to manual workflow and adds isolated standard-user Windows CLI acceptance script. No workflow/test execution; GUI/concurrency still operator-only.",
+      "implementationCommit": "a4761a36f49ec9412bfe4658101d87b34de23f5d"
+    },
+    {
+      "id": "GWD-A09",
+      "title": "هزینه ایندکس تاریخچه",
+      "status": "OPEN",
+      "request": "V363-INDEPENDENT-SOURCE-AUDIT",
+      "runtime": "NOT_RUN",
+      "notes": "V372 partial: persist and validate chronological index ordering, avoid repeating full sort on page fetch. Full prefix verification intentionally retained until equally safe generation validation exists. Windows/benchmark NOT_RUN.",
+      "implementationCommit": "064fce32547a800b750ee54abf9276a1b78a768a"
+    },
+    {
+      "id": "CMP-AUD-01",
+      "title": "جداسازی Compile Only از Deploy و Publish",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT",
+      "runtime": "NOT_RUN",
+      "implementationCommit": "d77dbd76757a628741854d5f55db594fdff8dd16",
+      "notes": "Independent GUI and CLI dispatch; native commands for established web technologies, no deployment history or package workflow. Nine static source assertions and diff check; Windows NOT_RUN. Generic project and solution selection remains CMP-AUD-02."
+    },
+    {
+      "id": "CMP-AUD-02",
+      "title": "انتخاب پروژه و راهکار و ابزار بومی",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT",
+      "runtime": "NOT_RUN",
+      "implementationCommit": "38919b453b55666d4f707e08d35e20c89fc3a675",
+      "notes": "Transient GUI and explicit CLI entry; SDK and classic project/solution selection without packaging; unsupported entries fail explicitly. Nine static source assertions; Windows NOT_RUN."
+    },
+    {
+      "id": "CMP-AUD-03",
+      "title": "قرارداد ابزارها و سیاست وابستگی",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT",
+      "runtime": "NOT_RUN",
+      "implementationCommit": "849b08665c5a1617735586386798f79d1cb1c89b",
+      "notes": "Shared toolchain preflight, typed platform, Native default and explicit dependency modes. Native/Hybrid preserve project feeds, no automatic installer or config rewrite. Nine static source assertions; Windows NOT_RUN."
+    },
+    {
+      "id": "CMP-AUD-04",
+      "title": "حذف سربارهای غیرمرتبط",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT",
+      "runtime": "NOT_RUN",
+      "implementationCommit": "fbe1108bbc99f8ebe7d16fd1d35ea3d94a748b7b",
+      "notes": "Explicit entry bypasses redundant deployment preview; source/policy selection invalidates display evidence and never suppresses native build. Six static assertions; Windows NOT_RUN."
+    },
+    {
+      "id": "CMP-AUD-05",
+      "title": "کامپایل افزایشی Backend",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT",
+      "runtime": "NOT_RUN",
+      "implementationCommit": "3729b326c096526cef0594e14097fd672f126bfe",
+      "notes": "Native graph owns incrementality; cleared ambient skip overrides, no fabricated no-changes / Rebuild / cache deletion. Same timestamp and graph/artifact acceptance remain not run. Four static assertions."
+    },
+    {
+      "id": "CMP-AUD-06",
+      "title": "مالکیت Frontend توسط پروژه",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT",
+      "runtime": "NOT_RUN",
+      "implementationCommit": "1353e8831e55e759cfa8cbd4f079d5e75e27c61b",
+      "notes": "No separate GWD npm install or build for SDK projects; opt-in incremental property only when explicitly declared. Separate npm uses scripts.build. Five source assertions; exact Office runtime counts NOT_RUN."
+    },
+    {
+      "id": "CMP-AUD-07",
+      "title": "لغو و قفل اجرای Compile Only",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT",
+      "runtime": "NOT_RUN",
+      "implementationCommit": "a4c75a95c432b834f0dd43d44822797fb3581af6",
+      "notes": "Checkout lock and durable recovery marker, CLI Ctrl+C and bounded timeout; conservative recovery when child stop cannot be proven, no data/cache clearing. Seven static assertions; Windows NOT_RUN."
+    },
+    {
+      "id": "CMP-AUD-08",
+      "title": "رابط و گزارش Compile Only",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT",
+      "runtime": "NOT_RUN",
+      "implementationCommit": "a14449c12bb63cbdf646ef9f9fe0621473f41b33",
+      "notes": "Workspace GUI with typed controls, cancellation, bounded log/error/warning panes, verified output and direct versus native timing. CLI compile timing with unknown child metrics distinguished. Eight source assertions; Windows NOT_RUN."
+    },
+    {
+      "id": "CMP-AUD-09",
+      "title": "ممیزی و پذیرش مستقل",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "request": "GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT",
+      "runtime": "NOT_RUN",
+      "implementationCommit": "3e833fb7c15b7e36dcc8ffd8bd262ce0367eee57",
+      "notes": "Final static review, source guard anchors updated without relaxing boundaries, operator acceptance matrix added. Twelve static assertions; all Windows builds, regressions, timings and VS comparisons NOT_RUN. Same timestamp native behavior remains an important acceptance risk."
+    },
     {
       "id": "PUB-AUD-01",
       "title": "حالت مستقل و رابط Publish Only",
@@ -837,6 +1045,18 @@
       "safety": "Modeless read-only inspection remains available during deploy. For this initial architecture all arbitrary SQL scripts and mutations are conservatively exclusive with deploy/build; later target-scoped concurrency requires verified ownership. No background reset, automatic database destruction, or silent server/connection fallback. No live operations by the development agent.",
       "sourceStatus": "UTIL-01A_THROUGH_01E_SUPPORTED_SCOPE_IMPLEMENTED_PENDING_VALIDATION",
       "outstanding": "No remaining numbered source stage for the current supported-scope roadmap. Before acceptance run isolated Windows matrix; advanced IIS/SQL feature backlog remains: shared/advanced HTTPS and full SSL-aware configuration restore, certificate management/localized SSL parser, detailed IIS service administration, differential/log/bulk/remote and advanced SQL recovery/media/file groups, broader role/principal administration. Do not mark comprehensive utility accepted."
+    },
+    {
+      "id": "GWD-V381-FULL-IIS-SQL-UX",
+      "title": "Full IIS Deploy: missing prior payload, single SQL stage and exact SA credential",
+      "request": "Owner 2026-12-07: missing previous hosted directory must be informational log only where safe; no redundant first-install dialog; investigate SQL page returning twice; use SA and effective source connection password by default, Generate only on request, Configure/Reset applies displayed password.",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "af2a2be3e75b88f80e50f8809dd7fd6510c6b992",
+      "build": "NOT_RUN",
+      "test": "SOURCE_GUARDS_PASS; COMPILED_TESTS_NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "V380 source findings: prior unrelated project recovery status rendered as a current error; redundant first install modal in explicitly selected Full Deploy; SQL page rendered then rebuilt in Auto finally; Deploy unconditionally invalidated advisory and re-probed; Generate reset SqlCredentialConfigured=false so exact Full probe could prefer source credential over typed/generated value. V381 candidate: previous-project history logged once, durable recovery markers, journals, safety and backup gates remain intact; absent payload logged, access-denied/non-directory not treated as missing. Explicit Full Deploy authorizes read-only validated free dedicated first-install plan without second modal; explicit Existing selection, occupied names/port, overlap, unresolved markers remain blockers, locked plan revalidation and verified staging required before creating IIS objects. Review text distinguishes create/update. Auto SQL page deferred until navigation released; same in-flight advisory joined; recent exact successful SQL receipt reused only within existing 120s freshness and after re-reading effective connection; stale/different proof refreshed and real failures block. Final deployment binds exact connection; later placement check retained. Source password displayed masked from exact selected effective declaration, user changes scoped; Full generated/manual candidate retained, explicit blank rejects rather than source fallback; source-derived value remains session-only and is cleared after attempt; other modes preserve legacy generated-but-unapplied policy. Configure/Reset applies displayed nonempty password after explicit local SA confirmation; no timeout-based auto reset; no credentials persisted. Synthetic C# exact source credential/override/blank/endpoint/catalog/user/timeout fixtures added, NOT_RUN. No actual SQL, IIS or deployment mutation. NSPOffice source unchanged.",
+      "outstanding": "Owner Windows Release Build, UI navigation, actual clean target and marker failure cases, correct source Production SA display, manual/generated candidate behavior, explicit reset on isolated SQL, -2 post-login timeout diagnosis and actual Full deploy. No false runtime acceptance."
     }
   ],
   "validation": {

@@ -7,34 +7,53 @@ public sealed partial class WizardForm
 {
     private bool _sqlResetAttempted;
 
-    // Fresh exact check before any Build/IIS attempt. On failure the caller
-    // returns to the real SQL page, never a deployment-time correction dialog.
+    // Reuse a recent, exact successful SQL stage only when the current source
+    // declaration and current profile still produce that identical connection.
+    // Missing/stale evidence is refreshed once; actual SQL failure still blocks.
     private async Task<bool> VerifySourceSqlBeforeBuildAsync(CancellationToken ct)
     {
         _profile.SqlFullDeployConnectionString = null;
         var owner = _profile;
         var key = CurrentSqlAdvisoryKey();
-        InvalidateSqlAdvisory();
-        var snapshot = owner.SnapshotForHealth();
-        var result = await Task.Run(() => CheckFullDeploySqlAsync(snapshot, ct), ct);
-        ct.ThrowIfCancellationRequested();
-        if (!ReferenceEquals(owner, _profile) || key != CurrentSqlAdvisoryKey()) return false;
-        _sqlAdvisoryKey = key;
-        _sqlAdvisoryResult = result.Result;
-        _sqlAdvisoryCheckedAt = Environment.TickCount64;
-        _sqlAdvisoryTask = Task.FromResult<SqlDatabaseAdvisoryResult?>(result.Result);
-        if (result.Exact is null || result.Result.State != SqlDatabaseAdvisoryState.Reachable)
+        string CurrentExact() => SqlDatabaseAdvisoryProbe.BuildConnection(owner,
+            DatabaseContract.SelectedConnection(owner), forProbe: false).ConnectionString;
+        try
         {
-            AppendLog("[SQL STAGE] " + result.Result.Detail + " — Build not started; return to SQL settings.");
+            var current = CurrentExact();
+            var reuse = FullDeploySqlReady && string.Equals(_sqlAdvisoryExact, current, StringComparison.Ordinal);
+            if (!reuse)
+            {
+                // A stale or changed declaration cannot authorize Build. Join
+                // the same in-flight check, otherwise start a fresh read-only check.
+                await RequestSqlAdvisoryAsync(force: true).WaitAsync(ct);
+                ct.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(owner, _profile) || key != CurrentSqlAdvisoryKey()) return false;
+                current = CurrentExact();
+            }
+            if (!FullDeploySqlReady || !string.Equals(_sqlAdvisoryExact, current, StringComparison.Ordinal))
+            {
+                AppendLog("[SQL STAGE] " + (_sqlAdvisoryResult?.Detail ?? "Exact SQL verification unavailable") +
+                    " — Build not started; review current SQL settings.");
+                return false;
+            }
+            var declared = new SqlConnectionStringBuilder(current);
+            owner.SqlPassword = declared.IntegratedSecurity ? "" : declared.Password;
+            owner.SqlCredentialConfigured = !declared.IntegratedSecurity && !string.IsNullOrEmpty(declared.Password);
+            owner.SqlFullDeployConnectionString = current;
+            // Keep the result bound to the now-materialized session credential.
+            _sqlAdvisoryKey = CurrentSqlAdvisoryKey();
+            _sql.Connections.Invalidate(owner, "Exact application connection and placement verified");
+            AppendLog(reuse ? "[PREFLIGHT][REUSE] Recent exact application SQL verification reused; Build permitted."
+                            : "[PREFLIGHT] Application SQL connection and placement verified; Build permitted.");
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException)
+        {
+            InvalidateSqlAdvisory();
+            AppendLog("[SQL STAGE] Current connection could not be established; Build not started. " +
+                (ex is ArgumentException ? "Invalid SQL connection declaration." : SecretRedactor.Redact(ex.Message)));
             return false;
         }
-        var declared = new SqlConnectionStringBuilder(result.Exact);
-        owner.SqlPassword = declared.IntegratedSecurity ? "" : declared.Password;
-        owner.SqlCredentialConfigured = !declared.IntegratedSecurity && !string.IsNullOrEmpty(declared.Password);
-        owner.SqlFullDeployConnectionString = result.Exact;
-        _sql.Connections.Invalidate(owner, "Fresh exact application connection and placement verified");
-        AppendLog("[PREFLIGHT] Application SQL connection and placement verified; Build permitted.");
-        return true;
     }
 
     private static string DescribeSqlPreflightFailure(SqlException ex)

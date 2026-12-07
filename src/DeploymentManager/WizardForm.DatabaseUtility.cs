@@ -14,7 +14,7 @@ public sealed partial class WizardForm
     private bool FullDeploySqlStage => IndependentSqlWorkflow && _profile.BuildMode == "Full IIS Deploy";
     private long _sqlAdvisoryCheckedAt;
     private bool FullDeploySqlReady => FullDeploySqlStage && _sqlAdvisoryKey == CurrentSqlAdvisoryKey() &&
-        _sqlAdvisoryResult?.State == SqlDatabaseAdvisoryState.Reachable &&
+        _sqlAdvisoryResult?.State == SqlDatabaseAdvisoryState.Reachable && _sqlAdvisoryExact is not null &&
         Environment.TickCount64 - _sqlAdvisoryCheckedAt < 120000;
 
     private sealed record SqlAdvisoryKey(DeploymentProfile Owner, bool Prepared, string Folder, string Project, string Connection, string Fingerprint, string Mode, string Target, string BuildMode);
@@ -27,6 +27,8 @@ public sealed partial class WizardForm
 
     private SqlAdvisoryKey? _sqlAdvisoryKey;
     private SqlDatabaseAdvisoryResult? _sqlAdvisoryResult;
+    // Session-only exact application connection bound to the successful advisory.
+    private string? _sqlAdvisoryExact;
     private CancellationTokenSource? _sqlAdvisoryRequest;
     private Task<SqlDatabaseAdvisoryResult?>? _sqlAdvisoryTask;
 
@@ -37,6 +39,7 @@ public sealed partial class WizardForm
         _sqlAdvisoryTask = null;
         _sqlAdvisoryKey = null;
         _sqlAdvisoryResult = null;
+        _sqlAdvisoryExact = null;
         _sqlAdvisoryCheckedAt = 0;
         if (!IsDisposed && !Disposing && IndependentSqlWorkflow) RenderSqlAdvisoryHeader();
     }
@@ -74,8 +77,10 @@ public sealed partial class WizardForm
     {
         if (!DatabaseContract.NeedsSql(_profile)) return Task.FromResult<SqlDatabaseAdvisoryResult?>(null);
         var key = CurrentSqlAdvisoryKey();
-        if (!force && _sqlAdvisoryKey == key && _sqlAdvisoryTask is not null &&
-            (!FullDeploySqlStage || _sqlAdvisoryRequest is not null || Environment.TickCount64 - _sqlAdvisoryCheckedAt < 120000))
+        // A second Test/Next must join an in-flight check of the same selection.
+        if (_sqlAdvisoryKey == key && _sqlAdvisoryTask is not null &&
+            (_sqlAdvisoryRequest is not null ||
+                (!force && (!FullDeploySqlStage || Environment.TickCount64 - _sqlAdvisoryCheckedAt < 120000))))
             return _sqlAdvisoryTask;
         InvalidateSqlAdvisory();
         var request = new CancellationTokenSource();
@@ -91,12 +96,14 @@ public sealed partial class WizardForm
         {
             try
             {
-                var result = full
-                    ? (await Task.Run(() => CheckFullDeploySqlAsync(snapshot, request.Token), request.Token)).Result
-                    : await Task.Run(() => SqlDatabaseAdvisoryProbe.CheckAsync(snapshot, request.Token), request.Token);
+                var checkedFull = full
+                    ? await Task.Run(() => CheckFullDeploySqlAsync(snapshot, request.Token), request.Token)
+                    : (Result: await Task.Run(() => SqlDatabaseAdvisoryProbe.CheckAsync(snapshot, request.Token), request.Token), Exact: (string?)null);
+                var result = checkedFull.Result;
                 if (request.IsCancellationRequested || IsDisposed || Disposing ||
                     !ReferenceEquals(_sqlAdvisoryRequest, request) || key != CurrentSqlAdvisoryKey()) return null;
                 _sqlAdvisoryResult = result;
+                _sqlAdvisoryExact = checkedFull.Exact;
                 _sqlAdvisoryCheckedAt = Environment.TickCount64;
                 _sqlAdvisoryRequest = null;
                 if (IndependentSqlWorkflow) RenderSqlAdvisoryHeader();

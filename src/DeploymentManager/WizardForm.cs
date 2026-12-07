@@ -189,7 +189,7 @@ public sealed partial class WizardForm : Form
         _persistentState = _appData.LoadState();
         _projectOutcomeIsCurrent = _persistentState.CurrentProjectHasRecordedResult;
         _deploymentStatus = !_projectOutcomeIsCurrent
-            ? (_persistentState.RequiresRecoveryReview ? "Not started — PREVIOUS PROJECT RECOVERY REVIEW REQUIRED" : "Not started")
+            ? "Not started"
             : _persistentState.LastResult switch
         {
             "RecoveryFailed" => "PREVIOUS DEPLOYMENT — RECOVERY FAILED",
@@ -355,9 +355,19 @@ public sealed partial class WizardForm : Form
         catch (ObjectDisposedException) when (IsDisposed || Disposing) { }
     }
 
+    private bool _historicalRecoveryNoticeLogged;
+    private bool _showFullSqlAfterAuto;
+
     private void UpdateDeploymentIndicator()
     {
         if (_deploymentIndicator.IsDisposed) return;
+        // A previous project result is historical, not a failure of this target.
+        // Durable attempt markers are independently checked under the IIS lease.
+        if (!_projectOutcomeIsCurrent && _persistentState.RequiresRecoveryReview && !_historicalRecoveryNoticeLogged)
+        {
+            _historicalRecoveryNoticeLogged = true;
+            AppendLog("[RECOVERY][HISTORY] Previous project review evidence retained; current target will be checked independently. No recovery marker has been cleared.");
+        }
         var needsReview = _deploymentStatus.Contains("INTERRUPTED", StringComparison.OrdinalIgnoreCase)
             || _deploymentStatus.Contains("RECOVERY FAILED", StringComparison.OrdinalIgnoreCase)
             || _deploymentStatus.Contains("UNSUCCESSFUL", StringComparison.OrdinalIgnoreCase)
@@ -897,7 +907,7 @@ public sealed partial class WizardForm : Form
         _lastSuccessfulPublishPath = null;
         // Start Over must not erase an unresolved prior deployment warning.
         _deploymentStatus = !_projectOutcomeIsCurrent
-            ? (_persistentState.RequiresRecoveryReview ? "Not started — PREVIOUS PROJECT RECOVERY REVIEW REQUIRED" : "Not started")
+            ? "Not started"
             : _persistentState.LastResult switch
         {
             "InProgress" => InterruptedDeploymentStatus,
@@ -934,6 +944,7 @@ public sealed partial class WizardForm : Form
         }
 
         _lastLoggedPageIndex = -1;
+        _historicalRecoveryNoticeLogged = false;
         _healthMonitor.Start();
         ShowPage(0);
         // Allow normal GC scheduling; Start Over need not trigger a full-generation collection.
@@ -1233,6 +1244,7 @@ public sealed partial class WizardForm : Form
         _autoDeployCts = new CancellationTokenSource();
         var ct = _autoDeployCts.Token;
         _autoDeployRunning = true;
+        _showFullSqlAfterAuto = false;
         _sqlResetAttempted = false;
         UpdateNavigationState();
         _next.Enabled = false;
@@ -1251,8 +1263,14 @@ public sealed partial class WizardForm : Form
                 if (!StageApplicable(step)) continue;
                 // Join the same read-only SQL task started by Source. Do not
                 // render a healthy SQL page just because its check was pending.
-                if (step == 5 && FullDeploySqlStage && !FullDeploySqlReady)
-                    await RequireFullDeploySqlStageAsync(ct);
+                if (step == 5 && FullDeploySqlStage && !FullDeploySqlReady &&
+                    !await RequireFullDeploySqlStageAsync(ct))
+                {
+                    // Render the SQL page once, after Auto releases navigation.
+                    // Rendering now and rebuilding in finally destroys the first view.
+                    _showFullSqlAfterAuto = true;
+                    return;
+                }
                 if (step is >= 2 and <= 6 && CanSkipVerifiedStage(step))
                 {
                     AppendLog("[AUTO][REUSE] " + _steps[step] + " — current evidence reused.");
@@ -1410,10 +1428,16 @@ public sealed partial class WizardForm : Form
             _autoDeploy.Text = originalText;
             _autoDeployCts?.Dispose();
             _autoDeployCts = null;
-            // Auto Deploy owns the navigation until this point. Render the
-            // stopped SQL page again so its read-only inventory/status loads.
-            if (_pageIndex == 5 && FullDeploySqlStage && !IsDisposed && !Disposing)
-                RebuildCurrentPage();
+            // A failed SQL gate requested during Auto is displayed only now.
+            // If Auto was explicitly started on an existing SQL page, refresh
+            // that view once so it shows the latest result.
+            var showSql = _showFullSqlAfterAuto || _pageIndex == 5 && FullDeploySqlStage;
+            _showFullSqlAfterAuto = false;
+            if (showSql && !IsDisposed && !Disposing)
+            {
+                if (_pageIndex == 5) RebuildCurrentPage();
+                else ShowPage(5);
+            }
             else UpdateNavigationState();
         }
     }
@@ -2446,14 +2470,25 @@ public sealed partial class WizardForm : Form
             if(await Task.Run(()=>_deployment.GetSitePhysicalPathAsync(snapshot)) is null)
             {
                 initialTarget=await Task.Run(()=>_deployment.PlanInitialIisTargetAsync(snapshot));
-                var text=$"Create new dedicated IIS website '{initialTarget.Site}', pool '{initialTarget.Pool}', HTTP {initialTarget.Ip}:{initialTarget.Port}:{initialTarget.Host}, authentication {initialTarget.Authentication}, folder {initialTarget.Root}?\r\n\r\nBoth names and port must still be free; creation occurs only after verified build output. No existing site or pool is modified.";
-                if(MessageBox.Show(this,text,"Confirm first IIS installation",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                // The explicit Full Deploy action authorizes this selected
+                // dedicated target. The read-only plan proves it is free;
+                // authorization is revalidated under the exclusive lease and
+                // creation is still delayed until verified Build output.
+                AppendLog("[IIS] Selected site is absent; first-install plan: " + initialTarget.Site +
+                    " / " + initialTarget.Pool + " / " + initialTarget.Root + ". No existing IIS object will be adopted.");
+                if (!Directory.Exists(initialTarget.Root))
+                    AppendLog("[IIS] Previous hosted folder does not exist; no previous application payload to replace.");
             }
         }
-        // Final fail-closed read-only SQL gate before recording an attempt or touching IIS.
+        // A recent exact SQL receipt is reused only for unchanged inputs;
+        // a real failed or stale verification still prevents Build/IIS mutation.
+        // Materializing a source-derived credential for this operation must
+        // not turn it into a permanent operator override after the attempt.
+        var sourceDerivedSqlCredential = FullDeploySqlStage && !_profile.SqlCredentialConfigured;
         if (FullDeploySqlStage && !await VerifySourceSqlBeforeBuildAsync(_autoDeployCts?.Token ?? CancellationToken.None))
         {
-            ShowPage(5);
+            if (_autoDeployRunning) _showFullSqlAfterAuto = true;
+            else ShowPage(5);
             return;
         }
         CancelBackgroundVerification();
@@ -2839,6 +2874,11 @@ public sealed partial class WizardForm : Form
                 try
                 {
                     _profile.SqlFullDeployConnectionString = null;
+                    if (sourceDerivedSqlCredential)
+                    {
+                        _profile.SqlPassword = "";
+                        _profile.SqlCredentialConfigured = false;
+                    }
                     _deploymentCts = null;
                     _operationRunning = false;
                     _deploymentUiWork = null;

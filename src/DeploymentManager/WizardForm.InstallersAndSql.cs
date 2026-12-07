@@ -300,17 +300,19 @@ public sealed partial class WizardForm
         
         // Display the actual selected source credential masked, without copying
         // it to a different target or writing it into the saved profile.
-        var initialPassword = _profile.SqlPassword;
-        if (FullDeploySqlStage && !_profile.SqlCredentialConfigured)
+        string SourcePasswordSuggestion()
         {
+            if (!FullDeploySqlStage || _profile.SqlCredentialConfigured) return _profile.SqlPassword;
             try
             {
                 var declared = SqlDatabaseAdvisoryProbe.BuildConnection(_profile,
                     DatabaseContract.SelectedConnection(_profile), forProbe: false);
-                initialPassword = declared.IntegratedSecurity ? "" : declared.Password;
+                return declared.IntegratedSecurity ? "" : declared.Password;
             }
-            catch (Exception) { initialPassword = ""; } // incomplete selection stays editable
+            catch (Exception)
+            { return ""; } // incomplete declaration stays editable; no cross-target credential copy
         }
+        var initialPassword = SourcePasswordSuggestion();
         var recentSql = FullDeploySqlStage ? FullDeploySqlReady : _healthMonitor.HasRecentSuccessfulSql(TimeSpan.FromMinutes(10));
         var view = new UI.Pages.SqlConfigurationView(_sqlInstances.Cast<object>().ToArray(),
             _sqlInstances.FindIndex(x => string.Equals(x.ServerName, _profile.SqlInstance, StringComparison.OrdinalIgnoreCase)),
@@ -334,6 +336,7 @@ public sealed partial class WizardForm
         var sqlAuth = view.SqlAuth;
         var user = view.User;
         var password = view.Password;
+        bool applyingPasswordSuggestion = false;
         var generate = view.Generate;
         var copy = view.Copy;
         var showPassword = view.ShowPassword;
@@ -425,7 +428,11 @@ public sealed partial class WizardForm
         {
             _profile.SqlPassword = "";
             _profile.SqlCredentialConfigured = false;
-            password.Clear();
+            // Re-evaluate only the effective source declaration for the new
+            // selection. Displaying a suggestion does not make it an override.
+            applyingPasswordSuggestion = true;
+            try { password.Text = SourcePasswordSuggestion(); }
+            finally { applyingPasswordSuggestion = false; }
         }
         void InvalidateSqlVerification()
         {
@@ -447,7 +454,14 @@ public sealed partial class WizardForm
 
         void SyncAuth()
         {
+            var changed = _profile.UseWindowsAuthentication != windowsAuth.Checked;
             _profile.UseWindowsAuthentication = windowsAuth.Checked;
+            if (changed && FullDeploySqlStage && !_profile.SqlCredentialConfigured)
+            {
+                applyingPasswordSuggestion = true;
+                try { password.Text = SourcePasswordSuggestion(); }
+                finally { applyingPasswordSuggestion = false; }
+            }
             user.Enabled = password.Enabled = showPassword.Enabled = generate.Enabled = copy.Enabled = true;
             resetSa.Enabled = emergency.Enabled = !IsRemoteTarget && existingRadio.Checked && existing.SelectedItem is SqlInstanceInfo && SqlServerService.LocalSaRecoveryInstance(_profile.SqlInstance) is not null;
         }
@@ -459,9 +473,9 @@ public sealed partial class WizardForm
             installer.Enabled = browse.Enabled = instanceName.Enabled = install.Enabled = !IsRemoteTarget && installRadio.Checked;
             if (existingRadio.Checked && existing.SelectedItem is SqlInstanceInfo info)
             {
-                if (!string.Equals(_profile.SqlInstance, info.ServerName, StringComparison.OrdinalIgnoreCase))
-                    _autoSelectedSqlInstance = true;
+                var changed = !string.Equals(_profile.SqlInstance, info.ServerName, StringComparison.OrdinalIgnoreCase);
                 _profile.SqlInstance = info.ServerName;
+                if (changed) { _autoSelectedSqlInstance = true; ClearFullSqlPassword(); }
                 ShowServer(info.ServerName);
             }
             if (installRadio.Checked && string.IsNullOrWhiteSpace(server.Text)) _profile.SqlInstance = string.Empty;
@@ -501,9 +515,9 @@ public sealed partial class WizardForm
         {
             if (applyingServer) return;
             var endpoint = server.Text.Trim();
-            if (!string.Equals(_profile.SqlInstance, endpoint, StringComparison.OrdinalIgnoreCase))
-            { _profile.SqlPassword = ""; password.Text = ""; _profile.SqlCredentialConfigured = false; }
+            var changed = !string.Equals(_profile.SqlInstance, endpoint, StringComparison.OrdinalIgnoreCase);
             _profile.SqlInstance = endpoint;
+            if (changed) ClearFullSqlPassword();
             if (existing.SelectedItem is SqlInstanceInfo selected && !string.Equals(selected.ServerName, _profile.SqlInstance, StringComparison.OrdinalIgnoreCase)) existing.SelectedIndex = -1;
             _autoSelectedSqlInstance = false;
             InvalidateSqlVerification(); SyncAuth();
@@ -514,9 +528,9 @@ public sealed partial class WizardForm
         {
             if (existing.SelectedItem is SqlInstanceInfo info)
             {
-                if (!string.Equals(_profile.SqlInstance, info.ServerName, StringComparison.OrdinalIgnoreCase))
-                { _autoSelectedSqlInstance = true; _profile.SqlPassword = ""; password.Text = ""; _profile.SqlCredentialConfigured = false; }
+                var changed = !string.Equals(_profile.SqlInstance, info.ServerName, StringComparison.OrdinalIgnoreCase);
                 _profile.SqlInstance = info.ServerName;
+                if (changed) { _autoSelectedSqlInstance = true; ClearFullSqlPassword(); }
                 ShowServer(info.ServerName);
             }
             InvalidateSqlVerification();
@@ -525,7 +539,15 @@ public sealed partial class WizardForm
         windowsAuth.CheckedChanged += (_, _) => { SyncAuth(); InvalidateSqlVerification(); };
         sqlAuth.CheckedChanged += (_, _) => { SyncAuth(); InvalidateSqlVerification(); };
         user.TextChanged += (_, _) => { _profile.SqlUserName = user.Text.Trim(); if (FullDeploySqlStage) ClearFullSqlPassword(); InvalidateSqlVerification(); };
-        password.TextChanged += (_, _) => { _profile.SqlPassword = password.Text; InvalidateSqlVerification(); };
+        password.TextChanged += (_, _) =>
+        {
+            if (applyingPasswordSuggestion) return;
+            _profile.SqlPassword = password.Text;
+            // An explicit edit (including clearing the field) must not be
+            // silently replaced by the source password on the next check.
+            if (FullDeploySqlStage) _profile.SqlCredentialConfigured = true;
+            InvalidateSqlVerification();
+        };
         showPassword.CheckedChanged += (_, _) => password.UseSystemPasswordChar = !showPassword.Checked;
 
         generate.Click += (_, _) =>
@@ -533,7 +555,11 @@ public sealed partial class WizardForm
             var generated = GenerateStrongPassword();
             password.Text = generated;
             _profile.SqlPassword = generated;
-            _profile.SqlCredentialConfigured = false;
+            // Full uses an explicit session candidate for its exact read-only
+            // probe/reset path. Other workflows retain their unapplied-password
+            // rule for legacy authentication fallback.
+            _profile.SqlCredentialConfigured = FullDeploySqlStage;
+            InvalidateSqlVerification();
             Clipboard.SetText(generated);
             MessageBox.Show(this, "A strong password was generated and copied to the clipboard.", "SQL password", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
@@ -636,10 +662,14 @@ public sealed partial class WizardForm
                 "Reset the selected local SQL Server sa password? Other applications using the current password may stop connecting. Continue?",
                 "Confirm SQL password reset", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             var requestedPassword = password.Text;
+            if (string.IsNullOrEmpty(requestedPassword))
+                throw new InvalidOperationException("Enter the source or desired SA password, or click Generate first.");
             _profile.SqlUserName = "sa";
             user.Text = "sa";
             password.Text = requestedPassword;
             _profile.SqlPassword = requestedPassword;
+            _profile.SqlCredentialConfigured = true;
+            InvalidateSqlVerification();
             AppendLog("Testing Windows SQL sysadmin access, then configuring/enabling SQL login 'sa' (password is never written to the log)...");
             await _sql.ConfigureOrResetSaAsync(_profile.SqlInstance, _profile.SqlPassword);
             _profile.SqlCredentialConfigured = true;
@@ -700,10 +730,12 @@ public sealed partial class WizardForm
         {
             if (string.IsNullOrWhiteSpace(_profile.SqlInstance))
                 throw new InvalidOperationException("Select a SQL Server instance first.");
+            // Full page edits are already synchronized. Do not convert an
+            // unchanged source suggestion into a new credential fingerprint.
+            if (FullDeploySqlStage) { await RefreshFullSqlAsync(force: true); return; }
             _profile.UseWindowsAuthentication = windowsAuth.Checked;
             _profile.SqlUserName = user.Text.Trim();
             _profile.SqlPassword = password.Text;
-            if (FullDeploySqlStage) { await RefreshFullSqlAsync(force: true); return; }
             _sqlResetAttempted = false;
             try { await VerifySqlWithTimedRecoveryAsync(allowReset: !ClassicWorkflow && !_autoSelectedSqlInstance); }
             finally { if (!password.IsDisposed) password.Text = _profile.SqlPassword; }

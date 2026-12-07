@@ -3307,7 +3307,30 @@ public sealed partial class DeploymentService
     // A recovery inherited from the older folder-swap engine retains its original backup requirements.
     public void ValidatePreviousPayloadBackupPolicy(DeploymentProfile profile, string? previousSitePath)
     {
-        if (string.IsNullOrWhiteSpace(previousSitePath) || !Directory.Exists(previousSitePath)) return;
+        // Missing previous payload is normal on a clean first install or an
+        // otherwise verified empty target. Do not mask an unreadable path, file
+        // or genuine unresolved attempt as "not found".
+        if (string.IsNullOrWhiteSpace(previousSitePath))
+        {
+            _runner.Report("[IIS] No previous site folder; previous application backup not applicable.");
+            return;
+        }
+        try
+        {
+            var attributes = File.GetAttributes(previousSitePath);
+            if ((attributes & FileAttributes.Directory) == 0)
+                throw new IOException("Previous hosted path is not a directory.");
+        }
+        catch (FileNotFoundException)
+        {
+            _runner.Report("[IIS] Previous hosted folder does not exist; no previous application payload to back up.");
+            return;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            _runner.Report("[IIS] Previous hosted folder does not exist; no previous application payload to back up.");
+            return;
+        }
         if (!IsFullRedeployRecovery || CanResumeMinimalTransfer(profile)) return;
         if (!profile.CreateBackupBeforeDeployment || !KeepPreviousDeploymentEnabled)
         {

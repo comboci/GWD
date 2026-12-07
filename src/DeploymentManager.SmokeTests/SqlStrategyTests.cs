@@ -25,8 +25,56 @@ internal static class SqlStrategyTests
         try { await action(); } catch (Exception ex) { return ex; }
         throw new InvalidOperationException("Expected operation to fail");
     }
+    // Pure connection-builder tests: synthetic values, no SQL service opens.
+    private static void FullDeploySourceCredential()
+    {
+        var type = typeof(SqlConnectionStrategy).Assembly.GetType("GenericWeb.DeploymentManager.Services.SqlDatabaseAdvisoryProbe", true)!;
+        var build = type.GetMethod("BuildConnection", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static,
+            binder: null, types: [typeof(DeploymentProfile), typeof(string), typeof(bool)], modifiers: null)!;
+        var p = new DeploymentProfile
+        {
+            BuildMode = "Full IIS Deploy", DatabaseMode = DatabaseContract.SqlServer, DatabaseProvider = "SqlServer",
+            ConnectionStringName = "Fixture", SqlInstance = "fixture-instance", DatabaseName = "FixtureCatalog",
+            UseWindowsAuthentication = false, SqlUserName = "sa"
+        };
+        var declared = new SqlConnectionStringBuilder
+        {
+            DataSource = p.SqlInstance, InitialCatalog = p.DatabaseName, UserID = "sa", Password = "Synthetic-source-only-71!"
+        };
+        SqlConnectionStringBuilder Effective() => (SqlConnectionStringBuilder)build.Invoke(null, [p, declared.ConnectionString, false])!;
+        void Reject(string name)
+        {
+            try { _ = Effective(); }
+            catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is InvalidOperationException)
+            { Check(true, name); return; }
+            throw new InvalidOperationException(name);
+        }
+        Check(Effective().UserID == "sa" && Effective().Password == declared.Password && !p.SqlCredentialConfigured,
+            "Full SQL uses exact declared SA password without promoting a displayed suggestion to an explicit override");
+        p.SqlPassword = "Synthetic-explicit-candidate-72!";
+        p.SqlCredentialConfigured = true;
+        Check(Effective().Password == p.SqlPassword && Effective().Password != declared.Password,
+            "Explicit Full SQL candidate supersedes the source credential");
+        p.SqlPassword = "";
+        p.SqlCredentialConfigured = true;
+        Reject("Explicitly cleared password does not fall back to source");
+        p.SqlCredentialConfigured = false;
+        p.SqlInstance = "other-fixture-instance";
+        Reject("Source credential is never reused on a different instance");
+        p.SqlInstance = declared.DataSource;
+        p.DatabaseName = "OtherCatalog";
+        Reject("Source credential is never reused for a different selected catalog");
+        p.DatabaseName = declared.InitialCatalog;
+        p.SqlUserName = "other-login";
+        Reject("Source credential is never reused for a different login");
+        p.SqlUserName = "sa";
+        Check(Effective().Password == declared.Password, "Returning to the exact declared selection restores the source suggestion");
+        Check(!SqlConnectionStrategy.IsPasswordRejection(-2, 0), "SQL timeout is not a password rejection");
+    }
+
     public static async Task RunAsync(string testRoot)
     {
+        FullDeploySourceCredential();
         var attempts = new List<bool>();
         var messages = new List<string>();
         var p = Profile();

@@ -1,6 +1,6 @@
 {
-  "version": "380.0.0",
+  "version": "381.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-V380-BUILD-RECOVERY: fix four V379 compiler errors and three warnings; Windows Build/Publish NOT_RUN."
+  "commitNote": "GWD-V381-FULL-IIS-SQL-UX: remove redundant initial-install dialog and repeated SQL navigation, preserve exact source and explicit SQL credential; Windows Build/Publish NOT_RUN."
 }

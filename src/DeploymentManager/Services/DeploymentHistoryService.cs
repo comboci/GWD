@@ -226,10 +226,10 @@ public sealed class DeploymentHistoryService
         int ClampPage(int count) => Math.Clamp(requestedPage, 0, count == 0 ? 0 : (count - 1) / pageSize);
         var indexed = ReadIndexed(projectId, (source, snapshot) =>
         {
-            var sorted = snapshot.Rows.OrderBy(r => r.StartedAtUtc).ThenBy(r => r.FirstOffset).ToArray();
+            var sorted = snapshot.Rows; // Versioned index verifies chronological ordering on read.
             var page = ClampPage(sorted.Length);
-            var rows = NewestFirst(sorted, r => r.StartedAtUtc, ct)
-                .Skip(page * pageSize).Take(pageSize).Select(row =>
+            var rows = NewestFirst(sorted, r => r.StartedAtUtc, ct, skip: page * pageSize)
+                .Take(pageSize).Select(row =>
                 {
                     ct.ThrowIfCancellationRequested();
                     return DeploymentHistoryIndex.ReadRow(source, row);
@@ -241,7 +241,7 @@ public sealed class DeploymentHistoryService
 
         var attempts = GetAttempts(projectId, ct);
         var fallbackPage = ClampPage(attempts.Count);
-        var fallbackRows = NewestFirst(attempts, r => r.StartedAtUtc, ct).Skip(fallbackPage * pageSize).Take(pageSize).ToArray();
+        var fallbackRows = NewestFirst(attempts, r => r.StartedAtUtc, ct, skip: fallbackPage * pageSize).Take(pageSize).ToArray();
         return new(attempts.Count == 0 ? null : BuildSummary(projectId, attempts, ct), fallbackRows,
             fallbackPage, pageSize, attempts.Count);
     }
@@ -274,7 +274,7 @@ public sealed class DeploymentHistoryService
     // Reverse the chronological groups, not the equal-time peers within each
     // group. This retains source order for equal timestamps while avoiding a
     // second sort and sorted copy of the full index on every page.
-    private static IEnumerable<T> NewestFirst<T>(IReadOnlyList<T> ordered, Func<T, DateTime> started, CancellationToken ct)
+    private static IEnumerable<T> NewestFirst<T>(IReadOnlyList<T> ordered, Func<T, DateTime> started, CancellationToken ct, int skip = 0)
     {
         var end = ordered.Count;
         while (end > 0)
@@ -286,11 +286,19 @@ public sealed class DeploymentHistoryService
                 ct.ThrowIfCancellationRequested();
                 begin--;
             }
-            for (var i = begin; i < end; i++)
+            var length = end - begin;
+            if (skip >= length)
+            {
+                skip -= length;
+                end = begin;
+                continue;
+            }
+            for (var i = begin + skip; i < end; i++)
             {
                 ct.ThrowIfCancellationRequested();
                 yield return ordered[i];
             }
+            skip = 0;
             end = begin;
         }
     }

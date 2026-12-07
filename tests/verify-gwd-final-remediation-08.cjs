@@ -37,7 +37,7 @@ const checks = [
         'CancelNavigationSourceProbe();','_healthMonitor.Dispose();','_logService.CloseSession();')],
     ['atomic settings and recovery',settings.includes('settings.Revision != current.Revision') &&
         settings.includes('PreserveAndResetCorruptSettings()') && settings.includes('backupPath: backup')],
-    ['derived index',index.includes('".index-v2"') && index.includes('ContentHash') && index.includes('VerifyStable')],
+    ['derived index',index.includes('".index-v3"') && index.includes('ContentHash') && index.includes('VerifyStable')],
     ['hosted separate from local and legacy display redacted',history.includes('IsRecordedHostedDeployment') &&
         history.includes('IsLocalTest') && history.includes('record.SessionLog = SecretRedactor.Redact(record.SessionLog)')],
     ['watch source and prevent stale navigation',preview.includes('changeStamp') && preview.includes('watcher.Error += OnError;') &&

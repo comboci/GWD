@@ -161,7 +161,7 @@ internal static class FinalRemediation08Tests
         var evidence = Method(typeof(DeploymentHistoryService), "ReadDashboardHistory").Invoke(service, [id, CancellationToken.None])!;
         var hosted = (DeploymentHistoryRecord?)evidence.GetType().GetProperty("LatestRecordedRelease")!.GetValue(evidence);
         Check(hosted?.AttemptId == "11111111111111111111111111111111", "dashboard does not count a later successful local or unknown-mode run as hosted evidence");
-        var sidecar = Directory.GetFiles(Path.Combine(service.Root, ".index-v2"), "*.index.json").Single();
+        var sidecar = Directory.GetFiles(Path.Combine(service.Root, ".index-v3"), "*.index.json").Single();
         File.WriteAllText(sidecar, "{damaged-index");
         Check(service.GetHistoryPage(id, 0, 2).TotalAttempts == rows.Length &&
             File.ReadAllBytes(path).SequenceEqual(baseline) && File.ReadAllText(sidecar).Contains("ContentHash", StringComparison.Ordinal),

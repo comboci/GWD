@@ -46,7 +46,8 @@ internal static class DiagnosticResetTests
             Write(Path.Combine(data.Root, "CodeQuality", "build.json")),
             Write(Path.Combine(data.Root, "CodeQuality", "build", "stage.log")),
             Write(Path.Combine(history.Root, "project.jsonl")),
-            Write(Path.Combine(history.Root, ".index-v2", "project.jsonl.index.json"))
+            Write(Path.Combine(history.Root, ".index-v2", "project.jsonl.index.json")),
+            Write(Path.Combine(history.Root, ".index-v3", "project.jsonl.index.json"))
         };
         var retained = new[]
         {

@@ -9,7 +9,7 @@ namespace GenericWeb.DeploymentManager.Services;
 // verified JSONL prefix, never to another file or to exported artifacts.
 internal static class DeploymentHistoryIndex
 {
-    private const int Version = 2;
+    private const int Version = 3;
     private const int BufferSize = 64 * 1024;
     private const int MaximumIndexedLine = 4 * 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -40,7 +40,7 @@ internal static class DeploymentHistoryIndex
     {
         var length = source.Length;
         var modified = File.GetLastWriteTimeUtc(path);
-        var sidecar = Path.Combine(Path.GetDirectoryName(path)!, ".index-v2", Path.GetFileName(path) + ".index.json");
+        var sidecar = Path.Combine(Path.GetDirectoryName(path)!, ".index-v3", Path.GetFileName(path) + ".index.json");
         var cached = ReadSidecar(sidecar, length);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[BufferSize];
@@ -117,7 +117,7 @@ internal static class DeploymentHistoryIndex
         // for this generation instead of persisting offsets into a mutable tail.
         if (line.Length > 0) throw new NotSupportedException("History has a partial or non-terminated final line.");
         VerifyStable(source, path, length, modified);
-        var snapshot = new Snapshot(Version, length, lineNo, Convert.ToHexString(hash.GetHashAndReset()), latest.Values.ToArray());
+        var snapshot = new Snapshot(Version, length, lineNo, Convert.ToHexString(hash.GetHashAndReset()), latest.Values.OrderBy(row => row.StartedAtUtc).ThenBy(row => row.FirstOffset).ToArray());
         if (length > 0) WriteSidecar(sidecar, snapshot);
         return snapshot;
     }
@@ -169,6 +169,13 @@ internal static class DeploymentHistoryIndex
                     r.Result is null || !DeploymentHistoryService.IsValidDuration(r.ElapsedSeconds) ||
                     (r.IntervalSincePreviousSeconds is double interval && !DeploymentHistoryService.IsValidDuration(interval)) || r.Offset > saved.Processed - r.Length || r.FirstOffset < 0 || r.FirstOffset > r.Offset) ||
                 saved.Rows.Select(r => r.AttemptId).Distinct(StringComparer.OrdinalIgnoreCase).Count() != saved.Rows.Length) return null;
+            for (var i = 1; i < saved.Rows.Length; i++)
+            {
+                var previous = saved.Rows[i - 1];
+                var current = saved.Rows[i];
+                if ((previous.StartedAtUtc, previous.FirstOffset).CompareTo((current.StartedAtUtc, current.FirstOffset)) > 0)
+                    return null;
+            }
             return saved;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }

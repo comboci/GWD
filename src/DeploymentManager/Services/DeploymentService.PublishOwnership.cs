@@ -67,8 +67,11 @@ public sealed partial class DeploymentService
         using var sourceLease = AcquirePublishLease();
         var interruptionMarker = DeploymentPathSafety.Normalize(sourceLease.Name + ".publish-recovery");
         var project = DeploymentPathSafety.Normalize(selected.ApiProjectPath);
-        var prior = trace.Measure("Prior output verification", () =>
-            Directory.Exists(output) ? VerifyPublishOwner(output, output, project, ct) : null);
+        // Do not read the previous payload bytes twice before the swap.
+        // Preflight checks structure only; ownership is proven by a full
+        // digest immediately before moving the old output, not by preflight.
+        var prior = trace.Measure("Prior output layout (no content hash)", () =>
+            Directory.Exists(output) ? VerifyPublishOwner(output, output, project, ct, verifyContents: false) : null);
 
         var markerCreated = false;
         var stageCreated = false;
@@ -172,7 +175,8 @@ public sealed partial class DeploymentService
         catch (DirectoryNotFoundException) { return false; }
     }
 
-    private static PublishReceipt VerifyPublishOwner(string directory, string output, string project, CancellationToken ct)
+    private static PublishReceipt VerifyPublishOwner(string directory, string output, string project, CancellationToken ct,
+        bool verifyContents = true)
     {
         var path = DeploymentPathSafety.Normalize(Path.Combine(directory, PublishReceiptName));
         if (!File.Exists(path) || new FileInfo(path).Length > 16 * 1024 * 1024)
@@ -182,8 +186,16 @@ public sealed partial class DeploymentService
         if (receipt is not { Schema: 1, Entries: not null } ||
             !string.Equals(receipt.Project, project, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(receipt.Destination, output, StringComparison.OrdinalIgnoreCase) ||
-            !receipt.Entries.SequenceEqual(CapturePublishEntries(directory, true, ct)))
-            throw new IOException("The output folder contains unknown or changed content. Nothing was replaced.");
+            receipt.Entries.Any(entry => entry is null || string.IsNullOrWhiteSpace(entry.Path) ||
+                (entry.Sha256 is not null && entry.Sha256.Length != 64)))
+            throw new IOException("The output folder has invalid ownership metadata. No replacement was authorized.");
+        var observed = CapturePublishEntries(directory, true, ct, verifyContents);
+        var matches = verifyContents
+            ? receipt.Entries.SequenceEqual(observed)
+            : receipt.Entries.Select(item => (item.Path, IsDirectory: item.Sha256 is null))
+                .SequenceEqual(observed.Select(item => (item.Path, IsDirectory: item.Sha256 is null)));
+        if (!matches)
+            throw new IOException("The output folder contains unknown or changed content. No replacement was authorized.");
         return receipt;
     }
 
@@ -209,7 +221,7 @@ public sealed partial class DeploymentService
         Directory.Delete(directory, recursive: false);
     }
 
-    private static PublishFile[] CapturePublishEntries(string root, bool hasReceipt, CancellationToken ct)
+    private static PublishFile[] CapturePublishEntries(string root, bool hasReceipt, CancellationToken ct, bool captureHashes = true)
     {
         var pending = new Stack<string>();
         var entries = new List<PublishFile>();
@@ -234,6 +246,7 @@ public sealed partial class DeploymentService
                     pending.Push(path);
                     entries.Add(new(relative, null));
                 }
+                else if (!captureHashes) entries.Add(new(relative, string.Empty)); // Known file kind, no content evidence.
                 else
                 {
                     using var file = File.OpenRead(path);

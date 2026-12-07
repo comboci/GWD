@@ -1,6 +1,6 @@
 {
-  "version": "367.0.0",
+  "version": "368.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-A04 uses selected entry directory for standalone SDK resolution; Windows acceptance NOT_RUN."
+  "commitNote": "GWD-A05 reduces prior payload hashing while preserving verified swap and cleanup; Windows acceptance NOT_RUN."
 }

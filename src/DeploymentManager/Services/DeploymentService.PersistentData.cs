@@ -72,7 +72,12 @@ public sealed partial class DeploymentService
     private async Task RequireSelectedHttpBindingAsync(DeploymentProfile profile, CancellationToken ct)
     {
         var bindings = await Iis().CheckedAsync($"list site /name:\"{profile.SiteName}\" /text:bindings", ct);
-        if (!MatchesHttpBinding(bindings.Output.Trim(), profile.HttpPort, profile.HostHeader, string.IsNullOrEmpty(profile.IisBindingIp) ? null : IisEndpoint.BindingIp(profile)))
+        ValidateSelectedHttpBinding(profile, bindings.Output);
+    }
+
+    private static void ValidateSelectedHttpBinding(DeploymentProfile profile, string bindings)
+    {
+        if (!MatchesHttpBinding(bindings.Trim(), profile.HttpPort, profile.HostHeader, string.IsNullOrEmpty(profile.IisBindingIp) ? null : IisEndpoint.BindingIp(profile)))
             throw new IOException($"HTTP_BINDING_MISMATCH: selected site must own an HTTP binding for port {profile.HttpPort} and selected host. No HTTPS binding, certificate, or other site binding was modified.");
     }
 

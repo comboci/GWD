@@ -122,6 +122,34 @@ public sealed class IisSafety
         return (s, p);
     }
 
+    public sealed record ExclusiveObservation(long SiteId, string Site, string Pool, string Bindings);
+
+    // One fresh site inventory provides ID, state and bindings together.
+    // The exact single root application in the selected pool proves both its
+    // assignment and exclusivity, so the redundant inverse query is unnecessary.
+    // No observations are cached across callers, mutations, or file batches.
+    public async Task<ExclusiveObservation> ObserveExclusiveAsync(string site, string pool, CancellationToken ct)
+    {
+        Name(site); Name(pool);
+        ct.ThrowIfCancellationRequested();
+        var inventory = await CheckedAsync("list site /xml", ct);
+        if (inventory.Output.Contains("[... earlier process output omitted", StringComparison.Ordinal))
+            throw new IOException("IIS_INVENTORY_INCOMPLETE: cannot establish site identity.");
+        (long Id, string State, string Bindings) selected;
+        try { selected = IisInventoryParser.ParseSiteObservation(inventory.Output, site); }
+        catch (Exception ex) when (ex is FormatException or System.Xml.XmlException)
+        { throw new IOException("IIS_INVENTORY_UNVERIFIED: complete site ID, state and binding evidence required.", ex); }
+        if (selected.State is not ("Started" or "Stopped"))
+            throw new IOException($"IIS_PREFLIGHT_FAILED: site={selected.State}; apppool=NotChecked. Resolve IIS site state before deployment.");
+        await RequireExclusivePoolAsync(site, pool, ct);
+        var poolState = await StateAsync("apppool", pool, ct);
+        if (poolState is not ("Started" or "Stopped"))
+            throw new IOException($"IIS_PREFLIGHT_FAILED: site={selected.State}; apppool={poolState}. Deployment blocked; no automatic reset.");
+        ct.ThrowIfCancellationRequested();
+        _log($"[IIS][OBSERVATION] site={site}; site_id={selected.Id}; site_state={selected.State}; pool={pool}; pool_state={poolState}; bindings={selected.Bindings}; exclusive_root=verified");
+        return new(selected.Id, selected.State, poolState, selected.Bindings);
+    }
+
     public async Task RequireExclusivePoolAsync(string site, string pool, CancellationToken ct)
     {
         var result = await CheckedAsync($"list app /apppool.name:\"{Name(pool)}\" /text:app.name", ct);

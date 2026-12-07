@@ -1,6 +1,6 @@
 {
-  "version": "391.0.0",
+  "version": "392.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V391: harden declared SQLite first-install preflight and mandatory completion, require consumed authorization and declared health endpoint without root fallback. V390 generic contract retained. Windows acceptance NOT_RUN."
+  "commitNote": "V392 AUD-01–03: activation preparation and transfer-plan timings, fresh grouped IIS target observation, consolidated verified initial autostart mutation/readback. V391 generic SQLite safeguards retained. Windows acceptance NOT_RUN."
 }

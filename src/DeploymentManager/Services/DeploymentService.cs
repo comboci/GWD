@@ -294,17 +294,14 @@ public sealed partial class DeploymentService
         DeploymentProfile profile, string actualPath, CancellationToken ct)
     {
         var iis = Iis();
-        var state = await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
-        await iis.CheckedAsync($"list site /name:\"{profile.SiteName}\"", ct);
+        var observed = await iis.ObserveExclusiveAsync(profile.SiteName, profile.AppPoolName, ct);
         if (string.IsNullOrWhiteSpace(actualPath)) throw new IOException("IIS physical path is unknown; deployment blocked.");
         if (string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) &&
             !PathsEqual(Environment.ExpandEnvironmentVariables(actualPath), profile.HostingRoot))
             throw new IOException($"IIS_PROFILE_PATH_MISMATCH: site='{profile.SiteName}'; configured_path='{profile.HostingRoot}'; actual_path='{actualPath}'. Use Project / Project IIS Target Settings to select the existing hosting folder; deployment blocked before backup.");
-        await iis.RequireRootPoolAsync(profile.SiteName, profile.AppPoolName, ct);
-        await iis.RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
-        await RequireSelectedHttpBindingAsync(profile, ct);
+        ValidateSelectedHttpBinding(profile, observed.Bindings);
         await VerifyAuthenticationAsync(profile, ct);
-        return state;
+        return (observed.Site, observed.Pool);
     }
 
     public BuildPerformanceTrace? LastPerformanceSnapshot { get; private set; }
@@ -2561,6 +2558,7 @@ public sealed partial class DeploymentService
         if(File.Exists(Path.Combine(stagingFolder,TechnologyPackageOnlyMarker)))
             throw new IOException("Package-only output cannot be activated by the current IIS deployment engine.");
         await ValidateIisPreflightAsync(profile, ct);
+        using var preparation = new ActivationPreparationTrace(_runner.Report, "ACTIVATION_PREP", "STAGED_VALIDATION");
         var browser = _browserActivation is not null||File.Exists(Path.Combine(stagingFolder,BrowserReleaseManifest));
         var classic = _classicActivation is not null||File.Exists(Path.Combine(stagingFolder,ClassicReleaseManifest));
         if(browser&&classic)throw new IOException("Mixed release contracts are not deployable.");
@@ -2570,6 +2568,7 @@ public sealed partial class DeploymentService
         if((!browser&&File.Exists(Path.Combine(profile.HostingRoot,BrowserReleaseManifest)))||
            (!classic&&File.Exists(Path.Combine(profile.HostingRoot,ClassicReleaseManifest))))
             throw new IOException("Technology switch from a verified target requires an explicit migration and recovery plan.");
+        preparation.Next("STAGED_PAYLOAD_PROOF");
         // Validate the new staging payload and persistent paths before STOP.
         // Recovery never uses an incremental hosted baseline.
         if (_directSourcePublishProof is not null)
@@ -2582,6 +2581,7 @@ public sealed partial class DeploymentService
             VerifyCurrentOperationPublishDisk(profile, stagingFolder);
         else VerifyServerHostedStagingIfDeclared(stagingFolder,profile);
         if(profile.BuildMode=="Prepared IIS Publish")ValidatePreparedRecoveryIntegrity(stagingFolder);
+        preparation.Next("TARGET_AVAILABILITY");
         // A confirmed absent target must remain absent. Never fall through into
         // existing-target activation if an external IIS administrator creates it.
         if(_authorizedInitialTarget is not null && !_initialProvisionVerified)
@@ -2596,6 +2596,7 @@ public sealed partial class DeploymentService
             throw new IOException("Target disappeared after preflight; a new explicit first-install attempt is required.");
         if(browser)await RequireBrowserTargetAsync(profile,ct);
         if(classic)await RequireClassicTargetAsync(profile,ct);
+        preparation.Next("RECOVERY_STAGING_VALIDATION");
         if (_iisAttempt is { RequiresFullRedeploy: true })
         {
             if (profile.BuildMode is not ("Full IIS Deploy" or "Prepared IIS Publish"))
@@ -2608,6 +2609,7 @@ public sealed partial class DeploymentService
             if (!HasIncompletePayload(stagingFolder))
                 throw new IOException("Recovery staging marker missing; incomplete or foreign output rejected.");
         }
+        preparation.Next("PATH_AND_TREE_SAFETY");
         var target = ResolveActivePublishFolder(profile);
         var singleFolder = profile.DeploymentLayout == "Single Folder";
         var previousPayload = singleFolder ? target : await GetSitePhysicalPathAsync(profile, ct)
@@ -2625,12 +2627,15 @@ public sealed partial class DeploymentService
         DeploymentPathSafety.RequireSeparate(stagingFolder, target);
         foreach (var relative in profile.PreserveProductionFiles ?? Array.Empty<string>())
             if (!string.IsNullOrWhiteSpace(relative)) DeploymentPathSafety.RelativeFile(target, relative);
+        preparation.Next("PUBLISH_PROOF");
         CaptureApplicationPublishProof(profile, stagingFolder, ct);
         if (_failedInitialStartupRecovery is not null && (browser || classic))
             throw new IOException("Initial startup retry requires the same modern application technology.");
+        preparation.Next("TRANSFER_PLANNING");
         var minimal = UsesMinimalTransfer(profile) && (!_iisAttempt!.RequiresFullRedeploy ||
             _failedInitialStartupRecovery is not null || CanResumeMinimalTransfer(profile));
         var minimalPlan = minimal ? await PlanMinimalTransfer(profile, stagingFolder, ct, approveExistingOverlay) : null;
+        preparation.Next("PERSISTENT_DATA_AND_BACKUP_POLICY");
         // A browser release has a complete immutable asset inventory; no server
         // data or application configuration may be overlaid into that inventory.
         var persistentDirectories = browser||classic||minimal ? Array.Empty<string>() : GetPersistentDirectories(profile, previousPayload);
@@ -2645,12 +2650,14 @@ public sealed partial class DeploymentService
             DeploymentPathSafety.RequireSeparate(rollback, stagingFolder);
         }
         ValidatePersistentKeyring(profile, previousPayload, stagingFolder);
+        preparation.Next("KEYRING_PREFLIGHT");
         if (!browser && !classic)
         {
             await PreflightSelectedKeyringAclAsync(profile, ct);
             if (PreserveExistingIisConfiguration(profile))
                 await RequireExistingKeyringPoolProfileAsync(profile, ct);
         }
+        preparation.Next("CAPACITY");
         // Only reserve space for actual copies. With application backup OFF,
         // do not inspect an unused backup volume or size the entire old release.
         var stagedBytes = minimalPlan is null ? DeploymentCapacityGuard.EstimateCopyBytes(stagingFolder, ct)
@@ -2675,6 +2682,7 @@ public sealed partial class DeploymentService
         var targetBytes = checked(stagedBytes + rollbackReserve + preservedReserve);
         DeploymentCapacityGuard.Check(target, targetBytes, backupBytes > 0 ? rollback : null, backupBytes);
         _runner.Report("[CAPACITY] Estimated activation and recovery space available; recheck before copying. Concurrent disk use remains possible.");
+        preparation.Next("STOP_PREPARATION");
         // Stop and verify before taking the deployable snapshot. A backup taken while
         // the application is writing files cannot establish a coherent rollback version.
         if (_emptyInitialRecovery)
@@ -2682,6 +2690,7 @@ public sealed partial class DeploymentService
             RequireInitialStaging(stagingFolder, ct);
             RequireExistingEmptyInitialRecoveryFolder(target);
         }
+        preparation.Complete();
         IisStage("STOP", "RUNNING");
         try
         {
@@ -2985,9 +2994,9 @@ public sealed partial class DeploymentService
         RequireOwnedIisTarget(profile,requireMutation:false);
         var attempt=_iisAttempt!;
         var iis = Iis();
-        var states = await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
-        var id=await iis.SiteIdAsync(profile.SiteName,ct);
-        await iis.RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
+        var observed = await iis.ObserveExclusiveAsync(profile.SiteName, profile.AppPoolName, ct);
+        var states = (Site: observed.Site, Pool: observed.Pool);
+        var id = observed.SiteId;
         if (attempt.RequiresFullRedeploy||profile.DeploymentLayout=="Single Folder")
             await RequireExclusivePhysicalTargetAsync(profile, ct);
         if(await iis.SiteIdAsync(profile.SiteName,ct)!=id||
@@ -3485,9 +3494,9 @@ public sealed partial class DeploymentService
         if(!DeploymentPathSafety.Contains(DeploymentPathSafety.Normalize(profile.HostingRoot),folder))
             throw new IOException("CONFIGURE target is outside the owned hosting root.");
         var iis = Iis();
-        await iis.RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
-        var states = await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
-        if (states.Site != "Stopped" || states.Pool != "Stopped") throw new IOException("CONFIGURE blocked: site and pool must both be verified Stopped.");
+        var states = await iis.ObserveExclusiveAsync(profile.SiteName, profile.AppPoolName, ct);
+        if (states.SiteId != _initialIisSiteId || states.Site != "Stopped" || states.Pool != "Stopped")
+            throw new IOException("CONFIGURE blocked: original site identity and stopped site/pool must be verified.");
         await GrantInitialTargetReadAccessAsync(profile,publishFolder,ct);
         if(_classicActivation is not null||File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
         {
@@ -4123,8 +4132,9 @@ public sealed partial class DeploymentService
             RequireOwnedIisTarget(profile,requireMutation:true);
             await RequireObservedSiteIdentityAsync(profile,ct);
         }
-        await iis.RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
-        await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
+        var observed = await iis.ObserveExclusiveAsync(profile.SiteName, profile.AppPoolName, ct);
+        if (_iisAttempt is { IsDisposed: false } && observed.SiteId != _initialIisSiteId)
+            throw new IOException("IIS site identity changed before START.");
         await iis.TransitionAsync("apppool", profile.AppPoolName, "Started", ct);
         await iis.TransitionAsync("site", profile.SiteName, "Started", ct);
     }

@@ -103,6 +103,19 @@ internal static class InitialIisCommandEvidence
         catch (XmlException) { return false; }
     }
 
+    // Require a separate positive marker from the newly opened configuration
+    // session. The caller must first qualify exit, stderr and the site ID.
+    internal static void RequireAutostartReadback(CommandResult result, string operation)
+    {
+        var expected = operation switch { "enable" => "enabled", "disable" => "disabled",
+            _ => throw new ArgumentException("Expected an autostart mutation.") };
+        const string prefix = "GWD_IIS_AUTOSTART_VERIFIED=";
+        var markers = result.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => x.Trim()).Where(x => x.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
+        if (markers.Length != 1 || markers[0] != prefix + expected)
+            throw new IOException("Initial IIS autostart mutation lacks one matching fresh readback receipt.");
+    }
+
     internal static (long SiteId, bool ProgressOnly) RequireVerifiedResult(CommandResult result, long expectedId)
     {
         if (result.ExitCode != 0)

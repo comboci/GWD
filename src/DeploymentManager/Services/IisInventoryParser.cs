@@ -74,6 +74,17 @@ public static class IisInventoryParser
         IisPortSafety.ParseBindingRows(Index(Rows(xml, "SITE"), "SITE.NAME")
             .Select(pair => (pair.Key, State(pair.Value), Attribute(pair.Value, "bindings"))));
 
+    internal static (long Id, string State, string Bindings) ParseSiteObservation(string xml, string name)
+    {
+        var sites = Index(Rows(xml, "SITE"), "SITE.NAME");
+        if (!sites.TryGetValue(name, out var row))
+            throw new FormatException("Selected site missing from inventory.");
+        if (!long.TryParse(Attribute(row, "SITE.ID"), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var id) || id <= 0)
+            throw new FormatException("Invalid IIS site ID.");
+        return (id, State(row), Attribute(row, "bindings"));
+    }
+
     public static IReadOnlyList<string> ParseSiteNames(string xml)
         => Index(Rows(xml,"SITE"),"SITE.NAME").Keys.ToArray();
 

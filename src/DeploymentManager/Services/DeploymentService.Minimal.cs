@@ -264,6 +264,7 @@ public sealed partial class DeploymentService
     private async Task<MinimalTransfer> PlanMinimalTransfer(DeploymentProfile profile, string staging, CancellationToken ct,
         Func<IReadOnlyList<string>, bool>? approveExistingOverlay)
     {
+        using var timing = new ActivationPreparationTrace(_runner.Report, "TRANSFER_PLAN", "OWNERSHIP_CATALOG");
         // The failed first install has no successful ownership catalog. Never
         // infer retirement rights for its destination-only files.
         var known = _failedInitialStartupRecovery is not null
@@ -276,6 +277,7 @@ public sealed partial class DeploymentService
         var retryUnowned = new HashSet<string>(retry?.Unowned ?? [], StringComparer.OrdinalIgnoreCase);
         var approvedOverlay = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var collisions = new List<string>();
+        timing.Next("INCOMING_AND_HOSTED_HASH_SCAN");
         foreach (var file in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
         {
             ct.ThrowIfCancellationRequested();
@@ -309,6 +311,8 @@ public sealed partial class DeploymentService
             }
             existing.Add(relative, actual);
         }
+        _runner.Report($"[PERF][TRANSFER_PLAN] incoming_files={incoming.Count}; hosted_files_hashed={existing.Count}; collisions={collisions.Count}");
+        timing.Next("OVERLAY_REVIEW");
         // A saved dedicated IIS application can be updated without an old GWD
         // ownership catalog. Only a genuine, explicitly approved overlap may be
         // replaced. No unmatched file is adopted or authorized for retirement.
@@ -335,6 +339,7 @@ public sealed partial class DeploymentService
             _iisAttempt.Observe("EXPLICIT_EXISTING_APPLICATION_OVERLAY_APPROVED count=" + collisions.Count);
             approvedOverlay.UnionWith(collisions);
         }
+        timing.Next("RETIREMENT_HASH_SCAN");
         var retired = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         // A legacy cursor identifies an interrupted write, not the contents of
         // the destination. Never adopt arbitrary bytes or retire a file merely
@@ -352,9 +357,12 @@ public sealed partial class DeploymentService
             var actual = WorkspaceSynchronizer.Hash(file);
             if (candidate.Any(x => x.Value == actual)) retired.Add(relative, actual);
         }
-        return new(_iisAttempt!.Id, retry?.RecoveryOwner ?? _failedInitialStartupRecovery?.Owner ?? _iisAttempt.Id, profile.ApplicationName,
+        var result = new MinimalTransfer(_iisAttempt!.Id, retry?.RecoveryOwner ?? _failedInitialStartupRecovery?.Owner ?? _iisAttempt.Id, profile.ApplicationName,
             profile.SiteName, profile.AppPoolName, DeploymentPathSafety.Normalize(profile.HostingRoot), incoming, existing, retired,
             Unowned: unowned.ToArray(), ApprovedOverlay: approvedOverlay.ToArray());
+        _runner.Report($"[PERF][TRANSFER_PLAN] retirement_candidates={retired.Count}; protected_unowned={unowned.Count}");
+        timing.Complete();
+        return result;
     }
 
     private static long EstimateMinimalTransferBytes(DeploymentProfile profile, string staging, MinimalTransfer plan, CancellationToken ct)

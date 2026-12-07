@@ -362,6 +362,73 @@ internal static class FullRedeployRecoveryTests
         Check(fakeIis.SiteIdAsync("Fixture",CancellationToken.None).GetAwaiter().GetResult()==42,"numeric site identity parsed");
         var invalidIis=new IisSafety((_,_)=>Task.FromResult(new CommandResult(0,"42\n43","")),_=>{});
         Refuses(()=>invalidIis.SiteIdAsync("Fixture",CancellationToken.None).GetAwaiter().GetResult(),"ambiguous site identity refused");
+        const string siteInventory = "<appcmd><SITE SITE.NAME=\"Fixture\" SITE.ID=\"42\" state=\"Stopped\" bindings=\"http/*:8080:\" /></appcmd>";
+        var observationCalls = new List<string>();
+        IisSafety ObservationRunner(string xml, string apps = "Fixture/", string poolState = "Stopped",
+            int siteExit = 0, string siteError = "")
+            => new((command, _) =>
+            {
+                observationCalls.Add(command);
+                return Task.FromResult(command switch
+                {
+                    "list site /xml" => new CommandResult(siteExit, xml, siteError),
+                    "list app /apppool.name:\"FixturePool\" /text:app.name" => new CommandResult(0, apps, ""),
+                    "list apppool /name:\"FixturePool\" /text:state" => new CommandResult(0, poolState, ""),
+                    _ => throw new InvalidOperationException("Unexpected IIS command: " + command)
+                });
+            }, _ => { });
+        var observation = ObservationRunner(siteInventory).ObserveExclusiveAsync("Fixture", "FixturePool", CancellationToken.None).GetAwaiter().GetResult();
+        Check(observation.SiteId == 42 && observation.Site == "Stopped" && observation.Pool == "Stopped" &&
+            observation.Bindings == "http/*:8080:" && observationCalls.Count == 3, "one fresh site XML and exact pool membership/state: three read commands");
+        _ = ObservationRunner(siteInventory.Replace("Stopped", "Started"), poolState: "Started")
+            .ObserveExclusiveAsync("Fixture", "FixturePool", CancellationToken.None).GetAwaiter().GetResult();
+        Check(observationCalls.Count == 6, "new boundary rereads all three observations");
+        void RejectObservation(IisSafety safety, string name) => Refuses(() =>
+            safety.ObserveExclusiveAsync("Fixture", "FixturePool", CancellationToken.None).GetAwaiter().GetResult(), name);
+        RejectObservation(ObservationRunner(siteInventory, "Fixture/\nOther/"), "shared pool refused");
+        RejectObservation(ObservationRunner(siteInventory, "Other/"), "wrong root pool refused");
+        RejectObservation(ObservationRunner(siteInventory, ""), "missing root membership refused");
+        RejectObservation(ObservationRunner(siteInventory.Replace("SITE.ID=\"42\"", "SITE.ID=\"0\"")), "invalid site id refused");
+        RejectObservation(ObservationRunner(siteInventory.Replace("Stopped", "Starting")), "transitional site refused");
+        RejectObservation(ObservationRunner(siteInventory, poolState: "Stopping"), "transitional pool refused");
+        RejectObservation(ObservationRunner("<appcmd />"), "missing site refused");
+        RejectObservation(ObservationRunner(siteInventory.Replace("</appcmd>", "<SITE SITE.NAME=\"Fixture\" SITE.ID=\"43\" state=\"Stopped\" bindings=\"http/*:80:\" /></appcmd>")), "duplicate site refused");
+        RejectObservation(ObservationRunner("[... earlier process output omitted" + siteInventory), "truncated inventory refused");
+        RejectObservation(ObservationRunner(siteInventory, siteExit: 5), "inventory exit failure refused");
+        RejectObservation(ObservationRunner(siteInventory, siteError: "access denied"), "inventory stderr refused");
+
+        var receiptType = typeof(DeploymentService).Assembly.GetType("GenericWeb.DeploymentManager.Services.InitialIisCommandEvidence")!;
+        var readback = receiptType.GetMethod("RequireAutostartReadback", BindingFlags.Static | BindingFlags.NonPublic)!;
+        void RequireReadback(string output, string op) =>
+            readback.Invoke(null, new object[] { new CommandResult(0, output, ""), op });
+        RequireReadback("GWD_IIS_AUTOSTART_VERIFIED=enabled\nGWD_IIS_SITE_ID=42", "enable");
+        RequireReadback("GWD_IIS_AUTOSTART_VERIFIED=disabled\nGWD_IIS_SITE_ID=42", "disable");
+        Check(true, "both exact post-commit autostart receipts accepted");
+        Refuses(() => RequireReadback("GWD_IIS_SITE_ID=42", "enable"), "site ID alone cannot authorize autostart");
+        Refuses(() => RequireReadback("GWD_IIS_AUTOSTART_VERIFIED=disabled", "enable"), "wrong post-commit flag refused");
+        Refuses(() => RequireReadback("GWD_IIS_AUTOSTART_VERIFIED=enabled\nGWD_IIS_AUTOSTART_VERIFIED=enabled", "enable"), "duplicate readback refused");
+
+        var traceType = typeof(DeploymentService).Assembly.GetType("GenericWeb.DeploymentManager.Services.ActivationPreparationTrace")!;
+        var traceCtor = traceType.GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null,
+            new[] { typeof(Action<string>), typeof(string), typeof(string) }, null)!;
+        var traceNext = traceType.GetMethod("Next", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var traceComplete = traceType.GetMethod("Complete", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var timings = new List<string>();
+        IDisposable Trace() => (IDisposable)traceCtor.Invoke(new object[] { (Action<string>)timings.Add, "FIXTURE", "FIRST" });
+        using (var trace = Trace())
+        {
+            traceNext.Invoke(trace, new object[] { "SECOND" });
+            traceComplete.Invoke(trace, null);
+        }
+        Check(timings.Count == 5 && timings[0].Contains("FIRST; state=RUNNING") &&
+            timings[1].Contains("FIRST; state=PASS") && timings[2].Contains("SECOND; state=RUNNING") &&
+            timings[3].Contains("SECOND; state=PASS") && timings[4].Contains("TOTAL; state=PASS"),
+            "activation timing reports each completed phase and total");
+        timings.Clear();
+        using (var trace = Trace()) { }
+        Check(timings.Count == 3 && timings[1].Contains("FIRST; state=INCOMPLETE") &&
+            timings[2].Contains("TOTAL; state=INCOMPLETE"), "interrupted activation timing never reports success");
+
         using(var noMutation=new IisDeploymentAttempt(locks,journals,["site:completion-only"],"completion-only",_=>{}))
         {
             var requireCompletion=typeof(IisDeploymentAttempt).GetMethod("RequireCompletionEvidence",BindingFlags.Instance|BindingFlags.NonPublic)!;

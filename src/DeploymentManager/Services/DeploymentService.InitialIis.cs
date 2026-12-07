@@ -389,20 +389,33 @@ public sealed partial class DeploymentService
         _runner.Report("[IIS] New dedicated website and application pool created and verified stopped.");
     }
 
-    private async Task VerifyOwnedInitialTargetAsync(DeploymentProfile profile,InitialIisTargetPlan plan,long id,bool autostart,bool requireStopped,CancellationToken ct)
+    private void RequireInitialProfileIdentity(DeploymentProfile profile, InitialIisTargetPlan plan)
     {
         _iisAttempt!.AssertOwnership();
         if(!PathsEqual(profile.HostingRoot,plan.Root)||profile.SiteName!=plan.Site||profile.AppPoolName!=plan.Pool||
             profile.HttpPort!=plan.Port||profile.HostHeader!=plan.Host||IisEndpoint.BindingIp(profile)!=plan.Ip||profile.IisAuthenticationMode!=plan.Authentication)
             throw new IOException("Initial target identity changed.");
+    }
+
+    private async Task RequireInitialRuntimeReadbackAsync(DeploymentProfile profile, InitialIisTargetPlan plan,
+        long id, string? requiredState, CancellationToken ct)
+    {
+        RequireInitialProfileIdentity(profile, plan);
+        await RequireExclusivePhysicalTargetAsync(profile, ct);
+        var observed = await Iis().ObserveExclusiveAsync(plan.Site, plan.Pool, ct);
+        if (observed.SiteId != id) throw new IOException("New IIS site ID changed during independent readback.");
+        ValidateSelectedHttpBinding(profile, observed.Bindings);
+        if (requiredState is not null && (observed.Site != requiredState || observed.Pool != requiredState))
+            throw new IOException("New IIS site and pool were not both verified " + requiredState + ".");
+    }
+
+    private async Task VerifyOwnedInitialTargetAsync(DeploymentProfile profile,InitialIisTargetPlan plan,long id,bool autostart,bool requireStopped,CancellationToken ct)
+    {
+        RequireInitialProfileIdentity(profile, plan);
         if(await RunInitialIisConfigurationAsync(plan,autostart?"verify-enabled":"verify-disabled",id,ct)!=id)
             throw new IOException("New IIS site identity mismatch.");
-        await Iis().RequireExclusivePoolAsync(plan.Site,plan.Pool,ct);
-        await RequireExclusivePhysicalTargetAsync(profile,ct);
-        await RequireSelectedHttpBindingAsync(profile,ct);
-        var state=await Iis().ValidateAsync(plan.Site,plan.Pool,ct);
-        if(requireStopped&&state!=("Stopped","Stopped"))throw new IOException("New IIS site and pool were not verified stopped.");
-        if(autostart&&state!=("Started","Started"))throw new IOException("New IIS site and pool were not verified started.");
+        await RequireInitialRuntimeReadbackAsync(profile, plan, id,
+            requireStopped ? "Stopped" : autostart ? "Started" : null, ct);
     }
 
     private async Task GrantInitialTargetReadAccessAsync(DeploymentProfile profile,string publishFolder,CancellationToken ct)
@@ -420,13 +433,14 @@ public sealed partial class DeploymentService
         if(_initialProvisionPending is not { } plan)return;
         if(!_initialProvisionVerified||_initialProvisionSiteId is not long id||_iisAttempt is not {Resolved:false,IsDisposed:false})
             throw new IOException("Initial IIS creation is not verified.");
-        await VerifyOwnedInitialTargetAsync(profile,plan,id,autostart:false,requireStopped:false,ct);
-        if(await Iis().ValidateAsync(plan.Site,plan.Pool,ct)!=("Started","Started"))
-            throw new IOException("New site/pool not both started; automatic start remains disabled.");
+        // A fresh AppCmd readback still precedes mutation. The enable script
+        // independently verifies the full configuration and disabled autostart,
+        // commits, then opens a NEW ServerManager for full post-commit readback.
+        await RequireInitialRuntimeReadbackAsync(profile, plan, id, "Started", ct);
         _iisAttempt.Observe("INITIAL_TARGET_ENABLE_AUTOSTART_INTENT");
         if(await RunInitialIisConfigurationAsync(plan,"enable",id,ct)!=id)
             throw new IOException("Could not verify startup policy mutation.");
-        await VerifyOwnedInitialTargetAsync(profile,plan,id,autostart:true,requireStopped:false,ct);
+        await RequireInitialRuntimeReadbackAsync(profile, plan, id, "Started", ct);
         _initialAutostartVerified=true;
         _iisAttempt.Observe("INITIAL_TARGET_AUTOSTART_VERIFIED after IIS identity, startup state and selected completion policy checks");
     }
@@ -441,10 +455,10 @@ public sealed partial class DeploymentService
             profile.HttpPort!=plan.Port||profile.HostHeader!=plan.Host||IisEndpoint.BindingIp(profile)!=plan.Ip||profile.IisAuthenticationMode!=plan.Authentication)
             throw new IOException("Initial target identity changed; automatic recovery blocked.");
         _iisAttempt.AssertOwnership();
+        // Disable returns only after fresh full configuration readback in
+        // the same process, including both disabled autostart flags.
         if(await RunInitialIisConfigurationAsync(plan,"disable",id,CancellationToken.None)!=id)
-            throw new IOException("Could not disable automatic start on the verified new target.");
-        if(await RunInitialIisConfigurationAsync(plan,"verify-disabled",id,CancellationToken.None)!=id)
-            throw new IOException("Could not verify disabled automatic start.");
+            throw new IOException("Could not disable and verify automatic start on the owned new target.");
         _initialAutostartVerified=false;
         _iisAttempt.Observe("INITIAL_TARGET_RECOVERY: verified new objects retained; autostart disabled; existing payload recovery follows; no database deleted.");
     }
@@ -477,6 +491,11 @@ public sealed partial class DeploymentService
         // Require a successful exit and one matching ID even if progress is present.
         // The raw command output is already retained in the deployment log.
         var evidence=InitialIisCommandEvidence.RequireVerifiedResult(result,expectedId);
+        if(operation is "enable" or "disable")
+        {
+            InitialIisCommandEvidence.RequireAutostartReadback(result, operation);
+            runner.Report("[IIS][POWERSHELL] Autostart " + operation + " and fresh full configuration readback verified in one process.");
+        }
         if(evidence.ProgressOnly)
             runner.Report("[IIS][POWERSHELL] Complete CLIXML progress-only diagnostics ignored; exit and site ID verified. Independent IIS readback still required.");
         return evidence.SiteId;
@@ -504,6 +523,25 @@ function AssertApprovedConfiguration {
         if ((Get-FileHash -LiteralPath (Join-Path $configDir 'applicationHost.config') -Algorithm SHA256).Hash -cne $env:GWD_IIS_INIT_CONFIG_HASH -or
             (Get-FileHash -LiteralPath (Join-Path $configDir 'redirection.config') -Algorithm SHA256).Hash -cne $env:GWD_IIS_INIT_REDIRECT_HASH) {
             throw 'IIS configuration changed after approval.'
+        }
+    }
+}
+function AssertOwnedTarget($manager) {
+    $site = $manager.Sites[$siteName]; $pool = $manager.ApplicationPools[$poolName]
+    if ($null -eq $site -or $null -eq $pool -or $site.Id -ne $expected) { throw 'Site or pool identity mismatch.' }
+    if ($site.Bindings.Count -ne 1 -or $site.Bindings[0].Protocol -ne 'http' -or $site.Bindings[0].BindingInformation -ine $binding) { throw 'Binding changed.' }
+    if ($site.Applications.Count -ne 1 -or $site.Applications['/'].ApplicationPoolName -ine $poolName -or $site.Applications['/'].VirtualDirectories.Count -ne 1 -or (FullPath $site.Applications['/'].VirtualDirectories['/'].PhysicalPath) -ine $root) { throw 'Root application changed.' }
+    if ([string]$pool.ManagedRuntimeVersion -ine $runtime -or [string]$pool.ManagedPipelineMode -ne 'Integrated' -or $pool.Enable32BitAppOnWin64 -or [string]$pool.ProcessModel.IdentityType -ne 'ApplicationPoolIdentity') { throw 'Pool configuration changed.' }
+    $anon = $manager.GetApplicationHostConfiguration().GetSection('system.webServer/security/authentication/anonymousAuthentication',$siteName)
+    if ([string]$anon.GetAttributeValue('userName') -ne '') { throw 'Site-scoped anonymous identity changed.' }
+    foreach ($other in $manager.Sites) {
+        if ($other.Id -eq $site.Id) { continue }
+        foreach ($b in $other.Bindings) {
+            if ($b.Protocol -in @('http','https') -and $b.BindingInformation -match (':' + $port + ':')) { throw 'Initial target port is no longer exclusive.' }
+        }
+        foreach ($app in $other.Applications) {
+            if ($app.ApplicationPoolName -ieq $poolName) { throw 'Pool became shared.' }
+            foreach ($vd in $app.VirtualDirectories) { if (Overlaps $root (FullPath $vd.PhysicalPath)) { throw 'Physical ownership changed.' } }
         }
     }
 }
@@ -550,34 +588,33 @@ try {
         $manager.CommitChanges()
         Write-Output ("GWD_IIS_SITE_ID=" + $id)
     } else {
+        AssertOwnedTarget $manager
         $site = $manager.Sites[$siteName]; $pool = $manager.ApplicationPools[$poolName]
-        if ($null -eq $site -or $null -eq $pool -or $site.Id -ne $expected) { throw 'Site or pool identity mismatch.' }
-        if ($site.Bindings.Count -ne 1 -or $site.Bindings[0].Protocol -ne 'http' -or $site.Bindings[0].BindingInformation -ine $binding) { throw 'Binding changed.' }
-        if ($site.Applications.Count -ne 1 -or $site.Applications['/'].ApplicationPoolName -ine $poolName -or $site.Applications['/'].VirtualDirectories.Count -ne 1 -or (FullPath $site.Applications['/'].VirtualDirectories['/'].PhysicalPath) -ine $root) { throw 'Root application changed.' }
-        if ([string]$pool.ManagedRuntimeVersion -ine $runtime -or [string]$pool.ManagedPipelineMode -ne 'Integrated' -or $pool.Enable32BitAppOnWin64 -or [string]$pool.ProcessModel.IdentityType -ne 'ApplicationPoolIdentity') { throw 'Pool configuration changed.' }
-        $anon = $manager.GetApplicationHostConfiguration().GetSection('system.webServer/security/authentication/anonymousAuthentication',$siteName)
-        if ([string]$anon.GetAttributeValue('userName') -ne '') { throw 'Site-scoped anonymous identity changed.' }
-        foreach ($other in $manager.Sites) {
-            if ($other.Id -eq $site.Id) { continue }
-            foreach ($b in $other.Bindings) {
-                if ($b.Protocol -in @('http','https') -and $b.BindingInformation -match (':' + $port + ':')) { throw 'Initial target port is no longer exclusive.' }
-            }
-            foreach ($app in $other.Applications) {
-                if ($app.ApplicationPoolName -ieq $poolName) { throw 'Pool became shared.' }
-                foreach ($vd in $app.VirtualDirectories) { if (Overlaps $root (FullPath $vd.PhysicalPath)) { throw 'Physical ownership changed.' } }
-            }
-        }
         if ($op -eq 'enable' -or $op -eq 'disable') {
             $value = $op -eq 'enable'
             if ($value -and ([string]$site.State -ne 'Started' -or [string]$pool.State -ne 'Started')) { throw 'Autostart cannot be enabled before verified startup.' }
-            $site.ServerAutoStart = $value; $pool.AutoStart = $value
-            $manager.CommitChanges()
+            if ($value -and ($site.ServerAutoStart -or $pool.AutoStart)) { throw 'Expected initial target autostart disabled before enabling.' }
+            if ($site.ServerAutoStart -ne $value -or $pool.AutoStart -ne $value) {
+                AssertApprovedConfiguration
+                $site.ServerAutoStart = $value; $pool.AutoStart = $value
+                $manager.CommitChanges()
+            }
+            # New configuration session, not the mutated in-memory objects.
+            $manager.Dispose()
+            $manager = $null
+            $manager = New-Object Microsoft.Web.Administration.ServerManager
+            AssertOwnedTarget $manager
+            $site = $manager.Sites[$siteName]; $pool = $manager.ApplicationPools[$poolName]
+            if ($site.ServerAutoStart -ne $value -or $pool.AutoStart -ne $value) { throw 'Autostart readback differs after commit.' }
+            if ($value -and ([string]$site.State -ne 'Started' -or [string]$pool.State -ne 'Started')) { throw 'Site or pool stopped during autostart readback.' }
+            $readback = if ($value) { 'enabled' } else { 'disabled' }
+            Write-Output ("GWD_IIS_AUTOSTART_VERIFIED=" + $readback)
         } elseif ($op -eq 'verify-enabled' -or $op -eq 'verify-disabled') {
             $value = $op -eq 'verify-enabled'
             if ($site.ServerAutoStart -ne $value -or $pool.AutoStart -ne $value) { throw 'Autostart state differs.' }
         } else { throw 'Unsupported operation.' }
         Write-Output ("GWD_IIS_SITE_ID=" + $site.Id)
     }
-} finally { $manager.Dispose() }
+} finally { if ($null -ne $manager) { $manager.Dispose() } }
 """;
 }

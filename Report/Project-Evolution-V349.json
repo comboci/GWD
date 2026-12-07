@@ -1153,6 +1153,42 @@
       "runtime": "PENDING_USER",
       "notes": "Main sidebar has independent IIS, SQL and Log buttons outside numbered wizard stages; existing mutation gate unchanged. Shared responsive initial placement centers CenterParent owned forms in owner monitor working area, preserves later manual positions and DPI clamp. Existing V388 full log clipboard action promoted near session selection, Ctrl+Shift+C added; bounded complete original snapshot behavior retained. Existing project IIS target settings also reachable in Utilities; Use HTTP 80 selects only pending numeric field, never automatically edits live IIS or profile on disk; existing explicit binding review/conflict checks remain. No automatic port migration or port allocation policy changes. Evidence: owner-supplied Deploy-20261207-174903-E762-export.log and GWD-Diagnostic-Bundle-20261207-175536.zip: V387 Full IIS Deploy success, attempt 16efc902b7a94f2ebeb1a2faf2a04609 resolved, 220.431s total, 115.392s Build pipeline, one dotnet publish 114.435s, zero independent dotnet build, zero GWD npm ci/build, frontend skipped install and TypeScript/Vite, 23,178 dependency digests took 13.710s, Csc aggregate 82.293s, 9 transferred/416 unchanged/2 preserved, private keyring two unchanged, HTTP 200 on :8080, optional live API/frontend verification OFF, backup OFF, SMTP notification failed independently. 154 appcmd launches and 105.039s outside Build remain optimization candidates; no guard or performance policy changed. V387 runtime HTTP 503 blocker cleared after NSPOffice V897 fix; V388 clipboard actual UI still not verified.",
       "outstanding": "Release build and real Windows GUI acceptance on multiple DPI/monitor sizes; validate shortcuts, full clipboard and cancellation, standard HTTP 80 availability, explicit binding edit and save observed project profile; verify HTTP and ready on port 80. Existing deployment at 8080 remains untouched by source-only changes. Further performance work requires isolated repeat benchmark and safety review."
+    },
+    {
+      "id": "GWD-AUD-01-ACTIVATION-PREPARATION",
+      "title": "Expose unmeasured pre-STOP activation work",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "b2d7a6ecfd8af533570004f6778b975bc28bd049",
+      "build": "NOT_RUN",
+      "test": "Source anchors checked; timing fixture added NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "V387 successful export showed 21.954s without phase evidence after 17:51:22.337. Monotonic ACTlVATION_PREP phase/total instrumentation covers staged proof, target availability, recovery staging, tree/path safety, publish proof, transfer plan, persistent-data policy, keyring, capacity and stop preparation. Nested TRANSFER_PLAN reports actual incoming/hosted hash counts and retirement/overlay timing. Failure/cancellation reports INCOMPLETE; diagnostics cannot authorize a mutation. No hashing or safety check skipped.",
+      "outstanding": "Windows baseline repeat; establish actual dominant pre-STOP phase and compare complete timings. Historical 21.954s cannot be retroactively attributed.",
+      "release": "V392"
+    },
+    {
+      "id": "GWD-AUD-02-FRESH-IIS-OBSERVATION",
+      "title": "Consolidate redundant read-only IIS identity queries",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "b2d7a6ecfd8af533570004f6778b975bc28bd049",
+      "build": "NOT_RUN",
+      "test": "Synthetic three-command and refusal fixtures added NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "Observed V387 154 AppCmd launches. One fresh complete site XML obtains site ID/state/bindings, exact single root membership proves selected pool assignment and exclusivity, fresh pool state closes observation. Existing target preflight, STOP, CONFIGURE, START and initial readback use grouped evidence where the prior checks overlapped. Retain fresh path/lease/auth checks, ID recheck across STOP boundary, transitions and per-batch stopped checks; no cross-boundary cache. Unknown/duplicate/incomplete XML or nonterminal states fail closed.",
+      "outstanding": "Windows IIS 10 repeat and fault/ownership tests; quantify observed process/time reduction without assuming all 154 calls can be removed.",
+      "release": "V392"
+    },
+    {
+      "id": "GWD-AUD-03-INITIAL-AUTOSTART-READBACK",
+      "title": "Combine first-install autostart mutation and verified readback",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "b2d7a6ecfd8af533570004f6778b975bc28bd049",
+      "build": "NOT_RUN",
+      "test": "Exact receipt negative fixtures added NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "Initial enable now combines previously separate verify-disabled, enable and verify-enabled PowerShell invocations: fresh independent AppCmd checks before and after; script checks full target identity and disabled flags, commits and reopens a new ServerManager for full verification, emits one exact readback marker plus site ID. Disable combines its separate verification in same process with fresh manager and exact marker. No reused manager, no removal of independent readbacks or file mutation guards. Other initial verification boundaries retained; no PowerShell process persistence or new dependency.",
+      "outstanding": "Real Windows first install, resumed initial transfer, failure/disable, autostart drift, external site/pool changes and ordinary Full IIS Deploy acceptance. No measured speed claim.",
+      "release": "V392"
     }
   ],
   "validation": {

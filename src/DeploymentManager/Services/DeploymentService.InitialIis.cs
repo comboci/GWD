@@ -146,6 +146,32 @@ public sealed partial class DeploymentService
         _runner.Report("[RECOVERY] Verified stopped initial target after failed startup; only approved overlapping application files may be updated.");
     }
 
+    private async Task VerifyResumedInitialTargetAsync(DeploymentProfile profile, string actualPath, CancellationToken ct)
+    {
+        RequireOwnedIisTarget(profile, requireMutation: false);
+        if (!PathsEqual(Environment.ExpandEnvironmentVariables(actualPath), profile.HostingRoot) ||
+            profile.BuildMode != "Full IIS Deploy" || profile.TargetMode != "Local Server" ||
+            profile.DeploymentLayout != "Single Folder" || profile.UseDefaultIisWebsite ||
+            IisEndpoint.BindingIp(profile) != "*" || profile.IisSiteSelection == "New")
+            throw new IOException("Initial transfer retry target identity changed.");
+        var id = RequireResumedInitialSiteId(profile);
+        var root = DeploymentPathSafety.RequireExclusiveLocalTarget(profile.HostingRoot);
+        IisHostingPathPolicy.RequireDedicatedRoot(root);
+        var plan = new InitialIisTargetPlan(profile.SiteName, profile.AppPoolName, root, profile.HttpPort,
+            profile.HostHeader, TechnologyBuildStrategy.DotNetPublish, profile.TargetFrameworkMajor, "",
+            IisEndpoint.BindingIp(profile), profile.IisAuthenticationMode);
+        if ((_failedInitialStartupPlan is not null && _failedInitialStartupPlan != plan) ||
+            (_initialProvisionSiteId is long existing && existing != id))
+            throw new IOException("Initial transfer retry evidence changed.");
+        await VerifyOwnedInitialTargetAsync(profile, plan, id, autostart: false, requireStopped: true, ct);
+        _failedInitialStartupPlan = plan;
+        _initialIisSiteId = id;
+        _initialProvisionSiteId = id;
+        _initialProvisionVerified = true;
+        _iisAttempt!.Observe("FAILED_INITIAL_STARTUP_RETRY_VERIFIED siteId=" + id);
+        _runner.Report("[RECOVERY] Initial transfer retry identity verified; autostart stays disabled until HTTP and release checks pass.");
+    }
+
     private async Task VerifyEmptyInitialRecoveryAsync(DeploymentProfile profile, string actualPath, CancellationToken ct)
     {
         RequireOwnedIisTarget(profile, requireMutation: false);

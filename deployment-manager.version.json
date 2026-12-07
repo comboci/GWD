@@ -1,6 +1,6 @@
 {
-  "version": "386.0.0",
+  "version": "387.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V386: explicit Security Data Protection keyring, dedicated DPAPI pool setup, scoped failed-first-start retry, concise startup diagnostics, fresh VDIR path lookup; Windows acceptance NOT_RUN."
+  "commitNote": "V387: bounded dedicated existing Data Protection keyring ACL repair, early source/staged ACL preflight, preserved key bytes, resumed initial IIS identity/autostart completion. Windows acceptance NOT_RUN."
 }

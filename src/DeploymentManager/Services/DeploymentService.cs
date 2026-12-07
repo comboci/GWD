@@ -228,7 +228,7 @@ public sealed partial class DeploymentService
         var present=await GetSitePhysicalPathAsync(profile,ct);
         if(present is null)
         {
-            if (_emptyInitialRecovery || _failedInitialStartupRecovery is not null)
+            if (_emptyInitialRecovery || _failedInitialStartupRecovery is not null || _initialStartupHealthRequired)
                 throw new IOException("Previously created recovery site is absent; no IIS mutation permitted.");
             if(requireExistingTarget || profile.IisSiteSelection == "Existing")
                 throw new IOException("IIS_SAVED_TARGET_MISSING: selected existing site is absent. Use Project / Project IIS Target Settings to select or explicitly set up a target. No site is created.");
@@ -258,6 +258,11 @@ public sealed partial class DeploymentService
         {
             if (port.Potential) throw new IOException("Initial startup retry requires unambiguous port ownership: " + port.Detail);
             await VerifyFailedInitialStartupRecoveryAsync(profile, present, ct);
+        }
+        else if (_initialStartupHealthRequired)
+        {
+            if (port.Potential) throw new IOException("Initial transfer retry requires unambiguous port ownership: " + port.Detail);
+            await VerifyResumedInitialTargetAsync(profile, present, ct);
         }
         if((profile.IisSiteSelection == "New" || _authorizedInitialTarget is not null) && !_initialProvisionVerified)
             throw new IOException("A previously absent IIS target appeared after confirmation; no existing resource will be adopted.");
@@ -1230,6 +1235,9 @@ public sealed partial class DeploymentService
             var qualified=GetTechnologyPackagePlan(source);
             if(!qualified.CanPrepare||qualified.Strategy!=TechnologyBuildStrategy.DotNetPublish)
                 throw new IOException("Source package plan is not qualified: "+qualified.Detail);
+            // Catch unrepairable keyring ACLs before workspace sync, npm or
+            // dotnet publish. The later exact staged config remains decisive.
+            await PreflightSourceKeyringAclAsync(profile, source.StartupProject, ct);
         }
         if (profile.BuildMode != "Fast Local Test")
         {
@@ -2627,8 +2635,12 @@ public sealed partial class DeploymentService
             DeploymentPathSafety.RequireSeparate(rollback, stagingFolder);
         }
         ValidatePersistentKeyring(profile, previousPayload, stagingFolder);
-        if (!browser && !classic && PreserveExistingIisConfiguration(profile))
-            await RequireExistingKeyringPoolProfileAsync(profile, ct);
+        if (!browser && !classic)
+        {
+            await PreflightSelectedKeyringAclAsync(profile, ct);
+            if (PreserveExistingIisConfiguration(profile))
+                await RequireExistingKeyringPoolProfileAsync(profile, ct);
+        }
         // Only reserve space for actual copies. With application backup OFF,
         // do not inspect an unused backup volume or size the entire old release.
         var stagedBytes = minimalPlan is null ? DeploymentCapacityGuard.EstimateCopyBytes(stagingFolder, ct)
@@ -2742,6 +2754,13 @@ public sealed partial class DeploymentService
                         DirectReleaseManifestDigest(ReadDirectReleaseManifest(target)) != prior.ManifestDigest)
                         throw new IOException("Prior initial payload receipt changed before transfer.");
                     await VerifyOwnedInitialTargetAsync(profile, _failedInitialStartupPlan, prior.SiteId,
+                        autostart: false, requireStopped: true, ct);
+                }
+                else if (_failedInitialStartupPlan is { } resumed)
+                {
+                    if (_initialProvisionSiteId is not long id || !CanResumeMinimalTransfer(profile))
+                        throw new IOException("Initial transfer retry ownership is no longer verified.");
+                    await VerifyOwnedInitialTargetAsync(profile, resumed, id,
                         autostart: false, requireStopped: true, ct);
                 }
                 await TransferMinimalAsync(profile, stagingFolder, minimalPlan, ct);

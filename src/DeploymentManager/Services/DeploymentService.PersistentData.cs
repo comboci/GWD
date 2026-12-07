@@ -535,20 +535,24 @@ public sealed partial class DeploymentService
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
+    private static bool IsBroadKeyringSid(SecurityIdentifier sid) =>
+        sid.IsWellKnown(WellKnownSidType.WorldSid) ||
+        sid.IsWellKnown(WellKnownSidType.BuiltinUsersSid) ||
+        sid.IsWellKnown(WellKnownSidType.AuthenticatedUserSid) ||
+        sid.IsWellKnown(WellKnownSidType.BuiltinGuestsSid) ||
+        sid.IsWellKnown(WellKnownSidType.AnonymousSid) || sid.Value == "S-1-5-32-568";
+
+    private static bool IsForeignKeyringPool(SecurityIdentifier sid, SecurityIdentifier pool) =>
+        sid.Value.StartsWith("S-1-5-82-", StringComparison.Ordinal) && !sid.Equals(pool);
+
     private static void RequirePrivateKeyAcl(FileSystemSecurity acl, SecurityIdentifier pool)
     {
-        var broad = new[] { new SecurityIdentifier(WellKnownSidType.WorldSid, null),
-            new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
-            new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
-            new SecurityIdentifier(WellKnownSidType.BuiltinGuestsSid, null),
-            new SecurityIdentifier(WellKnownSidType.AnonymousSid, null),
-            new SecurityIdentifier("S-1-5-32-568") };
         foreach (FileSystemAccessRule rule in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
         {
             if (rule.IdentityReference is not SecurityIdentifier sid) continue;
             if (rule.AccessControlType == AccessControlType.Allow &&
-                (broad.Contains(sid) || (sid.Value.StartsWith("S-1-5-82-", StringComparison.Ordinal) && !sid.Equals(pool))))
-                throw new IOException("Keyring has a broad public/group access rule; existing keys and ACL retained.");
+                (IsBroadKeyringSid(sid) || IsForeignKeyringPool(sid, pool)))
+                throw new IOException($"KEYRING_ACL_UNSAFE: SID={sid.Value}; rights={rule.FileSystemRights}; inherited={rule.IsInherited}. Existing keys retained.");
             if (rule.AccessControlType == AccessControlType.Deny && sid.Equals(pool) &&
                 (rule.FileSystemRights & FileSystemRights.Modify) != 0)
                 throw new IOException("Keyring denies its configured IIS identity; existing ACL retained.");
@@ -667,49 +671,43 @@ public sealed partial class DeploymentService
             ct.ThrowIfCancellationRequested();
             directory.Create(PrivateAcl());
         }
-        else if (settings.SecurityContract && settings.WindowsDefaultRelative is { } relative &&
-            IsDedicatedDefaultKeyring(profile.ApplicationName, relative))
+        var dedicated = CanRepairDeclaredKeyring(profile, path, settings.SecurityContract,
+            settings.WindowsDefaultRelative);
+        if (dedicated)
         {
-            // The failed startup may have left an empty directory inheriting
-            // ProgramData permissions. Repair ONLY the explicit project-specific
-            // empty default; never rewrite ACLs on a populated or foreign ring.
-            var existing = directory.GetAccessControl(AccessControlSections.Access);
-            try { RequirePrivateKeyAcl(existing, pool); }
-            catch (IOException) when (!directory.EnumerateFileSystemInfos().Any())
+            // All entries are qualified and the proposed ACLs validated before
+            // the first write. A populated ring is no longer an automatic blocker.
+            using var plan = CaptureDedicatedKeyringAclPlan(path, pool, ct);
+            await RequireObservedSiteIdentityAsync(profile, ct);
+            await WaitForAppPoolStoppedAsync(profile, ct);
+            RequireOwnedIisTarget(profile, requireMutation: true);
+            ApplyDedicatedKeyringAclPlan(plan, pool, ct);
+        }
+        else
+        {
+            DeploymentPathSafety.RequirePlainTree(path);
+            var allDirectories = new[] { directory }.Concat(directory.EnumerateDirectories("*", SearchOption.AllDirectories)).ToArray();
+            var allFiles = directory.EnumerateFiles("*", SearchOption.AllDirectories).ToArray();
+            // Arbitrary/explicit external rings retain the previous fail-closed
+            // policy. Never remove an ACL from an unqualified keyring.
+            foreach (var item in allDirectories) RequirePrivateKeyAcl(item.GetAccessControl(AccessControlSections.Access), pool);
+            foreach (var item in allFiles) RequirePrivateKeyAcl(item.GetAccessControl(AccessControlSections.Access), pool);
+            foreach (var item in allDirectories)
             {
                 ct.ThrowIfCancellationRequested();
-                DeploymentPathSafety.RequirePlainTree(path);
-                await RequireObservedSiteIdentityAsync(profile, ct);
-                await WaitForAppPoolStoppedAsync(profile, ct);
-                if (directory.EnumerateFileSystemInfos().Any())
-                    throw new IOException("Keyring became populated; existing keys and ACL retained.");
-                directory.SetAccessControl(PrivateAcl());
-                RequirePoolModify(directory.GetAccessControl(AccessControlSections.Access), pool);
-                _runner.Report("[KEYRING] Repaired empty declared project keyring with private dedicated-pool ACL; no keys removed.");
+                var acl = item.GetAccessControl(AccessControlSections.Access);
+                acl.AddAccessRule(new FileSystemAccessRule(pool, FileSystemRights.Modify, inheritance, PropagationFlags.None, AccessControlType.Allow));
+                item.SetAccessControl(acl);
+                RequirePoolModify(item.GetAccessControl(AccessControlSections.Access), pool);
             }
-        }
-        DeploymentPathSafety.RequirePlainTree(path);
-        var allDirectories = new[] { directory }.Concat(directory.EnumerateDirectories("*", SearchOption.AllDirectories)).ToArray();
-        var allFiles = directory.EnumerateFiles("*", SearchOption.AllDirectories).ToArray();
-        // Inspect every ACL before applying changes; never remove existing access
-        // rules or overwrite key files, and never grant Everyone/Users.
-        foreach (var item in allDirectories) RequirePrivateKeyAcl(item.GetAccessControl(AccessControlSections.Access), pool);
-        foreach (var item in allFiles) RequirePrivateKeyAcl(item.GetAccessControl(AccessControlSections.Access), pool);
-        foreach (var item in allDirectories)
-        {
-            ct.ThrowIfCancellationRequested();
-            var acl = item.GetAccessControl(AccessControlSections.Access);
-            acl.AddAccessRule(new FileSystemAccessRule(pool, FileSystemRights.Modify, inheritance, PropagationFlags.None, AccessControlType.Allow));
-            item.SetAccessControl(acl);
-            RequirePoolModify(item.GetAccessControl(AccessControlSections.Access), pool);
-        }
-        foreach (var item in allFiles)
-        {
-            ct.ThrowIfCancellationRequested();
-            var acl = item.GetAccessControl(AccessControlSections.Access);
-            acl.AddAccessRule(new FileSystemAccessRule(pool, FileSystemRights.Modify, AccessControlType.Allow));
-            item.SetAccessControl(acl);
-            RequirePoolModify(item.GetAccessControl(AccessControlSections.Access), pool);
+            foreach (var item in allFiles)
+            {
+                ct.ThrowIfCancellationRequested();
+                var acl = item.GetAccessControl(AccessControlSections.Access);
+                acl.AddAccessRule(new FileSystemAccessRule(pool, FileSystemRights.Modify, AccessControlType.Allow));
+                item.SetAccessControl(acl);
+                RequirePoolModify(item.GetAccessControl(AccessControlSections.Access), pool);
+            }
         }
         if (_effectiveKeyringRequiresUserProfile || profile.DataProtectionRequiresUserProfile || settings.RequiresUserProfile)
         {

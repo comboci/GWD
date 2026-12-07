@@ -178,6 +178,39 @@ internal static class FullRedeployRecoveryTests
         Check(true, "private intended AppPool ACL accepted");
         acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null), FileSystemRights.ReadData, AccessControlType.Allow));
         Refuses(() => inspect.Invoke(null, [acl, pool]), "Everyone read access rejected");
+        // V387: pure ACL planning with synthetic SIDs, no operational keyring.
+        var repair = typeof(DeploymentService).GetMethod("RepairDedicatedKeyringAcl", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var ownerSid = new SecurityIdentifier("S-1-5-21-1-2-3-1001");
+        var broadSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var populatedAcl = new FileSecurity();
+        populatedAcl.AddAccessRule(new FileSystemAccessRule(ownerSid, FileSystemRights.Read, AccessControlType.Allow));
+        populatedAcl.AddAccessRule(new FileSystemAccessRule(broadSid, FileSystemRights.Read, AccessControlType.Allow));
+        var changes = (string[])repair.Invoke(null, [populatedAcl, pool, false])!;
+        Check(changes.Length == 1 && changes[0].Contains(broadSid.Value) && populatedAcl.AreAccessRulesProtected,
+            "populated key file ACL removes only public allowance and protects inheritance");
+        inspect.Invoke(null, [populatedAcl, pool]);
+        Check(populatedAcl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+            .Any(x => x.IdentityReference.Equals(ownerSid) && (x.FileSystemRights & FileSystemRights.Read) == FileSystemRights.Read),
+            "private existing principal retained");
+        var inherited = new DirectorySecurity();
+        var raw = new RawSecurityDescriptor("D:AI(A;OICIID;0x1200a9;;;BU)(A;OICIID;FA;;;SY)");
+        var rawBytes = new byte[raw.BinaryLength];
+        raw.GetBinaryForm(rawBytes, 0);
+        inherited.SetSecurityDescriptorBinaryForm(rawBytes, AccessControlSections.Access);
+        Check(((string[])repair.Invoke(null, [inherited, pool, true])!).Length == 1 && inherited.AreAccessRulesProtected,
+            "inherited broad ACE narrowed without removing private system grant");
+        inspect.Invoke(null, [inherited, pool]);
+        var foreign = new FileSecurity();
+        foreign.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-5-82-101-201-301-401-501"), FileSystemRights.Read, AccessControlType.Allow));
+        Refuses(() => repair.Invoke(null, [foreign, pool, false]), "foreign pool ACL is never revoked automatically");
+        var denied = new DirectorySecurity();
+        denied.AddAccessRule(new FileSystemAccessRule(broadSid, FileSystemRights.Read, AccessControlType.Deny));
+        Refuses(() => repair.Invoke(null, [denied, pool, true]), "broad deny is not silently overridden");
+        var resumedId = typeof(DeploymentService).GetMethod("ReadInitialRetrySiteId", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Check((long)resumedId.Invoke(null, new object[] { new[] { "FAILED_INITIAL_STARTUP_RETRY_VERIFIED siteId=42" } })! == 42,
+            "V386 pending transfer retains recorded initial IIS identity");
+        Refuses(() => resumedId.Invoke(null, new object[] { new[] { "FAILED_INITIAL_STARTUP_RETRY_VERIFIED siteId=42",
+            "FAILED_INITIAL_STARTUP_RETRY_VERIFIED siteId=43" } }), "conflicting initial site IDs fail closed");
         // Generic recovery primitives, isolated from production IIS/SQL.
         var backupSource=Path.Combine(sandbox,"backup-source");
         var backupTarget=Path.Combine(sandbox,"backup-target");

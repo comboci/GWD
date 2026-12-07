@@ -118,6 +118,46 @@ public sealed partial class DeploymentService
         public bool FilesChanged { get; set; }
         public Dictionary<string, string>? InheritedMarkers { get; set; }
         public string[]? TargetKeys { get; set; }
+        public string[]? Observations { get; set; }
+    }
+
+    // Only the already verified prior pending transfer and original initial
+    // owner can carry forward the observed site ID. Never infer it from the
+    // current live name alone.
+    private long RequireResumedInitialSiteId(DeploymentProfile profile)
+    {
+        if (!CanResumeMinimalTransfer(profile) || !_iisAttempt!.HasOwnedPreTransferInitialRecovery(InitialRecoveryIntent(profile)))
+            throw new IOException("Initial transfer retry has no matching original owner.");
+        var pending = ReadMinimalTransfer(profile, "pending.json")
+            ?? throw new IOException("Initial transfer retry receipt is missing.");
+        var journal = DeploymentPathSafety.RelativeFile(Path.Combine(_appData.Root, "IisAttempts"), pending.AttemptId + ".json");
+        using var receipt = RecoveryReceiptLease<MinimalAttemptJournal>.Open(journal);
+        var previous = receipt.Value;
+        if (previous.AttemptId != pending.AttemptId || previous.Resolved || !previous.FilesChanged ||
+            previous.InheritedMarkers?.Values.Contains(pending.RecoveryOwner) != true)
+            throw new IOException("Initial transfer retry journal changed.");
+        return ReadInitialRetrySiteId(previous.Observations);
+    }
+
+    internal static long ReadInitialRetrySiteId(string[]? observations)
+    {
+        var ids = new HashSet<long>();
+        foreach (var value in observations ?? [])
+        {
+            const string empty = "INITIAL_EMPTY_RECOVERY_VERIFIED siteId=";
+            const string retry = "FAILED_INITIAL_STARTUP_RETRY_VERIFIED siteId=";
+            const string suffix = "; backup policy unchanged";
+            string? number = value.StartsWith(empty, StringComparison.Ordinal) && value.EndsWith(suffix, StringComparison.Ordinal)
+                ? value[empty.Length..^suffix.Length]
+                : value.StartsWith(retry, StringComparison.Ordinal) ? value[retry.Length..] : null;
+            if (number is null) continue;
+            if (!long.TryParse(number, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var id) || id <= 0)
+                throw new IOException("Initial transfer retry has an invalid recorded site identity.");
+            ids.Add(id);
+        }
+        if (ids.Count != 1) throw new IOException("Initial transfer retry has no unique recorded site ID.");
+        return ids.Single();
     }
 
     private Dictionary<string, string> ReadMinimalPublishedFiles(DeploymentProfile profile)

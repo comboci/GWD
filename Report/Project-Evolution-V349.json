@@ -128,6 +128,15 @@
     }
   ],
   "tasks": [
+    {"id": "GWD-A01", "title": "تفکیک سطح دسترسی ساخت مستقل", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN"},
+    {"id": "GWD-A02", "title": "هویت یکتای قفل ساخت", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN"},
+    {"id": "GWD-A03", "title": "گزارش قابل اثبات لغو", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN"},
+    {"id": "GWD-A04", "title": "زمینه انتخاب SDK", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN"},
+    {"id": "GWD-A05", "title": "هزینه بازخوانی خروجی Publish", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN"},
+    {"id": "GWD-A06", "title": "هویت ورودی انتشار", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN"},
+    {"id": "GWD-A07", "title": "تشخیص خروجی کامپایل", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN"},
+    {"id": "GWD-A08", "title": "پوشش پذیرش Windows", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN"},
+    {"id": "GWD-A09", "title": "هزینه ایندکس تاریخچه", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN"},
     {"id":"CMP-AUD-01","title":"جداسازی Compile Only از Deploy و Publish","status":"IMPLEMENTED_PENDING_VALIDATION","request":"GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT","runtime":"NOT_RUN","implementationCommit":"d77dbd76757a628741854d5f55db594fdff8dd16","notes":"Independent GUI and CLI dispatch; native commands for established web technologies, no deployment history or package workflow. Nine static source assertions and diff check; Windows NOT_RUN. Generic project and solution selection remains CMP-AUD-02."},
     {"id":"CMP-AUD-02","title":"انتخاب پروژه و راهکار و ابزار بومی","status":"IMPLEMENTED_PENDING_VALIDATION","request":"GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT","runtime":"NOT_RUN","implementationCommit":"38919b453b55666d4f707e08d35e20c89fc3a675","notes":"Transient GUI and explicit CLI entry; SDK and classic project/solution selection without packaging; unsupported entries fail explicitly. Nine static source assertions; Windows NOT_RUN."},
     {"id":"CMP-AUD-03","title":"قرارداد ابزارها و سیاست وابستگی","status":"IMPLEMENTED_PENDING_VALIDATION","request":"GWD-COMPILE-ONLY-COMPLETE-DEVELOPMENT","runtime":"NOT_RUN","implementationCommit":"849b08665c5a1617735586386798f79d1cb1c89b","notes":"Shared toolchain preflight, typed platform, Native default and explicit dependency modes. Native/Hybrid preserve project feeds, no automatic installer or config rewrite. Nine static source assertions; Windows NOT_RUN."},

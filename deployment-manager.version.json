@@ -1,6 +1,6 @@
 {
-  "version": "374.0.0",
+  "version": "375.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-REC-02 shared rollback evidence for files, IIS, HTTP and release identity; Windows/IIS acceptance NOT_RUN."
+  "commitNote": "GWD-REC-03 pin prepared app backup bytes and preserve live data during restore compensation; Windows acceptance NOT_RUN."
 }

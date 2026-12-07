@@ -157,11 +157,12 @@ public sealed partial class DeploymentService
         var capturedTarget = DeploymentPathSafety.RequireExclusiveLocalTarget(manifest.Target);
         if (versioned ? !DeploymentPathSafety.Contains(hosting, capturedTarget) : !PathsEqual(capturedTarget, target))
             throw new IOException("The selected backup was captured outside this application's hosting location.");
+        Dictionary<string, string> approvedInventory;
         if (manifest.RecoveryPointId is null && manifest.RecoveryManifestSha is null)
         {
             // The common reader also validates historical file-backup identities.
             DeploymentCapacityGuard.Check(prepared, DeploymentCapacityGuard.EstimateCopyBytes(backup, ct), null, 0);
-            BackupIntegrity.PrepareVerifiedCopy(backup, prepared, profile.ApplicationName, capturedTarget, ct);
+            approvedInventory = BackupIntegrity.PrepareVerifiedCopy(backup, prepared, profile.ApplicationName, capturedTarget, ct).Inventory;
         }
         else
         {
@@ -170,40 +171,50 @@ public sealed partial class DeploymentService
             var payload = ResolveApplicationPayload(catalogProfile, backup, manifest, ct);
             DeploymentCapacityGuard.Check(prepared, DeploymentCapacityGuard.EstimateCopyBytes(payload.Folder, ct), null, 0);
             BackupIntegrity.CopyNewTree(payload.Folder, prepared, ct);
-            VerifyRecoveryInventory(prepared, payload.Inventory, ct);
+            approvedInventory = payload.Inventory;
+            VerifyRecoveryInventory(prepared, approvedInventory, ct);
         }
         if (BackupIntegrity.IsRetiring(backup)) throw new IOException("Application backup retirement started during preparation.");
         var moved = false;
+        var replacementActivated = false;
         try
         {
             await StopSiteForDeploymentAsync(profile, ct);
+            VerifyRecoveryInventory(prepared, approvedInventory, ct);
             await PrepareManualRollbackDataAsync(profile, prepared, ct);
             var expected = CaptureRecoveryInventory(prepared, ct);
+            ct.ThrowIfCancellationRequested();
             RecordExternallyManagedFileMutation();
             _iisAttempt.Observe($"APPLICATION_RESTORE backup={backup}; previous={displaced}; prepared={prepared}");
             Directory.Move(target, displaced);
             moved = true;
             Directory.Move(prepared, target);
-            VerifyRecoveryInventory(target, expected, CancellationToken.None);
+            replacementActivated = true;
+            // Do not turn caller cancellation after a successful swap into
+            // an automatic second swap. Finish verification or retain evidence.
+            var recoveryToken = CancellationToken.None;
+            VerifyRecoveryInventory(target, expected, recoveryToken);
             await RestoreOriginalIisStatesAsync(profile);
             var runtime = "NOT_VERIFIED";
             if (_advancedHealthCheckForAttempt && _initialIisStates is { Site: "Started", Pool: "Started" })
             {
-                var health = ExistsRegularFile(Path.Combine(target, BrowserReleaseManifest))
-                    ? await VerifyBrowserHttpAsync(profile, target, ReadBrowserRelease(target, ct), ct)
-                    : ExistsRegularFile(Path.Combine(target, ClassicReleaseManifest))
-                        ? await VerifyClassicHttpAsync(profile, target, ReadClassicRelease(target, ct), ct)
-                        : await HealthCheckAsync(profile, ct);
+                var browser = ExistsRegularFile(Path.Combine(target, BrowserReleaseManifest));
+                var classic = ExistsRegularFile(Path.Combine(target, ClassicReleaseManifest));
+                var core = !browser && !classic && ExistsRegularFile(Path.Combine(target, "gwd-release-integrity.json"));
+                var health = browser
+                    ? await VerifyBrowserHttpAsync(profile, target, ReadBrowserRelease(target, recoveryToken), recoveryToken)
+                    : classic
+                        ? await VerifyClassicHttpAsync(profile, target, ReadClassicRelease(target, recoveryToken), recoveryToken)
+                        : await HealthCheckAsync(profile, recoveryToken);
                 if (!health.Ok) throw new IOException(health.Detail);
-                await VerifyDatabaseAfterStartupAsync(profile, ct);
-                if (ExistsRegularFile(Path.Combine(target, "gwd-release-integrity.json")) &&
-                    !ExistsRegularFile(Path.Combine(target, BrowserReleaseManifest)) && !ExistsRegularFile(Path.Combine(target, ClassicReleaseManifest)))
+                await VerifyDatabaseAfterStartupAsync(profile, recoveryToken);
+                if (core)
                 {
-                    var api = await VerifyRunningApiReleaseAsync(profile, target, ct);
-                    var frontend = await VerifyRunningFrontendReleaseAsync(profile, target, ct);
+                    var api = await VerifyRunningApiReleaseAsync(profile, target, recoveryToken);
+                    var frontend = await VerifyRunningFrontendReleaseAsync(profile, target, recoveryToken);
                     if (!api.Ok || !frontend.Ok) throw new IOException(api.Detail + " " + frontend.Detail);
                 }
-                runtime = "VERIFIED";
+                runtime = browser || classic || core ? "VERIFIED" : "HTTP_HEALTH_PASS / RELEASE_IDENTITY_NOT_VERIFIED";
             }
             _iisAttempt.RecordRecovery("APPLICATION_RESTORED / ORIGINAL_IIS_STATES_VERIFIED / RUNTIME_" + runtime);
             ResolveIisAttempt();
@@ -217,7 +228,18 @@ public sealed partial class DeploymentService
                 {
                     await StopSiteForDeploymentAsync(profile, CancellationToken.None);
                     if (!Directory.Exists(displaced)) throw new IOException("Displaced original is missing.");
-                    if (Directory.Exists(target)) Directory.Move(target, prepared);
+                    if (replacementActivated)
+                    {
+                        if (!Directory.Exists(target))
+                            throw new IOException("Activated payload no longer exists; manual recovery is required.");
+                        // The restarted candidate could have accepted writes.
+                        // Preserve the live mutable data before putting the
+                        // original release back; fail closed on incompatibility.
+                        await PrepareManualRollbackDataAsync(profile, displaced, CancellationToken.None);
+                        Directory.Move(target, prepared);
+                    }
+                    else if (Directory.Exists(target) || File.Exists(target))
+                        throw new IOException("Unexpected replacement at the IIS target; both recovery copies were retained.");
                     Directory.Move(displaced, target);
                 }
                 if (_initialIisStates is not null)

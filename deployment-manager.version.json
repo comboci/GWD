@@ -1,6 +1,6 @@
 {
-  "version": "376.0.0",
+  "version": "377.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-REC-04 defer application backup retirement marker until first eligible mutation; Windows/IIS acceptance NOT_RUN."
+  "commitNote": "GWD-REC-05 verify local physical IIS paths before application-backup and artifact cleanup; Windows/IIS NOT_RUN."
 }

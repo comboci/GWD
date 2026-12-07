@@ -354,7 +354,13 @@ internal static class ApplicationBackupRetention
         var vdirs = IisInventoryParser.ParseVirtualDirectories(xml);
         if (vdirs.Count == 0) throw new RetainedException("IIS inventory is empty; backup retained.");
         foreach (var (_, physical) in vdirs)
-            DeploymentPathSafety.RequireSeparate(folder, Environment.ExpandEnvironmentVariables(physical));
+        {
+            var servedPath = Environment.ExpandEnvironmentVariables(physical);
+            DeploymentPathSafety.RequireSeparate(folder, servedPath);
+            // Distinct spellings are not proof of distinct on-disk folders.
+            // If the fixed-volume identity cannot be verified, keep the files.
+            DeploymentPathSafety.RequireSeparateLocalVolumePaths(folder, servedPath);
+        }
     }
 
     private static void ThrowIfBuildRequested(string appRoot, CancellationToken ct)

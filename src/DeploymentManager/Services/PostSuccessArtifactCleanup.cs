@@ -254,7 +254,13 @@ public static class PostSuccessArtifactCleanup
         var vdirs = IisInventoryParser.ParseVirtualDirectories(xml);
         if (vdirs.Count == 0 && job.ActiveTarget.Length > 0) throw new CleanupRefusedException("IIS inventory is empty; staging retained.");
         foreach (var (_, path) in vdirs)
-            DeploymentPathSafety.RequireSeparate(job.Folder, Environment.ExpandEnvironmentVariables(path));
+        {
+            var servedPath = Environment.ExpandEnvironmentVariables(path);
+            DeploymentPathSafety.RequireSeparate(job.Folder, servedPath);
+            // Distinct spellings are not proof of distinct on-disk folders.
+            // If the fixed-volume identity cannot be verified, keep the files.
+            DeploymentPathSafety.RequireSeparateLocalVolumePaths(job.Folder, servedPath);
+        }
     }
 
     private static void ValidateInventory(string appRoot, Job job, CancellationToken ct)

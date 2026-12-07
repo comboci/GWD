@@ -24,7 +24,7 @@ internal sealed class IndependentLogUtilityForm : Form
     private readonly Button _bookmark = UtilityWindowUi.Action("Toggle bookmark", "bookmark");
     private readonly Button _nextBookmark = UtilityWindowUi.Action("Next bookmark", "bookmark");
     private readonly Button _copy = UtilityWindowUi.Action("Copy line", "copy");
-    private readonly Button _copyFull = UtilityWindowUi.Action("Copy full log", "copy");
+    private readonly Button _copyFull = UtilityWindowUi.Action("Copy full log", "copy", primary: true);
     private LogUtilityPreview.Entry[] _visible = [];
     private CancellationTokenSource? _exportRequest;
     private string _path = "";
@@ -50,7 +50,7 @@ internal sealed class IndependentLogUtilityForm : Form
         var folder = UtilityWindowUi.Action("Log folder", "folder");
         var latest = UtilityWindowUi.Action("Jump to latest", "run");
         _filter.Items.AddRange(["All", "Errors", "Warnings", "Success", "IIS", "SQL", "Build", "Bookmarks"]); _filter.SelectedIndex = 0;
-        bar.Controls.AddRange([_sessions, refresh, _filter, _search, _filterText, find, _bookmark, _nextBookmark, _copy, _copyFull, _live, latest, _export, _cancelExport, folder]);
+        bar.Controls.AddRange([_sessions, refresh, _copyFull, _export, _filter, _search, _filterText, find, _bookmark, _nextBookmark, _copy, _live, latest, _cancelExport, folder]);
 
         // Virtual rows avoid rebuilding a large rich-text document on every poll.
         // Selection detail is selectable text; original snapshot export stays exact.
@@ -118,6 +118,11 @@ internal sealed class IndependentLogUtilityForm : Form
         {
             if (e.KeyCode == Keys.F3) { e.SuppressKeyPress = true; FindNext(false); }
             if (e.Control && e.KeyCode == Keys.B) { e.SuppressKeyPress = true; ToggleSelectedBookmark(); }
+            if (e.Control && e.Shift && e.KeyCode == Keys.C)
+            {
+                e.SuppressKeyPress = true;
+                if (_copyFull.Enabled) _copyFull.PerformClick();
+            }
         };
         folder.Click += (_, _) =>
         {

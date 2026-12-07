@@ -25,6 +25,7 @@ internal sealed class IisManagementView : UserControl
     internal Button DeletePool { get; }
     internal DataGridView PoolGrid { get; }
     internal NumericUpDown TargetPort { get; }
+    internal Button UseHttp80 { get; } = new() { AutoSize = true, Text = "Use HTTP 80", AccessibleName = "Select standard HTTP port 80" };
     internal TextBox TargetHost { get; }
     internal TextBox TargetHealth { get; }
     internal TextBox TargetSite { get; }
@@ -112,7 +113,7 @@ internal sealed class IisManagementView : UserControl
         TargetPool=new TextBox{Text=appPoolName,Dock=DockStyle.Fill};
         AddRow(targetForm,"IIS site name",TargetSite);
         AddRow(targetForm,"Application pool",TargetPool);
-        AddRow(targetForm, "HTTP port", TargetPort); AddRow(targetForm, "Host header", TargetHost); AddRow(targetForm, "Health-check path", TargetHealth);
+        AddRow(targetForm, "HTTP port", Wrap(TargetPort, UseHttp80)); AddRow(targetForm, "Host header", TargetHost); AddRow(targetForm, "Health-check path", TargetHealth);
         AddRow(targetForm, "IP binding", TargetIp);
         AddRow(targetForm, "Authentication mode", Authentication);
         AddRow(targetForm, "", Wrap(UseObservedTarget, ApplySettings));

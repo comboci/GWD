@@ -1141,6 +1141,18 @@
       "runtime": "PENDING_USER",
       "notes": "Selected original session path captured at click; fixed-length async UTF-8 snapshot independent of filter/tail/preview. No temporary file or log mutation. Clipboard on UI STA with contention retries; cancellation and transfer mutual exclusion; empty, malformed UTF-8, NUL and >32 MiB rejected without silent truncation. Export remains available. Operational V387 log: private ACL verified with two unchanged keys; build/publish, file deploy, configure and start passed; ANCM event 1032 confirmed app started; HTTP 503 after four probes remains unresolved. NSPOffice source includes schema/recovery availability gates; response body unavailable in export. No changes to IIS, SQL, health policy or application code.",
       "outstanding": "Windows Release build, clipboard acceptance for active and historical sessions including filtered/truncated preview, busy clipboard, cancellation, and oversized file fallback. Independently diagnose 503 from actual response body; no deployment success claimed."
+    },
+    {
+      "id": "GWD-V389-UTILITY-ACCESS-PORT80",
+      "title": "Center independent utilities and expose full log copy and standard HTTP port selection",
+      "request": "Owner 2026-12-07 supplied successful V387 deployment log and diagnostic bundle; requested easier utility access, centered windows, full log copy, and a standard HTTP port 80 target.",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "e2c778977a0a7d37c99418d8fd7067534a96c467",
+      "build": "NOT_RUN",
+      "test": "SOURCE_ANCHOR_CHECKS; CSHARP_FIXTURES_ADDED_NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "Main sidebar has independent IIS, SQL and Log buttons outside numbered wizard stages; existing mutation gate unchanged. Shared responsive initial placement centers CenterParent owned forms in owner monitor working area, preserves later manual positions and DPI clamp. Existing V388 full log clipboard action promoted near session selection, Ctrl+Shift+C added; bounded complete original snapshot behavior retained. Existing project IIS target settings also reachable in Utilities; Use HTTP 80 selects only pending numeric field, never automatically edits live IIS or profile on disk; existing explicit binding review/conflict checks remain. No automatic port migration or port allocation policy changes. Evidence: owner-supplied Deploy-20261207-174903-E762-export.log and GWD-Diagnostic-Bundle-20261207-175536.zip: V387 Full IIS Deploy success, attempt 16efc902b7a94f2ebeb1a2faf2a04609 resolved, 220.431s total, 115.392s Build pipeline, one dotnet publish 114.435s, zero independent dotnet build, zero GWD npm ci/build, frontend skipped install and TypeScript/Vite, 23,178 dependency digests took 13.710s, Csc aggregate 82.293s, 9 transferred/416 unchanged/2 preserved, private keyring two unchanged, HTTP 200 on :8080, optional live API/frontend verification OFF, backup OFF, SMTP notification failed independently. 154 appcmd launches and 105.039s outside Build remain optimization candidates; no guard or performance policy changed. V387 runtime HTTP 503 blocker cleared after NSPOffice V897 fix; V388 clipboard actual UI still not verified.",
+      "outstanding": "Release build and real Windows GUI acceptance on multiple DPI/monitor sizes; validate shortcuts, full clipboard and cancellation, standard HTTP 80 availability, explicit binding edit and save observed project profile; verify HTTP and ready on port 80. Existing deployment at 8080 remains untouched by source-only changes. Further performance work requires isolated repeat benchmark and safety review."
     }
   ],
   "validation": {

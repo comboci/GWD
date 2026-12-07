@@ -1,6 +1,6 @@
 {
-  "version": "388.0.0",
+  "version": "389.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V388: Copy full log to clipboard from the complete selected session snapshot, independently of preview/filter. V387 operational ACL repair passed; HTTP 503 root cause pending. Windows acceptance NOT_RUN."
+  "commitNote": "V389: owner-centered utility windows, main IIS/SQL/Log shortcuts, prominent complete-log clipboard action, explicit standard HTTP 80 field shortcut. V387 operational Full IIS Deploy succeeded after NSPOffice V897 schema-attestation fix. V389 Windows acceptance NOT_RUN."
 }

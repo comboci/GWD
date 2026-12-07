@@ -426,10 +426,30 @@ public sealed partial class WizardForm : Form
         // The list remains indexed by stable stage ID; only sidebar order changes.
         for (var position = 0; position < StageOrder.Length; position++)
             _stepPanel.Controls.SetChildIndex(_stepLabels[StageOrder[position]], position + 2);
+        // Independent, read-only inspection remains available during deploy.
+        // These shortcuts are deliberately not numbered wizard stages.
+        _stepPanel.Controls.Add(new Label { Text = "UTILITIES", AutoSize = true, Font = GwdUi.Small, Margin = new Padding(8, 20, 3, 7) });
+        var utilityShortcuts = new List<Button>();
+        void AddUtilityShortcut(string name, string caption, Action open)
+        {
+            var button = new Button
+            {
+                Name = name, Text = caption, AccessibleName = caption,
+                TabStop = true, AutoSize = false, AutoEllipsis = true, Width = 212, Height = 38,
+                Padding = new Padding(8, 3, 5, 3), Margin = new Padding(2, 2, 2, 4),
+                TextAlign = ContentAlignment.MiddleLeft, Font = GwdUi.Body, Cursor = Cursors.Hand
+            };
+            button.Click += (_, _) => open();
+            utilityShortcuts.Add(button);
+            _stepPanel.Controls.Add(button);
+        }
+        AddUtilityShortcut("MainIisUtilityShortcut", "IIS Utility", OpenIisUtility);
+        AddUtilityShortcut("MainSqlUtilityShortcut", "SQL Database Utility", OpenSqlDatabaseUtility);
+        AddUtilityShortcut("MainLogUtilityShortcut", "Log Utility", OpenIndependentLogUtility);
         _stepPanel.ClientSizeChanged += (_, _) =>
         {
             var width = _stepPanel.ClientSize.Width - _stepPanel.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 6;
-            if (width > 0) foreach (var button in _stepLabels) button.Width = width;
+            if (width > 0) foreach (var button in _stepLabels.Concat(utilityShortcuts)) button.Width = width;
         };
         root.ClientSizeChanged += (_, _) =>
         {
@@ -631,6 +651,7 @@ public sealed partial class WizardForm : Form
         menu.Items.Add(actionsMenu);
         var utilitiesMenu = new ToolStripMenuItem("&Utilities");
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("IIS Utility...", null, (_, _) => OpenIisUtility()));
+        utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("Project IIS Target Settings...", null, (_, _) => OpenProjectIisTargetSettings()));
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("Prerequisite Utility...", null, (_, _) => OpenPrerequisiteUtility()));
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("SQL Database Utility...", null, (_, _) => OpenSqlDatabaseUtility()));
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("Log Utility...", null, (_, _) => OpenIndependentLogUtility()));

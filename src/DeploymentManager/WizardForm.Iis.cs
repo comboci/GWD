@@ -71,6 +71,14 @@ public sealed partial class WizardForm
         var deletePool = view.DeletePool;
         var poolGrid = view.PoolGrid;
         var targetPort = view.TargetPort;
+        view.UseHttp80.Enabled = !IsRemoteTarget && targetPort.Enabled;
+        targetPort.EnabledChanged += (_, _) => view.UseHttp80.Enabled = !IsRemoteTarget && targetPort.Enabled;
+        // Only edit the pending profile field. Applying a live binding still
+        // requires the existing fresh inventory, port check and confirmation.
+        view.UseHttp80.Click += (_, _) =>
+        {
+            if (CanNavigateInteractively() && !IsRemoteTarget && targetPort.Enabled) targetPort.Value = 80;
+        };
         var targetHost = view.TargetHost;
         var targetHealth = view.TargetHealth;
         var status = view.Status;

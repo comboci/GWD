@@ -28,6 +28,9 @@ internal static class UiPerformancePhase06Tests
             var type = typeof(WizardForm);
             FieldInfo Field(string name) => type.GetField(name, Private)!;
             MethodInfo Method(string name) => type.GetMethod(name, Private)!;
+            var panel = (FlowLayoutPanel)Field("_stepPanel").GetValue(wizard)!;
+            foreach (var name in new[] { "MainIisUtilityShortcut", "MainSqlUtilityShortcut", "MainLogUtilityShortcut" })
+                Check(panel.Controls.Find(name, true).SingleOrDefault() is Button { TabStop: true }, "main utility shortcut: " + name);
             var p = (DeploymentProfile)Field("_profile").GetValue(wizard)!;
             p.ApplicationName = "Prepared custom application";
             p.SiteName = "Prepared custom site";
@@ -50,6 +53,23 @@ internal static class UiPerformancePhase06Tests
             Method("UpdateNavigationState").Invoke(wizard, null);
             Check(((Panel)Field("_content").GetValue(wizard)!).Enabled, "profile inputs restored after work");
         }
+
+        var layout = typeof(WizardForm).Assembly.GetType("GenericWeb.DeploymentManager.UI.Controls.ResponsiveLayout")!;
+        var center = layout.GetMethod("CenteredBounds", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Rectangle Center(Rectangle parent, Size preferred, Rectangle area) =>
+            (Rectangle)center.Invoke(null, new object[] { parent, preferred, area })!;
+        Check(Center(new Rectangle(200, 100, 1000, 800), new Size(600, 400), new Rectangle(0, 0, 1920, 1040))
+            == new Rectangle(400, 300, 600, 400), "utility centers within owner");
+        Check(Center(new Rectangle(-1920, 0, 1920, 1080), new Size(2500, 1400), new Rectangle(-1920, 0, 1920, 1040))
+            == new Rectangle(-1920, 0, 1920, 1040), "utility fits owner monitor with negative coordinates");
+        Check(Center(new Rectangle(1800, 900, 500, 300), new Size(800, 600), new Rectangle(0, 0, 1920, 1040))
+            == new Rectangle(1120, 440, 800, 600), "utility remains in working area near edge");
+        Check(!IisPortSafety.Evaluate(80, "NSPOffice", "", [], false, false).BlocksDeployment,
+            "unoccupied standard HTTP port is allowed");
+        Check(IisPortSafety.Evaluate(80, "NSPOffice", "", [new("Other", "Started", "http", "*", 80, "")], true, false).BlocksDeployment,
+            "standard HTTP port retains conflicting-site guard");
+        Check(IisPortSafety.Evaluate(80, "NSPOffice", "", [], true, false).BlocksDeployment,
+            "unexplained TCP listener on port 80 remains blocked");
 
         var record = new DeploymentHistoryRecord { StartedAtUtc = DateTime.UtcNow, BuildMode = null! };
         var rejected = false;

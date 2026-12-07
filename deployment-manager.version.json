@@ -1,6 +1,6 @@
 {
-  "version": "370.0.0",
+  "version": "371.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-A07 exposes only unambiguous single-project build output; Windows acceptance NOT_RUN."
+  "commitNote": "GWD-A08 explicit source and operator Windows acceptance fixtures; NOT_RUN."
 }

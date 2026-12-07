@@ -1,0 +1,18 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const root = path.join(__dirname, '..');
+const src = p => fs.readFileSync(path.join(root, p), 'utf8');
+const gui = p => src('src/DeploymentManager/' + p);
+assert.match(gui('app.manifest'), /requestedExecutionLevel level="asInvoker"/);
+assert.doesNotMatch(gui('Program.cs'), /Verb = "runas"/);
+assert.match(gui('Services/DeploymentService.CompileOnly.cs'), /RequireStandardBuildToken\(\);/);
+assert.match(gui('Services/DeploymentService.StandardDotNet.cs'), /RequireStandardBuildToken\(\);[\s\S]*PublishOwnedFolderAsync/);
+assert.match(gui('Services/DeploymentService.StandardDotNet.cs'), /dotnet, arguments, sdkWorkingDirectory, ct/);
+assert.match(gui('Services/DeploymentService.cs'), /CheckoutIdentityRoot\(selected\)/);
+assert.doesNotMatch(gui('Services/CommandRunner.cs'), /process\.WaitForExit\(\);/);
+assert.match(gui('Services/CommandRunner.cs'), /descendant termination NOT_VERIFIED/);
+assert.match(gui('Services/DeploymentService.PublishOwnership.cs'), /VerifyPublishOwner\(output, output, project, ct\);[\s\S]*Directory\.Move\(output, previous\)/);
+assert.match(src('.github/workflows/portfolio-http.yml'), /on:\s*workflow_dispatch:/);
+console.log('V371 standalone source contract only; acceptance remains NOT_RUN.');

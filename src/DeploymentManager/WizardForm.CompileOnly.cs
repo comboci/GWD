@@ -28,11 +28,18 @@ public sealed partial class WizardForm
         _reviewView?.ShowStatus(text, color);
     }
 
+    private bool RequireRegularBuildWindow()
+    {
+        if (!WindowsOperationPrivilege.IsElevated()) return true;
+        NotifyUi(UiNoticeKind.Warning, WindowsOperationPrivilege.StandardBuildRequired);
+        return false;
+    }
+
     private bool _standaloneCompileOpen;
 
     private void OpenCompileOnly()
     {
-        if (!CanNavigateInteractively() || IndependentUtilityOpen) return;
+        if (!CanNavigateInteractively() || IndependentUtilityOpen || !RequireRegularBuildWindow()) return;
         var selected = _profile.SnapshotForHealth();
         if (ExplicitCompileEntry is { } entry) selected.ApiProjectPath = entry;
         CancelBackgroundVerification();
@@ -56,7 +63,7 @@ public sealed partial class WizardForm
 
     private async Task RunDirectCompileOnlyAsync()
     {
-        if (!CanNavigateInteractively() || !DirectCompileOnly) return;
+        if (!CanNavigateInteractively() || !DirectCompileOnly || !RequireRegularBuildWindow()) return;
         using var baseline = BeginSelectedPerformanceBaseline("GUI Compile Only");
         baseline?.MarkPhase("Compile selection / preparation");
         // The source presenter has already identified the selected project.

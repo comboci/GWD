@@ -1,6 +1,6 @@
 {
-  "version": "363.0.0",
+  "version": "364.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V363 Compile Only source candidate. Windows Build and acceptance NOT_RUN; see docs/V363-COMPILE-ONLY.md."
+  "commitNote": "GWD-A01 standalone build privilege source candidate; Windows acceptance NOT_RUN."
 }

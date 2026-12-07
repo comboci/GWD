@@ -11,6 +11,7 @@ public sealed partial class DeploymentService
     public async Task<StandardDotNetResult> CompileOnlyAsync(DeploymentProfile selected,
         StandardDotNetOptions? options = null, CancellationToken ct = default)
     {
+        WindowsOperationPrivilege.RequireStandardBuildToken();
         if (_iisAttempt is { IsDisposed: false })
             throw new IOException("Compile Only cannot run inside a deployment attempt.");
         options ??= new();

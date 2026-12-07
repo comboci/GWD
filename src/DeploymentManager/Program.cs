@@ -1,5 +1,5 @@
-using System.Diagnostics;
-using System.Security.Principal;
+using GenericWeb.DeploymentManager.Services;
+using GenericWeb.DeploymentManager.UI.Pages;
 
 namespace GenericWeb.DeploymentManager;
 
@@ -8,28 +8,6 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
-        if (!IsAdministrator())
-        {
-            try
-            {
-                var exe = Environment.ProcessPath;
-                if (!string.IsNullOrWhiteSpace(exe))
-                {
-                    Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas" });
-                    return;
-                }
-                else
-                {
-                    MessageBox.Show("Deployment Manager must run as Administrator. The executable path could not be determined.", "Administrator rights required", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Deployment Manager must run as Administrator.\r\n\r\n{GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message)}", "Administrator rights required", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-        }
         // Avoid native SNI deployment failures (Microsoft.Data.SqlClient.SNI.dll / 0x8007007E)
         // in the deployment tool itself. The manager primarily connects to local SQL Server instances,
         // so managed networking is a safer deployment-time dependency profile.
@@ -40,6 +18,15 @@ internal static class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => SaveCrash(e.Exception, "UI thread");
         AppDomain.CurrentDomain.UnhandledException += (_, e) => SaveCrash(e.ExceptionObject as Exception ?? new Exception(e.ExceptionObject?.ToString()), "AppDomain");
+        if (!WindowsOperationPrivilege.IsElevated())
+        {
+            using var standard = new StandardToolsLauncher();
+            Application.Run(standard);
+            return;
+        }
+
+        // The existing deployment wizard is reached only from an already
+        // elevated process; it never auto-elevates a compiler request.
         using var start = new StartWindow(new Services.AppDataService());
         if (start.ShowDialog() != DialogResult.OK) return;
         using var main = new WizardForm();
@@ -57,16 +44,5 @@ internal static class Program
             MessageBox.Show($"An application error was captured.\r\n\r\n{GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(exception.Message)}\r\n\r\nCrash report:\r\n{path}", "Deployment Manager error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         catch (Exception ex) { Services.InternalDiagnostics.Record(ex, "Save crash report"); }
-    }
-
-    private static bool IsAdministrator()
-    {
-        try
-        {
-            using var identity = WindowsIdentity.GetCurrent();
-            var principal = new WindowsPrincipal(identity);
-            return principal.IsInRole(WindowsBuiltInRole.Administrator);
-        }
-        catch (Exception ex) { Services.InternalDiagnostics.Record(ex, "Administrator check"); return false; }
     }
 }

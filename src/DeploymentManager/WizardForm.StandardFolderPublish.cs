@@ -55,6 +55,7 @@ public sealed partial class WizardForm
 
     private async Task RunStandardFolderPublishAsync(string dependencyMode, string action)
     {
+        if (action == "folder" && !RequireRegularBuildWindow()) return;
         if (action == "folder" ? !CanPublishStandardFolder() :
             !CanUseStandardCopy() || _pageIndex != 7) return;
         string? destination = null;

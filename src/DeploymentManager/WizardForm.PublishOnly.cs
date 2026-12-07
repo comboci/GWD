@@ -8,7 +8,7 @@ public sealed partial class WizardForm
 {
     private void OpenPublishOnly()
     {
-        if (!CanNavigateInteractively() || IndependentUtilityOpen) return;
+        if (!CanNavigateInteractively() || IndependentUtilityOpen || !RequireRegularBuildWindow()) return;
         var defaults = _profile.SnapshotForHealth();
         CancelBackgroundVerification();
         CancelEnvironmentScan();

@@ -10,6 +10,7 @@
 <Compile Include="../../src/DeploymentManager/Services/IisInventoryReader.cs" Link="IisInventoryReader.cs" />
 <Compile Include="../../src/DeploymentManager/Services/IisDeploymentAttempt.cs" Link="IisDeploymentAttempt.cs" />
 <Compile Include="../../src/DeploymentManager/Services/CommandResult.cs" Link="CommandResult.cs" />
+<Compile Include="../../src/DeploymentManager/Services/InitialIisCommandEvidence.cs" Link="InitialIisCommandEvidence.cs" />
 <Compile Include="../../src/DeploymentManager/Services/UrlReservationInventory.cs" Link="UrlReservationInventory.cs" />
 <Compile Include="../../src/DeploymentManager/Services/IisDiagnostics.cs" Link="IisDiagnostics.cs" />
 <Compile Include="../../src/DeploymentManager/Services/DeploymentLogTailReader.cs" Link="DeploymentLogTailReader.cs" />

@@ -323,18 +323,19 @@ public sealed partial class DeploymentService
         var encoded=Convert.ToBase64String(Encoding.Unicode.GetBytes(InitialIisConfigurationScript));
         var result=await runner.RunAsync(powershell,"-NoLogo -NoProfile -NonInteractive -EncodedCommand "+encoded,ct:ct,
             timeout:TimeSpan.FromSeconds(90),environment:environment);
-        if(result.ExitCode!=0||!string.IsNullOrWhiteSpace(result.Error))
-            throw new IOException("Initial IIS configuration operation failed or is uncertain: "+SecretRedactor.Redact(result.Error));
-        var ids=result.Output.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)
-            .Select(x=>x.Trim()).Where(x=>x.StartsWith("GWD_IIS_SITE_ID=",StringComparison.Ordinal)).ToArray();
-        if(ids.Length!=1||!long.TryParse(ids[0]["GWD_IIS_SITE_ID=".Length..],NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0)
-            throw new IOException("Initial IIS operation did not return one verified site ID.");
-        return id;
+        // Progress from first-use PowerShell modules is not an error stream.
+        // Require a successful exit and one matching ID even if progress is present.
+        // The raw command output is already retained in the deployment log.
+        var evidence=InitialIisCommandEvidence.RequireVerifiedResult(result,expectedId);
+        if(evidence.ProgressOnly)
+            runner.Report("[IIS][POWERSHELL] Complete CLIXML progress-only diagnostics ignored; exit and site ID verified. Independent IIS readback still required.");
+        return evidence.SiteId;
     }
 
     // Fixed script only. Literal profile values are environment data, never code.
     private const string InitialIisConfigurationScript = """
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 Add-Type -Path $env:GWD_IIS_INIT_ASSEMBLY
 $siteName = [string]$env:GWD_IIS_INIT_SITE
 $poolName = [string]$env:GWD_IIS_INIT_POOL

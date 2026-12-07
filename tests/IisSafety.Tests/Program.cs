@@ -408,4 +408,5 @@ foreach (var kind in new[] { "site", "apppool" })
         "initial partial log tail is not misrepresented as a complete line");
 }
 passed += await UrlReservationInventoryTests.RunAsync();
+passed += InitialIisCommandEvidenceTests.Run();
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

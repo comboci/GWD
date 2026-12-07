@@ -1189,6 +1189,42 @@
       "notes": "Initial enable now combines previously separate verify-disabled, enable and verify-enabled PowerShell invocations: fresh independent AppCmd checks before and after; script checks full target identity and disabled flags, commits and reopens a new ServerManager for full verification, emits one exact readback marker plus site ID. Disable combines its separate verification in same process with fresh manager and exact marker. No reused manager, no removal of independent readbacks or file mutation guards. Other initial verification boundaries retained; no PowerShell process persistence or new dependency.",
       "outstanding": "Real Windows first install, resumed initial transfer, failure/disable, autostart drift, external site/pool changes and ordinary Full IIS Deploy acceptance. No measured speed claim.",
       "release": "V392"
+    },
+    {
+      "id": "GWD-AUD-04-NATIVE-CACHE-CONTRACT",
+      "title": "Preserve native SDK incremental static asset metadata on qualified publish",
+      "release": "V393",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "487c781652c65f7b169c55bae25e26f402248515",
+      "build": "NOT_RUN",
+      "test": "Source anchors and synthetic literal admission fixture added NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "V387 observed four Csc calls; cause cannot be established from aggregate summary. Latest NSPOffice already has native ProjectReference/metadata normalization. Remove unconditional conventional obj Static Web Assets cache deletion only from explicit top-level literal GwdNativeStaticWebAssetsIncremental=true contract and ordinary direct project-owned incremental Full IIS Publish. Unknown/strict/snapshot modes retain previous preparation; existing actual SDK missing-asset repair and one bounded retry stay. No forced project/compiler/restore skip or source graph changes. NSPOffice counterpart b8b70c28b71421ccb3349a21086d7ccf09709e23.",
+      "outstanding": "Windows SDK 10 isolated cold/warm, same HEAD, private/public library edits, renamed/removed frontend asset and stale metadata retry; inspect actual Csc execution and artifact parity. No measured Csc reduction asserted."
+    },
+    {
+      "id": "GWD-AUD-05-WINDOWS-FULL-DEPENDENCY-PROOF",
+      "title": "Coordinate product-owned bounded parallel full dependency fingerprint",
+      "release": "V393",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "487c781652c65f7b169c55bae25e26f402248515",
+      "build": "NOT_RUN",
+      "test": "NSPOffice exact new module and fixture five portable Node tests PASS; Windows wrapper/runtime NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "NSPOffice b8b70c28b71421ccb3349a21086d7ccf09709e23 batches metadata and byte reads in bounded groups of 32 on Windows. Complete deterministic SHA256 digest, link rules, lease, receipt and strict/native fallback retained. New timing fields distinguish content and inventory/overhead. GWD continues one project-owned Publish, no redundant npm, no direct package cache policy. Existing 23,178-file historical proof 13.710s; Windows improvement not yet measured.",
+      "outstanding": "Benchmark exact Windows Node 22.23.5 warm dependency proof; compare digest and fault tests to baseline. No dependency lock/package/schema changes."
+    },
+    {
+      "id": "GWD-AUD-06-ARTIFACT-RELEASE-EVIDENCE",
+      "title": "Record actual managed startup artifact identity without runtime repository dependency",
+      "release": "V393",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "487c781652c65f7b169c55bae25e26f402248515",
+      "build": "NOT_RUN",
+      "test": "PE identity, structured history round-trip, invalid receipt and literal property fixtures added NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "Read selected published managed assembly via PEReader without loading code. Store actual assembly version/MVID/SHA256, optional numeric source version and SDK-reported revision from GwdReportedSourceRevision (NSPOffice b8b70c2). Explicit ARTIFACT_REPORTED_UNVERIFIED, PUBLISHED_ONLY and HOSTED_MATCH/HOSTED_MISMATCH/HOSTED_NOT_VERIFIED semantics. Bind CodeQuality CommitSha and evidence, diagnostic manifest and completion history; compare staged vs hosted assembly after existing disk verification in both runtime policy paths. Known mismatch blocks; unavailable optional evidence remains unverified. Prepared publish only observes its own bytes, no unrelated source version. Extended source fingerprint consumes existing verified inventory only; when off stays unavailable. No claim of full source provenance or live memory verification, no extra runtime repository process. Existing history fallback remains labeled advisory.",
+      "outstanding": "Windows source/SDK build, real hosted and prepared artifact readback, mismatch/unsupported/legacy history tests; verify revision and MVID against actual runtime only with separate live policy. Operational database/IIS unchanged."
     }
   ],
   "validation": {

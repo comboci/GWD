@@ -27,10 +27,15 @@ internal static class DiagnosticHistoryTests
                 Stages = new() { new() { Detail = "password=SyntheticDiagnosticSecret" } }
             }
         };
+        var artifact = new ArtifactReleaseEvidence("897.0.0.0", "11111111-2222-3333-4444-555555555555",
+            new string('1', 64), new string('a', 40), "897.0.0", "HOSTED_MATCH");
+        record.ArtifactEvidence = artifact;
         var json = DeploymentHistoryService.SerializeRedactedRecord(record);
         var read = DeploymentHistoryService.ReadHistoryRecord(json);
         if (read.StartedAtUtc != record.StartedAtUtc || read.AttemptId != record.AttemptId ||
             read.ElapsedSeconds != record.ElapsedSeconds || read.BuildPerformance!.TotalMilliseconds != 111.1 ||
+            read.ArtifactEvidence != artifact || read.ApplicationVersion != "897.0.0" ||
+            read.ApplicationVersionEvidence != "ARTIFACT_ASSEMBLY" ||
             json.Contains("SyntheticDiagnosticSecret", StringComparison.Ordinal))
             throw new InvalidOperationException("History structured redaction regression.");
 
@@ -79,6 +84,7 @@ internal static class DiagnosticHistoryTests
         var compiled = history.GetAttempts(started.ProjectId).Single();
         if (compiled.BuildMode != "Compile Only" || compiled.Result != "Successful" || compiled.DeploymentTargetPath != "")
             throw new InvalidOperationException("Compile Only history must record a non-hosted completed attempt.");
+        ArtifactEvidenceTests.Run(root);
         Console.WriteLine("PASS: history JSON, damaged row isolation, active log export, redaction and Compile Only history.");
     }
 }

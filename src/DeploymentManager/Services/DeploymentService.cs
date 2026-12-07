@@ -1014,7 +1014,7 @@ public sealed partial class DeploymentService
         _runner.Report($"[FAST] Persistent successful build state committed: {path}");
     }
 
-    private static string TryReadSourceVersion(DeploymentProfile profile) =>
+    internal static string TryReadSourceVersion(DeploymentProfile profile) =>
         TryReadSourceVersionFromInventory(profile, null);
 
     private static string TryReadSourceVersionFromInventory(DeploymentProfile profile, IEnumerable<string>? inventory)
@@ -1373,6 +1373,7 @@ public sealed partial class DeploymentService
             _runner.Report("[PREPARED] DOTNET_PUBLISH = SKIPPED");
             _runner.Report($"[PREPARED] Staging validated prepared files: {profile.ReadyPublishFolder} -> {output}");
             trace.Measure("Prepared publish copy", () => CopyDirectory(profile.ReadyPublishFolder, output, ct), "Copies the validated prepared publish into deployment staging without invoking any source-build stage.");
+            trace.Measure("Published assembly evidence", () => CapturePublishedAssemblyEvidence(trace, output, null));
             _runner.Report("[PREPARED] FILE_STAGE = PASS");
             return output;
         }
@@ -1445,10 +1446,21 @@ public sealed partial class DeploymentService
         else if (projectOwnsFrontend)
             _runner.Report("[PUBLISH][INCREMENTAL] Strict project frontend retained for the selected source/protection policy.");
         _runner.Report("[MSBUILD] Publish performance summary enabled; overlapping target/task times are not additive.");
-        // A frontend build can replace content-hashed filenames even when its
-        // source did not change. Do not feed last publish's generated SDK asset
-        // inventory to the next build. MSBuild still owns all required targets.
-        if (profile.RequiresNode)
+        // A project may explicitly own both incremental frontend preparation
+        // and fresh native SDK static-web-assets registration. Only the
+        // ordinary direct incremental path may retain this SDK metadata.
+        // Unknown/strict/snapshot projects retain the previous preparation;
+        // every path retains the bounded real missing-asset recovery below.
+        var retainNativeAssetCache = requestIncrementalFrontend &&
+            NativePublishCachePolicy.IsLocalIncrementalEnvironment(Environment.GetEnvironmentVariable("CI"),
+                Environment.GetEnvironmentVariable("ContinuousIntegrationBuild")) &&
+            NativePublishCachePolicy.IsExplicitOptIn(profile.ApiProjectPath);
+        if (retainNativeAssetCache)
+        {
+            trace.AddSkipped("Static Web Assets cache preparation", "Explicit project-owned native SDK cache contract; repair only on an actual missing-asset diagnostic.");
+            _runner.Report("[STATIC-ASSETS] Native SDK metadata retained; project owns current input registration. No forced compiler skip.");
+        }
+        else if (profile.RequiresNode)
         {
             var removed = trace.Measure("Static Web Assets cache preparation",
                 () => RemoveStaleStaticWebAssetMetadata(profile, "Release", ct),
@@ -1536,12 +1548,17 @@ public sealed partial class DeploymentService
             _runner.Report("[RELEASE-IDENTITY] PASS: frontend/backend association verified by source tree or explicit deployment manifest.");
         }
 
+        // Diagnostic identity is read from the exact published managed entry,
+        // not inferred from a folder name or the current repository branch.
+        trace.Measure("Published assembly evidence", () => CapturePublishedAssemblyEvidence(trace, output, profile));
         if (profile.RequiresNode) WriteSelectedPublishEvidence(profile, output, builtFrontendOutputFolder, projectOwnsFrontend);
 
         WriteConnectionString(output, profile);
         if(!profile.RequiresNode)WriteServerHostedReleaseManifest(profile,output);
         _operationManifestDigest = DirectReleaseManifestDigest(ReadDirectReleaseManifest(output));
         VerifyExtendedSourceInputs(profile.SourceFolder, extendedSourceInputs, ct);
+        if (extendedSourceInputs is not null)
+            _runner.CodeQuality?.BindVerifiedSourceFingerprint(extendedSourceInputs);
         if (!protection.ExtendedSourceVerification)
         {
             trace.AddSkipped("Final fingerprint scan", "Extended Source Verification OFF: standard successful publish does not create a full source fingerprint.");

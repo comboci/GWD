@@ -41,6 +41,11 @@ public sealed class BuildDiagnostics
     public string AttemptId { get; set; } = "";
     public string ProjectId { get; set; } = "";
     public string? CommitSha { get; set; }
+    public string CommitEvidence { get; set; } = "UNAVAILABLE";
+    public string? ArtifactAssemblyVersion { get; set; }
+    public string? ArtifactMvid { get; set; }
+    public string? ArtifactSha256 { get; set; }
+    public string ArtifactDiskVerification { get; set; } = "UNAVAILABLE";
     public string SourceFingerprint { get; set; } = "";
     public string EnvironmentFingerprint { get; set; } = "";
     public string BuildMode { get; set; } = "";
@@ -166,6 +171,22 @@ public sealed class DiagnosticCollector
         // updating a diagnostic fingerprint never performs additional I/O.
         lock (_sync) Build.SourceFingerprint = fingerprint;
     }
+    public void SetArtifactEvidence(string? reportedRevision, string assemblyVersion,
+        string mvid, string sha256, string diskVerification)
+    {
+        // The engine has validated the bounded typed metadata. This is
+        // SDK/assembly-reported revision, not independently verified source.
+        lock (_sync)
+        {
+            Build.CommitSha = reportedRevision;
+            Build.CommitEvidence = reportedRevision is null ? "UNAVAILABLE" : "ARTIFACT_REPORTED_UNVERIFIED";
+            Build.ArtifactAssemblyVersion = assemblyVersion;
+            Build.ArtifactMvid = mvid;
+            Build.ArtifactSha256 = sha256;
+            Build.ArtifactDiskVerification = diskVerification;
+        }
+    }
+
     private static string StageKind(string arguments)
     {
         var match = Regex.Match(arguments, @"(?:^|\s)(restore|build|publish)(?:\s|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
@@ -252,6 +273,11 @@ public static class DiagnosticExport
     public static string Markdown(BuildDiagnostics build)
     {
         var text = new StringBuilder($"# Build Code Quality\n\nBuild: {build.BuildId}\nAttempt: {build.AttemptId}\nProject: {build.ProjectId}\nResult: {build.Result}\nCollection: {build.CollectionStatus}\n\n");
+        text.AppendLine($"Artifact assembly version: {build.ArtifactAssemblyVersion ?? "unavailable"}");
+        text.AppendLine($"Artifact MVID: {build.ArtifactMvid ?? "unavailable"}");
+        text.AppendLine($"Artifact SHA256: {build.ArtifactSha256 ?? "unavailable"}");
+        text.AppendLine($"Reported revision: {build.CommitSha ?? "unavailable"} ({build.CommitEvidence})");
+        text.AppendLine($"Artifact disk comparison: {build.ArtifactDiskVerification}; source fingerprint: {build.SourceFingerprint}; live identity: separate.\n");
         foreach (var issue in build.Items)
             text.AppendLine($"## {issue.Diagnostic.Code} — {issue.Diagnostic.Severity} / {issue.Diagnostic.Category} / risk {issue.Diagnostic.Risk}\n\n{issue.Diagnostic.File}:{issue.Diagnostic.Line}\n\n{issue.Diagnostic.Message}\n\nOccurrences: {issue.Occurrences.Count}\n\nFix: {issue.Diagnostic.Remedy}\n");
         return text.ToString();

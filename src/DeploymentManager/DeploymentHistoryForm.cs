@@ -362,6 +362,14 @@ public sealed class DeploymentHistoryForm : Form
             var duration = item.EndedAtUtc.HasValue ? FormatDuration(TimeSpan.FromSeconds(item.ElapsedSeconds)) : "—";
             var interval = item.IntervalSincePreviousSeconds.HasValue ? $" | since previous: {FormatDuration(TimeSpan.FromSeconds(item.IntervalSincePreviousSeconds.Value))}" : string.Empty;
             lines.Add($"{ToLocal(item.StartedAtUtc)} | {version} | {result} | {item.BuildMode} | {duration}{interval}");
+            if (item.ArtifactEvidence is { } artifact)
+            {
+                lines.Add($"    Startup assembly: {artifact.AssemblyVersion} | disk: {artifact.DiskVerification} | live identity: separate");
+                lines.Add($"    Reported revision (unverified source): {artifact.ReportedSourceRevision ?? "unavailable"}");
+                lines.Add($"    MVID: {artifact.ModuleVersionId} | SHA256: {artifact.AssemblySha256}");
+            }
+            else if (!string.IsNullOrWhiteSpace(item.ApplicationVersion))
+                lines.Add("    Version advisory only; managed artifact evidence unavailable.");
         }
 
         return string.Join(Environment.NewLine, lines);

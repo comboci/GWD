@@ -41,6 +41,18 @@ public sealed class CodeQualitySession
         }
         catch (Exception ex) { Failed(ex); }
     }
+    internal void BindArtifactEvidence(ArtifactReleaseEvidence evidence)
+    {
+        try
+        {
+            var verified = ArtifactReleaseEvidence.Normalize(evidence);
+            if (verified is null) return;
+            _collector?.SetArtifactEvidence(verified.ReportedSourceRevision, verified.AssemblyVersion,
+                verified.ModuleVersionId, verified.AssemblySha256, verified.DiskVerification);
+        }
+        catch (Exception ex) { Failed(ex); }
+    }
+
     public Stage? Begin(string tool, string arguments)
     {
         try { return _collector?.Begin(tool, arguments); }

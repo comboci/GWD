@@ -87,6 +87,8 @@ public sealed class DeploymentHistoryService
             EventAtUtc = started
         };
 
+        record.ApplicationVersionEvidence = string.IsNullOrWhiteSpace(record.ApplicationVersion)
+            ? "LEGACY_OR_UNKNOWN" : "SOURCE_ADVISORY";
         Append(record);
         record.BuildMode = PreserveBuildMode(record.BuildMode);
         record.Result = PreserveResult(record.Result);
@@ -96,6 +98,8 @@ public sealed class DeploymentHistoryService
 
     public void CompleteAttempt(DeploymentHistoryRecord started, DeploymentProfile profile, string result, TimeSpan elapsed, string? deploymentTargetPath, BuildPerformanceTrace? performance)
     {
+        var artifact = ArtifactReleaseEvidence.Normalize(performance?.ArtifactEvidence);
+        var advisoryVersion = string.IsNullOrWhiteSpace(started.ApplicationVersion) ? DetectApplicationVersion(profile) : started.ApplicationVersion;
         var completed = new DeploymentHistoryRecord
         {
             SchemaVersion = started.SchemaVersion,
@@ -107,7 +111,10 @@ public sealed class DeploymentHistoryService
             DatabaseName = profile.DatabaseName.Trim(),
             SourceFolder = profile.SourceFolder,
             DeploymentTargetPath = string.IsNullOrWhiteSpace(deploymentTargetPath) ? profile.HostingRoot : deploymentTargetPath,
-            ApplicationVersion = string.IsNullOrWhiteSpace(started.ApplicationVersion) ? DetectApplicationVersion(profile) : started.ApplicationVersion,
+            ApplicationVersion = artifact?.VersionForHistory() ?? advisoryVersion,
+            ApplicationVersionEvidence = artifact is not null ? "ARTIFACT_ASSEMBLY" :
+                string.IsNullOrWhiteSpace(advisoryVersion) ? "LEGACY_OR_UNKNOWN" : "SOURCE_ADVISORY",
+            ArtifactEvidence = artifact,
             BuildMode = profile.BuildMode,
             OfflineBuild = profile.OfflineBuild,
             Result = NormalizeResult(result),
@@ -507,7 +514,10 @@ public sealed class DeploymentHistoryService
         record.DatabaseName = SecretRedactor.Redact(record.DatabaseName);
         record.SourceFolder = SecretRedactor.Redact(record.SourceFolder);
         record.DeploymentTargetPath = SecretRedactor.Redact(record.DeploymentTargetPath);
-        record.ApplicationVersion = SecretRedactor.Redact(record.ApplicationVersion);
+        record.ArtifactEvidence = ArtifactReleaseEvidence.Normalize(record.ArtifactEvidence);
+        record.ApplicationVersionEvidence = record.ArtifactEvidence is not null ? "ARTIFACT_ASSEMBLY" :
+            record.ApplicationVersionEvidence == "SOURCE_ADVISORY" ? "SOURCE_ADVISORY" : "LEGACY_OR_UNKNOWN";
+        record.ApplicationVersion = record.ArtifactEvidence?.VersionForHistory() ?? SecretRedactor.Redact(record.ApplicationVersion);
         record.SessionLog = SecretRedactor.Redact(record.SessionLog);
         if (record.BuildPerformance is { } build)
         {
@@ -543,6 +553,13 @@ public sealed class DeploymentHistoryService
         root["Result"] = PreserveResult(record.Result);
         Clean(root, "ApplicationName", "SiteName", "DatabaseName", "SourceFolder",
             "DeploymentTargetPath", "ApplicationVersion", "SessionLog");
+        // Validated hexadecimal/GUID/numeric evidence is structured metadata,
+        // not arbitrary text. Do not corrupt it with substring redaction.
+        var artifact = ArtifactReleaseEvidence.Normalize(record.ArtifactEvidence);
+        root["ArtifactEvidence"] = JsonSerializer.SerializeToNode(artifact);
+        root["ApplicationVersionEvidence"] = artifact is not null ? "ARTIFACT_ASSEMBLY" :
+            record.ApplicationVersionEvidence == "SOURCE_ADVISORY" ? "SOURCE_ADVISORY" : "LEGACY_OR_UNKNOWN";
+        if (artifact is not null) root["ApplicationVersion"] = artifact.VersionForHistory();
         if (root["BuildPerformance"] is JsonObject performance)
         {
             performance["BuildMode"] = PreserveBuildMode(record.BuildPerformance?.BuildMode);
@@ -624,6 +641,13 @@ public sealed class DeploymentHistoryService
 
     private static string DetectApplicationVersion(DeploymentProfile profile)
     {
+        // Prefer the existing validated deployment manifest / literal source
+        // declarations. Never read a separate source checkout for prepared bits.
+        if (profile.BuildMode != "Prepared IIS Publish")
+        {
+            var declared = DeploymentService.TryReadSourceVersion(profile);
+            if (!string.IsNullOrWhiteSpace(declared)) return declared;
+        }
         try
         {
             var versionPath = profile.BuildMode == "Prepared IIS Publish" && !string.IsNullOrWhiteSpace(profile.ReadyPublishFolder)

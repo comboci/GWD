@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using GenericWeb.DeploymentManager.Models;
 
 namespace GenericWeb.DeploymentManager.Services;
 
@@ -34,6 +35,7 @@ public sealed class BuildPerformanceTrace
     public IReadOnlyList<string> MsBuildTimingSummaries { get { lock (_gate) return _msBuildTimingSummaries.ToArray(); } }
     internal void RecordMsBuildSummary(string summary) { lock (_gate) _msBuildTimingSummaries.Add(SecretRedactor.Redact(summary)); }
     public IReadOnlyList<BuildCommandInvocation> Commands { get { lock (_gate) return _commands.ToArray(); } }
+    public ArtifactReleaseEvidence? ArtifactEvidence { get; internal set; }
     public double? OperationToSuccessMilliseconds { get; private set; }
     public IReadOnlyDictionary<string, double> IisStageMilliseconds { get; private set; } = new Dictionary<string, double>();
     public double CompileMilliseconds => Commands.Where(command =>

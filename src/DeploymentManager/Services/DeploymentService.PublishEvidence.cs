@@ -21,6 +21,10 @@ public sealed partial class DeploymentService
             ["releaseVerification"] = ExtendedReleaseEnabled ? "ENABLED" : "NOT_PERFORMED",
             ["uiVersionVerified"] = false, ["verifiedAtUtc"] = DateTime.UtcNow
         };
+        // This is a separate artifact-only observation, never a substitute
+        // for full-source provenance or optional live release verification.
+        if (LastPerformanceSnapshot?.ArtifactEvidence is { } artifact)
+            evidence["artifactIdentity"] = artifact;
         var wwwroot = Path.Combine(output, "wwwroot");
         if (profile.RequiresNode)
         {

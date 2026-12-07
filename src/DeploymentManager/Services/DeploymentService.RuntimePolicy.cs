@@ -47,6 +47,7 @@ public sealed partial class DeploymentService
         await VerifyDatabaseAfterStartupAsync(profile, ct);
         var disk = VerifyActivatedDeployment(profile, target);
         if (!disk.Ok) throw new IOException(disk.Detail);
+        VerifyHostedAssemblyEvidence(target);
         var api = await VerifyRunningApiReleaseAsync(profile, target, ct, recoveryProbe: IsFullRedeployRecovery);
         if (!api.Ok) throw new IOException(api.Detail);
         var frontend = await VerifyRunningFrontendReleaseAsync(profile, target, ct, recoveryProbe: IsFullRedeployRecovery);
@@ -117,6 +118,7 @@ public sealed partial class DeploymentService
             throw new IOException("IIS physical path does not match the activated release.");
         var disk = VerifyActivatedDeployment(profile, publishFolder);
         if (!disk.Ok) throw new IOException(disk.Detail);
+        VerifyHostedAssemblyEvidence(publishFolder);
         _runner.Report("[VERIFY] " + disk.Detail);
         // Structural/existence checks, not a claim about application DB access.
         if (profile.DatabaseMode == DatabaseContract.Local && profile.DatabaseCreationPolicy == "Application initializes" &&

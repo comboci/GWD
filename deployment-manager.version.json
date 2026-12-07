@@ -1,6 +1,6 @@
 {
-  "version": "392.0.0",
+  "version": "393.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V392 AUD-01–03: activation preparation and transfer-plan timings, fresh grouped IIS target observation, consolidated verified initial autostart mutation/readback. V391 generic SQLite safeguards retained. Windows acceptance NOT_RUN."
+  "commitNote": "V393 AUD-04–06: preserve explicit native SDK static asset cache contract; record bounded managed artifact version/MVID/SHA256/reported revision and hosted-disk comparison in history and diagnostics. NSPOffice V897 counterpart b8b70c2. Windows acceptance NOT_RUN."
 }

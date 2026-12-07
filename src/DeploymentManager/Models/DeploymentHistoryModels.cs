@@ -12,6 +12,9 @@ public sealed class DeploymentHistoryRecord
     public string SourceFolder { get; set; } = string.Empty;
     public string DeploymentTargetPath { get; set; } = string.Empty;
     public string ApplicationVersion { get; set; } = string.Empty;
+    // Old history rows remain readable; a source label is not a disk identity.
+    public string ApplicationVersionEvidence { get; set; } = "LEGACY_OR_UNKNOWN";
+    public ArtifactReleaseEvidence? ArtifactEvidence { get; set; }
     public string BuildMode { get; set; } = string.Empty;
     public bool OfflineBuild { get; set; }
     public string Result { get; set; } = "InProgress";

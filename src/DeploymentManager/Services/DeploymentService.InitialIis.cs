@@ -15,12 +15,17 @@ public sealed partial class DeploymentService
     private bool _initialProvisionVerified;
     private bool _initialAutostartVerified;
     private bool _emptyInitialRecovery;
+    private sealed record FailedInitialStartupRecovery(string Owner, string Child, long SiteId, string ManifestDigest);
+    private FailedInitialStartupRecovery? _failedInitialStartupRecovery;
+    private InitialIisTargetPlan? _failedInitialStartupPlan;
+    private bool _initialStartupHealthRequired;
     private sealed record InitialStagingProof(string Attempt,string Path,Dictionary<string,string> Inventory);
     private InitialStagingProof? _initialStagingProof;
 
     private void ResetInitialIisProvision()
     {
         _emptyInitialRecovery=false;
+        _failedInitialStartupRecovery=null;_failedInitialStartupPlan=null;_initialStartupHealthRequired=false;
         _authorizedInitialTarget=null;_initialProvisionPending=null;
         _initialProvisionSiteId=null;_initialProvisionVerified=false;_initialAutostartVerified=false;_initialStagingProof=null;
     }
@@ -91,6 +96,55 @@ public sealed partial class DeploymentService
             && IisEndpoint.BindingIp(profile) == "*"
             && _iisAttempt!.HasOwnedPreTransferInitialRecovery(InitialRecoveryIntent(profile))
             && IsExistingEmptyInitialRecoveryFolder(profile.HostingRoot);
+
+    private FailedInitialStartupRecovery? IdentifyFailedInitialStartupRecovery(DeploymentProfile profile, string? marker)
+    {
+        if (marker is null || Guid.TryParseExact(marker, "N", out _) ||
+            profile.BuildMode != "Full IIS Deploy" || profile.TargetMode != "Local Server" ||
+            profile.UseDefaultIisWebsite || profile.DeploymentLayout != "Single Folder" ||
+            IisEndpoint.BindingIp(profile) != "*" || profile.CreateBackupBeforeDeployment ||
+            KeepPreviousDeploymentEnabled || AutomaticRollbackEnabled || Protection.ExtendedSourceVerification ||
+            FullSha256Enabled || ExtendedReleaseEnabled || profile.IisSiteSelection == "New")
+            return null;
+        if (!_iisAttempt!.HasOwnedPreTransferInitialRecovery(InitialRecoveryIntent(profile))) return null;
+        if (SourceMetadata.OptionalFile(Path.Combine(profile.HostingRoot, ".deployment-success"))) return null;
+        var receipt = ReadDirectReleaseManifest(profile.HostingRoot);
+        using var doc = System.Text.Json.JsonDocument.Parse(receipt);
+        var manifest = doc.RootElement;
+        if (ManifestString(manifest, "identityKind") != "GwdOperation" ||
+            ManifestString(manifest, "sourceRoot").Length == 0 ||
+            !PathsEqual(ManifestString(manifest, "sourceRoot"), profile.SourceFolder) ||
+            ManifestString(manifest, "apiProject") != Path.GetRelativePath(profile.SourceFolder, profile.ApiProjectPath))
+            return null;
+        var child = ReadOperationId(manifest);
+        var owner = _iisAttempt.FailedInitialStartupRecoveryOwner(InitialRecoveryIntent(profile), child, out var siteId);
+        if (owner is null) return null;
+        _ = PublishedWebApplication.Inspect(profile.HostingRoot);
+        return new(owner, child, siteId, DirectReleaseManifestDigest(receipt));
+    }
+
+    private async Task VerifyFailedInitialStartupRecoveryAsync(DeploymentProfile profile, string actualPath, CancellationToken ct)
+    {
+        RequireOwnedIisTarget(profile, requireMutation: false);
+        var proof = _failedInitialStartupRecovery ?? throw new IOException("Initial startup recovery evidence is missing.");
+        if (IdentifyFailedInitialStartupRecovery(profile, ReadIncompletePayloadMarker(profile.HostingRoot)) != proof ||
+            !PathsEqual(Environment.ExpandEnvironmentVariables(actualPath), profile.HostingRoot))
+            throw new IOException("Prior failed initial payload or target identity changed.");
+        var root = DeploymentPathSafety.RequireExclusiveLocalTarget(profile.HostingRoot);
+        IisHostingPathPolicy.RequireDedicatedRoot(root);
+        var plan = new InitialIisTargetPlan(profile.SiteName, profile.AppPoolName, root, profile.HttpPort,
+            profile.HostHeader, TechnologyBuildStrategy.DotNetPublish, profile.TargetFrameworkMajor, "",
+            IisEndpoint.BindingIp(profile), profile.IisAuthenticationMode);
+        await VerifyOwnedInitialTargetAsync(profile, plan, proof.SiteId, autostart: false, requireStopped: true, ct);
+        if (_failedInitialStartupPlan is not null && _failedInitialStartupPlan != plan)
+            throw new IOException("Prior initial target changed between checks.");
+        _failedInitialStartupPlan = plan;
+        _initialIisSiteId = proof.SiteId;
+        _initialProvisionSiteId = proof.SiteId;
+        _initialProvisionVerified = true;
+        _iisAttempt!.Observe("FAILED_INITIAL_STARTUP_RETRY_VERIFIED siteId=" + proof.SiteId);
+        _runner.Report("[RECOVERY] Verified stopped initial target after failed startup; only approved overlapping application files may be updated.");
+    }
 
     private async Task VerifyEmptyInitialRecoveryAsync(DeploymentProfile profile, string actualPath, CancellationToken ct)
     {

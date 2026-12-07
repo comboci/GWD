@@ -80,6 +80,64 @@ public sealed class IisDeploymentAttempt : IDisposable
         return IsPreTransferInitialJournal(root, initialIntent);
     }
 
+    // Admit only an exact child of the fully matched empty initial owner.
+    // The hosted operation receipt supplies the child ID, not overwrite authority.
+    internal string? FailedInitialStartupRecoveryOwner(string initialIntent, string child, out long siteId)
+    {
+        siteId = 0;
+        if (!Guid.TryParseExact(child, "N", out _) || !HasOwnedPreTransferInitialRecovery(initialIntent))
+            return null;
+        var owner = _inheritedMarkers.Values.Distinct(StringComparer.Ordinal).Single();
+        if (child == owner) return null;
+        var path = DeploymentPathSafety.Normalize(Path.Combine(Path.GetDirectoryName(_journal)!, child + ".json"));
+        var info = new FileInfo(path);
+        if (!info.Exists || info.Length is < 2 or > 4194304 ||
+            (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return null;
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var root = document.RootElement;
+        if (!root.TryGetProperty("AttemptId", out var id) || id.GetString() != child ||
+            !root.TryGetProperty("ContentRoot", out var content) ||
+            !string.Equals(content.GetString(), _contentRoot, StringComparison.OrdinalIgnoreCase) ||
+            !root.TryGetProperty("TargetKeys", out var keys) || keys.ValueKind != JsonValueKind.Array ||
+            !keys.EnumerateArray().Select(x => x.GetString()).Order(StringComparer.Ordinal)
+                .SequenceEqual(_targetKeys.Order(StringComparer.Ordinal)) ||
+            !root.TryGetProperty("InheritedMarkers", out var inherited) || inherited.ValueKind != JsonValueKind.Object)
+            return null;
+        var recorded = inherited.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.GetString(), StringComparer.OrdinalIgnoreCase);
+        if (recorded.Count != _inheritedMarkers.Count ||
+            _inheritedMarkers.Any(x => !recorded.TryGetValue(x.Key, out var value) || value != x.Value))
+            return null;
+        if (!IsFailedInitialStartupJournal(root, out siteId)) return null;
+        return owner;
+    }
+
+    internal static bool IsFailedInitialStartupJournal(JsonElement root, out long siteId)
+    {
+        siteId = 0;
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("RequiresFullRedeploy", out var recovery) || recovery.ValueKind != JsonValueKind.True ||
+            !root.TryGetProperty("MutationStarted", out var mutation) || mutation.ValueKind != JsonValueKind.True ||
+            !root.TryGetProperty("FilesChanged", out var changed) || changed.ValueKind != JsonValueKind.True ||
+            !root.TryGetProperty("Resolved", out var resolved) || resolved.ValueKind != JsonValueKind.False ||
+            !root.TryGetProperty("Recovery", out var result) ||
+            result.GetString() != "AUTOMATIC_ROLLBACK_OFF / FILES_AND_RECOVERY_EVIDENCE_RETAINED / RETRY_REQUIRED" ||
+            !root.TryGetProperty("Stages", out var stages) || stages.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("Observations", out var observations) || observations.ValueKind != JsonValueKind.Array)
+            return false;
+        foreach (var stage in new[] { "BUILD", "STOP", "FILE_DEPLOY", "CONFIGURE", "START" })
+            if (!stages.TryGetProperty(stage, out var value) || value.GetString() != "PASS") return false;
+        if (!stages.TryGetProperty("HEALTH", out var health) || health.GetString() != "FAILED" ||
+            !stages.TryGetProperty("COMMIT", out var commit) || commit.GetString() != "SKIPPED") return false;
+        const string prefix = "INITIAL_EMPTY_RECOVERY_VERIFIED siteId=";
+        const string suffix = "; backup policy unchanged";
+        var ids = observations.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String)
+            .Select(x => x.GetString()!).Where(x => x.StartsWith(prefix, StringComparison.Ordinal) &&
+                x.EndsWith(suffix, StringComparison.Ordinal))
+            .Select(x => x[prefix.Length..^suffix.Length]).Distinct(StringComparer.Ordinal).ToArray();
+        return ids.Length == 1 && long.TryParse(ids[0], System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out siteId) && siteId > 0;
+    }
+
     internal static bool IsPreTransferInitialJournal(JsonElement root, string initialIntent)
     {
         if (root.ValueKind != JsonValueKind.Object

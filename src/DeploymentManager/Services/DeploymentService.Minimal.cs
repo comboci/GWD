@@ -224,7 +224,10 @@ public sealed partial class DeploymentService
     private async Task<MinimalTransfer> PlanMinimalTransfer(DeploymentProfile profile, string staging, CancellationToken ct,
         Func<IReadOnlyList<string>, bool>? approveExistingOverlay)
     {
-        var known = ReadMinimalPublishedFiles(profile);
+        // The failed first install has no successful ownership catalog. Never
+        // infer retirement rights for its destination-only files.
+        var known = _failedInitialStartupRecovery is not null
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) : ReadMinimalPublishedFiles(profile);
         var retry = _iisAttempt is { RequiresFullRedeploy: true } && CanResumeMinimalTransfer(profile)
             ? ReadMinimalTransfer(profile, "pending.json") : null;
         var incoming = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -273,7 +276,8 @@ public sealed partial class DeploymentService
         {
             if (approveExistingOverlay is null || !PreserveExistingIisConfiguration(profile) ||
                 _browserActivation is not null || _classicActivation is not null ||
-                _iisAttempt is not { IsDisposed: false, Resolved: false, MutationStarted: false, RequiresFullRedeploy: false } ||
+                _iisAttempt is not { IsDisposed: false, Resolved: false, MutationStarted: false } ||
+                (_iisAttempt.RequiresFullRedeploy && _failedInitialStartupRecovery is null) ||
                 Protection.ExtendedSourceVerification || FullSha256Enabled || ExtendedReleaseEnabled ||
                 _v345CreatedStage is null || !PathsEqual(_v345CreatedStage, staging) || !HasIncompletePayload(staging))
                 throw new IOException("Application file ownership is not proven; existing file retained: " + collisions[0]);
@@ -308,7 +312,7 @@ public sealed partial class DeploymentService
             var actual = WorkspaceSynchronizer.Hash(file);
             if (candidate.Any(x => x.Value == actual)) retired.Add(relative, actual);
         }
-        return new(_iisAttempt!.Id, retry?.RecoveryOwner ?? _iisAttempt.Id, profile.ApplicationName,
+        return new(_iisAttempt!.Id, retry?.RecoveryOwner ?? _failedInitialStartupRecovery?.Owner ?? _iisAttempt.Id, profile.ApplicationName,
             profile.SiteName, profile.AppPoolName, DeploymentPathSafety.Normalize(profile.HostingRoot), incoming, existing, retired,
             Unowned: unowned.ToArray(), ApprovedOverlay: approvedOverlay.ToArray());
     }

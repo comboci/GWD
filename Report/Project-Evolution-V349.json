@@ -1105,6 +1105,18 @@
       "runtime": "PENDING_USER",
       "notes": "Uses DatabaseContract.SelectedConnection and SqlDatabaseAdvisoryProbe.BuildConnection on transient profile snapshot; explicit user Connect only, masked credentials, no persistence, cross-identity clearing, one-shot accessible ONLINE catalog selection. Open independent workspace is preserved; close/reopen for new project. Shared ProductInfo.DisplayVersion in titles and content headers. No IIS/deploy/SQL mutation or recovery changes.",
       "outstanding": "Windows Release build and SqlStrategyTests; GUI acceptance with source Production and prepared publish connections, invalid/no SQL selection, manual identity edits and version rendering."
+    },
+    {
+      "id": "GWD-V386-STARTUP-KEYRING",
+      "title": "V384 startup failure: explicit private keyring provisioning, bounded initial retry and concise diagnostics",
+      "request": "Owner 2026-12-07: fix HTTP 500.30 in V384, retain backup OFF and optimize remaining appcmd calls.",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "ffd805892893fd7d2e4abb0548a63f5a4e6480b8",
+      "build": "NOT_RUN",
+      "test": "SOURCE_ANCHOR_CHECKS; CSHARP_FIXTURES_ADDED_NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "Actual Deploy-20261207-161734-256D-export.log: 26.2s dotnet publish, 38.67s pipeline, SQL activation 26ms, FILE_DEPLOY PASS, CONFIGURE PASS, START PASS, then IIS ANCM 1018 and .NET Runtime 1026 UnauthorizedAccessException in directory GetAccessControl at ProductionDataProtection.cs:40. Site/pool stopped by failure handling, rollback OFF; 144 appcmd invocations, not a build failure. NSPOffice main companion 4d1ef09ed4ce722c7557e9f3a6d529f311e5e014 declares its unchanged Windows CommonApplicationData fallback. GWD reads exact Security:DataProtectionKeysPath/WindowsDefaultPath and certificate declaration; preserve generic contract and reject conflicts. Default declaration can be merged into preserved legacy config only, no connection change. Private ACL, no broad groups; repair only empty explicit application-named default keyring; populated/foreign/unsafe broad rings fail closed. DPAPI Load User Profile only on verified stopped dedicated pool under lease. Initial V384 child retry requires complete inherited original initial journal, child exact receipt/source/target/health-failed stages, matching current stopped site ID and explicit overlay approval for changed unowned files; no retirement of unknown/persistent data, no backup policy change; health mandatory, complete autostart only after verification. Positive path lookup uses one fresh VDIR inventory; absent case still requires site inventory. Startup HTML no longer included in dialog; matching event type/frame only. No operational DB/IIS or keyring mutation performed.",
+      "outstanding": "Owner Windows Release Build and isolated acceptance with both latest mains, exact actual journal/receipt, old empty default ACL, populated private/broad keyring, user profile, preserved settings, negative recovery and post-start health. No claim measured V386 speedup. Other repeated IIS checks remain; no blind cache or safety bypass."
     }
   ],
   "validation": {

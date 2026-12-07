@@ -69,6 +69,35 @@ internal static class FullRedeployRecoveryTests
         Check(!QualifiesInitialJournal(false, false, "RUNNING", "SKIPPED", initialIntent), "started transfer cannot use initial retry");
         Check(!QualifiesInitialJournal(false, false, "SKIPPED", "PASS", initialIntent), "started application cannot use initial retry");
         Check(!QualifiesInitialJournal(false, false, "SKIPPED", "SKIPPED", "other target"), "different initial intent cannot use initial retry");
+        var keyringPath = typeof(DeploymentService).GetMethod("ResolveWindowsKeyringDefault", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var common = Path.Combine(sandbox, "common-data");
+        Check((string)keyringPath.Invoke(null, new object[] { common, "NSPOffice/DataProtectionKeys" })! ==
+            Path.Combine(common, "NSPOffice", "DataProtectionKeys"), "explicit Windows fallback resolves without changing keyring identity");
+        bool RejectKeyring(string relative)
+        {
+            try { _ = keyringPath.Invoke(null, new object[] { common, relative }); return false; }
+            catch (TargetInvocationException ex) when (ex.InnerException is IOException) { return true; }
+        }
+        Check(RejectKeyring("../keys") && RejectKeyring("NSPOffice/../keys"), "Windows fallback rejects traversal");
+        var dedicated = typeof(DeploymentService).GetMethod("IsDedicatedDefaultKeyring", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Check((bool)dedicated.Invoke(null, new object[] { "NSP Office", "NSPOffice/DataProtectionKeys" })! &&
+            !(bool)dedicated.Invoke(null, new object[] { "NSP Office", "Other/DataProtectionKeys" })!, "empty ACL repair scope is project-specific");
+        var failedInitial = typeof(IisDeploymentAttempt).GetMethod("IsFailedInitialStartupJournal", BindingFlags.Static | BindingFlags.NonPublic)!;
+        bool FailedJournal(string health, bool resolved)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(new
+            {
+                RequiresFullRedeploy = true, MutationStarted = true, FilesChanged = true, Resolved = resolved,
+                Recovery = "AUTOMATIC_ROLLBACK_OFF / FILES_AND_RECOVERY_EVIDENCE_RETAINED / RETRY_REQUIRED",
+                Stages = new Dictionary<string, string> { ["BUILD"]="PASS", ["STOP"]="PASS", ["FILE_DEPLOY"]="PASS",
+                    ["CONFIGURE"]="PASS", ["START"]="PASS", ["HEALTH"]=health, ["COMMIT"]="SKIPPED" },
+                Observations = new[] { "INITIAL_EMPTY_RECOVERY_VERIFIED siteId=1; backup policy unchanged" }
+            }));
+            object[] args = { doc.RootElement, 0L };
+            return (bool)failedInitial.Invoke(null, args)! && (long)args[1] == 1;
+        }
+        Check(FailedJournal("FAILED",false) && !FailedJournal("PASS",false) &&
+            !FailedJournal("FAILED",true), "failed initial startup accepts only unresolved completed transfer and failed health");
         var emptyPolicy = typeof(DeploymentService).GetMethod("IsExistingEmptyInitialRecoveryFolder", BindingFlags.Static | BindingFlags.NonPublic)!;
         var emptyTarget = Path.Combine(sandbox, "initial-empty");
         Check(!(bool)emptyPolicy.Invoke(null, new object[] { emptyTarget })!, "missing folder is not verified empty");

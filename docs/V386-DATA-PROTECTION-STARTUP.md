@@ -1,0 +1,9 @@
+# GWD V386 — ASP.NET Core startup and Data Protection
+
+Evidence: V384 attempt f4bca2341e5e442ca88113a76b295663; Publish exit 0 (26.2 s); file transfer, configure and IIS start PASS; HTTP 500.30 and Windows ANCM 1018/.NET Runtime 1026 show UnauthorizedAccessException in DirectoryInfo.GetAccessControl at ProductionDataProtection.cs:40. Final elapsed 2:21, site and pool stopped, rollback OFF. 144 appcmd launches.
+
+Use both latest mains (NSPOffice companion 4d1ef09ed4ce722c7557e9f3a6d529f311e5e014, product V897 unchanged). Security:DataProtectionKeysPath takes precedence over explicit Windows-only Security:DataProtectionWindowsDefaultPath relative to CommonApplicationData. DPAPI user profile is required without certificate. Generic DataProtection paths still supported. No credential, database, key rotation, broad access, or key deletion.
+
+For the V384 empty-initial-recovery lineage, a fresh Full retry may use protected minimal overlay with backup/previous OFF only with matching on-disk operation ID, original marker owner and child journal proving completed transfer/start then failed health, exact source and current stopped site/pool/path/binding. Any changed unowned overlapping application files require explicit approval; destination-only and persistent files are not retired. Other unresolved recovery policies remain unchanged. Mandatory HTTP/release verification and startup policy completion before resolving markers. If identity cannot be proved, retain evidence and report the blocker.
+
+Windows acceptance NOT_RUN: build Release; run FullRedeployRecoveryTests; test old empty inherited keyring ACL repair, private populated ring preservation, broad populated ring rejection, explicit override conflict, changed IIS pool identity, DPAPI profile readback, preserved appsettings, scoped 500.30 dialog; repeat exact V384 failure/retry with both options OFF; verify SQL and live application. Compare appcmd invocation counts; no performance claim yet.

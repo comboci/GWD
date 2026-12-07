@@ -85,6 +85,8 @@ public sealed partial class DeploymentService
         _keyringExplicitProfile = false;
         _effectiveKeyringPath = null;
         _effectiveKeyringRequiresUserProfile = false;
+        _effectiveSecurityKeyring = false;
+        _effectiveWindowsDefaultKeyring = null;
         _initialIisStates = null;
         _initialIisSiteId = null;
         _configuredPublishFolder = null;
@@ -110,7 +112,12 @@ public sealed partial class DeploymentService
                 if (!minimalRecovery && incompleteMarker is not null && Guid.TryParseExact(incompleteMarker, "N", out _))
                     throw new IOException("Interrupted direct-transfer marker has no matching owned pending transfer and recovery journal. Manual recovery review required; no hosted files were changed.");
                 _emptyInitialRecovery = !minimalRecovery && CanRecoverEmptyInitialTarget(profile, incompleteMarker);
-                if (!minimalRecovery && !_emptyInitialRecovery && (!profile.CreateBackupBeforeDeployment || !KeepPreviousDeploymentEnabled))
+                if (!minimalRecovery && !_emptyInitialRecovery)
+                    _failedInitialStartupRecovery = IdentifyFailedInitialStartupRecovery(profile, incompleteMarker);
+                _initialStartupHealthRequired = _failedInitialStartupRecovery is not null ||
+                    minimalRecovery && _iisAttempt.HasOwnedPreTransferInitialRecovery(InitialRecoveryIntent(profile));
+                if (!minimalRecovery && !_emptyInitialRecovery && _failedInitialStartupRecovery is null &&
+                    (!profile.CreateBackupBeforeDeployment || !KeepPreviousDeploymentEnabled))
                     throw new IOException("RECOVERY_BACKUP_REQUIRED: explicitly enable Backup Previous Build and Keep Previous Deployment before retrying recovery; IIS was not changed.");
                 _iisAttempt.RequireFullRedeploy();
                 // Prepared publish already performs a complete replacement; it
@@ -120,7 +127,9 @@ public sealed partial class DeploymentService
                     ? "[RECOVERY] Owned interrupted direct transfer detected. Fresh publish will replace only its recorded application files; no backup policy change is required."
                     : _emptyInitialRecovery
                         ? "[RECOVERY] Prior initial creation journal and empty destination qualified; fresh IIS identity verification required. Backup policy unchanged."
-                        : "[RECOVERY] Previous incomplete deployment detected. Full replacement selected; verified backup and rollback retention mandatory.");
+                        : _failedInitialStartupRecovery is not null
+                            ? "[RECOVERY] Prior verified initial transfer failed startup. A fresh scoped publish/overlay requires explicit approval; backup settings unchanged."
+                            : "[RECOVERY] Previous incomplete deployment detected. Full replacement selected; verified backup and rollback retention mandatory.");
             }
         }
         catch { _iisAttempt.Dispose(); _iisAttempt = null; throw; }
@@ -219,7 +228,7 @@ public sealed partial class DeploymentService
         var present=await GetSitePhysicalPathAsync(profile,ct);
         if(present is null)
         {
-            if (_emptyInitialRecovery)
+            if (_emptyInitialRecovery || _failedInitialStartupRecovery is not null)
                 throw new IOException("Previously created recovery site is absent; no IIS mutation permitted.");
             if(requireExistingTarget || profile.IisSiteSelection == "Existing")
                 throw new IOException("IIS_SAVED_TARGET_MISSING: selected existing site is absent. Use Project / Project IIS Target Settings to select or explicitly set up a target. No site is created.");
@@ -244,6 +253,11 @@ public sealed partial class DeploymentService
         {
             if (port.Potential) throw new IOException("Empty initial recovery requires unambiguous port ownership: " + port.Detail);
             await VerifyEmptyInitialRecoveryAsync(profile, present, ct);
+        }
+        if (_failedInitialStartupRecovery is not null)
+        {
+            if (port.Potential) throw new IOException("Initial startup retry requires unambiguous port ownership: " + port.Detail);
+            await VerifyFailedInitialStartupRecoveryAsync(profile, present, ct);
         }
         if((profile.IisSiteSelection == "New" || _authorizedInitialTarget is not null) && !_initialProvisionVerified)
             throw new IOException("A previously absent IIS target appeared after confirmation; no existing resource will be adopted.");
@@ -2594,7 +2608,10 @@ public sealed partial class DeploymentService
         foreach (var relative in profile.PreserveProductionFiles ?? Array.Empty<string>())
             if (!string.IsNullOrWhiteSpace(relative)) DeploymentPathSafety.RelativeFile(target, relative);
         CaptureApplicationPublishProof(profile, stagingFolder, ct);
-        var minimal = UsesMinimalTransfer(profile) && (!_iisAttempt!.RequiresFullRedeploy || CanResumeMinimalTransfer(profile));
+        if (_failedInitialStartupRecovery is not null && (browser || classic))
+            throw new IOException("Initial startup retry requires the same modern application technology.");
+        var minimal = UsesMinimalTransfer(profile) && (!_iisAttempt!.RequiresFullRedeploy ||
+            _failedInitialStartupRecovery is not null || CanResumeMinimalTransfer(profile));
         var minimalPlan = minimal ? await PlanMinimalTransfer(profile, stagingFolder, ct, approveExistingOverlay) : null;
         // A browser release has a complete immutable asset inventory; no server
         // data or application configuration may be overlaid into that inventory.
@@ -2719,7 +2736,19 @@ public sealed partial class DeploymentService
             await WaitForAppPoolStoppedAsync(profile, ct);
             if (minimalPlan is not null)
             {
+                if (_failedInitialStartupRecovery is { } prior)
+                {
+                    if (_failedInitialStartupPlan is null ||
+                        DirectReleaseManifestDigest(ReadDirectReleaseManifest(target)) != prior.ManifestDigest)
+                        throw new IOException("Prior initial payload receipt changed before transfer.");
+                    await VerifyOwnedInitialTargetAsync(profile, _failedInitialStartupPlan, prior.SiteId,
+                        autostart: false, requireStopped: true, ct);
+                }
                 await TransferMinimalAsync(profile, stagingFolder, minimalPlan, ct);
+                // Only after transfer: reuse first-install ACL/autostart completion
+                // without the empty-folder-only swap/staging requirement.
+                if (_failedInitialStartupPlan is not null)
+                    _initialProvisionPending = _failedInitialStartupPlan;
                 return target;
             }
             // Target deletion belongs to the guarded activation phase: a failed delete
@@ -3360,7 +3389,7 @@ public sealed partial class DeploymentService
             _runner.Report("[IIS] Previous hosted folder does not exist; no previous application payload to back up.");
             return;
         }
-        if (!IsFullRedeployRecovery || CanResumeMinimalTransfer(profile)) return;
+        if (!IsFullRedeployRecovery || _failedInitialStartupRecovery is not null || CanResumeMinimalTransfer(profile)) return;
         if (!profile.CreateBackupBeforeDeployment || !KeepPreviousDeploymentEnabled)
         {
             if (GetPersistentDirectories(profile, previousSitePath).Length > 0)
@@ -3484,17 +3513,27 @@ public sealed partial class DeploymentService
         var appcmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "inetsrv", "appcmd.exe");
         if (!File.Exists(appcmd)) throw new IOException("IIS management unavailable.");
         var iis=Iis();
-        var inventory=await iis.CheckedAsync("list site /xml",ct);
-        var names=IisInventoryParser.ParseSiteNames(inventory.Output);
-        if(!names.Contains(profile.SiteName,StringComparer.OrdinalIgnoreCase))
+        var directoryResult = await iis.CheckedAsync("list vdir /xml", ct);
+        if (directoryResult.Output.Contains("[... earlier process output omitted", StringComparison.Ordinal))
+            throw new IOException("IIS virtual-directory inventory is incomplete.");
+        var directories = IisInventoryParser.ParseVirtualDirectories(directoryResult.Output);
+        // A fresh exact root VDIR is positive path evidence. Site identity,
+        // pool exclusivity, port and mutation gates are still checked separately.
+        if (directories.TryGetValue(profile.SiteName + "/", out var value))
+        {
+            if (string.IsNullOrWhiteSpace(value)) throw new IOException("IIS root virtual directory path is empty.");
+            return value;
+        }
+        var inventory = await iis.CheckedAsync("list site /xml", ct);
+        if (inventory.Output.Contains("[... earlier process output omitted", StringComparison.Ordinal))
+            throw new IOException("IIS site inventory is incomplete.");
+        var names = IisInventoryParser.ParseSiteNames(inventory.Output);
+        if (!names.Contains(profile.SiteName, StringComparer.OrdinalIgnoreCase))
         {
             _runner.Report("[IIS] Not Present: selected site absent from successful complete inventory.");
             return null;
         }
-        var directories=IisInventoryParser.ParseVirtualDirectories((await iis.CheckedAsync("list vdir /xml",ct)).Output);
-        if(!directories.TryGetValue(profile.SiteName+"/",out var value)||string.IsNullOrWhiteSpace(value))
-            throw new IOException("IIS inventory is inconsistent: an existing site has no established root directory.");
-        return value;
+        throw new IOException("IIS inventory is inconsistent: an existing site has no established root directory.");
     }
 
     private async Task RunRollbackCommandCheckedAsync(string executable, string arguments, string operation)
@@ -4135,7 +4174,12 @@ public sealed partial class DeploymentService
                     ? "ASP.NET_CORE_STARTUP_FAILURE_500_30"
                     : status == 404 ? "HEALTH_ENDPOINT_NOT_FOUND"
                     : response.IsSuccessStatusCode ? "HEALTHY" : "HTTP_FAILURE";
-                last = new(response.IsSuccessStatusCode && !protocolMismatch, $"Layer IIS: Site/AppPool Started. Layer HTTP/Application: {status} {response.StatusCode} — {url} (attempt {attempt}/4)\r\n{body}", classification, status, url) { Attempts = attempt };
+                var detail = $"Layer IIS: Site/AppPool Started. Layer HTTP/Application: {status} {response.StatusCode} — {url} (attempt {attempt}/4)";
+                if (classification == "ASP.NET_CORE_STARTUP_FAILURE_500_30")
+                    detail += "\r\nASP.NET Core failed to start (500.30). See the scoped startup exception and Application Event Log.";
+                else if (!response.IsSuccessStatusCode)
+                    detail += "\r\nResponse body omitted from the dialog; detailed diagnostics are in the log.";
+                last = new(response.IsSuccessStatusCode && !protocolMismatch, detail, classification, status, url) { Attempts = attempt };
                 if (last.Ok) return last;
                 if (protocolMismatch)
                     return last with { Detail = "HTTP-only deployment: the application or IIS requires HTTPS. No certificate, binding, or environment change was made. " + last.Detail };

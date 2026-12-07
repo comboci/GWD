@@ -1,6 +1,6 @@
 {
-  "version": "385.0.0",
+  "version": "386.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-V385-PROJECT-SQL-UTILITY-DEFAULTS: selected project SQL connection prefill, exact initial catalog after explicit Connect, shared version in main and Open Project headers. Windows acceptance NOT_RUN."
+  "commitNote": "V386: explicit Security Data Protection keyring, dedicated DPAPI pool setup, scoped failed-first-start retry, concise startup diagnostics, fresh VDIR path lookup; Windows acceptance NOT_RUN."
 }

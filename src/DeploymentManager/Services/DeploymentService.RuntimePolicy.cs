@@ -18,7 +18,7 @@ public sealed partial class DeploymentService
         if (_configuredPublishFolder is null || !PathsEqual(_configuredPublishFolder, publishFolder))
             throw new IOException("Runtime policy cannot be selected for an unconfigured release.");
         // A legacy recovery has an existing acceptance contract. Journal-bound direct retries can resolve on disk.
-        return _advancedHealthCheckForAttempt || (_iisAttempt!.RequiresFullRedeploy && _minimalTransfer is null);
+        return _advancedHealthCheckForAttempt || _initialStartupHealthRequired || (_iisAttempt!.RequiresFullRedeploy && _minimalTransfer is null);
     }
 
     public async Task<HealthCheckResult?> CompleteDeploymentRuntimeAsync(DeploymentProfile profile, string target,
@@ -34,9 +34,14 @@ public sealed partial class DeploymentService
         RecordDeploymentHealth($"{health.Classification}; HTTP={health.HttpStatus}; URL={health.Url}; {health.Detail}");
         if (!health.Ok)
         {
-            try { _runner.Report(await CollectStartupDiagnosticsAsync(profile, target, health, CancellationToken.None)); }
+            string? diagnostics = null;
+            try
+            {
+                diagnostics = await CollectStartupDiagnosticsAsync(profile, target, health, CancellationToken.None);
+                _runner.Report(diagnostics);
+            }
             catch (Exception ex) { InternalDiagnostics.Record(ex, "Collect runtime failure diagnostics"); }
-            throw new IOException(health.Detail);
+            throw new IOException(StartupFailureSummary(health, target, diagnostics));
         }
         await VerifyDatabaseAfterStartupAsync(profile, ct);
         var disk = VerifyActivatedDeployment(profile, target);
@@ -49,6 +54,39 @@ public sealed partial class DeploymentService
         await CompleteInitialIisTargetAsync(profile, ct);
         IisStage("HEALTH", "PASS");
         return health;
+    }
+
+    // Only a matching IIS event for this physical application may contribute
+    // an exception type. Never copy raw HTTP HTML, arbitrary message text, or
+    // other sites' exceptions into the operator dialog.
+    internal static string StartupFailureSummary(HealthCheckResult health, string target, string? diagnostics)
+    {
+        if (health.Classification != "ASP.NET_CORE_STARTUP_FAILURE_500_30" || string.IsNullOrWhiteSpace(diagnostics))
+            return health.Detail;
+        var section = diagnostics.IndexOf("--- Windows Application Event Log", StringComparison.Ordinal);
+        if (section < 0) return health.Detail;
+        var events = System.Text.RegularExpressions.Regex.Split(diagnostics[section..], @"(?m)^TimeCreated\s*:");
+        var targetPrefix = "physical root '" + Path.TrimEndingDirectorySeparator(target) + "\\'";
+        foreach (var entry in events.Skip(1))
+        {
+            if (!entry.Contains("IIS AspNetCore Module", StringComparison.OrdinalIgnoreCase) ||
+                !entry.Contains(targetPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+            var match = System.Text.RegularExpressions.Regex.Match(entry,
+                @"Unhandled exception\.\s+((?:[A-Za-z_][A-Za-z0-9_]*\.)+[A-Za-z_][A-Za-z0-9_]*Exception)\s*:",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            if (!match.Success) continue;
+            var frame = System.Text.RegularExpressions.Regex.Match(entry,
+                @"(?m)^\s*at\s+([A-Za-z_][A-Za-z0-9_.+]*\.Configure)\(",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            var reason = entry.Contains("DATA_PROTECTION_ACL_READ_DENIED", StringComparison.Ordinal) ||
+                (match.Groups[1].Value == "System.UnauthorizedAccessException" &&
+                 entry.Contains("ProductionDataProtection.Configure", StringComparison.Ordinal) &&
+                 entry.Contains("GetAccessControl", StringComparison.Ordinal))
+                ? " — private Data Protection keyring ACL access denied." : "";
+            return health.Detail + "\r\nApplication exception: " + match.Groups[1].Value + reason +
+                (frame.Success ? "\r\nStartup frame: " + frame.Groups[1].Value : "");
+        }
+        return health.Detail;
     }
 
     // Shared ordinary deployment completion. No application HTTP request,

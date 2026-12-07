@@ -15,6 +15,8 @@ public sealed partial class DeploymentService
     private bool _keyringExplicitProfile;
     private string? _effectiveKeyringPath;
     private bool _effectiveKeyringRequiresUserProfile;
+    private bool _effectiveSecurityKeyring;
+    private string? _effectiveWindowsDefaultKeyring;
 
     private static bool ExistsRegularFile(string path)
     {
@@ -343,12 +345,39 @@ public sealed partial class DeploymentService
         RequireOwnedIisTarget(profile,requireMutation:true);
     }
 
-    private sealed record KeyringSettings(string? Path, bool RequiresUserProfile);
+    private sealed record KeyringSettings(string? Path, bool RequiresUserProfile,
+        bool SecurityContract = false, string? WindowsDefaultRelative = null);
+
+    // Explicit Windows fallback declaration uses the same CommonApplicationData
+    // resolution as the consuming application, never the deployment folder.
+    internal static string ResolveWindowsKeyringDefault(string commonData, string relative)
+    {
+        if (string.IsNullOrWhiteSpace(commonData) || !Path.IsPathFullyQualified(commonData))
+            throw new IOException("Windows CommonApplicationData is unavailable.");
+        var parts = relative.Split(new[] { '/', '\\' }, StringSplitOptions.None);
+        if (parts.Length < 2 || parts.Any(x => x.Length == 0 || x is "." or ".." ||
+            x.EndsWith('.') || x.EndsWith(' ') || x.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || x.Contains(':')))
+            throw new IOException("Security:DataProtectionWindowsDefaultPath must be a dedicated relative directory.");
+        var root = Path.GetFullPath(commonData);
+        var path = Path.GetFullPath(Path.Combine(new[] { root }.Concat(parts).ToArray()));
+        if (PathsEqual(root, path) || !DeploymentPathSafety.Contains(root, path))
+            throw new IOException("Windows Data Protection default escapes CommonApplicationData.");
+        return path;
+    }
 
     private static KeyringSettings ReadKeyringSettings(string root)
     {
         string? path = null;
         bool loadProfile = false;
+        string? securityPath = null, windowsDefault = null, certificate = null;
+        static string? ReadString(JsonObject section, string key, string? previous)
+        {
+            if (!section.TryGetPropertyValue(key, out var value)) return previous;
+            if (value is null) return null;
+            if (value is not JsonValue v || !v.TryGetValue<string>(out var s))
+                throw new IOException("Invalid Security Data Protection declaration: " + key);
+            return string.IsNullOrWhiteSpace(s) ? null : s;
+        }
         // These are supported configuration contracts, not an inference that
         // every ASP.NET application reads them. Production overrides base.
         foreach (var filename in new[] { "appsettings.json", "appsettings.Production.json" })
@@ -359,6 +388,12 @@ public sealed partial class DeploymentService
             var json = JsonNode.Parse(File.ReadAllText(file), documentOptions: new System.Text.Json.JsonDocumentOptions
             { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject
                 ?? throw new IOException("Invalid application settings object: " + filename);
+            if (json["Security"] is JsonObject security)
+            {
+                securityPath = ReadString(security, "DataProtectionKeysPath", securityPath);
+                windowsDefault = ReadString(security, "DataProtectionWindowsDefaultPath", windowsDefault);
+                certificate = ReadString(security, "DataProtectionCertificateThumbprint", certificate);
+            }
             if (json["DataProtection"] is not JsonObject protection) continue;
             var configured = new[] { "KeyRingPath", "KeysPath", "KeyPath", "KeyDirectory", "KeyRingDirectory" }
                 .Select(key => protection[key]).OfType<JsonValue>()
@@ -385,8 +420,34 @@ public sealed partial class DeploymentService
             if (paths.Length > 1 || (paths.Length == 1 && path is not null && !string.Equals(path, paths[0], StringComparison.OrdinalIgnoreCase)))
                 throw new IOException("Conflicting DataProtection configuration between JSON and IIS environment variables.");
             if (paths.Length == 1) path = paths[0];
+            string? SecurityEnvironment(string name, string? configured)
+            {
+                var values = xml.Descendants("environmentVariable")
+                    .Where(e => string.Equals((string?)e.Attribute("name"), name, StringComparison.OrdinalIgnoreCase))
+                    .Select(e => (string?)e.Attribute("value")).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (values.Length > 1 || (values.Length == 1 && string.IsNullOrWhiteSpace(values[0])))
+                    throw new IOException("Ambiguous IIS Data Protection environment declaration: " + name);
+                // Reject conflicts rather than provisioning a different keyring.
+                if (values.Length == 1 && configured is not null &&
+                    !string.Equals(configured, values[0], StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Conflicting JSON and IIS Data Protection declarations: " + name);
+                return values.Length == 1 ? values[0] : configured;
+            }
+            securityPath = SecurityEnvironment("Security__DataProtectionKeysPath", securityPath);
+            windowsDefault = SecurityEnvironment("Security__DataProtectionWindowsDefaultPath", windowsDefault);
+            certificate = SecurityEnvironment("Security__DataProtectionCertificateThumbprint", certificate);
         }
-        return new(path, loadProfile);
+        if (securityPath is null && windowsDefault is null) return new(path, loadProfile);
+        // An explicitly configured external Security path always wins over the
+        // Windows fallback, matching the application. No guessing from a project name.
+        var effective = securityPath ?? ResolveWindowsKeyringDefault(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), windowsDefault!);
+        if (!Path.IsPathFullyQualified(effective))
+            throw new IOException("Security:DataProtectionKeysPath must be absolute in Production.");
+        if (path is not null && !PathsEqual(Environment.ExpandEnvironmentVariables(path), effective))
+            throw new IOException("Conflicting generic and Security Data Protection keyring paths.");
+        return new(effective, loadProfile || string.IsNullOrWhiteSpace(certificate), true,
+            securityPath is null ? windowsDefault : null);
     }
 
     private static string NormalizeKeyringPath(DeploymentProfile profile, string path)
@@ -415,6 +476,11 @@ public sealed partial class DeploymentService
         _effectiveKeyringPath = configured.Length == 0 ? null : configured[0];
         _effectiveKeyringRequiresUserProfile = profile.DataProtectionRequiresUserProfile ||
             previous.RequiresUserProfile || next.RequiresUserProfile;
+        _effectiveSecurityKeyring = previous.SecurityContract || next.SecurityContract;
+        _effectiveWindowsDefaultKeyring = next.WindowsDefaultRelative ?? previous.WindowsDefaultRelative;
+        // A preserved explicit path must never be replaced by a newly introduced fallback.
+        if (previous.SecurityContract && previous.WindowsDefaultRelative is null)
+            _effectiveWindowsDefaultKeyring = null;
     }
 
     private void PreparePersistentKeyringConfiguration(DeploymentProfile profile, string prepared)
@@ -428,8 +494,13 @@ public sealed partial class DeploymentService
                 throw new IOException("Prepared payload would switch the existing keyring.");
             return;
         }
-        if (!_keyringExplicitProfile)
+        if (!_keyringExplicitProfile && _effectiveWindowsDefaultKeyring is null)
             throw new IOException("The previously configured keyring setting disappeared from the new payload. Existing keys were retained; application configuration consumption must be established.");
+        if (_effectiveSecurityKeyring && _effectiveWindowsDefaultKeyring is null)
+            throw new IOException("An explicit Security keyring path disappeared; retain the application's exact Security declaration.");
+        // A preserved legacy Production file can lack the newly declared
+        // Windows fallback. Add only that declaration; never change its SQL or
+        // other settings, or substitute the generic keyring contract.
         // Explicit profile declaration selects the generic JSON contract.
         // Applications must actually consume DataProtection:KeyRingPath.
         var settings = Path.Combine(prepared, "appsettings.Production.json");
@@ -438,9 +509,21 @@ public sealed partial class DeploymentService
                 { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject
             : new JsonObject();
         if (node is null) throw new IOException("Invalid Production configuration for DataProtection.");
-        if (node["DataProtection"] is null) node["DataProtection"] = new JsonObject();
-        if (node["DataProtection"] is not JsonObject section) throw new IOException("Invalid DataProtection configuration object.");
-        section["KeyRingPath"] = path;
+        if (_effectiveWindowsDefaultKeyring is { } relative)
+        {
+            if (!PathsEqual(path, ResolveWindowsKeyringDefault(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), relative)))
+                throw new IOException("Preserved production settings conflict with the declared Windows keyring.");
+            if (node["Security"] is null) node["Security"] = new JsonObject();
+            if (node["Security"] is not JsonObject security) throw new IOException("Invalid Security configuration object.");
+            security["DataProtectionWindowsDefaultPath"] = relative;
+        }
+        else
+        {
+            if (node["DataProtection"] is null) node["DataProtection"] = new JsonObject();
+            if (node["DataProtection"] is not JsonObject section) throw new IOException("Invalid DataProtection configuration object.");
+            section["KeyRingPath"] = path;
+        }
         var temporary = settings + ".gwd-keyring-" + Guid.NewGuid().ToString("N");
         try
         {
@@ -456,14 +539,15 @@ public sealed partial class DeploymentService
     {
         var broad = new[] { new SecurityIdentifier(WellKnownSidType.WorldSid, null),
             new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
-            new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null) };
+            new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+            new SecurityIdentifier(WellKnownSidType.BuiltinGuestsSid, null),
+            new SecurityIdentifier(WellKnownSidType.AnonymousSid, null),
+            new SecurityIdentifier("S-1-5-32-568") };
         foreach (FileSystemAccessRule rule in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
         {
             if (rule.IdentityReference is not SecurityIdentifier sid) continue;
             if (rule.AccessControlType == AccessControlType.Allow &&
-                (broad.Contains(sid) || (sid.Value.StartsWith("S-1-5-82-", StringComparison.Ordinal) && !sid.Equals(pool))) &&
-                (rule.FileSystemRights & (FileSystemRights.ReadData | FileSystemRights.WriteData | FileSystemRights.AppendData |
-                    FileSystemRights.Delete | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership)) != 0)
+                (broad.Contains(sid) || (sid.Value.StartsWith("S-1-5-82-", StringComparison.Ordinal) && !sid.Equals(pool))))
                 throw new IOException("Keyring has a broad public/group access rule; existing keys and ACL retained.");
             if (rule.AccessControlType == AccessControlType.Deny && sid.Equals(pool) &&
                 (rule.FileSystemRights & FileSystemRights.Modify) != 0)
@@ -526,7 +610,16 @@ public sealed partial class DeploymentService
         if (string.IsNullOrWhiteSpace(_effectiveKeyringPath) || !_effectiveKeyringRequiresUserProfile) return;
         var current = await Iis().CheckedAsync($"list apppool /name:\"{profile.AppPoolName}\" /text:processModel.loadUserProfile", ct);
         if (!current.Output.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Existing IIS pool requires Load User Profile for DataProtection. Configure the pool explicitly before deployment; hosted files were not changed.");
+        {
+            // The explicit Security declaration is a deployment contract for
+            // this dedicated pool; only this scoped setting may be provisioned.
+            if (!_effectiveSecurityKeyring)
+                throw new IOException("Existing IIS pool requires Load User Profile for DataProtection. Configure the pool explicitly before deployment; hosted files were not changed.");
+            var sid = await ResolvePoolSidAsync(profile, ct);
+            if (!sid.Value.StartsWith("S-1-5-82-", StringComparison.Ordinal))
+                throw new IOException("Automatic Data Protection profile setup requires the dedicated ApplicationPoolIdentity.");
+            _runner.Report("[KEYRING] The declared DPAPI contract requires Load User Profile; it will be set only after verified STOP.");
+        }
     }
 
     private async Task ProvisionPersistentKeyringAsync(DeploymentProfile profile, string publishFolder, CancellationToken ct,
@@ -538,8 +631,14 @@ public sealed partial class DeploymentService
         var path = NormalizeKeyringPath(profile, string.IsNullOrWhiteSpace(configured) ? settings.Path! : configured);
         if (settings.Path is not null && !PathsEqual(path, NormalizeKeyringPath(profile, settings.Path)))
             throw new IOException("Active configuration does not match the retained keyring.");
+        RequireOwnedIisTarget(profile, requireMutation: true);
+        await RequireObservedSiteIdentityAsync(profile, ct);
+        await RequireRecoveryRootOutsideIisAsync(path, ct);
+        await WaitForAppPoolStoppedAsync(profile, ct);
         var iis = Iis();
         var pool = await ResolvePoolSidAsync(profile, ct);
+        if (settings.SecurityContract && !pool.Value.StartsWith("S-1-5-82-", StringComparison.Ordinal))
+            throw new IOException("The declared Security keyring requires a dedicated ApplicationPoolIdentity for automatic provisioning.");
         var inheritance = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
         var directory = new DirectoryInfo(path);
         bool exists;
@@ -552,11 +651,8 @@ public sealed partial class DeploymentService
         }
         catch (FileNotFoundException) { exists = false; }
         catch (DirectoryNotFoundException) { exists = false; }
-        if (!exists)
+        DirectorySecurity PrivateAcl()
         {
-            ct.ThrowIfCancellationRequested();
-            // The new directory is empty. Establish private inheritable ACLs
-            // before the application can create any key material.
             var acl = new DirectorySecurity();
             acl.SetAccessRuleProtection(true, false);
             acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
@@ -564,7 +660,33 @@ public sealed partial class DeploymentService
             acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
                 FileSystemRights.FullControl, inheritance, PropagationFlags.None, AccessControlType.Allow));
             acl.AddAccessRule(new FileSystemAccessRule(pool, FileSystemRights.Modify, inheritance, PropagationFlags.None, AccessControlType.Allow));
-            directory.Create(acl);
+            return acl;
+        }
+        if (!exists)
+        {
+            ct.ThrowIfCancellationRequested();
+            directory.Create(PrivateAcl());
+        }
+        else if (settings.SecurityContract && settings.WindowsDefaultRelative is { } relative &&
+            IsDedicatedDefaultKeyring(profile.ApplicationName, relative))
+        {
+            // The failed startup may have left an empty directory inheriting
+            // ProgramData permissions. Repair ONLY the explicit project-specific
+            // empty default; never rewrite ACLs on a populated or foreign ring.
+            var existing = directory.GetAccessControl(AccessControlSections.Access);
+            try { RequirePrivateKeyAcl(existing, pool); }
+            catch (IOException) when (!directory.EnumerateFileSystemInfos().Any())
+            {
+                ct.ThrowIfCancellationRequested();
+                DeploymentPathSafety.RequirePlainTree(path);
+                await RequireObservedSiteIdentityAsync(profile, ct);
+                await WaitForAppPoolStoppedAsync(profile, ct);
+                if (directory.EnumerateFileSystemInfos().Any())
+                    throw new IOException("Keyring became populated; existing keys and ACL retained.");
+                directory.SetAccessControl(PrivateAcl());
+                RequirePoolModify(directory.GetAccessControl(AccessControlSections.Access), pool);
+                _runner.Report("[KEYRING] Repaired empty declared project keyring with private dedicated-pool ACL; no keys removed.");
+            }
         }
         DeploymentPathSafety.RequirePlainTree(path);
         var allDirectories = new[] { directory }.Concat(directory.EnumerateDirectories("*", SearchOption.AllDirectories)).ToArray();
@@ -594,8 +716,11 @@ public sealed partial class DeploymentService
             var current = await iis.CheckedAsync($"list apppool /name:\"{profile.AppPoolName}\" /text:processModel.loadUserProfile", ct);
             if (!current.Output.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
             {
-                if (preservePoolConfiguration)
+                if (preservePoolConfiguration && !settings.SecurityContract)
                     throw new IOException("Existing IIS pool setting changed or is incomplete; no automatic pool reconfiguration is permitted.");
+                await RequireObservedSiteIdentityAsync(profile, ct);
+                await iis.RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
+                await WaitForAppPoolStoppedAsync(profile, ct);
                 await iis.CheckedAsync($"set apppool /apppool.name:\"{profile.AppPoolName}\" /processModel.loadUserProfile:true", ct);
                 var actual = await iis.CheckedAsync($"list apppool /name:\"{profile.AppPoolName}\" /text:processModel.loadUserProfile", ct);
                 if (!actual.Output.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
@@ -603,5 +728,15 @@ public sealed partial class DeploymentService
             }
         }
         _runner.Report("[KEYRING] External path and private AppPool ACL provisioned; existing key files and pool identity retained. Application configuration consumption must be verified.");
+    }
+
+    internal static bool IsDedicatedDefaultKeyring(string application, string relative)
+    {
+        var parts = relative.Split(new[] { '/', '\\' }, StringSplitOptions.None);
+        static string Identity(string s) => new string(s.Where(char.IsAsciiLetterOrDigit).ToArray());
+        var name = Identity(application);
+        return parts.Length == 2 && name.Length > 0 &&
+            string.Equals(name, parts[0], StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(parts[1], "DataProtectionKeys", StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -132,7 +132,8 @@ internal sealed class CompileOnlyForm : Form
         var queue = new ConcurrentQueue<string>();
         var pending = 0;
         var dropped = 0;
-        string? observedOutput = null;
+        var outputEvidence = new HashSet<(string Producer, string File)>();
+        var outputEvidenceOverflowed = false;
         void Observe(string line)
         {
             if (Interlocked.Increment(ref pending) <= 1200) queue.Enqueue(line);
@@ -153,7 +154,11 @@ internal sealed class CompileOnlyForm : Form
                 if (arrow < 0) continue;
                 var file = line[(arrow + 4)..].Trim();
                 if (Path.IsPathFullyQualified(file) && Path.GetExtension(file).ToLowerInvariant() is (".dll" or ".exe"))
-                    observedOutput = file;
+                {
+                    if (outputEvidence.Count < 256)
+                        outputEvidence.Add((line[..arrow].Trim(), file));
+                    else outputEvidenceOverflowed = true;
+                }
             }
         }
         foreach (var pane in new[] { _log, _errors, _warnings, _performance }) pane.Clear();
@@ -174,20 +179,12 @@ internal sealed class CompileOnlyForm : Form
                 Platform: Optional(_platform), TimeoutMinutes: (int)_timeout.Value);
             var result = await Task.Run(() => _deployment.CompileOnlyAsync(profile, options, request.Token));
             Drain(int.MaxValue);
-            if (!result.ValidationOnly && observedOutput is not null)
-            {
-                try
-                {
-                    var path = DeploymentPathSafety.Normalize(observedOutput);
-                    if (DeploymentPathSafety.Contains(result.SourceRoot, path) && File.Exists(path)) _output = Path.GetDirectoryName(path);
-                }
-                catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
-                {
-                    AddBounded(_log, "[OUTPUT] Compiler output path could not be verified.");
-                }
-            }
+            // The console can mention dependency, architecture or framework
+            // outputs in any order. Never guess based on the last printed line.
+            if (!result.ValidationOnly && !outputEvidenceOverflowed && Volatile.Read(ref dropped) == 0)
+                _output = TryGetUnambiguousOutput(result, outputEvidence);
             _status.Text = result.ValidationOnly ? "VALIDATION PASSED — no compiler invoked" :
-                $"COMPILE PASSED — exit code {result.ExitCode}" + (_output is null ? "; output path not observed" : "");
+                $"COMPILE PASSED — exit code {result.ExitCode}" + (_output is null ? "; no unambiguous project output path observed" : "");
         }
         catch (StandardDotNetCommandException ex) { _status.Text = $"FAILED — exit code {ex.ExitCode}; see Error List and Live Log."; }
         catch (CompileRecoveryRequiredException ex) { _status.Text = "RECOVERY_REQUIRED: " + SecretRedactor.Redact(ex.Message); }
@@ -214,6 +211,29 @@ internal sealed class CompileOnlyForm : Form
             _active = null;
             _inputs.Enabled = _compile.Enabled = true;
             _open.Enabled = _output is not null;
+        }
+    }
+
+    private static string? TryGetUnambiguousOutput(StandardDotNetResult result,
+        IEnumerable<(string Producer, string File)> evidence)
+    {
+        if (Path.GetExtension(result.ProjectPath).ToLowerInvariant() is not (".csproj" or ".vbproj" or ".fsproj"))
+            return null; // A solution or package can have several independent outputs.
+        var producer = Path.GetFileNameWithoutExtension(result.ProjectPath);
+        try
+        {
+            var projectFolder = DeploymentPathSafety.Normalize(Path.GetDirectoryName(result.ProjectPath)!);
+            var candidates = evidence.Where(item => item.Producer.Equals(producer, StringComparison.OrdinalIgnoreCase))
+                .Select(item => DeploymentPathSafety.Normalize(item.File))
+                .Where(path => DeploymentPathSafety.Contains(result.SourceRoot, path) &&
+                    DeploymentPathSafety.Contains(projectFolder, path) && File.Exists(path))
+                .Select(Path.GetDirectoryName)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+            return candidates.Length == 1 ? candidates[0] : null;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 

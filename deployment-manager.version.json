@@ -1,6 +1,6 @@
 {
-  "version": "369.0.0",
+  "version": "370.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-A06 pins official package inputs and executable SHA-256; Windows acceptance NOT_RUN."
+  "commitNote": "GWD-A07 exposes only unambiguous single-project build output; Windows acceptance NOT_RUN."
 }

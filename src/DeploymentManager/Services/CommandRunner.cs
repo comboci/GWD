@@ -40,7 +40,17 @@ public sealed class CommandRunner
     public event Action<string>? Output;
     public void Report(string message) => Output?.Invoke(SecretRedactor.Redact(message));
 
-    public async Task<CommandResult> RunAsync(string fileName, string arguments, string? workingDirectory = null, CancellationToken ct = default, TimeSpan? timeout = null, IReadOnlyDictionary<string, string?>? environment = null)
+    public Task<CommandResult> RunAsync(string fileName, string arguments, string? workingDirectory = null, CancellationToken ct = default, TimeSpan? timeout = null, IReadOnlyDictionary<string, string?>? environment = null)
+        => RunCoreAsync(fileName, arguments, workingDirectory, ct, timeout, environment, reportProcessOutput: true);
+
+    // Keep inventory bytes for validation without synchronously writing every
+    // URLACL line to the GUI/session and diagnostic collector. No other command
+    // gets this policy. Timeout remains bounded and cancellation is unchanged.
+    internal Task<CommandResult> RunUrlAclInventoryAsync(CancellationToken ct)
+        => RunCoreAsync("netsh.exe", "http show urlacl", null, ct, TimeSpan.FromSeconds(60), null, reportProcessOutput: false);
+
+    private async Task<CommandResult> RunCoreAsync(string fileName, string arguments, string? workingDirectory,
+        CancellationToken ct, TimeSpan? timeout, IReadOnlyDictionary<string, string?>? environment, bool reportProcessOutput)
     {
         ct.ThrowIfCancellationRequested();
         var performance = _performance.Value;
@@ -126,9 +136,12 @@ public sealed class CommandRunner
             if (e.Data is not null)
             {
                 lastOutputUtc = DateTime.UtcNow;
-                quality?.Line(qualityStage, "stdout", e.Data);
-                AppendBounded(stdout, e.Data, MaxCapturedChars);
-                Report(e.Data);
+                AppendBounded(stdout, e.Data, MaxCapturedChars, reportProcessOutput);
+                if (reportProcessOutput)
+                {
+                    quality?.Line(qualityStage, "stdout", e.Data);
+                    Report(e.Data);
+                }
             }
         };
         process.ErrorDataReceived += (_, e) =>
@@ -136,9 +149,12 @@ public sealed class CommandRunner
             if (e.Data is not null)
             {
                 lastOutputUtc = DateTime.UtcNow;
-                quality?.Line(qualityStage, "stderr", e.Data);
-                AppendBounded(stderr, e.Data, MaxCapturedChars);
-                Report("ERR: " + e.Data);
+                AppendBounded(stderr, e.Data, MaxCapturedChars, reportProcessOutput);
+                if (reportProcessOutput)
+                {
+                    quality?.Line(qualityStage, "stderr", e.Data);
+                    Report("ERR: " + e.Data);
+                }
             }
         };
 
@@ -227,6 +243,12 @@ public sealed class CommandRunner
         Report($"<<< Exit code {process.ExitCode}; duration {duration.TotalSeconds:0.0}s");
         qualityExitCode = process.ExitCode;
         qualityStatus = "Completed";
+        if (!reportProcessOutput)
+        {
+            var summary = $"[IIS][URLACL] Captured stdout_chars={stdout.Length}; stderr_chars={stderr.Length}; raw inventory not streamed to log.";
+            Report(summary);
+            quality?.Line(qualityStage, "stdout", summary);
+        }
         if (msBuildDiagnostics)
         {
             var timing = MsBuildTimingSummary.Capture(stdout.ToString());
@@ -293,13 +315,15 @@ public sealed class CommandRunner
             (rootExitCode.HasValue ? $"observed ({rootExitCode.Value})" : "NOT_CONFIRMED") +
             "; descendant termination NOT_VERIFIED.";
 
-    private static void AppendBounded(StringBuilder buffer, string line, int maxChars)
+    private static void AppendBounded(StringBuilder buffer, string line, int maxChars, bool streamed = true)
     {
         buffer.AppendLine(line);
         if (buffer.Length <= maxChars) return;
         var remove = buffer.Length - (maxChars / 2);
         buffer.Remove(0, remove);
-        buffer.Insert(0, "[... earlier process output omitted from in-memory buffer; full output remains in the deployment log ...]\r\n");
+        buffer.Insert(0, streamed
+            ? "[... earlier process output omitted from in-memory buffer; full output remains in the deployment log ...]\r\n"
+            : "[... earlier process output omitted from in-memory buffer; raw inventory not logged ...]\r\n");
     }
 
     private static int GetSafeNodeHeapMb()

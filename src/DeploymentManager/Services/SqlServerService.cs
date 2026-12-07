@@ -494,6 +494,73 @@ END;";
         return await ReadDatabasePlacementAsync(master,profile.DatabaseName.Trim(),ct);
     }
 
+    // The activation gate only consumes existence and verified file-inventory
+    // evidence. Keep the full placement API for storage, backup and utility
+    // callers; do not enumerate paths or default directories again here.
+    internal static bool InterpretActivationDatabaseEvidence(int? databaseId,bool canProveAbsent,bool fileInventoryAvailable)
+    {
+        if(databaseId is null)
+        {
+            if(fileInventoryAvailable)throw new IOException("SQL database inventory is inconsistent.");
+            if(!canProveAbsent)throw new IOException("Database absence cannot be proven with this SQL principal. No creation is authorized.");
+            return false;
+        }
+        if(databaseId<=0||!fileInventoryAvailable)
+            throw new IOException("Database exists but its file inventory is unavailable.");
+        return true;
+    }
+
+    internal async Task<bool> VerifyExistingDatabaseForActivationAsync(DeploymentProfile profile,CancellationToken ct=default)
+    {
+        DatabaseContract.RequireSelection(profile);
+        if(!DatabaseContract.NeedsSql(profile))throw new InvalidOperationException("SQL Server database placement is not applicable.");
+        // Full deployment must retain its exact verified connection. Never
+        // fall back to another login or endpoint at the activation boundary.
+        if(profile.BuildMode=="Full IIS Deploy"&&string.IsNullOrEmpty(profile.SqlFullDeployConnectionString))
+            throw new InvalidOperationException("Exact Full IIS Deploy SQL verification is missing.");
+        var fingerprint=Connections.Fingerprint(profile);
+        var name=profile.DatabaseName.Trim();
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        long? connectMs=null,inventoryMs=null;
+        var completed=false;
+        try
+        {
+            // The fresh post-Publish SQL gate is deliberately retained.
+            await using var master=await Connections.OpenAsync(profile,"master",ct);
+            connectMs=watch.ElapsedMilliseconds;
+            await using var query=master.CreateCommand();
+            // The former two placement commands each had a default 30s
+            // timeout. Preserve the combined bound; no automatic retry.
+            query.CommandTimeout=60;
+            query.CommandText="""
+DECLARE @database_id int=DB_ID(@db);
+SELECT @database_id,
+CASE WHEN IS_SRVROLEMEMBER('sysadmin')=1 OR HAS_PERMS_BY_NAME(NULL,NULL,'ALTER ANY DATABASE')=1 THEN 1 ELSE 0 END,
+CASE WHEN @database_id IS NOT NULL AND DB_ID(@db)=@database_id
+ AND EXISTS(SELECT 1 FROM sys.master_files WHERE database_id=@database_id)
+ AND NOT EXISTS(SELECT 1 FROM sys.master_files WHERE database_id=@database_id AND physical_name IS NULL)
+ THEN 1 ELSE 0 END;
+""";
+            query.Parameters.AddWithValue("@db",name);
+            await using var reader=await query.ExecuteReaderAsync(ct);
+            if(!await reader.ReadAsync(ct))throw new IOException("SQL database activation inventory returned no result.");
+            var exists=InterpretActivationDatabaseEvidence(reader.IsDBNull(0)?null:reader.GetInt32(0),
+                reader.GetInt32(1)==1,reader.GetInt32(2)==1);
+            if(await reader.ReadAsync(ct)||await reader.NextResultAsync(ct))
+                throw new IOException("SQL database activation inventory is ambiguous.");
+            inventoryMs=watch.ElapsedMilliseconds-connectMs.Value;
+            ct.ThrowIfCancellationRequested();
+            if(Connections.Fingerprint(profile)!=fingerprint)
+                throw new OperationCanceledException("SQL configuration changed during activation verification.");
+            completed=true;
+            return exists;
+        }
+        finally
+        {
+            _runner.Report($"[SQL][ACTIVATION] status={(completed?"completed":"failed-or-cancelled")}; connect_ms={connectMs?.ToString()??"unknown"}; inventory_ms={inventoryMs?.ToString()??"unknown"}; total_ms={watch.ElapsedMilliseconds}");
+        }
+    }
+
     private static async Task<DatabasePlacement> ReadDatabasePlacementAsync(SqlConnection master,string name,CancellationToken ct)
     {
         await using var query=master.CreateCommand();

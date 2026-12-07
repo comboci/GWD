@@ -407,4 +407,5 @@ foreach (var kind in new[] { "site", "apppool" })
     Check(preview.Snapshot().Single().Text == "fresh complete" && preview.OlderLinesHidden,
         "initial partial log tail is not misrepresented as a complete line");
 }
+passed += await UrlReservationInventoryTests.RunAsync();
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

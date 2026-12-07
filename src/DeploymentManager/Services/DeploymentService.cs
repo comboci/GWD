@@ -201,7 +201,7 @@ public sealed partial class DeploymentService
         catch (Exception ex) { _runner.Report("[DIAGNOSTICS] Could not persist IIS observation: " + ex.Message); try { InternalDiagnostics.Record(ex, "Persist IIS observation"); } catch { } }
     }
 
-    public async Task ValidateIisPreflightAsync(DeploymentProfile profile, CancellationToken ct = default, bool requireExistingTarget = false)
+    public async Task ValidateIisPreflightAsync(DeploymentProfile profile, CancellationToken ct = default, bool requireExistingTarget = false, bool allowCachedReservations = false)
     {
         RequireFullIisHostingPath(profile);
         ValidateDeploymentPaths(profile);
@@ -211,19 +211,21 @@ public sealed partial class DeploymentService
         // this attempt must not discard an already verified rollback receipt.
         IisStage("PREFLIGHT", "RUNNING");
         IisEndpoint.Validate(profile);
-        var port=await new IisPortSafety(_runner).InspectAsync(profile,ct);
-        if(port.BlocksDeployment)throw new IOException(port.Detail);
+        // A missing site is checked by the full initial-target plan below;
+        // do not run a separate duplicate port inventory for that branch.
         var present=await GetSitePhysicalPathAsync(profile,ct);
         if(present is null)
         {
             if(requireExistingTarget || profile.IisSiteSelection == "Existing")
                 throw new IOException("IIS_SAVED_TARGET_MISSING: selected existing site is absent. Use Project / Project IIS Target Settings to select or explicitly set up a target. No site is created.");
             if(profile.BuildMode=="Fast IIS Update")throw new IOException("FAST_BASELINE_MISSING: site Not Present. No update without a verified baseline.");
-            await RequireAuthorizedAbsentTargetAsync(profile,ct);
+            await RequireAuthorizedAbsentTargetAsync(profile,ct,allowCachedReservations);
             IisStage("PREFLIGHT","PASS");
             ReportIis("[PREFLIGHT] Confirmed free first-install target; IIS objects will be created only after verified staging.");
             return;
         }
+        var port=await new IisPortSafety(_runner).InspectAsync(profile,ct,allowCachedReservations);
+        if(port.BlocksDeployment)throw new IOException(port.Detail);
         // Recovery is independent of application backup. Validate its selected
         // destination only when an existing application will be backed up.
         if (_automaticRecoveryBackupForAttempt)
@@ -2543,7 +2545,10 @@ public sealed partial class DeploymentService
         if(_authorizedInitialTarget is not null && !_initialProvisionVerified)
         {
             await ProvisionInitialTargetAsync(profile,stagingFolder,browser,ct);
-            await ValidateIisPreflightAsync(profile,ct);
+            // The creation boundary just obtained fresh reservation evidence.
+            // Revalidate all binding/pool/path/listener evidence; only the
+            // advisory reservation list may be reused within its short age.
+            await ValidateIisPreflightAsync(profile,ct,allowCachedReservations:true);
         }
         else if(await GetSitePhysicalPathAsync(profile,ct) is null)
             throw new IOException("Target disappeared after preflight; a new explicit first-install attempt is required.");

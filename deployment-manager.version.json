@@ -1,6 +1,6 @@
 {
-  "version": "381.0.0",
+  "version": "382.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-V381-FULL-IIS-SQL-UX: remove redundant initial-install dialog and repeated SQL navigation, preserve exact source and explicit SQL credential; Windows Build/Publish NOT_RUN."
+  "commitNote": "GWD-V382-DEPLOY-PREFLIGHT-PERF: bounded URLACL inventory, preliminary reuse and focused SQL activation gate; Windows Build/Publish NOT_RUN."
 }

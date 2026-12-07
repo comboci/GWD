@@ -72,9 +72,31 @@ internal static class SqlStrategyTests
         Check(!SqlConnectionStrategy.IsPasswordRejection(-2, 0), "SQL timeout is not a password rejection");
     }
 
+    // Pure gate interpretation only; does not open a SQL connection.
+    private static void ActivationDatabaseEvidence()
+    {
+        var method = typeof(SqlServerService).GetMethod("InterpretActivationDatabaseEvidence",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        bool Verify(int? id,bool absent,bool files) => (bool)method.Invoke(null,[id,absent,files])!;
+        void Reject(int? id,bool absent,bool files,string name)
+        {
+            try { _=Verify(id,absent,files); }
+            catch(System.Reflection.TargetInvocationException ex) when(ex.InnerException is IOException)
+            { Check(true,name);return; }
+            throw new InvalidOperationException(name);
+        }
+        Check(Verify(7,false,true),"Activation accepts verified existing database without requiring creation privilege");
+        Check(!Verify(null,true,false),"Activation reports genuinely proven absent database");
+        Reject(null,false,false,"Activation rejects invisible/unproven absence");
+        Reject(null,true,true,"Activation rejects inconsistent catalog/file evidence");
+        Reject(7,true,false,"Activation rejects existing database without file inventory");
+        Reject(0,true,true,"Activation rejects invalid database identity");
+    }
+
     public static async Task RunAsync(string testRoot)
     {
         FullDeploySourceCredential();
+        ActivationDatabaseEvidence();
         var attempts = new List<bool>();
         var messages = new List<string>();
         var p = Profile();

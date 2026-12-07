@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using GenericWeb.DeploymentManager.Models;
 
@@ -10,6 +11,7 @@ public sealed class IisPortSafety(CommandRunner runner)
 {
     public sealed record Result(bool BlocksDeployment,bool Conflict,bool Potential,string Detail);
     public sealed record Binding(string Site,string State,string Protocol,string Ip,int Port,string Host);
+    private static readonly ConditionalWeakTable<CommandRunner, UrlReservationInventory> Reservations = new();
 
     public static Binding[] ParseBindings(IEnumerable<IisSiteInfo> sites) =>
         ParseBindingRows(sites.Select(site => (site.Name, site.State, site.Bindings)));
@@ -53,25 +55,31 @@ public sealed class IisPortSafety(CommandRunner runner)
         if(tcpListening&&activeKnown&&!own)warnings.Add("TCP listener is consistent with IIS but exact service ownership has not been proven");
         return new(false,false,warnings.Count>0,$"HTTP port {port}: "+(own?"selected site's existing binding":"no definite conflicting binding")+(warnings.Count>0?"; "+string.Join("; ",warnings):"."));
     }
-    public async Task<Result> InspectAsync(DeploymentProfile profile,CancellationToken ct=default)
+    public async Task<Result> InspectAsync(DeploymentProfile profile,CancellationToken ct=default,
+        bool allowCachedReservations=false)
     {
         if(profile.TargetMode!="Local Server")return new(true,false,true,"Remote port ownership is not verified by local inventory.");
         var appcmd=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","inetsrv","appcmd.exe");
         if(!File.Exists(appcmd))return new(true,false,true,"IIS management tools not installed; port ownership unknown.");
-        async Task<string> Read(string executable,string args)
-        {
-            var result=executable==appcmd
-                ? await runner.RunIisInventoryAsync(appcmd,args,ct,TimeSpan.FromSeconds(15))
-                : await runner.RunAsync(executable,args,ct:ct,timeout:TimeSpan.FromSeconds(15));
-            if(result.ExitCode!=0||!string.IsNullOrWhiteSpace(result.Error)||result.Output.Contains("[... earlier process output omitted",StringComparison.Ordinal))
-                throw new IOException("Read-only inventory failed: "+args);
-            return result.Output;
-        }
-        // Binding conflict checks need only site names, states and bindings.
-        // Pool/path ownership remains independently checked by the deploy engine.
-        var bindings = IisInventoryParser.ParseSiteBindings(await Read(appcmd, "list site /xml"));
-        var reserved=await Read("netsh.exe","http show urlacl");
-        var hasReservation=Regex.IsMatch(reserved,$@"https?://[^\s/]+:{profile.HttpPort}/",RegexOptions.IgnoreCase);
+        var result=await runner.RunIisInventoryAsync(appcmd,"list site /xml",ct,TimeSpan.FromSeconds(15));
+        if(result.ExitCode!=0||!string.IsNullOrWhiteSpace(result.Error)||result.Output.Contains("[... earlier process output omitted",StringComparison.Ordinal))
+            throw new IOException("Read-only inventory failed: list site /xml");
+        return await InspectBindingsAsync(profile,IisInventoryParser.ParseSiteBindings(result.Output),ct,allowCachedReservations);
+    }
+
+    // Only an already-read, complete current site inventory may be supplied by
+    // the initial-target planner. TCP listeners are always observed anew.
+    internal async Task<Result> InspectBindingsAsync(DeploymentProfile profile,Binding[] bindings,CancellationToken ct,
+        bool allowCachedReservations=false)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(profile.TargetMode!="Local Server")return new(true,false,true,"Remote port ownership is not verified by local inventory.");
+        var reservation=await Reservations.GetValue(runner,_=>new UrlReservationInventory())
+            .ReadAsync(runner.RunUrlAclInventoryAsync,allowCachedReservations,ct);
+        runner.Report(reservation.Reused
+            ? "[IIS][URLACL] Recent complete reservation inventory reused for preliminary check."
+            : "[IIS][URLACL] Fresh complete reservation inventory checked.");
+        var hasReservation=Regex.IsMatch(reservation.Output,$@"https?://[^\s/]+:{profile.HttpPort}/",RegexOptions.IgnoreCase);
         var ip=IisEndpoint.BindingIp(profile);
         var listening=IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x=>x.Port==profile.HttpPort &&
             (ip=="*" || x.Address.Equals(IPAddress.Any) || x.Address.Equals(IPAddress.IPv6Any) || x.Address.Equals(IPAddress.Parse(ip.Trim('[',']')))));
@@ -82,8 +90,10 @@ public sealed class IisPortSafety(CommandRunner runner)
             // confirmed conflict into an available port.
             try
             {
-                var net=await Read("netstat.exe","-ano -p tcp");
-                var pids=net.Split('\n').Select(l=>Regex.Match(l,$@"^\s*TCP\s+\S+:{profile.HttpPort}\s+\S+:0\s+LISTENING\s+(\d+)\s*$",RegexOptions.IgnoreCase))
+                var result=await runner.RunAsync("netstat.exe","-ano -p tcp",ct:ct,timeout:TimeSpan.FromSeconds(15));
+                if(result.ExitCode!=0||!string.IsNullOrWhiteSpace(result.Error)||result.Output.Contains("[... earlier process output omitted",StringComparison.Ordinal))
+                    throw new IOException("Read-only inventory failed: netstat");
+                var pids=result.Output.Split('\n').Select(l=>Regex.Match(l,$@"^\s*TCP\s+\S+:{profile.HttpPort}\s+\S+:0\s+LISTENING\s+(\d+)\s*$",RegexOptions.IgnoreCase))
                     .Where(m=>m.Success).Select(m=>m.Groups[1].Value).Distinct().ToArray();
                 if(pids.Length>0)decision=decision with{Detail=decision.Detail+" Listener PID(s): "+string.Join(", ",pids)};
             }

@@ -175,11 +175,11 @@ public sealed partial class WizardForm
             portEvidence = null;
             var profile = _profile.SnapshotForHealth();
             UpdateStatusCard(status, "IIS / HTTP port " + profile.HttpPort, "Checking selected binding...", false);
-            portTask = CheckPortCoreAsync(profile, request);
+            portTask = CheckPortCoreAsync(profile, request, refresh);
             return portTask;
         }
 
-        async Task CheckPortCoreAsync(DeploymentProfile profile, CancellationTokenSource request)
+        async Task CheckPortCoreAsync(DeploymentProfile profile, CancellationTokenSource request, bool refresh)
         {
             bool Current() => ReferenceEquals(request, portRequest) && !request.IsCancellationRequested &&
                 !_ownedResourcesReleased && !view.IsDisposed && !view.Disposing && _pageIndex == 3 && portKey == CurrentPortKey();
@@ -188,7 +188,7 @@ public sealed partial class WizardForm
                 // Debounce keystrokes in host/IP/name fields; only the latest
                 // complete selection needs a new external read.
                 await Task.Delay(250, request.Token);
-                var evidence = await Task.Run(() => new IisPortSafety(_runner).InspectAsync(profile, request.Token), request.Token);
+                var evidence = await Task.Run(() => new IisPortSafety(_runner).InspectAsync(profile, request.Token, allowCachedReservations: !refresh), request.Token);
                 if (!Current()) return;
                 portEvidence = evidence;
                 RenderPort();

@@ -61,7 +61,7 @@ public sealed partial class DeploymentService
 
     // Read-only planning for source-based first installation; the explicit classic
     // empty-target action remains available to pre-provision an identity.
-    internal async Task<InitialIisTargetPlan> PlanInitialIisTargetAsync(DeploymentProfile profile,CancellationToken ct=default,bool prepareClassicOnly=false)
+    internal async Task<InitialIisTargetPlan> PlanInitialIisTargetAsync(DeploymentProfile profile,CancellationToken ct=default,bool prepareClassicOnly=false,bool allowCachedReservations=false)
     {
         if(profile.BuildMode!="Full IIS Deploy"||profile.TargetMode!="Local Server"||
             !new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost)||profile.UseDefaultIisWebsite||
@@ -116,7 +116,7 @@ public sealed partial class DeploymentService
             if(DeploymentPathSafety.Contains(target,other)||DeploymentPathSafety.Contains(other,target))
                 throw new IOException("New target overlaps existing IIS virtual directory: "+name);
         }
-        var port=await new IisPortSafety(_runner).InspectAsync(profile,ct);
+        var port=await new IisPortSafety(_runner).InspectBindingsAsync(profile,IisPortSafety.ParseBindings(sites),ct,allowCachedReservations);
         if(port.BlocksDeployment||port.Potential||IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x=>x.Port==profile.HttpPort))
             throw new IOException("Initial IIS port ownership is not unambiguously free: "+port.Detail);
         var features=await CheckInitialRuntimeFeaturesAsync(runtime,ct);
@@ -140,12 +140,12 @@ public sealed partial class DeploymentService
         _iisAttempt.Observe("INITIAL_TARGET_AUTHORIZED: "+current.Site+" / "+current.Pool+" / "+current.Root+" / "+current.Port);
     }
 
-    private async Task RequireAuthorizedAbsentTargetAsync(DeploymentProfile profile,CancellationToken ct)
+    private async Task RequireAuthorizedAbsentTargetAsync(DeploymentProfile profile,CancellationToken ct,bool allowCachedReservations=false)
     {
         if(_authorizedInitialTarget is not { } approved||_iisAttempt is not {IsDisposed:false,Resolved:false,MutationStarted:false})
             throw new IOException("Initial target is absent; operator confirmation and exclusive first-install lease are required.");
         _iisAttempt.AssertOwnership();
-        if(await PlanInitialIisTargetAsync(profile,ct)!=approved)
+        if(await PlanInitialIisTargetAsync(profile,ct,allowCachedReservations:allowCachedReservations)!=approved)
             throw new IOException("Confirmed first-install target changed.");
     }
 
@@ -173,7 +173,9 @@ public sealed partial class DeploymentService
 
     private async Task ProvisionInitialTargetAsync(DeploymentProfile profile,string staging,bool browser,CancellationToken ct)
     {
-        await RequireAuthorizedAbsentTargetAsync(profile,ct);
+        // The activation preflight already checked this plan. Creation below
+        // still re-reads reservations under the port lease immediately before mutation.
+        await RequireAuthorizedAbsentTargetAsync(profile,ct,allowCachedReservations:true);
         RequireInitialStaging(staging,ct);
         var plan=_authorizedInitialTarget!;
         if(browser!=(plan.Strategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild))

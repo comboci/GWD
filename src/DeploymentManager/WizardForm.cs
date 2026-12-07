@@ -2244,8 +2244,6 @@ public sealed partial class WizardForm : Form
         if (profile.TargetMode != "Local Server") throw new IOException("Remote IIS target verification is not supported.");
         DeploymentService.RequireFullIisHostingPath(profile);
         IisEndpoint.Validate(profile);
-        var port = await new IisPortSafety(_runner).InspectAsync(profile, ct);
-        if (port.BlocksDeployment) throw new IOException(port.Detail);
         var present = await _deployment.GetSitePhysicalPathAsync(profile, ct);
         var browser = strategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild;
         var classic = strategy is TechnologyBuildStrategy.ClassicMsBuild or TechnologyBuildStrategy.ClassicWebSiteCompiler;
@@ -2254,10 +2252,12 @@ public sealed partial class WizardForm : Form
         {
             if (!allowInitialPlan || profile.BuildMode != "Full IIS Deploy")
                 throw new IOException("IIS site is not present. Open Project / Project IIS Target Settings to select an existing site or explicitly plan a new target for Full IIS Deploy.");
-            _ = await _deployment.PlanInitialIisTargetAsync(profile, ct);
+            _ = await _deployment.PlanInitialIisTargetAsync(profile, ct, allowCachedReservations: true);
             return false;
         }
         if (profile.IisSiteSelection == "New") throw new IOException("New site name is already in use.");
+        var port = await new IisPortSafety(_runner).InspectAsync(profile, ct, allowCachedReservations: true);
+        if (port.BlocksDeployment) throw new IOException(port.Detail);
         await _deployment.ValidateExistingIisTargetReadOnlyAsync(profile, present, ct);
         if (browser) await _deployment.RequireBrowserPoolAsync(profile, ct);
         else if (classic) await _deployment.RequireClassicPoolAsync(profile, ct);
@@ -2469,7 +2469,7 @@ public sealed partial class WizardForm : Form
             var snapshot=_profile.SnapshotForHealth();
             if(await Task.Run(()=>_deployment.GetSitePhysicalPathAsync(snapshot)) is null)
             {
-                initialTarget=await Task.Run(()=>_deployment.PlanInitialIisTargetAsync(snapshot));
+                initialTarget=await Task.Run(()=>_deployment.PlanInitialIisTargetAsync(snapshot,allowCachedReservations:true));
                 // The explicit Full Deploy action authorizes this selected
                 // dedicated target. The read-only plan proves it is free;
                 // authorization is revalidated under the exclusive lease and
@@ -2573,7 +2573,8 @@ public sealed partial class WizardForm : Form
                 iisAttempt = await Task.Run(() => _deployment.BeginIisAttempt(_profile, historyAttempt?.AttemptId, allowFullRedeployRecovery: true));
                 if(initialTarget is not null)
                     await Task.Run(()=>_deployment.AuthorizeInitialIisProvisionAsync(_profile,initialTarget,ct));
-                await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct, requireExistingTarget: requireExistingIisTarget));
+                await Task.Run(() => _deployment.ValidateIisPreflightAsync(_profile, ct, requireExistingTarget: requireExistingIisTarget,
+                    allowCachedReservations: initialTarget is not null));
                 if (_deployment.IsFullRedeployRecovery)
                 {
                     UpdateDashboard();
@@ -2617,8 +2618,8 @@ public sealed partial class WizardForm : Form
                 if (IndependentSqlWorkflow)
                 {
                     SetDeploymentWork("Existing database activation check");
-                    var placement = await Task.Run(() => _sql.InspectDatabasePlacementAsync(_profile, ct), ct);
-                    if (!placement.Exists) throw new IOException("Selected SQL database is missing. Create it explicitly in project database settings or with SQL Server Utility; build output was produced, no hosted files were changed.");
+                    var databaseExists = await Task.Run(() => _sql.VerifyExistingDatabaseForActivationAsync(_profile, ct), ct);
+                    if (!databaseExists) throw new IOException("Selected SQL database is missing. Create it explicitly in project database settings or with SQL Server Utility; build output was produced, no hosted files were changed.");
                 }
                 SetDeploymentWork("Activation / staging validation");
                 AppendLog("Activating selected hosted site folder...");

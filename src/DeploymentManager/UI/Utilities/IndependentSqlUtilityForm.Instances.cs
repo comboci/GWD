@@ -77,7 +77,7 @@ internal sealed partial class IndependentSqlUtilityForm
                 _sqlServices.Rows[index].Tag = row;
             }
             _sqlServices.ClearSelection();
-            _serviceSummary.Text = $"{rows.Count} SQL service registrations. Select a row explicitly. Running SCM state is not proof of SQL authentication.";
+            _serviceSummary.Text = $"{rows.Length} SQL service registrations. Select a row explicitly. Running SCM state is not proof of SQL authentication.";
             SetStatus("Local SQL service inventory refreshed.", GwdUi.Feedback.Success);
         });
     }

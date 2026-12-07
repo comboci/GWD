@@ -500,8 +500,11 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
         input.Position = 0;
         var sourceHash = await SHA256.HashDataAsync(input, CancellationToken.None);
         await using var readback = new FileStream(to, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, true);
-        if (readback.Length != input.Length ||
-            !CryptographicOperations.FixedTimeEquals(sourceHash, await SHA256.HashDataAsync(readback, CancellationToken.None)))
+        if (readback.Length != input.Length)
+            throw new IOException("Copied data/log file verification failed: " + to);
+        // Complete the asynchronous hash before converting arrays to spans.
+        var copiedHash = await SHA256.HashDataAsync(readback, CancellationToken.None);
+        if (!CryptographicOperations.FixedTimeEquals(sourceHash, copiedHash))
             throw new IOException("Copied data/log file verification failed: " + to);
     }
 

@@ -140,7 +140,7 @@ internal sealed class IndependentLogUtilityForm : Form
         ShowSelection();
     }
 
-    private bool Closed => IsDisposed || Disposing;
+    private bool ClosingOrDisposed => IsDisposed || Disposing;
     private string SelectedPath() => (_sessions.SelectedItem as Choice)?.Path ?? _activePath();
 
     private void LoadSessions()
@@ -168,7 +168,7 @@ internal sealed class IndependentLogUtilityForm : Form
 
     private void Reset()
     {
-        if (Closed) return;
+        if (ClosingOrDisposed) return;
         _generation++; _offset = 0; _path = ""; _initial = true; _exportMessage = null;
         _preview.Reset();
         Render();
@@ -177,7 +177,7 @@ internal sealed class IndependentLogUtilityForm : Form
 
     private async Task ReadAsync(bool manual = false)
     {
-        if (Closed || !manual && !_live.Checked) return;
+        if (ClosingOrDisposed || !manual && !_live.Checked) return;
         if (_reading)
         {
             _readRequested = true;
@@ -197,7 +197,7 @@ internal sealed class IndependentLogUtilityForm : Form
         try
         {
             var batch = await Task.Run(() => LogPreviewReader.ReadBatch(selected, offset, initial));
-            if (Closed || generation != _generation || !string.Equals(selected, SelectedPath(), StringComparison.OrdinalIgnoreCase)) return;
+            if (ClosingOrDisposed || generation != _generation || !string.Equals(selected, SelectedPath(), StringComparison.OrdinalIgnoreCase)) return;
             if (batch.Reset) _preview.Reset(batch.OlderBytesHidden);
             _offset = batch.NextOffset;
             _initial = !batch.Exists;
@@ -207,14 +207,14 @@ internal sealed class IndependentLogUtilityForm : Form
         }
         catch (Exception ex)
         {
-            if (!Closed && generation == _generation) _status.Text = SecretRedactor.Redact(ex.Message);
+            if (!ClosingOrDisposed && generation == _generation) _status.Text = SecretRedactor.Redact(ex.Message);
         }
         finally
         {
             _reading = false;
             var requested = _readRequested; var requestedManual = _manualRequested;
             _readRequested = _manualRequested = false;
-            if (requested && !Closed && (requestedManual || _live.Checked)) _ = ReadAsync(requestedManual);
+            if (requested && !ClosingOrDisposed && (requestedManual || _live.Checked)) _ = ReadAsync(requestedManual);
         }
     }
 
@@ -231,7 +231,7 @@ internal sealed class IndependentLogUtilityForm : Form
 
     private void Render()
     {
-        if (Closed) return;
+        if (ClosingOrDisposed) return;
         var oldId = SelectedId();
         _visible = _preview.Filter(_filter.SelectedItem as string ?? "All", _search.Text, _filterText.Checked);
         _rendering = true;
@@ -251,7 +251,7 @@ internal sealed class IndependentLogUtilityForm : Form
 
     private void ShowSelection()
     {
-        if (Closed) return;
+        if (ClosingOrDisposed) return;
         var index = _view.CurrentCell?.RowIndex ?? -1;
         var line = index >= 0 && index < _visible.Length ? _visible[index] : null;
         _detail.Text = line?.Text ?? "";
@@ -293,7 +293,7 @@ internal sealed class IndependentLogUtilityForm : Form
 
     private void UpdateStatus()
     {
-        if (Closed) return;
+        if (ClosingOrDisposed) return;
         _status.Text = (_path.Length == 0 ? "No session" : Path.GetFileName(_path)) +
             (_live.Checked ? " • Live" : " • Paused") + $" • {_visible.Length:N0} shown • {_preview.BookmarkCount} bookmarks" +
             (_preview.OlderLinesHidden ? " • Earlier preview omitted" : "") +
@@ -302,7 +302,7 @@ internal sealed class IndependentLogUtilityForm : Form
 
     private async Task ExportAsync()
     {
-        if (_exporting || Closed) return;
+        if (_exporting || ClosingOrDisposed) return;
         var path = SelectedPath();
         using var picker = new SaveFileDialog { Filter = "Log files (*.log)|*.log|Text (*.txt)|*.txt",
             FileName = Path.GetFileNameWithoutExtension(path) + "-export.log", OverwritePrompt = false };
@@ -322,15 +322,15 @@ internal sealed class IndependentLogUtilityForm : Form
             // New output only; no replacement even if another process creates
             // the destination between the Save dialog and final publication.
             await Task.Run(() => LogPreviewReader.CopySnapshotAsync(source, target, request.Token, overwrite: false), request.Token);
-            if (!Closed) _exportMessage = "Complete original log snapshot exported.";
+            if (!ClosingOrDisposed) _exportMessage = "Complete original log snapshot exported.";
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
-        { if (!Closed) _exportMessage = "Export cancelled."; }
-        catch (Exception ex) { if (!Closed) _exportMessage = SecretRedactor.Redact(ex.Message); }
+        { if (!ClosingOrDisposed) _exportMessage = "Export cancelled."; }
+        catch (Exception ex) { if (!ClosingOrDisposed) _exportMessage = SecretRedactor.Redact(ex.Message); }
         finally
         {
             _exporting = false; _exportRequest = null;
-            if (!Closed) { _export.Enabled = true; ShowSelection(); UpdateStatus(); }
+            if (!ClosingOrDisposed) { _export.Enabled = true; ShowSelection(); UpdateStatus(); }
         }
     }
 }

@@ -113,20 +113,21 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         WireLifecycleCommands();
         _tree.BeforeExpand += async (_, e) =>
         {
-            if (e.Node.Tag is SqlUtilityDatabase db && e.Node.Nodes.Count == 1 && e.Node.Nodes[0].Tag is null && e.Node.Nodes[0].Text == "Expand to inspect")
+            if (e.Node is not { } node) return;
+            if (node.Tag is SqlUtilityDatabase db && node.Nodes.Count == 1 && node.Nodes[0].Tag is null && node.Nodes[0].Text == "Expand to inspect")
             {
                 e.Cancel = true;
-                if (!Busy && db.Accessible) { SelectDatabase(db.Name); await InspectAsync(e.Node); }
+                if (!Busy && db.Accessible) { SelectDatabase(db.Name); await InspectAsync(node); }
             }
         };
         _tree.AfterSelect += (_, e) =>
         {
-            if (e.Node.Tag is SqlUtilityDatabase db)
+            if (e.Node?.Tag is SqlUtilityDatabase db)
             {
                 if (db.Accessible) SelectDatabase(db.Name);
                 else _database.SelectedIndex = -1;
             }
-            else if (e.Node.Tag is ObjectTarget target) SelectDatabase(target.Database);
+            else if (e.Node?.Tag is ObjectTarget target) SelectDatabase(target.Database);
             RefreshState();
         };
         _databases.CellDoubleClick += async (_, e) =>

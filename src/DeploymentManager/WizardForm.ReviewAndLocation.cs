@@ -13,6 +13,16 @@ namespace GenericWeb.DeploymentManager;
 
 public sealed partial class WizardForm
 {
+    // Keep the historical folder-name normalization for the suggested custom root.
+    private static string SafeApplicationFolderName(string value)
+    {
+        var name = string.IsNullOrWhiteSpace(value) ? "WebApplication" : value.Trim();
+        foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '-');
+        name = name.Trim().TrimEnd('.', ' ');
+        // A dot-only or empty name must never resolve to the default web root.
+        return string.IsNullOrWhiteSpace(name) ? "WebApplication" : name;
+    }
+
     private void BuildDeploymentLocationPage()
     {
         _pageTitle.Text = "Deployment location";

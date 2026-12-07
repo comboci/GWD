@@ -1,6 +1,6 @@
 {
-  "version": "379.0.0",
+  "version": "380.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-REC-07 pin verified SQL catalog identity through Restore Existing and Move postconditions; NOT_RUN."
+  "commitNote": "GWD-V380-BUILD-RECOVERY: fix four V379 compiler errors and three warnings; Windows Build/Publish NOT_RUN."
 }

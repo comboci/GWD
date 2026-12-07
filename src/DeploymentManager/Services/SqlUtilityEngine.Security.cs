@@ -282,7 +282,9 @@ FROM sys.database_principals ORDER BY name;
                 throw new IOException("Fresh database authentication did not match the newly mapped user.");
             await VerifyMappedUserAsync(spec, approved, user, CancellationToken.None);
         }
-        if (!names.SequenceEqual(await OnlineUserCatalogsAsync(master, CancellationToken.None)))
+        // Materialize the final catalog before the span-based comparison.
+        var finalNames = await OnlineUserCatalogsAsync(master, CancellationToken.None);
+        if (!names.SequenceEqual(finalNames))
             throw new IOException("Online database inventory changed during access verification.");
     }
 

@@ -18,7 +18,8 @@ public sealed partial class DeploymentService
         if (_configuredPublishFolder is null || !PathsEqual(_configuredPublishFolder, publishFolder))
             throw new IOException("Runtime policy cannot be selected for an unconfigured release.");
         // A legacy recovery has an existing acceptance contract. Journal-bound direct retries can resolve on disk.
-        return _advancedHealthCheckForAttempt || _initialStartupHealthRequired || (_iisAttempt!.RequiresFullRedeploy && _minimalTransfer is null);
+        return _advancedHealthCheckForAttempt || _initialStartupHealthRequired || _sqliteStartupAuthorizationIssued ||
+            (_iisAttempt!.RequiresFullRedeploy && _minimalTransfer is null);
     }
 
     public async Task<HealthCheckResult?> CompleteDeploymentRuntimeAsync(DeploymentProfile profile, string target,

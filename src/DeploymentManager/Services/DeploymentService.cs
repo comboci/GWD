@@ -226,6 +226,16 @@ public sealed partial class DeploymentService
         // A missing site is checked by the full initial-target plan below;
         // do not run a separate duplicate port inventory for that branch.
         var present=await GetSitePhysicalPathAsync(profile,ct);
+        var sqliteStartup=SqliteStartupInitialization.ReadRelativeFile(SqliteStartupInitialization.SourceFolder(profile),profile);
+        if(sqliteStartup is not null)
+        {
+            var file=DatabaseContract.RequireLocalFile(profile);
+            SqliteStartupInitialization.ValidatePlacement(profile,file,sqliteStartup);
+            SqliteStartupInitialization.RequireHealthPath(profile,
+                SqliteStartupInitialization.ReadHealthPath(SqliteStartupInitialization.SourceFolder(profile),profile));
+            if(!File.Exists(file)&&present is not null&&_initialProvisionPending is null)
+                throw new IOException("The declared SQLite database is missing for an existing IIS target. Use explicit application recovery; no IIS changes were made.");
+        }
         if(present is null)
         {
             if (_emptyInitialRecovery || _failedInitialStartupRecovery is not null || _initialStartupHealthRequired)
@@ -4202,7 +4212,8 @@ public sealed partial class DeploymentService
                 if (last.Ok) return last;
                 if (protocolMismatch)
                     return last with { Detail = "HTTP-only deployment: the application or IIS requires HTTPS. No certificate, binding, or environment change was made. " + last.Detail };
-                if (classification == "HEALTH_ENDPOINT_NOT_FOUND" && path != "/" && _iisAttempt is not { RequiresFullRedeploy: true })
+                if (classification == "HEALTH_ENDPOINT_NOT_FOUND" && path != "/" && !_sqliteStartupAuthorizationIssued &&
+                    _iisAttempt is not { RequiresFullRedeploy: true })
                 {
                     try
                     {

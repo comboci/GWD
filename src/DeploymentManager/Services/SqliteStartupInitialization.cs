@@ -16,7 +16,12 @@ internal static class SqliteStartupInitialization
     internal static string SourceFolder(DeploymentProfile profile) =>
         profile.BuildMode == "Prepared IIS Publish" ? profile.ReadyPublishFolder : profile.SourceFolder;
 
-    internal static string? ReadRelativeFile(string folder, DeploymentProfile profile)
+    private sealed record Declaration(string RelativeFile,string? HealthPath);
+
+    internal static string? ReadRelativeFile(string folder,DeploymentProfile profile) => Read(folder,profile)?.RelativeFile;
+    internal static string? ReadHealthPath(string folder,DeploymentProfile profile) => Read(folder,profile)?.HealthPath;
+
+    private static Declaration? Read(string folder, DeploymentProfile profile)
     {
         if (profile.DatabaseMode != DatabaseContract.Local || profile.DatabaseProvider != "SQLite" ||
             string.IsNullOrWhiteSpace(folder)) return null;
@@ -40,7 +45,38 @@ internal static class SqliteStartupInitialization
         var file = relative.GetString()!.Replace('\\', '/');
         if (file.Split('/').Any(s => s is "" or "." or "..") || file.IndexOfAny([':', '*', '?']) >= 0)
             throw new IOException("SQLite startup initialization requires a literal relative database file path.");
-        return file;
+        string? healthPath=null;
+        if(init.TryGetProperty("healthPath",out var health))
+        {
+            if(health.ValueKind!=JsonValueKind.String)throw new IOException("Invalid declared SQLite health path.");
+            healthPath=health.GetString()!;
+            if(!healthPath.StartsWith('/')||healthPath.StartsWith("//",StringComparison.Ordinal)||
+               healthPath.IndexOfAny(['\\','?','#','\r','\n'])>=0||
+               healthPath.Split('/').Any(s=>s is "." or ".."))
+                throw new IOException("SQLite startup health path must be a local absolute HTTP path.");
+        }
+        return new(file,healthPath);
+    }
+
+    internal static void RequireHealthPath(DeploymentProfile profile,string? expected)
+    {
+        if(expected is not null&&!string.Equals(profile.HealthPath,expected,StringComparison.Ordinal))
+            throw new IOException("Select the declared application Health path in IIS settings: "+expected);
+    }
+
+    internal static void VerifyConsumed(string file)
+    {
+        var marker=DeploymentPathSafety.Normalize(file+MarkerSuffix);
+        try
+        {
+            _=File.GetAttributes(marker);
+            throw new IOException("The application did not consume the one-time SQLite startup authorization.");
+        }
+        catch(FileNotFoundException){}
+        var claimed=DeploymentPathSafety.Normalize(marker+".claimed");
+        if(!SourceMetadata.OptionalFile(claimed)||
+           SourceMetadata.ReadText(claimed,1024)!=MarkerContents)
+            throw new IOException("The application did not retain the required SQLite initialization claim.");
     }
 
     // Require the declared database to be the exact child of the selected

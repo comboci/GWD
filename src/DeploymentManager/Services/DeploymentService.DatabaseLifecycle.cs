@@ -47,8 +47,12 @@ public sealed partial class DeploymentService
         {
             var declared=SqliteStartupInitialization.ReadRelativeFile(SqliteStartupInitialization.SourceFolder(profile),profile);
             var published=SqliteStartupInitialization.ReadRelativeFile(publishFolder,profile);
-            if(!string.Equals(declared,published,StringComparison.Ordinal))
+            var declaredHealth=SqliteStartupInitialization.ReadHealthPath(SqliteStartupInitialization.SourceFolder(profile),profile);
+            var publishedHealth=SqliteStartupInitialization.ReadHealthPath(publishFolder,profile);
+            if(!string.Equals(declared,published,StringComparison.Ordinal)||
+               !string.Equals(declaredHealth,publishedHealth,StringComparison.Ordinal))
                 throw new IOException("Published SQLite startup declaration differs from the selected application contract.");
+            SqliteStartupInitialization.RequireHealthPath(profile,publishedHealth);
             if(published is not null)
             {
                 var file=DatabaseContract.RequireLocalFile(profile);
@@ -62,7 +66,7 @@ public sealed partial class DeploymentService
                     await RequireRecoveryRootOutsideIisAsync(ProjectStorage.Data(profile),ct);
                     ct.ThrowIfCancellationRequested();
                     SqliteStartupInitialization.Authorize(profile,file,published,freshTarget:true);
-                    _initialStartupHealthRequired=true;
+                    _sqliteStartupAuthorizationIssued=true;
                     _iisAttempt!.Observe("SQLITE_STARTUP_ONCE_AUTHORIZED");
                     _runner.Report("[DATABASE] One-time SQLite startup authorization written; application must initialize under its own IIS identity and pass HTTP/database checks.");
                 }
@@ -81,6 +85,11 @@ public sealed partial class DeploymentService
             return;
         }
         var detail=await DatabaseLifecycle.VerifyAfterStartupAsync(profile,_sql,ct,_configuredPublishFolder);
+        if(_sqliteStartupAuthorizationIssued)
+        {
+            SqliteStartupInitialization.VerifyConsumed(profile.DatabaseFilePath);
+            _runner.Report("[DATABASE][POST-START] One-time SQLite authorization consumed and claim retained.");
+        }
         _runner.Report("[DATABASE][POST-START] "+detail);
     }
 }

@@ -1,6 +1,6 @@
 {
-  "version": "390.0.0",
+  "version": "391.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V390: optional generic one-time SQLite startup initialization declaration, exact persistent-root binding, explicit consent and verified new IIS target; no elevated application execution. Windows acceptance NOT_RUN."
+  "commitNote": "V391: harden declared SQLite first-install preflight and mandatory completion, require consumed authorization and declared health endpoint without root fallback. V390 generic contract retained. Windows acceptance NOT_RUN."
 }

@@ -19,6 +19,7 @@ public sealed partial class DeploymentService
     private FailedInitialStartupRecovery? _failedInitialStartupRecovery;
     private InitialIisTargetPlan? _failedInitialStartupPlan;
     private bool _initialStartupHealthRequired;
+    private bool _sqliteStartupAuthorizationIssued;
     private sealed record InitialStagingProof(string Attempt,string Path,Dictionary<string,string> Inventory);
     private InitialStagingProof? _initialStagingProof;
 
@@ -26,6 +27,7 @@ public sealed partial class DeploymentService
     {
         _emptyInitialRecovery=false;
         _failedInitialStartupRecovery=null;_failedInitialStartupPlan=null;_initialStartupHealthRequired=false;
+        _sqliteStartupAuthorizationIssued=false;
         _authorizedInitialTarget=null;_initialProvisionPending=null;
         _initialProvisionSiteId=null;_initialProvisionVerified=false;_initialAutostartVerified=false;_initialStagingProof=null;
     }

@@ -105,6 +105,14 @@ internal static class GenericPublishContractTests
         Check(File.ReadAllText(sqliteFile+".gwd-initialize")=="GWD-SQLITE-INITIALIZE-V1\n"&&!File.Exists(sqliteFile),
             "Fresh consent writes a marker only; no database or schema is fabricated");
         RejectAuthorization(true,"Existing marker cannot be overwritten or reissued");
+        var consumed=initType.GetMethod("VerifyConsumed",BindingFlags.Static|BindingFlags.NonPublic)!;
+        bool notConsumed=false;
+        try{consumed.Invoke(null,[sqliteFile]);}catch(TargetInvocationException ex) when(ex.InnerException is IOException){notConsumed=true;}
+        Check(notConsumed,"Successful completion requires consumed initialization authorization");
+        File.Move(sqliteFile+".gwd-initialize",sqliteFile+".gwd-initialize.claimed");
+        consumed.Invoke(null,[sqliteFile]);
+        Check(true,"Durable claimed authorization is recognized");
+        RejectAuthorization(true,"A claimed authorization is not an unused persistent root");
         Console.WriteLine("Generic publish contract fixtures passed; no actual compiled application or IIS mutation in these tests.");
     }
 }

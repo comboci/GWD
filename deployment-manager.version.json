@@ -1,6 +1,6 @@
 {
-  "version": "375.0.0",
+  "version": "376.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-REC-03 pin prepared app backup bytes and preserve live data during restore compensation; Windows acceptance NOT_RUN."
+  "commitNote": "GWD-REC-04 defer application backup retirement marker until first eligible mutation; Windows/IIS acceptance NOT_RUN."
 }

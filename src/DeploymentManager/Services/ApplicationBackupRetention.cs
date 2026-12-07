@@ -378,6 +378,26 @@ internal static class ApplicationBackupRetention
             throw new RetainedException("Retirement marker belongs to another job or backup; retained.");
     }
 
+    private static void ArmFirstRetirementMutation(string appRoot, string receiptPath, Job job, Manifest manifest, CancellationToken ct)
+    {
+        if (job.DeletionStarted)
+        {
+            RequireRetirementMarker(job, allowCreate: false);
+            return;
+        }
+
+        // The backup remains available during planning or while waiting for a
+        // lease. Establish the exact intact inventory again under all current
+        // gates, before making restore selection treat it as retired.
+        RequireRemainingInventory(appRoot, job, manifest, ct);
+        ThrowIfBuildRequested(appRoot, ct);
+        RequireRetirementMarker(job, allowCreate: true);
+        job.DeletionStarted = true;
+        job.Status = "Running";
+        job.Detail = "Retirement armed immediately before the first eligible mutation.";
+        Save(receiptPath, job);
+    }
+
     private static void RequireRemainingInventory(string appRoot, Job job, Manifest manifest, CancellationToken ct)
     {
         var expected = manifest.Inventory;
@@ -482,18 +502,17 @@ internal static class ApplicationBackupRetention
                     if (policy.Profile.KeepPreviousDeploymentForRollback)
                         throw new RetainedException("Keep Previous Deployment is enabled; rollback backup retained for explicit review.");
                     job.FreeBytesBefore ??= FreeBytes(job.Folder);
-                    if (!job.PayloadRemoved)
+                    if (job.PayloadRemoved && !job.DeletionStarted)
+                        throw new RetainedException("Retirement receipt has an inconsistent mutation state.");
+                    if (job.DeletionStarted)
                     {
-                        RequireRemainingInventory(appRoot, job, manifest, ct);
-                        ThrowIfBuildRequested(appRoot, ct);
-                        // Preserve an external retirement marker through interruption.
-                        // Restore selection must stop treating this snapshot as complete
-                        // before the durable deletion-started state is committed.
-                        RequireRetirementMarker(job, allowCreate: true);
-                        job.DeletionStarted = true;
+                        RequireRetirementMarker(job, allowCreate: false);
+                        if (!job.PayloadRemoved) RequireRemainingInventory(appRoot, job, manifest, ct);
                     }
-                    else RequireRetirementMarker(job, allowCreate: false);
-                    job.Status = "Running"; job.Detail = "Only proven published output is eligible; counters may be lower bounds after interruption.";
+                    job.Status = job.DeletionStarted ? "Running" : "Pending";
+                    job.Detail = job.DeletionStarted
+                        ? "Resuming a previously armed retirement; counters may be lower bounds after interruption."
+                        : "Eligibility observed; not retired until an eligible deletion is ready.";
                     Save(receiptPath, job);
                 }
 
@@ -518,7 +537,7 @@ internal static class ApplicationBackupRetention
                         if (job.DueUtc > DateTime.UtcNow || policy.Profile.KeepPreviousDeploymentForRollback)
                             throw new RetainedException("Current saved policy protects this application backup.");
                         ThrowIfBuildRequested(appRoot, ct);
-                        RequireRetirementMarker(job, allowCreate: false);
+                        if (job.DeletionStarted) RequireRetirementMarker(job, allowCreate: false);
                         var path = DeploymentPathSafety.RelativeFile(job.Folder, key[2..]);
                         FileAttributes attributes;
                         try { attributes = File.GetAttributes(path); }
@@ -528,6 +547,9 @@ internal static class ApplicationBackupRetention
                         if (key.StartsWith("D:", StringComparison.Ordinal))
                         {
                             if ((attributes & FileAttributes.Directory) == 0) throw new RetainedException("Backup entry type changed.");
+                            if (Directory.EnumerateFileSystemEntries(path).Any())
+                                throw new RetainedException("A backup directory still contains files; it was retained.");
+                            ArmFirstRetirementMutation(appRoot, receiptPath, job, manifest, ct);
                             Directory.Delete(path, false); job.DirectoriesDeleted++;
                         }
                         else
@@ -536,6 +558,7 @@ internal static class ApplicationBackupRetention
                             VerifyFile(appRoot, path, manifest.Inventory[key], ct);
                             ThrowIfBuildRequested(appRoot, ct);
                             var bytes = new FileInfo(path).Length;
+                            ArmFirstRetirementMutation(appRoot, receiptPath, job, manifest, ct);
                             File.Delete(path); job.FilesDeleted++; job.LogicalBytesDeleted += bytes;
                         }
                         Save(receiptPath, job);
@@ -554,6 +577,8 @@ internal static class ApplicationBackupRetention
                     if (manifest.CreatedUtc!.Value.AddDays(Math.Max(7, policy.Profile.ApplicationBackupRetentionDays)) > DateTime.UtcNow || policy.Profile.KeepPreviousDeploymentForRollback)
                         throw new RetainedException("Current saved policy protects the remaining backup evidence.");
                     ThrowIfBuildRequested(appRoot, ct);
+                    if (!job.DeletionStarted)
+                        throw new RetainedException("No eligible backup entry was deleted; retirement finalization is blocked.");
                     RequireRetirementMarker(job, allowCreate: false);
                     if (!job.PayloadRemoved)
                     {

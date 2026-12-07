@@ -1,6 +1,6 @@
 {
-  "version": "377.0.0",
+  "version": "378.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-REC-05 verify local physical IIS paths before application-backup and artifact cleanup; Windows/IIS NOT_RUN."
+  "commitNote": "GWD-REC-06 refresh IIS evidence for each leased artifact cleanup batch and finalization; NOT_RUN."
 }

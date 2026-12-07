@@ -374,13 +374,16 @@ public static class PostSuccessArtifactCleanup
                     job.Status = "Running"; job.Detail = ""; Save(receipt, job);
                 }
                 report("[CLEANUP] Running: " + job.Kind + " " + job.Folder);
-                // No recursive Delete. Only inventory entries are visited, and the
-                // build/deploy lease is yielded after every individual deletion.
+                // Only recorded entries are eligible. Once a lease is yielded,
+                // the old IIS inventory cannot authorize any more deletion.
+                // Keep a small batch to avoid one AppCmd launch per file; a
+                // foreground operation is still checked before every entry.
+                const int entriesPerLease = 16;
                 var ordered = job.Entries.Where(x => !x.Directory)
                     .Concat(job.Entries.Where(x => x.Directory).OrderByDescending(x => x.RelativePath.Length));
                 var checkpoint = Stopwatch.StartNew();
                 var changesSinceCheckpoint = 0;
-                foreach (var entry in ordered)
+                foreach (var batch in ordered.Chunk(entriesPerLease))
                 {
                     ct.ThrowIfCancellationRequested();
                     using (var lease = TryAcquireCleanupLease(appRoot))
@@ -388,30 +391,44 @@ public static class PostSuccessArtifactCleanup
                         if (lease is null) { job.Status = "Pending"; job.Detail = "Build/deploy lease active."; Save(receipt, job); return; }
                         if (!CleanupEnabled(appRoot, job)) throw new CleanupDeferredException();
                         CheckOwner(job); CheckRecovery(job);
-                        var path = DeploymentPathSafety.RelativeFile(job.Folder, entry.RelativePath);
-                        if (entry.Directory)
+                        await CheckIisUnusedAsync(appRoot, job, ct);
+                        foreach (var entry in batch)
                         {
-                            if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any())
-                            { Directory.Delete(path, false); job.DirectoriesDeleted++; }
-                        }
-                        else if (File.Exists(path))
-                        {
-                            var current = Describe(job.Folder, path, false);
-                            if (!SameFile(current, entry))
+                            ct.ThrowIfCancellationRequested();
+                            if (!CleanupEnabled(appRoot, job) || CleanupShouldYield(appRoot)) throw new CleanupDeferredException();
+                            CheckOwner(job); CheckRecovery(job);
+                            var path = DeploymentPathSafety.RelativeFile(job.Folder, entry.RelativePath);
+                            if (entry.Directory)
                             {
-                                if (job.Kind is "SourceSnapshot" or "PackageWork") continue;
-                                throw new CleanupRefusedException("Cleanup entry changed since approval.");
+                                if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any())
+                                {
+                                    ct.ThrowIfCancellationRequested();
+                                    if (CleanupShouldYield(appRoot)) throw new CleanupDeferredException();
+                                    Directory.Delete(path, false);
+                                    job.DirectoriesDeleted++;
+                                }
                             }
-                            File.Delete(path); job.FilesDeleted++; job.LogicalBytesDeleted += entry.Length;
-                        }
-                        // A durable checkpoint in bounded batches avoids writing a
-                        // large inventory after every file. After a process crash,
-                        // counters may be a lower bound; missing entries are safely skipped.
-                        if (++changesSinceCheckpoint >= 128 || checkpoint.Elapsed >= TimeSpan.FromSeconds(5))
-                        {
-                            Save(receipt, job);
-                            checkpoint.Restart();
-                            changesSinceCheckpoint = 0;
+                            else if (File.Exists(path))
+                            {
+                                var current = Describe(job.Folder, path, false);
+                                if (!SameFile(current, entry))
+                                {
+                                    if (job.Kind is "SourceSnapshot" or "PackageWork") continue;
+                                    throw new CleanupRefusedException("Cleanup entry changed since approval.");
+                                }
+                                ct.ThrowIfCancellationRequested();
+                                if (CleanupShouldYield(appRoot)) throw new CleanupDeferredException();
+                                File.Delete(path); job.FilesDeleted++; job.LogicalBytesDeleted += entry.Length;
+                            }
+                            // A durable checkpoint in bounded batches avoids writing a
+                            // large inventory after every file. After a process crash,
+                            // counters may be a lower bound; missing entries are safely skipped.
+                            if (++changesSinceCheckpoint >= 128 || checkpoint.Elapsed >= TimeSpan.FromSeconds(5))
+                            {
+                                Save(receipt, job);
+                                checkpoint.Restart();
+                                changesSinceCheckpoint = 0;
+                            }
                         }
                     }
                     await Task.Delay(15, ct); // cooperative low I/O duty cycle
@@ -421,6 +438,8 @@ public static class PostSuccessArtifactCleanup
                     if (lease is null) { job.Status = "Pending"; job.Detail = "Build/deploy lease active."; Save(receipt, job); return; }
                     if (!CleanupEnabled(appRoot, job)) throw new CleanupDeferredException();
                     CheckOwner(job); CheckRecovery(job);
+                    await CheckIisUnusedAsync(appRoot, job, ct);
+                    if (CleanupShouldYield(appRoot)) throw new CleanupDeferredException();
                     if (Directory.EnumerateFileSystemEntries(job.Folder).Any(x => Path.GetFileName(x) != Marker))
                         throw new CleanupRefusedException("Unrecorded or changed contents retained.");
                     File.Delete(Path.Combine(job.Folder, Marker));

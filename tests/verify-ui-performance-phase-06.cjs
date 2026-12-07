@@ -40,7 +40,7 @@ const checks=[
 ['engine never deletes or recreates IIS site',!engine.includes('delete site ')&&!engine.includes('add site ')&&!engine.includes('iisreset')&&!engine.includes('Restart-Service')],
 ['IIS STOP fail-closed',wait.includes('site != "Stopped" || pool != "Stopped"')&&wait.includes('throw new IOException')],
 ['no false HTTP claim on unchanged files',ordered(recovery,'if (!_filesChanged)','await RestoreOriginalIisStatesAsync(profile);','FILES_UNCHANGED / ORIGINAL_IIS_STATES_VERIFIED / HTTP_NOT_CHECKED')],
-['rollback health evidence before healthy',ordered(recovery,'FILES_RESTORED / IIS_UNHEALTHY','try { await RestoreOriginalIisStatesAsync(profile); }','var recoveredHealth = await HealthCheckAsync(profile, recoveryToken)','FILES_RESTORED / IIS_HEALTHY')],
+['rollback health evidence before healthy',ordered(recovery,'FILES_RESTORED / IIS_HTTP_NOT_VERIFIED','try { await RestoreOriginalIisStatesAsync(profile); }','var recoveredHealth = await HealthCheckAsync(profile, recoveryToken)','FILES_RESTORED / HTTP_HEALTH_PASS / RELEASE_IDENTITY_VERIFIED')],
 ['engine lease before build',ordered(deploy,'BeginIisAttempt','PublishAsync(_profile')&&deploy.includes('iisAttempt?.Dispose()')]
 ];
 for(const [name,ok] of checks){assert(ok,name);console.log('PASS: '+name);}

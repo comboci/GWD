@@ -1,6 +1,6 @@
 {
-  "version": "373.0.0",
+  "version": "374.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-REC-01 shared mutable-file protection during release rollback. Windows/IIS acceptance NOT_RUN."
+  "commitNote": "GWD-REC-02 shared rollback evidence for files, IIS, HTTP and release identity; Windows/IIS acceptance NOT_RUN."
 }

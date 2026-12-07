@@ -3593,14 +3593,8 @@ public sealed partial class DeploymentService
             }
             _activeDisplacedFolder = null;
             _activeDisplacedTarget = null;
-            await RestoreOriginalIisStatesAsync(profile);
-            if (_advancedHealthCheckForAttempt && _initialIisStates is { Site: "Started", Pool: "Started" })
-            {
-                var health = await HealthCheckAsync(profile, CancellationToken.None);
-                if (!health.Ok) throw new IOException("Previous payload restored but HTTP health failed: " + health.Detail);
-            }
-            _runner.Report("[ROLLBACK] Previous release restored from current-attempt displaced folder; failed payload retained: " + failed);
-            ResolveIisAttempt();
+            _runner.Report("[ROLLBACK] Files restored from the current-attempt displaced folder; failed payload retained: " + failed);
+            await CompleteRestoredReleaseAsync(profile, target, CancellationToken.None);
             return;
         }
         if (string.IsNullOrWhiteSpace(failedPublishFolder) && !hasSingleFolderBackup) return;
@@ -3733,37 +3727,7 @@ public sealed partial class DeploymentService
                     }
                 }
             }
-            _iisAttempt?.RecordRecovery("FILES_RESTORED / IIS_UNHEALTHY");
-            _runner.Report("[ROLLBACK] FILES_RESTORED / IIS_UNHEALTHY; files restored; IIS/HTTP verification pending.");
-            try { await RestoreOriginalIisStatesAsync(profile); }
-            catch (Exception ex) { throw new IOException("FILES_RESTORED / IIS_UNHEALTHY: file rollback succeeded; IIS recovery failed. " + ex.Message, ex); }
-            if ((!_advancedHealthCheckForAttempt && !IsFullRedeployRecovery) || _initialIisStates is not { Site: "Started", Pool: "Started" })
-            {
-                _iisAttempt?.RecordRecovery("FILES_RESTORED / ORIGINAL_IIS_STATES_VERIFIED / HTTP_NOT_CHECKED");
-                ResolveIisAttempt();
-                return;
-            }
-            // Restoring files and configuration does not establish that the prior
-            // release is actually responding over HTTP. Avoid a verified-success claim.
-            // Verify live service health after rollback, not just successful IIS commands.
-            var recoveredHealth = await HealthCheckAsync(profile, recoveryToken);
-            if (!recoveredHealth.Ok)
-                throw new IOException("FILES_RESTORED / IIS_UNHEALTHY: " + recoveredHealth.Detail);
-            var recoveredManifest = Path.Combine(target, "gwd-release-integrity.json");
-            if (File.Exists(recoveredManifest)||File.Exists(Path.Combine(target,BrowserReleaseManifest))||File.Exists(Path.Combine(target,ClassicReleaseManifest)))
-            {
-                var api = await VerifyRunningApiReleaseAsync(profile, target, recoveryToken);
-                if (!api.Ok) throw new IOException("Rollback API identity verification failed: " + api.Detail);
-                var frontend = await VerifyRunningFrontendReleaseAsync(profile, target, recoveryToken);
-                if (!frontend.Ok) throw new IOException("Rollback frontend identity verification failed: " + frontend.Detail);
-                _runner.Report("[ROLLBACK] Recovery VERIFIED: HTTP health and API/frontend release identity.");
-            }
-            else
-            {
-                _runner.Report("[ROLLBACK] Recovery HTTP health PASS; release identity NOT VERIFIED (legacy backup without manifest).");
-            }
-            _iisAttempt?.RecordRecovery("FILES_RESTORED / IIS_HEALTHY");
-            ResolveIisAttempt();
+            await CompleteRestoredReleaseAsync(profile, target, recoveryToken);
             return;
         }
         var appcmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "inetsrv", "appcmd.exe");
@@ -3880,15 +3844,7 @@ public sealed partial class DeploymentService
                         }
                         throw verificationEx;
                     }
-                    _iisAttempt?.RecordRecovery("FILES_RESTORED / IIS_UNHEALTHY");
-                    await RestoreOriginalIisStatesAsync(profile);
-                    if (_advancedHealthCheckForAttempt && _initialIisStates is { Site: "Started", Pool: "Started" })
-                    {
-                        var health = await HealthCheckAsync(profile, recoveryToken);
-                        if (!health.Ok) throw new IOException("FILES_RESTORED / IIS_UNHEALTHY: " + health.Detail);
-                    }
-                    else _iisAttempt?.RecordRecovery("FILES_RESTORED / ORIGINAL_IIS_STATES_VERIFIED / HTTP_NOT_CHECKED");
-                    ResolveIisAttempt();
+                    await CompleteRestoredReleaseAsync(profile, verifiedPreviousPath, recoveryToken);
                 }
                 else
                 {
@@ -3912,6 +3868,51 @@ public sealed partial class DeploymentService
         // IIS recovery does not prove that the caller-supplied folder is an owned,
         // disposable artifact. Retain it for inspection rather than deleting a tree.
         _runner.Report("[CLEANUP] Failed release retained for manual review: " + failedPublishFolder);
+    }
+
+    private async Task CompleteRestoredReleaseAsync(DeploymentProfile profile, string restoredRoot, CancellationToken recoveryToken)
+    {
+        // The filesystem swap, IIS state, HTTP response and release identity
+        // are separate observations. Keep the durable journal honest on each.
+        const string pending = "FILES_RESTORED / IIS_HTTP_NOT_VERIFIED";
+        _iisAttempt?.RecordRecovery(pending);
+        _runner.Report("[ROLLBACK] " + pending);
+        try { await RestoreOriginalIisStatesAsync(profile); }
+        catch (Exception ex) { throw new IOException("FILES_RESTORED / IIS_RECOVERY_FAILED: " + ex.Message, ex); }
+
+        if ((!_advancedHealthCheckForAttempt && !IsFullRedeployRecovery) ||
+            _initialIisStates is not { Site: "Started", Pool: "Started" })
+        {
+            const string skipped = "FILES_RESTORED / ORIGINAL_IIS_STATES_VERIFIED / HTTP_NOT_CHECKED";
+            _iisAttempt?.RecordRecovery(skipped);
+            _runner.Report("[ROLLBACK] " + skipped);
+            ResolveIisAttempt();
+            return;
+        }
+
+        var recoveredHealth = await HealthCheckAsync(profile, recoveryToken);
+        if (!recoveredHealth.Ok)
+        {
+            _iisAttempt?.RecordRecovery("FILES_RESTORED / HTTP_CHECK_FAILED");
+            throw new IOException("FILES_RESTORED / HTTP_CHECK_FAILED: " + recoveredHealth.Detail);
+        }
+        const string reachable = "FILES_RESTORED / HTTP_HEALTH_PASS / RELEASE_IDENTITY_NOT_VERIFIED";
+        _iisAttempt?.RecordRecovery(reachable);
+        if (ExistsRegularFile(Path.Combine(restoredRoot, "gwd-release-integrity.json")) ||
+            ExistsRegularFile(Path.Combine(restoredRoot, BrowserReleaseManifest)) ||
+            ExistsRegularFile(Path.Combine(restoredRoot, ClassicReleaseManifest)))
+        {
+            var api = await VerifyRunningApiReleaseAsync(profile, restoredRoot, recoveryToken);
+            if (!api.Ok) throw new IOException("Rollback API identity verification failed: " + api.Detail);
+            var frontend = await VerifyRunningFrontendReleaseAsync(profile, restoredRoot, recoveryToken);
+            if (!frontend.Ok) throw new IOException("Rollback frontend identity verification failed: " + frontend.Detail);
+            const string verified = "FILES_RESTORED / HTTP_HEALTH_PASS / RELEASE_IDENTITY_VERIFIED";
+            _iisAttempt?.RecordRecovery(verified);
+            _runner.Report("[ROLLBACK] " + verified);
+        }
+        else _runner.Report("[ROLLBACK] " + reachable + " (legacy release without manifest).");
+
+        ResolveIisAttempt();
     }
 
     public void MarkDeploymentSuccessful(string publishFolder)

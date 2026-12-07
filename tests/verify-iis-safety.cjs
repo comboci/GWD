@@ -18,7 +18,7 @@ check(!engine.includes('delete site ') && !engine.includes('add site '), 'deploy
 check(!engine.includes('iisreset') && !engine.includes('Restart-Service'), 'no IIS reset or service restart in deployment engine');
 const recovery = section(engine,'public async Task CleanupFailedDeploymentAsync','public void MarkDeploymentSuccessful');
 check(!recovery.includes('ConfigureIisAsync'), 'file rollback does not reconfigure bindings/site');
-check(ordered(recovery,'FILES_RESTORED / IIS_UNHEALTHY','try { await RestoreOriginalIisStatesAsync(profile); }','var recoveredHealth = await HealthCheckAsync(profile, recoveryToken)'), 'file result recorded before IIS recovery');
+check(ordered(recovery,'FILES_RESTORED / IIS_HTTP_NOT_VERIFIED','try { await RestoreOriginalIisStatesAsync(profile); }','var recoveredHealth = await HealthCheckAsync(profile, recoveryToken)'), 'file result recorded before IIS recovery');
 check(ordered(recovery,'if (!_filesChanged)','await RestoreOriginalIisStatesAsync(profile);','FILES_UNCHANGED / ORIGINAL_IIS_STATES_VERIFIED / HTTP_NOT_CHECKED'), 'failed partial STOP cannot trigger blind file restore');
 const wait = section(engine,'private async Task WaitForAppPoolStoppedAsync','private async Task DeleteDirectoryWithRetryAsync');
 check(wait.includes('site != "Stopped" || pool != "Stopped"') && wait.includes('throw new IOException'), 'unknown/non-stopped site or pool cannot authorize files');

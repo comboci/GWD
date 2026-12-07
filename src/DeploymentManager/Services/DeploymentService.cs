@@ -1227,7 +1227,8 @@ public sealed partial class DeploymentService
         var directCheckout = profile.BuildMode != "Prepared IIS Publish" && (snapshot || !protection.StableWorkspaceSync);
         if (directCheckout) _sourceInventoryPrefetch.Cancel();
         _runner.Report(directCheckout ? "[SOURCE] Direct build/publish uses the selected source and its generated caches." : "[PREPARE] Acquiring stable workspace lease...");
-        using var workspaceLease = directCheckout ? AcquireDirectCheckoutLease(profile) : AcquireWorkspaceLease(profile);
+        using var checkoutLease = directCheckout ? AcquireDirectCheckoutLease(profile) : null;
+        using var workspaceLease = directCheckout ? null : AcquireWorkspaceLease(profile);
         if (directCheckout)
         {
             var clone = JsonSerializer.Deserialize<DeploymentProfile>(JsonSerializer.Serialize(profile))
@@ -1610,23 +1611,69 @@ public sealed partial class DeploymentService
         return removed;
     }
 
-    private FileStream AcquireDirectCheckoutLease(DeploymentProfile profile)
+    private sealed class CheckoutLease(FileStream primary, FileStream? compatibility) : IDisposable
     {
-        var root = DeploymentPathSafety.Normalize(ResolveCanonicalSourceRoot(profile.SourceFolder, profile.ApiProjectPath));
+        internal string Name => primary.Name;
+        public void Dispose()
+        {
+            try { compatibility?.Dispose(); }
+            finally { primary.Dispose(); }
+        }
+    }
+
+    private static string CheckoutIdentityRoot(string selected)
+    {
+        // A repo marker is used only as a boundary, not parsed or executed.
+        // Plain source folders use the explicit source selection, never an
+        // inferred root that changes with the startup project or solution.
+        for (var directory = new DirectoryInfo(selected); directory is not null; directory = directory.Parent)
+        {
+            var marker = Path.Combine(directory.FullName, ".git");
+            if (Directory.Exists(marker) || File.Exists(marker))
+                return DeploymentPathSafety.Normalize(directory.FullName);
+        }
+        return selected;
+    }
+
+    private CheckoutLease AcquireDirectCheckoutLease(DeploymentProfile profile)
+    {
+        var selected = DeploymentPathSafety.Normalize(profile.SourceFolder);
+        if (!Directory.Exists(selected)) throw new DirectoryNotFoundException("Selected source folder does not exist.");
+        var root = CheckoutIdentityRoot(selected);
         var locks = Path.Combine(_appData.Root, "LocalBuildLocks");
         DeploymentPathSafety.RequireSeparate(root, locks);
         DeploymentPathSafety.Normalize(locks);
         Directory.CreateDirectory(locks);
-        var key = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root.ToUpperInvariant())));
-        var lease = new FileStream(Path.Combine(locks, key + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        static string Key(string folder) =>
+            Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(folder.ToUpperInvariant())));
+        var primaryPath = Path.Combine(locks, Key(root) + ".lock");
+        // Preserve the prior program's exact lock and markers during upgrades.
+        // Do not move or silently clear any historical recovery evidence.
+        var compatibilityRoot = DeploymentPathSafety.Normalize(ResolveCanonicalSourceRoot(selected,
+            string.IsNullOrWhiteSpace(profile.ApiProjectPath) ? null : profile.ApiProjectPath));
+        var compatibilityPath = Path.Combine(locks, Key(compatibilityRoot) + ".lock");
+        var primary = new FileStream(DeploymentPathSafety.Normalize(primaryPath), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        FileStream? compatibility = null;
         try
         {
-            var marker = DeploymentPathSafety.Normalize(lease.Name + ".compile-recovery");
-            if (ExistsPublishPath(marker))
-                throw new CompileRecoveryRequiredException("An earlier Compile Only run on this checkout requires review: " + marker);
-            return lease;
+            if (!PathsEqual(primaryPath, compatibilityPath))
+                compatibility = new FileStream(DeploymentPathSafety.Normalize(compatibilityPath), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            foreach (var lease in new[] { primary, compatibility })
+            {
+                if (lease is null) continue;
+                var compile = DeploymentPathSafety.Normalize(lease.Name + ".compile-recovery");
+                var publish = DeploymentPathSafety.Normalize(lease.Name + ".publish-recovery");
+                if (ExistsPublishPath(compile) || ExistsPublishPath(publish))
+                    throw new CompileRecoveryRequiredException("An earlier compile or publish on this checkout requires review: " + lease.Name);
+            }
+            return new CheckoutLease(primary, compatibility);
         }
-        catch { lease.Dispose(); throw; }
+        catch
+        {
+            try { compatibility?.Dispose(); }
+            finally { primary.Dispose(); }
+            throw;
+        }
     }
 
     private static FileStream? AcquireWorkspaceLease(DeploymentProfile profile, string? selectedRoot = null)

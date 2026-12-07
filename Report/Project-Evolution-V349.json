@@ -129,7 +129,7 @@
   ],
   "tasks": [
     {"id": "GWD-A01", "title": "تفکیک سطح دسترسی ساخت مستقل", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN", "notes": "V364 source candidate: ordinary launcher and standalone GUI/CLI token checks. Internal builds in explicitly elevated Deploy remain out of this boundary. Windows NOT_RUN; docs/V364-PRIVILEGE-BOUNDARY.md."},
-    {"id": "GWD-A02", "title": "هویت یکتای قفل ساخت", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN"},
+    {"id": "GWD-A02", "title": "هویت یکتای قفل ساخت", "status": "IMPLEMENTED_PENDING_VALIDATION", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN", "notes": "V365 stable checkout identity independent of entry, with prior lock and both recovery checks. Scope: same app-data root and same canonical checkout path. Windows NOT_RUN."},
     {"id": "GWD-A03", "title": "گزارش قابل اثبات لغو", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN"},
     {"id": "GWD-A04", "title": "زمینه انتخاب SDK", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN"},
     {"id": "GWD-A05", "title": "هزینه بازخوانی خروجی Publish", "status": "OPEN", "request": "V363-INDEPENDENT-SOURCE-AUDIT", "runtime": "NOT_RUN"},

@@ -31,8 +31,6 @@ public sealed partial class DeploymentService
         options = options with { Configuration = configuration, DependencyMode = mode };
         _sourceInventoryPrefetch.Cancel();
         using var lease = AcquireDirectCheckoutLease(profile);
-        if (ExistsPublishPath(lease.Name + ".publish-recovery"))
-            throw new CompileRecoveryRequiredException("An earlier Publish Only run on this checkout needs operator review.");
         var marker = DeploymentPathSafety.Normalize(lease.Name + ".compile-recovery");
         ct.ThrowIfCancellationRequested();
 

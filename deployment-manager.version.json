@@ -1,6 +1,6 @@
 {
-  "version": "364.0.0",
+  "version": "365.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-A01 standalone build privilege source candidate; Windows acceptance NOT_RUN."
+  "commitNote": "GWD-A02 stable checkout identity and recovery compatibility; Windows acceptance NOT_RUN."
 }

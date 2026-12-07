@@ -8,7 +8,7 @@ const section = (start,end) => {
     assert(a>=0 && b>a, start); return engine.slice(a,b);
 };
 const publish=section('private async Task<string> PublishCoreAsync', 'private static bool IsStaleStaticWebAssetFailure');
-const repair=section('private static bool IsStaleStaticWebAssetFailure','private FileStream AcquireDirectCheckoutLease');
+const repair=section('private static bool IsStaleStaticWebAssetFailure','private sealed class CheckoutLease');
 assert(publish.indexOf('if (profile.BuildMode == "Prepared IIS Publish")') < publish.indexOf('Static Web Assets cache preparation'));
 assert(publish.indexOf('Static Web Assets cache preparation') < publish.indexOf('dotnet publish attempt 1'));
 assert(publish.includes('if (profile.RequiresNode)') && publish.includes('RemoveStaleStaticWebAssetMetadata(profile, "Release", ct)'));

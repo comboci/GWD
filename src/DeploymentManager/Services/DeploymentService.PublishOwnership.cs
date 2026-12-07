@@ -59,10 +59,13 @@ public sealed partial class DeploymentService
             throw Recovery("An earlier Publish Only staging or previous directory exists. No paths were removed.");
         if (ExistsPublishPath(output) && !Directory.Exists(output))
             throw new IOException("The selected output is not a directory.");
-        using var sourceLease = AcquireDirectCheckoutLease(selected);
+        CheckoutLease AcquirePublishLease()
+        {
+            try { return AcquireDirectCheckoutLease(selected); }
+            catch (CompileRecoveryRequiredException ex) { throw Recovery(ex.Message, ex); }
+        }
+        using var sourceLease = AcquirePublishLease();
         var interruptionMarker = DeploymentPathSafety.Normalize(sourceLease.Name + ".publish-recovery");
-        if (ExistsPublishPath(interruptionMarker))
-            throw Recovery("The checkout has an unresolved earlier Publish Only run: " + interruptionMarker);
         var project = DeploymentPathSafety.Normalize(selected.ApiProjectPath);
         var prior = trace.Measure("Prior output verification", () =>
             Directory.Exists(output) ? VerifyPublishOwner(output, output, project, ct) : null);

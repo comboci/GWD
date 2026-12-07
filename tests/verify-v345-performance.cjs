@@ -14,7 +14,7 @@ const checks=[
  ['staging not deleted during activation',!d.includes('else Directory.Delete(stagingFolder, recursive: true);')],
  ['local invocation is not marked skipped',!local.includes('trace.AddSkipped("dotnet incremental build"')],
  ['defaults explicit and conservative',m.includes('CreateBackupBeforeDeployment { get; set; } = false')&&m.includes('KeepPreviousDeploymentForRollback { get; set; } = false')&&m.includes('TestArtifactRetentionDays { get; set; } = 2')&&m.includes('BackgroundCleanupAfterSuccess { get; set; } = true')],
- ['direct checkout is default for generic local ASP.NET Core (V346 supersedes V345 default)',publish.includes('!protection.StableWorkspaceSync')&&publish.includes('directCheckout ? AcquireDirectCheckoutLease(profile) : AcquireWorkspaceLease(profile)')],
+ ['direct checkout is default for generic local ASP.NET Core (V346 supersedes V345 default)',publish.includes('!protection.StableWorkspaceSync')&&publish.includes('directCheckout ? AcquireDirectCheckoutLease(profile) : null')&&publish.includes('directCheckout ? null : AcquireWorkspaceLease(profile)')],
  ['local compiler never skips merely by fingerprint',ordered(local,'// Always invoke MSBuild.','if (!restoredThisInvocation)','-c {profile.LocalBuildConfiguration} --no-restore','RequiresForcedLocalBuild','_runner.RunAsync(dotnet, buildArguments')],
  ['optional local verified inventory independent of source control',!local.includes('ReadLocalGitEvidenceAsync')&&local.includes('CaptureLocalInputs')&&local.includes('ComputeSmartStateFromInventory')&&v.includes('RequireUnchangedLocalInputs')],
  ['separate local state',d.includes('"LocalBuildState", profile.LocalBuildConfiguration')&&d.includes('if (profile.BuildMode == "Fast Local Test") return null;')],

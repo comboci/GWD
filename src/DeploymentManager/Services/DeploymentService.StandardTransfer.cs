@@ -43,7 +43,7 @@ public sealed partial class DeploymentService
         StandardTransferResult? result = null;
         StandardFastReceipt? candidate = null;
         StandardCopyTargetLease? fastTarget = null;
-        FileStream? fastCheckout = null;
+        CheckoutLease? fastCheckout = null;
         BuildPerformanceTrace? fastTrace = null;
         string? fastPlan = null;
         StandardFastFrontendOwnership? oldFrontend = null;

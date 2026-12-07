@@ -175,6 +175,28 @@ public sealed partial class DeploymentService
         }
     }
 
+    // Read both trees: inspecting only the live tree misses stale-only
+    // mutable files which must not be reintroduced by a release rollback.
+    private static HashSet<string> DiscoverRollbackDataFiles(DeploymentProfile profile, string live, string prepared, CancellationToken ct)
+    {
+        var detected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // An external database is not part of either app payload. Compare
+        // only candidate paths inside the validated live tree.
+        var database = string.IsNullOrWhiteSpace(profile.DatabaseFilePath) ? null : profile.DatabaseFilePath;
+        foreach (var root in new[] { live, prepared })
+        {
+            foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            {
+                ct.ThrowIfCancellationRequested();
+                var relative = Path.GetRelativePath(root, path);
+                if (MinimalPersistentFile(relative) || (database is not null &&
+                    PathsEqual(DeploymentPathSafety.RelativeFile(live, relative), database)))
+                    detected.Add(relative);
+            }
+        }
+        return detected;
+    }
+
     // Rollback is a release operation, not a historical data restore. The
     // old backup may contain records deleted since its capture. Never merge
     // those old-only entries back into the live application.
@@ -185,6 +207,7 @@ public sealed partial class DeploymentService
         DeploymentPathSafety.RequirePlainTree(prepared);
         if(!Directory.Exists(live)||!Directory.Exists(prepared))
             throw new IOException("Rollback requires both the current and prepared application trees.");
+        var detectedFiles = DiscoverRollbackDataFiles(profile, live, prepared, ct);
         var browserLive=ExistsRegularFile(Path.Combine(live,BrowserReleaseManifest));
         var browserPrior=ExistsRegularFile(Path.Combine(prepared,BrowserReleaseManifest));
         var classicLive=ExistsRegularFile(Path.Combine(live,ClassicReleaseManifest));
@@ -193,14 +216,18 @@ public sealed partial class DeploymentService
         {
             if(browserLive!=browserPrior||classicLive!=classicPrior||browserPrior&&classicPrior)
                 throw new IOException("Rollback release technology differs; no mutable overlay is authorized.");
-            if(GetPersistentDirectories(profile,live).Length!=0||GetPersistentDirectories(profile,prepared).Length!=0)
-                throw new IOException("Immutable release contains mutable directories; isolated recovery required.");
+            if (detectedFiles.Count != 0 || GetPersistentDirectories(profile,live).Length!=0 ||
+                GetPersistentDirectories(profile,prepared).Length!=0)
+                throw new IOException("Immutable release contains mutable files or directories; isolated recovery required.");
             if(browserPrior){RequireBrowserProfile(profile);_=ReadBrowserRelease(prepared,ct);}
             else{RequireClassicProfile(profile);_=ReadClassicRelease(prepared,ct);}
             // These contracts already bind their complete file inventory.
             // Do not overlay Core configuration onto them.
             return;
         }
+        if (detectedFiles.Any(relative => relative.StartsWith("wwwroot" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("A persistent file overlaps frontend release integrity. Rollback was blocked; review isolated data recovery.");
+
         var directories=GetPersistentDirectories(profile,live).Concat(GetPersistentDirectories(profile,prepared))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var inventories=new Dictionary<string,Dictionary<string,string>>(StringComparer.OrdinalIgnoreCase);
@@ -217,7 +244,8 @@ public sealed partial class DeploymentService
             inventories.Add(relative,inventory);
         }
         var files=new List<(string Source,string Destination,string Hash)>();
-        foreach(var relative in (profile.PreserveProductionFiles??[]).Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase))
+        detectedFiles.UnionWith((profile.PreserveProductionFiles ?? []).Where(relative => !string.IsNullOrWhiteSpace(relative)));
+        foreach (var relative in detectedFiles)
         {
             var current=DeploymentPathSafety.RelativeFile(live,relative);
             var prior=DeploymentPathSafety.RelativeFile(prepared,relative);
@@ -302,21 +330,6 @@ public sealed partial class DeploymentService
         var dataProfile = profile.SnapshotForHealth();
         var currentFiles = new HashSet<string>(profile.PreserveProductionFiles ?? [], StringComparer.OrdinalIgnoreCase);
         if (classicConfig) currentFiles.Add("web.config");
-        foreach (var root in new[] { profile.HostingRoot, prepared })
-        {
-            DeploymentPathSafety.RequirePlainTree(root);
-            foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-            {
-                ct.ThrowIfCancellationRequested();
-                var relative = Path.GetRelativePath(root, path);
-                if (MinimalPersistentFile(relative) || (!string.IsNullOrWhiteSpace(profile.DatabaseFilePath) &&
-                    PathsEqual(Path.Combine(profile.HostingRoot, relative), profile.DatabaseFilePath)))
-                {
-                    if (specialized) throw new IOException("Immutable release contains a database or key file: " + relative);
-                    currentFiles.Add(relative);
-                }
-            }
-        }
         dataProfile.PreserveProductionFiles = currentFiles.ToArray();
         PreserveRollbackPersistentData(dataProfile,profile.HostingRoot,prepared,ct);
         VerifyPreparedApplication();

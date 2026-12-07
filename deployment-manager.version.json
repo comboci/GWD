@@ -1,6 +1,6 @@
 {
-  "version": "372.0.0",
+  "version": "373.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-A09 indexed history page ordering optimized; prefix integrity I/O intentionally retained. Runtime NOT_RUN."
+  "commitNote": "GWD-REC-01 shared mutable-file protection during release rollback. Windows/IIS acceptance NOT_RUN."
 }

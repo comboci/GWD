@@ -227,6 +227,9 @@ internal static class FullRedeployRecoveryTests
             File.WriteAllText(Path.Combine(dir,"Data","record"),dir==rollbackLive?"current":"old");
             File.WriteAllText(Path.Combine(dir,"appsettings.json"),dir==rollbackLive?"current settings":"old settings");
             File.WriteAllText(Path.Combine(dir,"release.dll"),dir==rollbackLive?"current binary":"old binary");
+            File.WriteAllText(Path.Combine(dir,"top-level.sqlite"),dir==rollbackLive?"live bytes":"snapshot bytes");
+            File.WriteAllText(Path.Combine(dir,"catalog.store"),dir==rollbackLive?"live custom data":"snapshot custom data");
+            File.WriteAllText(Path.Combine(dir,"top-level.sqlite-wal"),dir==rollbackLive?"live WAL fixture":"snapshot WAL fixture");
         }
         File.WriteAllText(Path.Combine(rollbackLive,"Data","new"),"new data");
         var rollbackInventory=BackupIntegrity.Capture(rollbackBackup);
@@ -237,11 +240,23 @@ internal static class FullRedeployRecoveryTests
         Refuses(()=>BackupIntegrity.PrepareVerifiedCopy(rollbackBackup,rollbackPrepared,"Fixture",rollbackLive),"existing prepared rollback refused");
         var beforeRollback=BackupIntegrity.Capture(rollbackLive);
         var preserveRollback=typeof(DeploymentService).GetMethod("PreserveRollbackPersistentData",BindingFlags.Instance|BindingFlags.NonPublic)!;
-        var rollbackProfile=new DeploymentProfile{PreserveProductionFiles=["appsettings.json"]};
+        var rollbackProfile=new DeploymentProfile{PreserveProductionFiles=["appsettings.json"],
+            DatabaseFilePath=Path.Combine(rollbackLive,"catalog.store")};
         preserveRollback.Invoke(engine,[rollbackProfile,rollbackLive,rollbackPrepared,CancellationToken.None]);
         BackupIntegrity.Verify(Path.Combine(rollbackPrepared,"Data"),BackupIntegrity.Capture(Path.Combine(rollbackLive,"Data")));
         Check(File.ReadAllText(Path.Combine(rollbackPrepared,"appsettings.json"))=="current settings","current configuration survives rollback");
         Check(File.ReadAllText(Path.Combine(rollbackPrepared,"release.dll"))=="old binary","old release executable remains unchanged");
+        Check(File.ReadAllText(Path.Combine(rollbackPrepared,"top-level.sqlite"))=="live bytes" &&
+            File.ReadAllText(Path.Combine(rollbackPrepared,"top-level.sqlite-wal"))=="live WAL fixture" &&
+            File.ReadAllText(Path.Combine(rollbackPrepared,"catalog.store"))=="live custom data",
+            "root data is protected without duplicating it in the explicit PreserveProductionFiles list");
+        var staleRootFile=Path.Combine(sandbox,"rollback-stale-root-file");
+        BackupIntegrity.CopyNewTree(rollbackBackup,staleRootFile);
+        File.WriteAllText(Path.Combine(staleRootFile,"old-removed.sqlite"),"historical-only fixture");
+        var staleRootInventory=BackupIntegrity.Capture(staleRootFile);
+        Refuses(()=>preserveRollback.Invoke(engine,[rollbackProfile,rollbackLive,staleRootFile,CancellationToken.None]),
+            "automatic shared gate refuses historical-only root database before writes");
+        BackupIntegrity.Verify(staleRootFile,staleRootInventory);
         BackupIntegrity.Verify(rollbackLive,beforeRollback);BackupIntegrity.Verify(rollbackBackup,rollbackInventory);
         Check(true,"live and historical backup unchanged during preparation");
         var stale=Path.Combine(sandbox,"rollback-stale");

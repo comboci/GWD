@@ -24,6 +24,13 @@ internal static class DiagnosticHistoryTests
             {
                 StartedAt = new DateTime(2026, 11, 25, 11, 11, 11, DateTimeKind.Utc),
                 TotalMilliseconds = 111.1,
+                TimingSchemaVersion = 2,
+                BuildCommandMilliseconds = 9,
+                DotNetPublishMilliseconds = 8,
+                DotNetBuildMilliseconds = 1,
+                NpmBuildMilliseconds = 0,
+                IisStageTimings = new() { new("PREFLIGHT", "PASS", null, null, 2), new("PREFLIGHT", "PASS", null, null, 3) },
+                IisStageMilliseconds = new() { ["PREFLIGHT"] = 5 },
                 Stages = new() { new() { Detail = "password=SyntheticDiagnosticSecret" } }
             }
         };
@@ -34,6 +41,9 @@ internal static class DiagnosticHistoryTests
         var read = DeploymentHistoryService.ReadHistoryRecord(json);
         if (read.StartedAtUtc != record.StartedAtUtc || read.AttemptId != record.AttemptId ||
             read.ElapsedSeconds != record.ElapsedSeconds || read.BuildPerformance!.TotalMilliseconds != 111.1 ||
+            read.BuildPerformance.TimingSchemaVersion != 2 || read.BuildPerformance.DotNetPublishMilliseconds != 8 ||
+            read.BuildPerformance.BuildCommandMilliseconds != 9 || read.BuildPerformance.CompileMilliseconds is not null ||
+            read.BuildPerformance.IisStageTimings.Count != 2 || read.BuildPerformance.IisStageMilliseconds["PREFLIGHT"] != 5 ||
             read.ArtifactEvidence != artifact || read.ApplicationVersion != "897.0.0" ||
             read.ApplicationVersionEvidence != "ARTIFACT_ASSEMBLY" ||
             json.Contains("SyntheticDiagnosticSecret", StringComparison.Ordinal))

@@ -1,3 +1,5 @@
+using GenericWeb.DeploymentManager.Services;
+
 namespace GenericWeb.DeploymentManager.Models;
 
 public sealed class DeploymentHistoryRecord
@@ -36,8 +38,15 @@ public sealed class BuildPerformanceHistory
     public double TotalMilliseconds { get; set; }
     public double? OperationToSuccessMilliseconds { get; set; }
     public double? OutsideBuildMilliseconds { get; set; }
+    // Legacy history retained for reading; new records use explicit tool timings.
     public double? CompileMilliseconds { get; set; }
+    public int TimingSchemaVersion { get; set; }
+    public double? BuildCommandMilliseconds { get; set; }
+    public double? DotNetBuildMilliseconds { get; set; }
+    public double? DotNetPublishMilliseconds { get; set; }
+    public double? NpmBuildMilliseconds { get; set; }
     public Dictionary<string,double> IisStageMilliseconds { get; set; } = new();
+    public List<IisStageTiming> IisStageTimings { get; set; } = new();
     public List<BuildPerformanceStageHistory> Stages { get; set; } = new();
     public List<string> MsBuildTimingSummaries { get; set; } = new();
 }

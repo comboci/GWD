@@ -63,6 +63,41 @@ public static class WorkspaceSynchronizer
         finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
     }
 
+    // Sequential operation-scoped reader. Reuse only scratch resources, never
+    // a file digest or metadata-based trust. A partial failed read invalidates
+    // the reader; callers must abort rather than combine subsequent bytes.
+    internal sealed class SequentialHashReader : IDisposable
+    {
+        private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        private byte[]? _buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(128 * 1024);
+        private bool _faulted;
+        internal long FilesRead { get; private set; }
+        internal long BytesRead { get; private set; }
+
+        internal string Read(string file, CancellationToken ct)
+        {
+            var buffer = _buffer ?? throw new ObjectDisposedException(nameof(SequentialHashReader));
+            if (_faulted) throw new IOException("Hash reader cannot be reused after a failed read.");
+            try
+            {
+                var value = Hash(file, ct, buffer, _hash, out var bytes);
+                FilesRead++;
+                BytesRead = checked(BytesRead + bytes);
+                return value;
+            }
+            catch { _faulted = true; throw; }
+        }
+
+        public void Dispose()
+        {
+            var buffer = _buffer;
+            if (buffer is null) return;
+            _buffer = null;
+            try { _hash.Dispose(); }
+            finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
+        }
+    }
+
     // One scratch buffer and SHA256 state per scan, never a cached file digest.
     // GetHashAndReset isolates each completed file; failure aborts the scan.
     private static string Hash(string file, CancellationToken ct, byte[] buffer,

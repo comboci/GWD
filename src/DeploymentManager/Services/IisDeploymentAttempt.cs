@@ -1,8 +1,14 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
 namespace GenericWeb.DeploymentManager.Services;
+
+// Diagnostic-only occurrence history. Stages below remain the authoritative
+// latest recovery state, not the sum or outcome of historical observations.
+public sealed record IisStageTiming(string Name, string Status, DateTimeOffset? StartedAtUtc,
+    DateTimeOffset? EndedAtUtc, double? ElapsedMilliseconds);
 
 public sealed class IisDeploymentAttempt : IDisposable
 {
@@ -40,8 +46,9 @@ public sealed class IisDeploymentAttempt : IDisposable
     public void RevokeVerifiedRedeploy() => _verifiedRedeploy = false;
     private string ExpectedOwner(string path) => _inheritedMarkers.TryGetValue(path, out var owner) ? owner : Id;
     private readonly Dictionary<string, string> _states = new();
-    private readonly Dictionary<string, DateTime> _starts = new();
+    private readonly Dictionary<string, (long Timestamp, DateTimeOffset Utc)> _starts = new();
     private readonly Dictionary<string, double> _durations = new();
+    private readonly List<IisStageTiming> _stageTimings = new();
     private readonly List<string> _observations = new();
     // A resolved journal is not sufficient permission to discard recovery copies:
     // marker deletion can fail or be interrupted after resolution is committed.
@@ -425,12 +432,40 @@ public sealed class IisDeploymentAttempt : IDisposable
     public void Stage(string stage, string state)
     {
         if (IsDisposed) return;
+        var now = Stopwatch.GetTimestamp();
+        var utc = DateTimeOffset.UtcNow;
         _states[stage] = state;
-        if (state == "RUNNING") _starts[stage] = DateTime.UtcNow;
-        var elapsed = _starts.TryGetValue(stage, out var start) ? (DateTime.UtcNow - start).TotalMilliseconds : 0;
-        _durations[stage] = elapsed;
-        _log($"[DEPLOY] attempt={Id}; {stage}={state}; elapsed_ms={elapsed:F0}");
+        double? elapsed = 0;
+        if (state == "RUNNING")
+        {
+            if (_starts.ContainsKey(stage))
+                CompleteStageTiming(stage, "SUPERSEDED_WITHOUT_COMPLETION", now, utc);
+            _starts[stage] = (now, utc);
+        }
+        else
+            elapsed = CompleteStageTiming(stage, state, now, utc);
+        var display = elapsed?.ToString("F0", System.Globalization.CultureInfo.InvariantCulture) ?? "unknown";
+        var cumulative = _durations.GetValueOrDefault(stage).ToString("F0", System.Globalization.CultureInfo.InvariantCulture);
+        _log($"[DEPLOY] attempt={Id}; {stage}={state}; elapsed_ms={display}; measured_cumulative_ms={cumulative}");
         Save();
+    }
+
+    private double? CompleteStageTiming(string stage, string state, long now, DateTimeOffset utc)
+    {
+        DateTimeOffset? startedUtc = null;
+        double? elapsed = null;
+        if (_starts.Remove(stage, out var started))
+        {
+            startedUtc = started.Utc;
+            elapsed = Stopwatch.GetElapsedTime(started.Timestamp, now).TotalMilliseconds;
+        }
+        else if (state == "SKIPPED") elapsed = 0;
+        // An unmatched terminal observation is not a new timed execution.
+        // In particular, rollback must not double-count a completed COMMIT.
+        _stageTimings.Add(new(stage, state, startedUtc, utc, elapsed));
+        if (elapsed is double measured)
+            _durations[stage] = _durations.GetValueOrDefault(stage) + measured;
+        return elapsed;
     }
     public void BeginMutation()
     {
@@ -590,6 +625,10 @@ public sealed class IisDeploymentAttempt : IDisposable
     internal IReadOnlyDictionary<string, double> CaptureStageDurationsForPerformance() =>
         new Dictionary<string, double>(_durations, StringComparer.OrdinalIgnoreCase);
 
+    internal IReadOnlyList<IisStageTiming> CaptureStageTimingsForPerformance() =>
+        _stageTimings.Concat(_starts.Select(x => new IisStageTiming(x.Key, "RUNNING",
+            x.Value.Utc, null, null))).ToArray();
+
     internal string[] ClearedRecoveryMarkerPathsForCleanup()
     {
         if (!RecoveryMarkersClearedForCleanup())
@@ -671,7 +710,7 @@ public sealed class IisDeploymentAttempt : IDisposable
         var temporary = _journal + ".tmp";
         using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            JsonSerializer.Serialize(stream, new { AttemptId = Id, TargetKeys = _targetKeys, ContentRoot = _contentRoot, InheritedMarkers = _inheritedMarkers, RequiresFullRedeploy, RuntimeCompletionWithoutHttp = _runtimeCompletionWithoutHttp, MinimalRecoveryCompletionWithoutHttp = _minimalRecoveryCompletionWithoutHttp, UpdatedUtc = DateTime.UtcNow, MutationStarted, FilesChanged, Resolved, Recovery, Stages = _states, DurationMs = _durations, Observations = _observations });
+            JsonSerializer.Serialize(stream, new { AttemptId = Id, TargetKeys = _targetKeys, ContentRoot = _contentRoot, InheritedMarkers = _inheritedMarkers, RequiresFullRedeploy, RuntimeCompletionWithoutHttp = _runtimeCompletionWithoutHttp, MinimalRecoveryCompletionWithoutHttp = _minimalRecoveryCompletionWithoutHttp, UpdatedUtc = DateTime.UtcNow, MutationStarted, FilesChanged, Resolved, Recovery, Stages = _states, TimingSchemaVersion = 2, DurationMs = _durations, StageTimings = CaptureStageTimingsForPerformance(), Observations = _observations });
             stream.Flush(flushToDisk: true);
         }
         File.Move(temporary, _journal, overwrite: true);

@@ -38,21 +38,29 @@ public sealed class BuildPerformanceTrace
     public ArtifactReleaseEvidence? ArtifactEvidence { get; internal set; }
     public double? OperationToSuccessMilliseconds { get; private set; }
     public IReadOnlyDictionary<string, double> IisStageMilliseconds { get; private set; } = new Dictionary<string, double>();
-    public double CompileMilliseconds => Commands.Where(command =>
-    {
-        var exe = Path.GetFileNameWithoutExtension(command.Executable);
-        return (exe.Equals("dotnet", StringComparison.OrdinalIgnoreCase) &&
-                (command.Arguments.StartsWith("build ", StringComparison.OrdinalIgnoreCase) ||
-                 command.Arguments.StartsWith("publish ", StringComparison.OrdinalIgnoreCase))) ||
-               (exe.Equals("npm", StringComparison.OrdinalIgnoreCase) &&
-                command.Arguments.StartsWith("run build", StringComparison.OrdinalIgnoreCase));
-    }).Sum(x => x.ElapsedMilliseconds);
+    public IReadOnlyList<IisStageTiming> IisStageTimings { get; private set; } = Array.Empty<IisStageTiming>();
+    private double RunnerMilliseconds(string executable, string prefix) => Commands
+        .Where(command => Path.GetFileNameWithoutExtension(command.Executable).Equals(executable, StringComparison.OrdinalIgnoreCase) &&
+            command.Arguments.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).Sum(x => x.ElapsedMilliseconds);
+    public double DotNetBuildMilliseconds => RunnerMilliseconds("dotnet", "build ");
+    public double DotNetPublishMilliseconds => RunnerMilliseconds("dotnet", "publish ");
+    public double NpmBuildMilliseconds => RunnerMilliseconds("npm", "run build");
+    public double BuildCommandMilliseconds => DotNetBuildMilliseconds + DotNetPublishMilliseconds + NpmBuildMilliseconds;
+    // Compatibility alias for existing callers. Not an exclusive compiler duration.
+    public double CompileMilliseconds => BuildCommandMilliseconds;
     public double? OutsideBuildMilliseconds => OperationToSuccessMilliseconds is double total
         ? Math.Max(0, total - TotalElapsed.TotalMilliseconds) : null;
-    public void RecordOperationToSuccess(TimeSpan elapsed, IReadOnlyDictionary<string,double>? iisStages)
+    public void RecordOperationToSuccess(TimeSpan elapsed, IReadOnlyDictionary<string,double>? iisStages,
+        IReadOnlyList<IisStageTiming>? occurrences = null)
     {
         OperationToSuccessMilliseconds = elapsed.TotalMilliseconds;
+        RecordIisStageTimings(iisStages, occurrences);
+    }
+    internal void RecordIisStageTimings(IReadOnlyDictionary<string,double>? iisStages,
+        IReadOnlyList<IisStageTiming>? occurrences)
+    {
         IisStageMilliseconds = iisStages is null ? new Dictionary<string,double>() : new Dictionary<string,double>(iisStages);
+        IisStageTimings = occurrences?.ToArray() ?? Array.Empty<IisStageTiming>();
     }
     internal void RecordCommand(BuildCommandInvocation command) { lock (_gate) _commands.Add(command); }
     private readonly object _gate = new();
@@ -201,8 +209,9 @@ public sealed class BuildPerformanceTrace
         int CountCommands(string executable, string prefix) => commands.Count(command =>
             Path.GetFileNameWithoutExtension(command.Executable).Equals(executable, StringComparison.OrdinalIgnoreCase) &&
             command.Arguments.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-        lines.Add($"Compiler commands (top-level, sum of runner durations): {CompileMilliseconds / 1000:F3} s");
-        lines.Add("Stage and command durations may overlap. This is not exclusive C# compiler time; do not sum overlapping stages.");
+        lines.Add($"Build tool runner durations (sum): {BuildCommandMilliseconds / 1000:F3} s");
+        lines.Add($"dotnet build: {DotNetBuildMilliseconds / 1000:F3} s; dotnet publish: {DotNetPublishMilliseconds / 1000:F3} s; GWD npm build: {NpmBuildMilliseconds / 1000:F3} s.");
+        lines.Add("Runner durations include process launch, restore, nested work and output. Exclusive C# time is not measured by this total; see MSBuild Csc task summary when available. Do not sum overlapping stages.");
         lines.Add($"Top-level command counts: dotnet build={CountCommands("dotnet", "build ")}; dotnet publish={CountCommands("dotnet", "publish ")}; GWD npm ci={CountCommands("npm", "ci ")}; GWD npm build={CountCommands("npm", "run build")}.");
         lines.Add($"All runner invocations={commands.Count}; processes started={commands.Count(c => c.ProcessStarted)}; failed launches/not started={commands.Count(c => !c.ProcessStarted)}.");
         int CountStarted(string executable, string prefix) => commands.Count(command => command.ProcessStarted &&
@@ -216,8 +225,11 @@ public sealed class BuildPerformanceTrace
         else foreach (var summary in summaries) lines.Add(summary);
         lines.Add($"Total until SUCCESS status: {OperationToSuccessMilliseconds / 1000:F3} s");
         lines.Add($"Outside build pipeline (includes IIS, history and other unclassified work): {OutsideBuildMilliseconds / 1000:F3} s");
-        lines.Add("IIS stage durations (journal observations; separate from Build TOTAL):");
+        lines.Add("IIS stage cumulative measured durations (all occurrences; BUILD may overlap Build TOTAL):");
         foreach (var item in IisStageMilliseconds) lines.Add($"{item.Key}: {item.Value:F0} ms");
+        lines.Add("IIS stage occurrence history (monotonic elapsed; unknown is not zero):");
+        foreach (var item in IisStageTimings)
+            lines.Add($"{item.Name} | {item.Status} | start={item.StartedAtUtc?.ToString("O") ?? "unknown"} | end={item.EndedAtUtc?.ToString("O") ?? "unknown"} | elapsed={item.ElapsedMilliseconds?.ToString("F3") ?? "unknown"} ms");
         lines.Add("Command invocations (logical process timings; physical disk I/O not measured):");
         foreach (var command in commands)
         {

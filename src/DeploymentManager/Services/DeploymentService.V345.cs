@@ -365,8 +365,18 @@ public sealed partial class DeploymentService
 
     public void RecordOperationToSuccess(TimeSpan elapsed)
     {
+        var attempt = _iisAttempt is { IsDisposed: false } current ? current : null;
         LastPerformanceSnapshot?.RecordOperationToSuccess(elapsed,
-            _iisAttempt is { IsDisposed: false } ? _iisAttempt.CaptureStageDurationsForPerformance() : null);
+            attempt?.CaptureStageDurationsForPerformance(), attempt?.CaptureStageTimingsForPerformance());
+    }
+
+    // Finalize diagnostics after Dispose has closed failed/running and pending
+    // stages. Do not invent a Build trace when preflight rejected before build.
+    internal void RecordFinalIisStageTimings()
+    {
+        if (_iisAttempt is { IsDisposed: true } attempt)
+            LastPerformanceSnapshot?.RecordIisStageTimings(attempt.CaptureStageDurationsForPerformance(),
+                attempt.CaptureStageTimingsForPerformance());
     }
 
 }

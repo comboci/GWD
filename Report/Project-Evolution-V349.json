@@ -1225,6 +1225,42 @@
       "runtime": "PENDING_USER",
       "notes": "Read selected published managed assembly via PEReader without loading code. Store actual assembly version/MVID/SHA256, optional numeric source version and SDK-reported revision from GwdReportedSourceRevision (NSPOffice b8b70c2). Explicit ARTIFACT_REPORTED_UNVERIFIED, PUBLISHED_ONLY and HOSTED_MATCH/HOSTED_MISMATCH/HOSTED_NOT_VERIFIED semantics. Bind CodeQuality CommitSha and evidence, diagnostic manifest and completion history; compare staged vs hosted assembly after existing disk verification in both runtime policy paths. Known mismatch blocks; unavailable optional evidence remains unverified. Prepared publish only observes its own bytes, no unrelated source version. Extended source fingerprint consumes existing verified inventory only; when off stays unavailable. No claim of full source provenance or live memory verification, no extra runtime repository process. Existing history fallback remains labeled advisory.",
       "outstanding": "Windows source/SDK build, real hosted and prepared artifact readback, mismatch/unsupported/legacy history tests; verify revision and MVID against actual runtime only with separate live policy. Operational database/IIS unchanged."
+    },
+    {
+      "id": "GWD-AUD-07-MONOTONIC-STAGE-TIMINGS",
+      "title": "Preserve repeated IIS phase timings and separate build-tool runner durations",
+      "release": "V394",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "2b66dad27eb54ab6bf30953348f0ebf20705e45e",
+      "build": "NOT_RUN",
+      "test": "Source anchors and synthetic journal/history fixtures added NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "V387 journal overwrote the first 7.236s Preflight with second 8.176s. New timing schema 2 persists cumulative monotonic elapsed and individual occurrences with UTC start/end, including superseded/unfinished and unmatched terminal observations; unknown is not zero. Latest Stages and recovery semantics unchanged. Build report/history separate dotnet build, dotnet publish and GWD npm build runner durations; legacy CompileMilliseconds retained only as compatibility alias/readable historical field, new history populates explicit metrics. Finalized journal timing copied to an existing trace after disposal for failed/cancelled runs; no invented build trace if preflight rejected. Existing activation trace and overlap disclaimers retained. No stage duration treated as exclusive Csc time.",
+      "outstanding": "Windows smoke tests and repeated Full IIS deploy, failure/cancellation, legacy history and optional baseline comparison. No measured improvement asserted."
+    },
+    {
+      "id": "GWD-AUD-08-TRANSFER-READ-ONLY-BATCH",
+      "title": "Reduce redundant transfer scratch allocation and read-only ownership probes",
+      "release": "V394",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "2b66dad27eb54ab6bf30953348f0ebf20705e45e",
+      "build": "NOT_RUN",
+      "test": "Source anchors and synthetic classification/hash regression fixtures added NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "V387 transferred 9 files, 416 unchanged, 2 preserved in 15.460s. Sequential operation-scoped SHA256 reader reuses buffer/hash state in planning, transfer and final readback; every byte is freshly read, failed reader is unusable, memory cleared at disposal. No persistent digest/timestamp shortcut. Existing 64-entry fresh STOP checks retained; exact existing unchanged/preserved entries use batch ownership observation because they never mutate. Every changed/new or retired file retains its own fresh ownership guard, and ReplaceMinimalFileAsync still independently verifies old bytes, temporary bytes and final bytes before/after atomic replacement; recovery journal, protected paths, rollback and final full verification retained. Added final ownership proof before keyring handling, phase timings and counts. No parallel live writes, no automatic file retirement policy change.",
+      "outstanding": "Benchmark the same Windows/IIS release with Backup and protection settings unchanged; test changed bytes, stale ownership, missing/added files, sharing violations and cancellation on isolated target. C# and runtime NOT_RUN."
+    },
+    {
+      "id": "GWD-AUD-09-NSPOFFICE-NULLABLE",
+      "title": "Track counterpart source fix for two nullable issue-date warnings",
+      "release": "V394",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "2b66dad27eb54ab6bf30953348f0ebf20705e45e",
+      "build": "NOT_RUN",
+      "test": "NSPOffice source and provider translation fixture committed NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "NSPOffice V897 main 13b7b72b72b22c199092ad20090f2a5d0af6da4b retains explicit non-null IssueDate predicate and reuses a single guarded actual date projection for event and outcome identity. No date substitution, no schema, transaction or finance behavior change. Project Evolution updated there.",
+      "outstanding": "Native C# build must confirm CS8629 warnings gone and SQL Server ToQueryString regression passes. No production SQL or deployment executed."
     }
   ],
   "validation": {

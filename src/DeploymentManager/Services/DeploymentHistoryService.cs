@@ -137,8 +137,13 @@ public sealed class DeploymentHistoryService
                 TotalMilliseconds = performance.TotalElapsed.TotalMilliseconds,
                 OperationToSuccessMilliseconds = performance.OperationToSuccessMilliseconds,
                 OutsideBuildMilliseconds = performance.OutsideBuildMilliseconds,
-                CompileMilliseconds = performance.CompileMilliseconds,
+                TimingSchemaVersion = 2,
+                BuildCommandMilliseconds = performance.BuildCommandMilliseconds,
+                DotNetBuildMilliseconds = performance.DotNetBuildMilliseconds,
+                DotNetPublishMilliseconds = performance.DotNetPublishMilliseconds,
+                NpmBuildMilliseconds = performance.NpmBuildMilliseconds,
                 IisStageMilliseconds = new Dictionary<string,double>(performance.IisStageMilliseconds),
+                IisStageTimings = performance.IisStageTimings.ToList(),
                 MsBuildTimingSummaries = performance.MsBuildTimingSummaries.ToList(),
                 Stages = performance.Stages.Select(x => new BuildPerformanceStageHistory
                 {
@@ -504,7 +509,14 @@ public sealed class DeploymentHistoryService
         if (record.BuildPerformance is { } performance &&
             (performance.Stages is null || !IsValidDuration(performance.TotalMilliseconds / 1000d) ||
              performance.Stages.Any(stage => stage is null || stage.Status is null ||
-                 !IsValidDuration(stage.ElapsedMilliseconds / 1000d))))
+                 !IsValidDuration(stage.ElapsedMilliseconds / 1000d)) ||
+             performance.IisStageTimings is null ||
+             performance.IisStageTimings.Any(stage => stage is null || string.IsNullOrWhiteSpace(stage.Name) ||
+                 string.IsNullOrWhiteSpace(stage.Status) || !ValidOptionalMilliseconds(stage.ElapsedMilliseconds)) ||
+             !ValidOptionalMilliseconds(performance.BuildCommandMilliseconds) ||
+             !ValidOptionalMilliseconds(performance.DotNetBuildMilliseconds) ||
+             !ValidOptionalMilliseconds(performance.DotNetPublishMilliseconds) ||
+             !ValidOptionalMilliseconds(performance.NpmBuildMilliseconds)))
             throw new JsonException("Invalid build performance history.");
         record.BuildMode = PreserveBuildMode(record.BuildMode);
         record.Result = PreserveResult(record.Result);
@@ -524,6 +536,8 @@ public sealed class DeploymentHistoryService
             build.BuildMode = PreserveBuildMode(build.BuildMode);
             build.DependencyMode = SecretRedactor.Redact(build.DependencyMode);
             build.MsBuildTimingSummaries = (build.MsBuildTimingSummaries ?? new()).Select(SecretRedactor.Redact).ToList();
+            build.IisStageTimings = build.IisStageTimings.Select(stage => stage with
+                { Name = SecretRedactor.Redact(stage.Name), Status = SecretRedactor.Redact(stage.Status) }).ToList();
             foreach (var stage in build.Stages)
             {
                 stage.Name = SecretRedactor.Redact(stage.Name);
@@ -533,6 +547,9 @@ public sealed class DeploymentHistoryService
         }
         return record;
     }
+
+    private static bool ValidOptionalMilliseconds(double? value) =>
+        value is not double milliseconds || IsValidDuration(milliseconds / 1000d);
 
     internal static bool IsValidDuration(double seconds) => double.IsFinite(seconds) &&
         seconds >= 0 && seconds < TimeSpan.MaxValue.TotalSeconds;
@@ -571,6 +588,9 @@ public sealed class DeploymentHistoryService
             if (performance["Stages"] is JsonArray stages)
                 foreach (var stage in stages.OfType<JsonObject>())
                     Clean(stage, "Name", "Status", "Detail");
+            if (performance["IisStageTimings"] is JsonArray occurrences)
+                foreach (var occurrence in occurrences.OfType<JsonObject>())
+                    Clean(occurrence, "Name", "Status");
         }
         // IDs, result/status event types, times and measurements are generated
         // metadata, not user-supplied credential fields.

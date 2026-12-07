@@ -2861,7 +2861,12 @@ public sealed partial class WizardForm : Form
                     try { await Task.Run(() => publishCleanup.Dispose()); }
                     catch (Exception cleanupEx) { AppendLog("[CLEANUP] OUTPUT_CLEANUP_BLOCKED: " + cleanupEx.Message); }
                 }
-                try { await Task.Run(() => iisAttempt?.Dispose()); } catch (Exception journalEx) { AppendLog("[IIS] Could not finalize attempt journal: " + journalEx.Message); }
+                try
+                {
+                    await Task.Run(() => iisAttempt?.Dispose());
+                    if (iisAttempt is not null) _deployment.RecordFinalIisStageTimings();
+                }
+                catch (Exception journalEx) { AppendLog("[IIS] Could not finalize attempt journal/timing: " + journalEx.Message); }
                 var qualityResult = _persistentState.LastResult == "Successful" ? "Successful" : _persistentState.LastResult == "Cancelled" ? "Cancelled" : "Failed";
                 await Task.Run(() => codeQuality.Finish(qualityResult));
                 _runner.CodeQuality = null;

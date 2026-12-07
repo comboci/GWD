@@ -265,6 +265,7 @@ public sealed partial class DeploymentService
         Func<IReadOnlyList<string>, bool>? approveExistingOverlay)
     {
         using var timing = new ActivationPreparationTrace(_runner.Report, "TRANSFER_PLAN", "OWNERSHIP_CATALOG");
+        using var hashes = new WorkspaceSynchronizer.SequentialHashReader();
         // The failed first install has no successful ownership catalog. Never
         // infer retirement rights for its destination-only files.
         var known = _failedInitialStartupRecovery is not null
@@ -288,10 +289,10 @@ public sealed partial class DeploymentService
             var destination = DeploymentPathSafety.RelativeFile(profile.HostingRoot, relative);
             RequireMinimalParents(profile, destination);
             if (Directory.Exists(destination)) throw new IOException("Application file conflicts with an existing directory: " + relative);
-            var producedHash = WorkspaceSynchronizer.Hash(file);
+            var producedHash = hashes.Read(file, ct);
             incoming.Add(relative, producedHash);
             if (!ExistsRegularFile(destination)) continue;
-            var actual = WorkspaceSynchronizer.Hash(destination);
+            var actual = hashes.Read(destination, ct);
             var preserved = (profile.PreserveProductionFiles ?? []).Contains(relative, StringComparer.OrdinalIgnoreCase);
             // An inherited explicit approval may complete only the same old-to-new
             // byte transition. It never grants permission to replace unrelated bytes.
@@ -354,13 +355,13 @@ public sealed partial class DeploymentService
                 MinimalMutableConfiguration(profile, relative)) continue;
             var file = DeploymentPathSafety.RelativeFile(profile.HostingRoot, relative);
             if (!ExistsRegularFile(file)) continue;
-            var actual = WorkspaceSynchronizer.Hash(file);
+            var actual = hashes.Read(file, ct);
             if (candidate.Any(x => x.Value == actual)) retired.Add(relative, actual);
         }
         var result = new MinimalTransfer(_iisAttempt!.Id, retry?.RecoveryOwner ?? _failedInitialStartupRecovery?.Owner ?? _iisAttempt.Id, profile.ApplicationName,
             profile.SiteName, profile.AppPoolName, DeploymentPathSafety.Normalize(profile.HostingRoot), incoming, existing, retired,
             Unowned: unowned.ToArray(), ApprovedOverlay: approvedOverlay.ToArray());
-        _runner.Report($"[PERF][TRANSFER_PLAN] retirement_candidates={retired.Count}; protected_unowned={unowned.Count}");
+        _runner.Report($"[PERF][TRANSFER_PLAN] retirement_candidates={retired.Count}; protected_unowned={unowned.Count}; full_hash_reads={hashes.FilesRead}; logical_hash_bytes={hashes.BytesRead}");
         timing.Complete();
         return result;
     }
@@ -385,8 +386,13 @@ public sealed partial class DeploymentService
         return checked(growth + largestOld);
     }
 
+    private static bool MinimalTransferIsReadOnly(bool hasExisting, string? before, string expected, bool preserved) =>
+        hasExisting && (preserved || string.Equals(before, expected, StringComparison.Ordinal));
+
     private async Task TransferMinimalAsync(DeploymentProfile profile, string staging, MinimalTransfer plan, CancellationToken ct)
     {
+        using var timing = new ActivationPreparationTrace(_runner.Report, "FILE_TRANSFER", "PRE_TRANSFER_SAFETY");
+        using var hashes = new WorkspaceSynchronizer.SequentialHashReader();
         RequireOwnedIisTarget(profile, requireMutation: true);
         await RequireExclusivePhysicalTargetAsync(profile, ct);
         await WaitForAppPoolStoppedAsync(profile, ct);
@@ -398,6 +404,7 @@ public sealed partial class DeploymentService
             await VerifyOwnedInitialTargetAsync(profile, initial, siteId, autostart: false, requireStopped: true, ct);
             RequireEmptyInitialFolder(profile.HostingRoot);
         }
+        timing.Next("DURABLE_TRANSFER_JOURNAL");
         var journal = MinimalTransferPath(profile, "pending.json");
         SaveMinimalTransfer(journal, plan); // durable ownership before any hosted write
         _minimalTransfer = plan;
@@ -416,6 +423,7 @@ public sealed partial class DeploymentService
         RecordMinimalWrite(incomplete, Convert.ToHexString(SHA256.HashData(markerBytes)));
         var entries = _v345CreatedStage is not null && PathsEqual(_v345CreatedStage, staging) && !ShouldRetainFastArtifact(staging)
             ? new List<PostSuccessArtifactCleanup.Entry>() : null;
+        timing.Next("RETIREMENT");
         var retiredCount = 0;
         foreach (var pair in plan.Retired)
         {
@@ -426,31 +434,51 @@ public sealed partial class DeploymentService
             if (MinimalMetadata(pair.Key) || MinimalProtected(profile, pair.Key) || MinimalMutableConfiguration(profile, pair.Key))
                 throw new IOException("Retirement plan contains a protected file: " + pair.Key);
             if (!ExistsRegularFile(file)) continue;
-            if (WorkspaceSynchronizer.Hash(file) != pair.Value)
+            if (hashes.Read(file, ct) != pair.Value)
                 throw new IOException("Retired application file changed after approval; file retained: " + pair.Key);
             File.Delete(file);
             RecordMinimalWrite(file, null);
         }
+        timing.Next("INCOMING_FILES");
         var copied = 0;
         var written = 0;
         var unchanged = 0;
         var preservedCount = 0;
+        var batchChecks = 0;
+        var writeChecks = 0;
+        var preservedFiles = new HashSet<string>(profile.PreserveProductionFiles ?? [], StringComparer.OrdinalIgnoreCase);
         foreach (var pair in plan.Incoming)
         {
             ct.ThrowIfCancellationRequested();
-            RequireOwnedIisTarget(profile, requireMutation: true);
-            if ((copied++ & 63) == 0) await WaitForAppPoolStoppedAsync(profile, ct);
+            var hasExisting = plan.Existing.TryGetValue(pair.Key, out var before);
+            var preserve = preservedFiles.Contains(pair.Key);
+            var readOnly = MinimalTransferIsReadOnly(hasExisting, before, pair.Value, preserve);
+            // Keep the existing fresh STOP boundary every 64 incoming entries.
+            // Read-only entries need no repeated write authorization between
+            // boundaries, but both source and hosted bytes are still read.
+            if ((copied++ & 63) == 0)
+            {
+                RequireOwnedIisTarget(profile, requireMutation: true);
+                await WaitForAppPoolStoppedAsync(profile, ct);
+                batchChecks++;
+            }
+            // Every changed/new entry still obtains a fresh owned marker proof
+            // before any filesystem mutation, including a temporary file.
+            if (!readOnly)
+            {
+                RequireOwnedIisTarget(profile, requireMutation: true);
+                writeChecks++;
+            }
             var source = DeploymentPathSafety.RelativeFile(staging, pair.Key);
             var destination = DeploymentPathSafety.RelativeFile(profile.HostingRoot, pair.Key);
             if (entries is not null) entries.Add(PostSuccessArtifactCleanup.Describe(staging, source, false));
-            if (plan.Existing.TryGetValue(pair.Key, out var before))
+            if (hasExisting)
             {
-                if (!ExistsRegularFile(destination) || WorkspaceSynchronizer.Hash(destination) != before)
+                if (!ExistsRegularFile(destination) || hashes.Read(destination, ct) != before)
                     throw new IOException("Hosted file changed after transfer approval: " + pair.Key);
-                var preserve = (profile.PreserveProductionFiles ?? []).Contains(pair.Key, StringComparer.OrdinalIgnoreCase);
-                if (preserve || before == pair.Value)
+                if (readOnly)
                 {
-                    if (WorkspaceSynchronizer.Hash(source) != pair.Value)
+                    if (hashes.Read(source, ct) != pair.Value)
                         throw new IOException("Publish output changed during transfer: " + pair.Key);
                     if (preserve) preservedCount++; else unchanged++;
                     continue;
@@ -464,14 +492,19 @@ public sealed partial class DeploymentService
                 plan.Existing.TryGetValue(pair.Key, out var previous) ? previous : null, ct, recordWrite: true);
             written++;
         }
+        _runner.Report($"[PERF][FILE_TRANSFER] incoming_batch_checks={batchChecks}; incoming_write_checks={writeChecks}; read_only_entries={unchanged + preservedCount}; full_hash_reads={hashes.FilesRead}; logical_hash_bytes={hashes.BytesRead}");
+        timing.Next("FINAL_STOP_AND_KEYRING");
         // Each live file is either its approved old version or the complete
         // new version. The durable pending plan suffices for retry; no
         // per-file cursor can grant permission to overwrite unknown bytes.
+        RequireOwnedIisTarget(profile, requireMutation: true);
         await WaitForAppPoolStoppedAsync(profile, ct);
         if (_browserActivation is null && _classicActivation is null)
             PreparePersistentKeyringConfiguration(profile, profile.HostingRoot);
         _minimalTransfer = plan;
+        timing.Next("FINAL_BYTE_VERIFICATION");
         VerifyMinimalTransfer(profile);
+        timing.Next("CLEANUP_INVENTORY");
         if (entries is not null)
         {
             // Directory metadata already belongs to the source copy operation;
@@ -484,6 +517,7 @@ public sealed partial class DeploymentService
             _v345DisposableStage = staging;
         }
         IisStage("FILE_DEPLOY", "PASS");
+        timing.Complete();
         _runner.Report("[DEPLOY] Direct transfer completed; no intermediate release copy or displaced previous folder was created. Unknown and persistent files were retained.");
         _runner.Report($"[DEPLOY] Transferred={written}; unchanged={unchanged}; explicitly preserved={preservedCount}; retired candidates={plan.Retired.Count}.");
     }
@@ -558,6 +592,7 @@ public sealed partial class DeploymentService
             throw new IOException("Minimal transfer is not owned by the active attempt.");
         RequireMinimalIdentity(profile, plan);
         _iisAttempt.AssertTarget(profile.SiteName, profile.AppPoolName, profile.HostingRoot);
+        using var hashes = new WorkspaceSynchronizer.SequentialHashReader();
         foreach (var pair in plan.Incoming)
         {
             var file = DeploymentPathSafety.RelativeFile(profile.HostingRoot, pair.Key);
@@ -566,7 +601,7 @@ public sealed partial class DeploymentService
                 if (!ExistsRegularFile(file)) throw new IOException("Application configuration disappeared during deployment: " + pair.Key);
                 continue;
             }
-            if (!ExistsRegularFile(file) || WorkspaceSynchronizer.Hash(file) != pair.Value)
+            if (!ExistsRegularFile(file) || hashes.Read(file, CancellationToken.None) != pair.Value)
                 throw new IOException("Activated application file differs from current publish: " + pair.Key);
         }
         foreach (var relative in plan.Retired.Keys)

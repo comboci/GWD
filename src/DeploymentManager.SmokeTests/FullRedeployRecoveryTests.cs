@@ -429,6 +429,65 @@ internal static class FullRedeployRecoveryTests
         Check(timings.Count == 3 && timings[1].Contains("FIRST; state=INCOMPLETE") &&
             timings[2].Contains("TOTAL; state=INCOMPLETE"), "interrupted activation timing never reports success");
 
+        using (var timedAttempt = new IisDeploymentAttempt(locks, journals, ["site:timing-only"], "timing-only", _ => { }))
+        {
+            timedAttempt.Stage("PREFLIGHT", "RUNNING");
+            Thread.Sleep(10);
+            timedAttempt.Stage("PREFLIGHT", "PASS");
+            timedAttempt.Stage("PREFLIGHT", "RUNNING");
+            Thread.Sleep(10);
+            timedAttempt.Stage("PREFLIGHT", "PASS");
+            timedAttempt.Stage("START", "RUNNING");
+            timedAttempt.Stage("START", "RUNNING");
+            timedAttempt.Stage("START", "PASS");
+            timedAttempt.Stage("COMMIT", "ROLLED_BACK");
+            timedAttempt.Stage("BACKUP", "SKIPPED");
+            using var timingJson = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(journals, "timing-only.json")));
+            var timingRoot = timingJson.RootElement;
+            var timingRows = timingRoot.GetProperty("StageTimings").EnumerateArray().ToArray();
+            var preflights = timingRows.Where(row => row.GetProperty("Name").GetString() == "PREFLIGHT").ToArray();
+            Check(preflights.Length == 2 && preflights.All(row => row.GetProperty("ElapsedMilliseconds").GetDouble() > 0),
+                "both preflight occurrences retained");
+            Check(Math.Abs(timingRoot.GetProperty("DurationMs").GetProperty("PREFLIGHT").GetDouble() -
+                preflights.Sum(row => row.GetProperty("ElapsedMilliseconds").GetDouble())) < 0.0001,
+                "preflight total is sum, not last duration");
+            Check(timingRows.Any(row => row.GetProperty("Status").GetString() == "SUPERSEDED_WITHOUT_COMPLETION"),
+                "superseded RUNNING remains a diagnostic observation");
+            Check(!timingRoot.GetProperty("DurationMs").TryGetProperty("COMMIT", out _) &&
+                timingRows.Single(row => row.GetProperty("Name").GetString() == "COMMIT").GetProperty("ElapsedMilliseconds").ValueKind
+                    == System.Text.Json.JsonValueKind.Null, "unmatched terminal event is unknown, not a repeated duration");
+            Check(timingRoot.GetProperty("DurationMs").GetProperty("BACKUP").GetDouble() == 0,
+                "untimed skipped stage is zero");
+            Check(timingRoot.GetProperty("Stages").GetProperty("PREFLIGHT").GetString() == "PASS",
+                "latest safety state remains separate from timing history");
+        }
+        var classifyReadOnly = typeof(DeploymentService).GetMethod("MinimalTransferIsReadOnly", BindingFlags.Static | BindingFlags.NonPublic)!;
+        bool ReadOnly(bool exists, string? prior, string expected, bool preserved) =>
+            (bool)classifyReadOnly.Invoke(null, new object?[] { exists, prior, expected, preserved })!;
+        Check(ReadOnly(true, "same", "same", false) && ReadOnly(true, "old", "new", true),
+            "unchanged or explicitly preserved existing entries are read-only");
+        Check(!ReadOnly(true, "old", "new", false) && !ReadOnly(false, null, "new", true),
+            "changed and missing files always require write guard");
+        var hashReaderType = typeof(WorkspaceSynchronizer).GetNestedType("SequentialHashReader", BindingFlags.NonPublic)!;
+        var hashRead = hashReaderType.GetMethod("Read", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var hashA = Path.Combine(sandbox, "aud08-a.bin");
+        var hashB = Path.Combine(sandbox, "aud08-b.bin");
+        File.WriteAllText(hashA, "first");
+        File.WriteAllText(hashB, "other");
+        using (var reader = (IDisposable)Activator.CreateInstance(hashReaderType, nonPublic: true)!)
+        {
+            string ReadHash(string path) => (string)hashRead.Invoke(reader, new object[] { path, CancellationToken.None })!;
+            var firstHash = ReadHash(hashA);
+            Check(firstHash == WorkspaceSynchronizer.Hash(hashA) && ReadHash(hashB) == WorkspaceSynchronizer.Hash(hashB),
+                "sequential scratch reuse preserves independent SHA256 values");
+            var timestamp = File.GetLastWriteTimeUtc(hashA);
+            File.WriteAllText(hashA, "later"); File.SetLastWriteTimeUtc(hashA, timestamp);
+            Check(ReadHash(hashA) != firstHash && ReadHash(hashA) == WorkspaceSynchronizer.Hash(hashA),
+                "same-size timestamp-preserved edit is freshly hashed");
+            Refuses(() => ReadHash(Path.Combine(sandbox, "missing-aud08.bin")), "missing input invalidates hash reader");
+            Refuses(() => ReadHash(hashB), "failed reader cannot hash another file");
+        }
+
         using(var noMutation=new IisDeploymentAttempt(locks,journals,["site:completion-only"],"completion-only",_=>{}))
         {
             var requireCompletion=typeof(IisDeploymentAttempt).GetMethod("RequireCompletionEvidence",BindingFlags.Instance|BindingFlags.NonPublic)!;

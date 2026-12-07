@@ -1,14 +1,28 @@
 param(
     [string]$DestinationRoot,
     [ValidateSet('Release', 'Debug')]
-    [string]$Configuration = 'Release'
+    [string]$Configuration = 'Release',
+    [switch]$LocalUnverified
 )
 
 $ErrorActionPreference = 'Stop'
-$sourceRoot = $PSScriptRoot
-[xml]$versionProps = Get-Content (Join-Path $sourceRoot 'Directory.Build.props')
-$version = [string]$versionProps.Project.PropertyGroup.DeploymentManagerVersion
-$major = ($version -split '\.')[0]
+$originalRoot = $PSScriptRoot
+$sourceRoot = $originalRoot
+$commit = $null
+$sourceProvenance = 'LOCAL_UNVERIFIED'
+$snapshot = $null
+$staging = $null
+if ($Configuration -ne 'Release' -and -not $LocalUnverified) {
+    throw 'Debug output requires -LocalUnverified and cannot replace official release outputs.'
+}
+if (-not $LocalUnverified) {
+    $candidate = (& git -C $originalRoot rev-parse --verify HEAD 2>$null | Select-Object -First 1)
+    if ($LASTEXITCODE -ne 0 -or $candidate -notmatch '^[a-fA-F0-9]{40,64}$') {
+        throw 'Official packaging needs a Git checkout. Use -LocalUnverified for a source ZIP.'
+    }
+    $commit = $candidate.Trim()
+    $sourceProvenance = 'PINNED_GIT_ARCHIVE'
+}
 
 if (-not $DestinationRoot) {
     $resolver = Join-Path $sourceRoot 'resolve-release-root.ps1'
@@ -20,30 +34,50 @@ if (-not $DestinationRoot) {
     New-Item -ItemType Directory -Path $DestinationRoot -Force | Out-Null
 }
 
-$project = Join-Path $sourceRoot 'src\DeploymentManager\DeploymentManager.csproj'
-$releaseRoot = Join-Path $DestinationRoot ("releases\$version")
-$latest = Join-Path $DestinationRoot 'latest'
-$staging = Join-Path $DestinationRoot ('.staging-v' + $major + '-' + [Guid]::NewGuid().ToString('N'))
+if ($LocalUnverified) {
+    $DestinationRoot = Join-Path $DestinationRoot ("local-preview\" + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $DestinationRoot -Force | Out-Null
+}
 
 try {
+    if ($commit) {
+        # The source compiled below is the selected Git tree, not the current
+        # working directory at the end of packaging. No fetch/pull is performed.
+        $snapshot = Join-Path ([IO.Path]::GetTempPath()) ('gwd-release-' + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $snapshot -ErrorAction Stop | Out-Null
+        $archive = Join-Path $snapshot 'source.zip'
+        & git -C $originalRoot archive --format=zip "--output=$archive" $commit
+        if ($LASTEXITCODE -ne 0) { throw "Git archive failed for $commit." }
+        $sourceRoot = Join-Path $snapshot 'source'
+        Expand-Archive -LiteralPath $archive -DestinationPath $sourceRoot
+    }
+    [xml]$versionProps = Get-Content -LiteralPath (Join-Path $sourceRoot 'Directory.Build.props')
+    $version = [string]$versionProps.Project.PropertyGroup.DeploymentManagerVersion
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version in the selected source.' }
+    $major = ($version -split '\.')[0]
+    $project = Join-Path $sourceRoot 'src\DeploymentManager\DeploymentManager.csproj'
+    $releaseRoot = Join-Path $DestinationRoot ("releases\$version")
+    $latest = Join-Path $DestinationRoot 'latest'
+    $staging = Join-Path $DestinationRoot ('.staging-v' + $major + '-' + [Guid]::NewGuid().ToString('N'))
+
     New-Item -ItemType Directory -Path $staging -Force | Out-Null
-    & dotnet restore $project -r win-x64 -p:NuGetAudit=false
-    if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed with exit code $LASTEXITCODE." }
-    & dotnet publish $project -c $Configuration -r win-x64 --no-restore --self-contained false -p:NuGetAudit=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $staging
-    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE." }
+    Push-Location -LiteralPath $sourceRoot
+    try {
+        & dotnet restore $project -r win-x64 -p:NuGetAudit=false
+        if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed with exit code $LASTEXITCODE." }
+        & dotnet publish $project -c $Configuration -r win-x64 --no-restore --self-contained false -p:NuGetAudit=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $staging
+        if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE." }
+    } finally { Pop-Location }
 
     foreach ($name in @('README-CLI.md', 'invoke-deployment-manager.ps1', "CHANGELOG-V$major.md", "TEST-REPORT-V$major.md")) {
         $source = if ($name -like 'CHANGELOG-*' -or $name -like 'TEST-REPORT-*') { Join-Path (Join-Path $sourceRoot 'Report') $name } else { Join-Path $sourceRoot $name }
         if (Test-Path $source) { Copy-Item -LiteralPath $source -Destination $staging -Force }
     }
 
-    $commit = $null
-    try {
-        $candidate = (& git -C $sourceRoot rev-parse HEAD 2>$null | Select-Object -First 1)
-        if ($LASTEXITCODE -eq 0 -and $candidate) { $commit = $candidate.Trim() }
-    } catch { }
-
-    [ordered]@{ version=$version; buildDateUtc=[DateTimeOffset]::UtcNow.ToString('O'); commit=$commit } |
+    $exe = Join-Path $staging 'GenericWeb.DeploymentManager.exe'
+    $exeSha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    [ordered]@{ version=$version; buildDateUtc=[DateTimeOffset]::UtcNow.ToString('O'); commit=$commit;
+        sourceProvenance=$sourceProvenance; executableSha256=$exeSha256; configuration=$Configuration } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $staging 'deployment-manager.version.json') -Encoding utf8
 
     # A same-version republish must not merge obsolete files into an existing release.
@@ -168,5 +202,6 @@ try {
     Write-Host "Destination: $DestinationRoot"
 }
 finally {
-    if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+    if ($staging -and (Test-Path -LiteralPath $staging)) { Remove-Item -LiteralPath $staging -Recurse -Force }
+    if ($snapshot -and (Test-Path -LiteralPath $snapshot)) { Remove-Item -LiteralPath $snapshot -Recurse -Force }
 }

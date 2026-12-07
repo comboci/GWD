@@ -1,6 +1,6 @@
 {
-  "version": "368.0.0",
+  "version": "369.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-A05 reduces prior payload hashing while preserving verified swap and cleanup; Windows acceptance NOT_RUN."
+  "commitNote": "GWD-A06 pins official package inputs and executable SHA-256; Windows acceptance NOT_RUN."
 }

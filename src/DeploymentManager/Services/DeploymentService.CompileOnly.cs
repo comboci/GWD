@@ -85,7 +85,8 @@ public sealed partial class DeploymentService
                     if (!File.Exists(selectedInput)) throw new FileNotFoundException("Classic project not found.", selectedInput);
                     tool = await FindClassicMsBuildAsync(root, root, ct, requireWebTargets: autoDetect);
                     operation = "MSBuild Build";
-                    var solutionRoot = Path.GetDirectoryName(selectedInput)!;
+                    work = RequireCompileInput(root, Path.GetDirectoryName(selectedInput)!);
+                    var solutionRoot = work;
                     while (!PathsEqual(solutionRoot, root) && !Directory.EnumerateFiles(solutionRoot, "*.sln", SearchOption.TopDirectoryOnly).Any())
                         solutionRoot = Path.GetDirectoryName(solutionRoot)!;
                     arguments = $"\"{selectedInput}\" /restore /t:Build /p:RestorePackagesConfig=true /p:Configuration={configuration} /p:DeployOnBuild=false /nodeReuse:false /nologo /verbosity:minimal -clp:PerformanceSummary;DisableConsoleColor" +

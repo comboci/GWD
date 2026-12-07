@@ -6,10 +6,10 @@ namespace GenericWeb.DeploymentManager.Services;
 
 public sealed partial class DeploymentService
 {
-    private async Task CheckPublishToolchainAsync(string dotnet, string root, string project, CancellationToken ct,
+    private async Task CheckPublishToolchainAsync(string dotnet, string root, string project, string sdkWorkingDirectory, CancellationToken ct,
         bool compileOnly = false)
     {
-        for (var dir = new DirectoryInfo(root); dir is not null; dir = dir.Parent)
+        for (var dir = new DirectoryInfo(sdkWorkingDirectory); dir is not null; dir = dir.Parent)
         {
             var global = Path.Combine(dir.FullName, "global.json");
             if (!File.Exists(global)) continue;
@@ -21,7 +21,7 @@ public sealed partial class DeploymentService
                 "; rollForward=" + (rollForward ?? "resolver default") + ".");
             break;
         }
-        await VerifyVersionAsync(dotnet, root, "SDK", null, ct);
+        await VerifyVersionAsync(dotnet, sdkWorkingDirectory, "SDK", null, ct);
         if (compileOnly)
         {
             var projectConfig = Path.Combine(Path.GetDirectoryName(project)!, "NuGet.Config");

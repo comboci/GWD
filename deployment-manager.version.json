@@ -1,6 +1,6 @@
 {
-  "version": "366.0.0",
+  "version": "367.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-A03 bounded interrupted-output handling and honest termination evidence. Windows acceptance NOT_RUN."
+  "commitNote": "GWD-A04 uses selected entry directory for standalone SDK resolution; Windows acceptance NOT_RUN."
 }

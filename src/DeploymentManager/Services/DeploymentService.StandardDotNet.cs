@@ -152,7 +152,14 @@ public sealed partial class DeploymentService
                     throw new IOException("Standard Publish requires an empty output folder.");
             }
 
-            if (publishOnly || compileOnly) await trace.MeasureAsync("Toolchain preflight", () => CheckPublishToolchainAsync(dotnet, root, project, ct, compileOnly));
+            // The trust boundary remains the selected source. The SDK muxer's
+            // lookup starts where a native CLI user opens the selected entry.
+            var sdkWorkingDirectory = publishOnly || compileOnly
+                ? DeploymentPathSafety.Normalize(Path.GetDirectoryName(project)!)
+                : root;
+            if (publishOnly || compileOnly)
+                await trace.MeasureAsync("Toolchain preflight", () =>
+                    CheckPublishToolchainAsync(dotnet, root, project, sdkWorkingDirectory, ct, compileOnly));
 
             // Only Fast's already leased, private operation scratch may
             // redirect SDK native artifacts. Publish payload stays in a
@@ -242,8 +249,8 @@ public sealed partial class DeploymentService
             {
                 result = await trace.MeasureAsync(operation, () => compileOnly
                     ? RunOwnedCompileCommandAsync(compileRecoveryMarker ?? throw new IOException("Missing compile checkout lease."),
-                        dotnet, arguments, root, ct, TimeSpan.FromMinutes(options.TimeoutMinutes ?? 30), invocationEnvironment)
-                    : _runner.RunAsync(dotnet, arguments, root, ct,
+                        dotnet, arguments, sdkWorkingDirectory, ct, TimeSpan.FromMinutes(options.TimeoutMinutes ?? 30), invocationEnvironment)
+                    : _runner.RunAsync(dotnet, arguments, sdkWorkingDirectory, ct,
                         timeout: publishOnly ? TimeSpan.FromMinutes(30) : null, environment: invocationEnvironment));
             }
             catch (Exception ex) when (publishOnly)

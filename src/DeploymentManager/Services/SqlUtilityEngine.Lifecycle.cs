@@ -250,12 +250,12 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
         catch { guard.Dispose(); throw; }
     }
 
-    private static async Task VerifyRegisteredAsync(SqlConnection connection, string database, LifecycleFile[] expected,
-        Guid? family, CancellationToken ct)
+    private static async Task<CatalogStamp> VerifyRegisteredAsync(SqlConnection connection, string database, LifecycleFile[] expected,
+        Guid? family, CancellationToken ct, CatalogStamp? requiredStamp = null)
     {
         var stamp = await CatalogAsync(connection, database, ct);
         if (stamp is null || stamp.Id <= 4 || stamp.State != "ONLINE" || stamp.Snapshot || stamp.Guid == Guid.Empty ||
-            (family.HasValue && stamp.FamilyGuid != family.Value))
+            (family.HasValue && stamp.FamilyGuid != family.Value) || (requiredStamp is not null && stamp != requiredStamp))
             throw new IOException("Database did not verify ONLINE with the expected identity.");
         var actual = await ReadLifecycleFilesAsync(connection, stamp.Id, ct);
         if (actual.Length != expected.Length || expected.Any(f => !actual.Any(x =>
@@ -264,6 +264,7 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
             throw new IOException("Registered physical file set differs from approved plan.");
         if (await CatalogAsync(connection, database, ct) != stamp)
             throw new IOException("Database identity changed during postcondition verification.");
+        return stamp;
     }
 
     private static async Task RequirePhysicalFilesAsync(IEnumerable<LifecycleFile> files, CancellationToken ct)
@@ -527,12 +528,11 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
             progress.Report("Attaching verified copies; retaining originals.");
             await AttachKnownFilesAsync(connection, approved.Selected.Name, plan.Destinations.Select(f => f.Path).ToArray(), CancellationToken.None);
             await using var verified = await OpenLocalAdminAsync(spec, server, CancellationToken.None);
-            await VerifyRegisteredAsync(verified, approved.Selected.Name, plan.Destinations, approved.Stamp.FamilyGuid, CancellationToken.None);
-            var stamp = await CatalogAsync(verified, approved.Selected.Name, CancellationToken.None)
-                ?? throw new IOException("Moved database disappeared.");
+            // Keep the identity that was verified together with the file inventory.
+            var stamp = await VerifyRegisteredAsync(verified, approved.Selected.Name, plan.Destinations, approved.Stamp.FamilyGuid, CancellationToken.None);
             await ReturnToMultiUserAsync(verified, approved.Selected.Name, stamp, CancellationToken.None);
             await RequireOrdinaryDatabaseAsync(verified, stamp, "MULTI_USER", CancellationToken.None);
-            await VerifyRegisteredAsync(verified, approved.Selected.Name, plan.Destinations, approved.Stamp.FamilyGuid, CancellationToken.None);
+            await VerifyRegisteredAsync(verified, approved.Selected.Name, plan.Destinations, approved.Stamp.FamilyGuid, CancellationToken.None, requiredStamp: stamp);
             return new("Moved database ONLINE at approved paths; original files retained.", safety.Receipt.Path);
         }
         catch (Exception ex)

@@ -123,12 +123,11 @@ internal static partial class SqlUtilityEngine
                 await ExecuteWithProgressAsync(connection, command, progress, CancellationToken.None);
             }
             await using var verified = await OpenLocalAdminAsync(spec, server, CancellationToken.None);
-            await VerifyRegisteredAsync(verified, target.Selected.Name, target.Files, target.Stamp.FamilyGuid, CancellationToken.None);
-            var stamp = await CatalogAsync(verified, target.Selected.Name, CancellationToken.None)
-                ?? throw new IOException("Restored database disappeared.");
+            // Keep the identity that was verified together with the file inventory.
+            var stamp = await VerifyRegisteredAsync(verified, target.Selected.Name, target.Files, target.Stamp.FamilyGuid, CancellationToken.None);
             await ReturnToMultiUserAsync(verified, target.Selected.Name, stamp, CancellationToken.None);
             await RequireOrdinaryDatabaseAsync(verified, stamp, "MULTI_USER", CancellationToken.None);
-            await VerifyRegisteredAsync(verified, target.Selected.Name, target.Files, target.Stamp.FamilyGuid, CancellationToken.None);
+            await VerifyRegisteredAsync(verified, target.Selected.Name, target.Files, target.Stamp.FamilyGuid, CancellationToken.None, requiredStamp: stamp);
             return new("Existing database restored and verified ONLINE with approved file paths and family identity.", safety.Receipt.Path);
         }
         catch (Exception ex)

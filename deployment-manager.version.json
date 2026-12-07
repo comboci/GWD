@@ -1,6 +1,6 @@
 {
-  "version": "378.0.0",
+  "version": "379.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-REC-06 refresh IIS evidence for each leased artifact cleanup batch and finalization; NOT_RUN."
+  "commitNote": "GWD-REC-07 pin verified SQL catalog identity through Restore Existing and Move postconditions; NOT_RUN."
 }

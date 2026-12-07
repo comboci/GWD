@@ -20,7 +20,7 @@ internal sealed class StartWindow : Form
         GwdUi.ConfigureForm(this);
         var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(18)};
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));root.RowStyles.Add(new RowStyle(SizeType.AutoSize));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.Controls.Add(new Label{Text=manageOnly?"Manage saved profiles":"Get started — choose a project",AutoSize=true,Font=GwdUi.DialogHeading},0,0);
+        root.Controls.Add(new Label{Text=manageOnly?$"Manage saved profiles — GWD {ProductInfo.DisplayVersion}":$"Open Project — GWD {ProductInfo.DisplayVersion}",AutoSize=true,Font=GwdUi.DialogHeading},0,0);
         root.Controls.Add(notice,0,1);
         recent.Columns.Add("Project profile",180);recent.Columns.Add("Profile path",450);recent.Columns.Add("Last use / modified",150);recent.Columns.Add("Status / deployment identity",360);
         recent.ShowItemToolTips=true;

@@ -1093,6 +1093,18 @@
       "runtime": "PENDING_USER",
       "notes": "V382 supplied deployment log records initial creation intent, PowerShell success and site ID 1, stopped dedicated site/pool, FILE_DEPLOY/CONFIGURE/START/HEALTH/COMMIT skipped. V383 BeginIisAttempt enforced backup before considering empty target. V384 narrowly admits owned pre-transfer initial journals with all inherited markers, no changed files, exact target and creation intent and verified empty directory; modern .NET Full IIS Deploy only, wildcard IP. Rechecks actual stopped site/pool/binding/path/CLR/autostart/exclusive ownership under lease; seals staging using existing initial-install path and checks empty folder before STOP and swap. Retains original markers/history through verified completion; nonempty, foreign, ambiguous or transferred cases retain prior policy. User protection settings unchanged. Startup Open Project title uses ProductInfo.DisplayVersion as does main form. No actual IIS/SQL or operational database action.",
       "outstanding": "Windows Release build, smoke fixtures, isolated V382-to-V384 retry with both options OFF, negative cases and health/commit verification. No executable generated."
+    },
+    {
+      "id": "GWD-V385-PROJECT-SQL-UTILITY-DEFAULTS",
+      "title": "Selected-project SQL Server Utility defaults and shared visible version",
+      "request": "Owner 2026-12-07: prefill SQL Utility with selected project's connection credentials; display version in main and Open Project; register new version while V384 is tested.",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "9cbdfa77806677d30b7f734905b6f05c4cb16827",
+      "build": "NOT_RUN",
+      "test": "SOURCE_CHECKS; CSHARP_FIXTURES_ADDED_NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "Uses DatabaseContract.SelectedConnection and SqlDatabaseAdvisoryProbe.BuildConnection on transient profile snapshot; explicit user Connect only, masked credentials, no persistence, cross-identity clearing, one-shot accessible ONLINE catalog selection. Open independent workspace is preserved; close/reopen for new project. Shared ProductInfo.DisplayVersion in titles and content headers. No IIS/deploy/SQL mutation or recovery changes.",
+      "outstanding": "Windows Release build and SqlStrategyTests; GUI acceptance with source Production and prepared publish connections, invalid/no SQL selection, manual identity edits and version rendering."
     }
   ],
   "validation": {

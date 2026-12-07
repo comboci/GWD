@@ -1,6 +1,6 @@
 {
-  "version": "384.0.0",
+  "version": "385.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-V384-EMPTY-INITIAL-RECOVERY: verified empty initial IIS retry without mandatory application backup; shared version in Open Project; Windows acceptance NOT_RUN."
+  "commitNote": "GWD-V385-PROJECT-SQL-UTILITY-DEFAULTS: selected project SQL connection prefill, exact initial catalog after explicit Connect, shared version in main and Open Project headers. Windows acceptance NOT_RUN."
 }

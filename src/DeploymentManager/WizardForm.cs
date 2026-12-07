@@ -1154,7 +1154,7 @@ public sealed partial class WizardForm : Form
         for (var index = 0; index < _stepLabels.Count; index++)
             _stepLabels[index].Enabled = canNavigate && !IndependentUtilityOpen && StageApplicable(index);
         UpdateStepIndicator();
-        _stepIndicator.Text = WorkflowPositionCaption;
+        _stepIndicator.Text = "GWD " + ProductInfo.DisplayVersion + " | " + WorkflowPositionCaption;
         if (_lockSourceAction is { IsDisposed: false } sourceLock) sourceLock.Enabled = canNavigate;
         RefreshDependencySummary();
         UpdateDashboard();

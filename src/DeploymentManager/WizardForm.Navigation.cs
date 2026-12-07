@@ -95,7 +95,7 @@ public sealed partial class WizardForm
             _activity.Visible = _pageIndex != _steps.Length - 1;
             UpdateDeploymentIndicator();
             UpdateStepIndicator();
-            _stepIndicator.Text = WorkflowPositionCaption;
+            _stepIndicator.Text = "GWD " + ProductInfo.DisplayVersion + " | " + WorkflowPositionCaption;
             _back.Enabled = _pageIndex > 0;
             _next.Text = _pageIndex == _steps.Length - 1 ? ((CurrentProjectResult == "Failed" || CurrentProjectResult == "RecoveryFailed") ? "Retry Deploy" : (CurrentProjectResult == "Successful" ? "Deploy Again" : "Deploy")) : "Next >";
             if (!IndependentUtilityOpen)

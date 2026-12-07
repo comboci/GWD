@@ -41,9 +41,12 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
     private SqlUtilityInventory? _inventory;
     private string? _inspectedDatabase;
     private bool _updatingSelection;
+    private bool _projectDefaultsActive;
+    private string? _initialProjectDatabase;
     private sealed record ObjectTarget(string Database, SqlUtilityObject Object);
 
-    internal IndependentSqlUtilityForm(CommandRunner runner, Func<bool> canMutate, UtilityMutation mutate)
+    internal IndependentSqlUtilityForm(CommandRunner runner, Func<bool> canMutate, UtilityMutation mutate,
+        SqlUtilityProjectDefaults? defaults = null)
         : base("SQL Server Utility", "Independent SQL session • Object Explorer • Database files • Query workspace", "database", canMutate)
     {
         _runner = runner; _sql = new SqlServerService(runner, new PrerequisiteService(runner)); _mutate = mutate;
@@ -85,8 +88,23 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         UtilityWindowUi.Tab(_results, "Messages", _messages);
         LayoutRoot.Controls.Add(split, 0, 2);
         _editor.Text = "-- Choose an instance and database explicitly.\r\nSELECT DB_NAME() AS CurrentDatabase, @@SERVERNAME AS ServerName;\r\n";
-        foreach (var control in new Control[] { _instance, _user, _password }) control.TextChanged += (_, _) => InvalidateConnection();
-        _auth.SelectedIndexChanged += (_, _) => { InvalidateConnection(); RefreshState(); };
+        // Seed before wiring change events; the utility owns only a transient
+        // copy. No deployment setting or source file is changed.
+        if (defaults is not null)
+        {
+            _instance.Text = defaults.Server;
+            _auth.SelectedIndex = defaults.Integrated ? 0 : 1;
+            _user.Text = defaults.User;
+            _password.Text = defaults.Password;
+            _trust.Checked = defaults.TrustCertificate;
+            _initialProjectDatabase = defaults.Database;
+            _projectDefaultsActive = true;
+            Text += " — defaults: " + SecretRedactor.Redact(defaults.Project);
+            _queryTarget.Text = "Project database: " + defaults.Database + " (connect to verify)";
+        }
+        foreach (var control in new Control[] { _instance, _user }) control.TextChanged += (_, _) => ConnectionIdentityChanged();
+        _password.TextChanged += (_, _) => InvalidateConnection();
+        _auth.SelectedIndexChanged += (_, _) => { ConnectionIdentityChanged(); RefreshState(); };
         _trust.CheckedChanged += (_, _) => InvalidateConnection();
         _discover.Click += async (_, _) => await DiscoverAsync();
         _connect.Click += async (_, _) => await ConnectAsync();
@@ -175,6 +193,23 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         _editor.ReadOnly = Busy; _openScript.Enabled = _saveScript.Enabled = !Busy;
     }
 
+    private void ConnectionIdentityChanged()
+    {
+        if (_updatingSelection) return;
+        if (_projectDefaultsActive)
+        {
+            // Do not send inherited credentials to another server or login.
+            // Discard the pending catalog as well; the new target is manual.
+            _projectDefaultsActive = false;
+            _initialProjectDatabase = null;
+            _updatingSelection = true;
+            try { _password.Clear(); }
+            finally { _updatingSelection = false; }
+            Text = "GWD | SQL Server Utility";
+        }
+        InvalidateConnection();
+    }
+
     private void InvalidateConnection()
     {
         if (_updatingSelection) return;
@@ -200,7 +235,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
                 _instance.Text = typed.Length > 0 ? typed : list.Count == 1 ? list[0].ServerName : "";
             }
             finally { _updatingSelection = false; }
-            if (!string.Equals(typed, _instance.Text, StringComparison.Ordinal)) InvalidateConnection();
+            if (!string.Equals(typed, _instance.Text, StringComparison.Ordinal)) ConnectionIdentityChanged();
             SetStatus($"{list.Count} local SQL instances detected. Select or type an instance, then Connect.");
         });
     }
@@ -217,7 +252,22 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
             ct.ThrowIfCancellationRequested(); if (ClosingOrDisposed) return;
             PublishCatalog(spec, inventory, null);
             _workspace.SelectedIndex = 0;
-            SetStatus($"{inventory.Databases.Length} visible databases. Choose one explicitly; system and inaccessible databases are listed, not inferred absent.", GwdUi.Feedback.Success);
+            // One-shot preference, only after the user's explicit Connect and
+            // a fresh server inventory. Never substitute a different catalog.
+            var preferred = _initialProjectDatabase;
+            _initialProjectDatabase = null;
+            if (preferred is not null)
+            {
+                var match = inventory.Databases.FirstOrDefault(db =>
+                    string.Equals(db.Name, preferred, StringComparison.Ordinal) && db.Accessible && db.State == "ONLINE");
+                if (match is not null)
+                {
+                    SelectDatabase(match.Name);
+                    SetStatus("Connected; selected project database verified in the inventory.", GwdUi.Feedback.Success);
+                }
+                else SetStatus("Connected; project database is not verified accessible and ONLINE. Select a database explicitly.", GwdUi.Feedback.Warning);
+            }
+            else SetStatus($"{inventory.Databases.Length} visible databases. Choose one explicitly; system and inaccessible databases are listed, not inferred absent.", GwdUi.Feedback.Success);
         });
     }
 

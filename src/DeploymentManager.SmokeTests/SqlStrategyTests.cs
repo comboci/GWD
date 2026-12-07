@@ -72,6 +72,63 @@ internal static class SqlStrategyTests
         Check(!SqlConnectionStrategy.IsPasswordRejection(-2, 0), "SQL timeout is not a password rejection");
     }
 
+    // Pure prefill fixtures: no SQL service, no operational password.
+    private static void ProjectSqlUtilityDefaults()
+    {
+        var type = typeof(SqlConnectionStrategy).Assembly.GetType(
+            "GenericWeb.DeploymentManager.Services.SqlUtilityProjectDefaults", true)!;
+        var from = type.GetMethod("FromDeclared", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        var p = new DeploymentProfile
+        {
+            ApplicationName = "Fixture", DatabaseMode = DatabaseContract.SqlServer,
+            DatabaseProvider = "SqlServer", ConnectionStringName = "Fixture",
+            SqlInstance = "fixture-instance", DatabaseName = "FixtureCatalog",
+            UseWindowsAuthentication = false, SqlUserName = "fixture-login"
+        };
+        var declared = new SqlConnectionStringBuilder
+        {
+            DataSource = p.SqlInstance, InitialCatalog = p.DatabaseName,
+            UserID = p.SqlUserName, Password = "Synthetic-utility;quoted-71!", TrustServerCertificate = true
+        };
+        object? Seed() => from.Invoke(null, [p, declared.ConnectionString]);
+        object? Value(object seed, string property) => type.GetProperty(property,
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(seed);
+        void Reject(string name)
+        {
+            try { _ = Seed(); }
+            catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is InvalidOperationException)
+            { Check(true, name); return; }
+            throw new InvalidOperationException(name);
+        }
+        var seed = Seed()!;
+        Check((string)Value(seed, "Server")! == p.SqlInstance &&
+            (string)Value(seed, "Database")! == p.DatabaseName &&
+            !(bool)Value(seed, "Integrated")! &&
+            (string)Value(seed, "User")! == p.SqlUserName &&
+            (string)Value(seed, "Password")! == declared.Password &&
+            (bool)Value(seed, "TrustCertificate")!, "SQL utility defaults preserve exact selected SQL credentials");
+        Check(!p.SqlCredentialConfigured && p.SqlPassword == "", "prefill does not modify deployment credentials");
+        Check(!seed.ToString()!.Contains(declared.Password, StringComparison.Ordinal), "prefill type does not render the secret in ToString");
+        p.SqlInstance = "different-instance";
+        Reject("utility does not borrow source password for another server");
+        p.SqlInstance = declared.DataSource;
+        p.SqlUserName = "different-user";
+        Reject("utility does not borrow source password for another login");
+        p.SqlUserName = declared.UserID;
+        p.SqlPassword = "Synthetic-explicit-72!";
+        p.SqlCredentialConfigured = true;
+        Check((string)Value(Seed()!, "Password")! == p.SqlPassword, "explicit project credential wins");
+        p.SqlPassword = ""; p.SqlCredentialConfigured = true;
+        Reject("explicitly cleared project password does not silently fall back");
+        p.UseWindowsAuthentication = true;
+        var integrated = Seed()!;
+        Check((bool)Value(integrated, "Integrated")! &&
+            (string)Value(integrated, "User")! == "" && (string)Value(integrated, "Password")! == "",
+            "Windows authentication never seeds a SQL password");
+        p.DatabaseMode = DatabaseContract.Local;
+        Check(Seed() is null, "non-SQL project has no utility defaults");
+    }
+
     // Pure gate interpretation only; does not open a SQL connection.
     private static void ActivationDatabaseEvidence()
     {
@@ -96,6 +153,7 @@ internal static class SqlStrategyTests
     public static async Task RunAsync(string testRoot)
     {
         FullDeploySourceCredential();
+        ProjectSqlUtilityDefaults();
         ActivationDatabaseEvidence();
         var attempts = new List<bool>();
         var messages = new List<string>();

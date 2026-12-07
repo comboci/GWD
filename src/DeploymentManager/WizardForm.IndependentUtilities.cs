@@ -34,7 +34,10 @@ public sealed partial class WizardForm
         if (_ownedResourcesReleased || _utilityShutdownPending || IsDisposed || Disposing) return;
         if (_sqlUtilityWindow is { IsDisposed: false } existing) { ActivateUtility(existing); return; }
         var runner = NewUtilityRunner("SQL");
-        var window = new IndependentSqlUtilityForm(runner, CanStartUtilityMutation, RunUtilityMutationAsync);
+        // Resolve the selected project's effective declaration once for a new
+        // independent session. An already open utility retains its own target.
+        var defaults = SqlUtilityProjectDefaults.TryCreate(_profile.SnapshotForHealth());
+        var window = new IndependentSqlUtilityForm(runner, CanStartUtilityMutation, RunUtilityMutationAsync, defaults);
         _sqlUtilityWindow = window;
         window.FormClosed += (_, _) => { if (ReferenceEquals(_sqlUtilityWindow, window)) _sqlUtilityWindow = null; };
         window.Show(this);

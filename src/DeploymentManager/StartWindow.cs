@@ -14,7 +14,7 @@ internal sealed class StartWindow : Form
     {
         store=new(data);
         this.activeProfile=activeProfile;
-        Text=manageOnly?"Manage Projects — GWD":"Generic Web Deployment Manager — Start";
+        Text=manageOnly?$"Manage Projects — GWD {ProductInfo.DisplayVersion}":$"Generic Web Deployment Manager {ProductInfo.DisplayVersion} — Open Project";
         StartPosition=manageOnly?FormStartPosition.CenterParent:FormStartPosition.CenterScreen;
         Width=1200;Height=620;MinimumSize=new Size(850,420);
         GwdUi.ConfigureForm(this);

@@ -109,7 +109,8 @@ public sealed partial class DeploymentService
                 var minimalRecovery = CanResumeMinimalTransfer(profile);
                 if (!minimalRecovery && incompleteMarker is not null && Guid.TryParseExact(incompleteMarker, "N", out _))
                     throw new IOException("Interrupted direct-transfer marker has no matching owned pending transfer and recovery journal. Manual recovery review required; no hosted files were changed.");
-                if (!minimalRecovery && (!profile.CreateBackupBeforeDeployment || !KeepPreviousDeploymentEnabled))
+                _emptyInitialRecovery = !minimalRecovery && CanRecoverEmptyInitialTarget(profile, incompleteMarker);
+                if (!minimalRecovery && !_emptyInitialRecovery && (!profile.CreateBackupBeforeDeployment || !KeepPreviousDeploymentEnabled))
                     throw new IOException("RECOVERY_BACKUP_REQUIRED: explicitly enable Backup Previous Build and Keep Previous Deployment before retrying recovery; IIS was not changed.");
                 _iisAttempt.RequireFullRedeploy();
                 // Prepared publish already performs a complete replacement; it
@@ -117,7 +118,9 @@ public sealed partial class DeploymentService
                 if (profile.BuildMode != "Prepared IIS Publish") profile.BuildMode = "Full IIS Deploy";
                 _runner.Report(minimalRecovery
                     ? "[RECOVERY] Owned interrupted direct transfer detected. Fresh publish will replace only its recorded application files; no backup policy change is required."
-                    : "[RECOVERY] Previous incomplete deployment detected. Full replacement selected; verified backup and rollback retention mandatory.");
+                    : _emptyInitialRecovery
+                        ? "[RECOVERY] Prior initial creation journal and empty destination qualified; fresh IIS identity verification required. Backup policy unchanged."
+                        : "[RECOVERY] Previous incomplete deployment detected. Full replacement selected; verified backup and rollback retention mandatory.");
             }
         }
         catch { _iisAttempt.Dispose(); _iisAttempt = null; throw; }
@@ -216,6 +219,8 @@ public sealed partial class DeploymentService
         var present=await GetSitePhysicalPathAsync(profile,ct);
         if(present is null)
         {
+            if (_emptyInitialRecovery)
+                throw new IOException("Previously created recovery site is absent; no IIS mutation permitted.");
             if(requireExistingTarget || profile.IisSiteSelection == "Existing")
                 throw new IOException("IIS_SAVED_TARGET_MISSING: selected existing site is absent. Use Project / Project IIS Target Settings to select or explicitly set up a target. No site is created.");
             if(profile.BuildMode=="Fast IIS Update")throw new IOException("FAST_BASELINE_MISSING: site Not Present. No update without a verified baseline.");
@@ -234,6 +239,11 @@ public sealed partial class DeploymentService
             RecoveryPointContract.RequireSeparateFromProject(profile, recoveryRoot);
             if (profile.DatabaseMode != DatabaseContract.None && !string.IsNullOrWhiteSpace(profile.DatabaseBackupRoot))
                 DeploymentPathSafety.RequireExclusiveLocalTarget(profile.DatabaseBackupRoot);
+        }
+        if (_emptyInitialRecovery)
+        {
+            if (port.Potential) throw new IOException("Empty initial recovery requires unambiguous port ownership: " + port.Detail);
+            await VerifyEmptyInitialRecoveryAsync(profile, present, ct);
         }
         if((profile.IisSiteSelection == "New" || _authorizedInitialTarget is not null) && !_initialProvisionVerified)
             throw new IOException("A previously absent IIS target appeared after confirmation; no existing resource will be adopted.");
@@ -2628,11 +2638,22 @@ public sealed partial class DeploymentService
         _runner.Report("[CAPACITY] Estimated activation and recovery space available; recheck before copying. Concurrent disk use remains possible.");
         // Stop and verify before taking the deployable snapshot. A backup taken while
         // the application is writing files cannot establish a coherent rollback version.
+        if (_emptyInitialRecovery)
+        {
+            RequireInitialStaging(stagingFolder, ct);
+            RequireExistingEmptyInitialRecoveryFolder(target);
+        }
         IisStage("STOP", "RUNNING");
         try
         {
             await StopSiteForDeploymentAsync(profile, ct);
             await WaitForAppPoolStoppedAsync(profile, ct);
+            if (_emptyInitialRecovery)
+            {
+                _initialProvisionPending = _authorizedInitialTarget
+                    ?? throw new IOException("Verified initial recovery plan is missing.");
+                RequireExistingEmptyInitialRecoveryFolder(target);
+            }
             IisStage("STOP", "PASS");
         }
         catch (Exception stopEx)
@@ -2688,6 +2709,8 @@ public sealed partial class DeploymentService
             throw;
         }
 
+        // V384: initial-recovery qualification is never permission to displace newly arrived files.
+        // The actual swap boundary below also rechecks the empty directory and IIS identity.
         // V65: IIS may report the site/pool stopped before worker-process file handles are fully released.
         // Wait for the pool state and use bounded lock-aware retry instead of a one-shot Directory.Delete.
         try
@@ -2777,6 +2800,7 @@ public sealed partial class DeploymentService
                     RequireEmptyInitialFolder(fullTarget);
                     VerifyRecoveryInventory(preparedRelease,_initialStagingProof!.Inventory,ct);
                 }
+                if (_emptyInitialRecovery) RequireExistingEmptyInitialRecoveryFolder(fullTarget);
                 _iisAttempt?.Observe("PREPARED_SWAP target=" + fullTarget + "; displaced=" + displacedRelease);
                 _filesChanged = true;
                 if (_iisAttempt is not null) _iisAttempt.FilesChanged = true;

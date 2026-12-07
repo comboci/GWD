@@ -14,11 +14,13 @@ public sealed partial class DeploymentService
     private long? _initialProvisionSiteId;
     private bool _initialProvisionVerified;
     private bool _initialAutostartVerified;
+    private bool _emptyInitialRecovery;
     private sealed record InitialStagingProof(string Attempt,string Path,Dictionary<string,string> Inventory);
     private InitialStagingProof? _initialStagingProof;
 
     private void ResetInitialIisProvision()
     {
+        _emptyInitialRecovery=false;
         _authorizedInitialTarget=null;_initialProvisionPending=null;
         _initialProvisionSiteId=null;_initialProvisionVerified=false;_initialAutostartVerified=false;_initialStagingProof=null;
     }
@@ -57,6 +59,72 @@ public sealed partial class DeploymentService
         }
         catch(FileNotFoundException){}
         catch(DirectoryNotFoundException){}
+    }
+
+    // A retry of a known, stopped, empty first-install target is not a backup
+    // of a previous release. Never infer emptiness from the prior failure alone.
+    private static bool IsExistingEmptyInitialRecoveryFolder(string root)
+    {
+        var path = DeploymentPathSafety.RequireApplicationDirectory(root);
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(path); }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        return (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory
+            && !Directory.EnumerateFileSystemEntries(path).Any();
+    }
+
+    private static void RequireExistingEmptyInitialRecoveryFolder(string root)
+    {
+        if (!IsExistingEmptyInitialRecoveryFolder(root))
+            throw new IOException("Initial recovery destination is missing or not empty; no unbacked replacement is permitted.");
+    }
+
+    private string InitialRecoveryIntent(DeploymentProfile profile)
+        => "INITIAL_TARGET_CREATE_INTENT site=" + profile.SiteName + "; pool=" + profile.AppPoolName
+            + "; root=" + DeploymentPathSafety.Normalize(profile.HostingRoot) + "; binding=*:"
+            + profile.HttpPort + ":" + profile.HostHeader + "; CLR=";
+
+    private bool CanRecoverEmptyInitialTarget(DeploymentProfile profile, string? incompleteMarker)
+        => incompleteMarker is null && profile.BuildMode == "Full IIS Deploy"
+            && !profile.UseDefaultIisWebsite && profile.DeploymentLayout == "Single Folder"
+            && IisEndpoint.BindingIp(profile) == "*"
+            && _iisAttempt!.HasOwnedPreTransferInitialRecovery(InitialRecoveryIntent(profile))
+            && IsExistingEmptyInitialRecoveryFolder(profile.HostingRoot);
+
+    private async Task VerifyEmptyInitialRecoveryAsync(DeploymentProfile profile, string actualPath, CancellationToken ct)
+    {
+        RequireOwnedIisTarget(profile, requireMutation: false);
+        if (!_iisAttempt!.HasOwnedPreTransferInitialRecovery(InitialRecoveryIntent(profile))
+            || !PathsEqual(Environment.ExpandEnvironmentVariables(actualPath), profile.HostingRoot))
+            throw new IOException("Initial recovery ownership or path changed.");
+        IisEndpoint.Validate(profile);
+        IisHostingContract.ValidateNewIdentity(profile.SiteName, profile.AppPoolName, profile.HttpPort, profile.HostHeader);
+        var root = DeploymentPathSafety.RequireExclusiveLocalTarget(profile.HostingRoot);
+        IisHostingPathPolicy.RequireDedicatedRoot(root);
+        RequireExistingEmptyInitialRecoveryFolder(root);
+        var source = GenericSourceDiscovery.Inspect(profile.SourceFolder, profile.ApiProjectPath, ct);
+        // V384 scopes this exception to source-based modern .NET, the observed
+        // V382 failure. Other technologies keep their existing recovery policy.
+        if (!source.Ready || source.FrameworkMajor != profile.TargetFrameworkMajor || source.RequiresNode != profile.RequiresNode)
+            throw new IOException("Empty initial recovery requires the same verified modern .NET source contract.");
+        var plan = new InitialIisTargetPlan(profile.SiteName, profile.AppPoolName, root, profile.HttpPort,
+            profile.HostHeader, TechnologyBuildStrategy.DotNetPublish, source.FrameworkMajor, "",
+            IisEndpoint.BindingIp(profile), profile.IisAuthenticationMode);
+        var id = await Iis().SiteIdAsync(plan.Site, ct);
+        if ((_authorizedInitialTarget is not null && _authorizedInitialTarget != plan)
+            || (_initialProvisionSiteId is long previousId && previousId != id))
+            throw new IOException("Initial recovery target identity changed since verification.");
+        // Reuse the existing independent first-install readback: exact binding,
+        // root app, pool settings, autostart disabled, stopped states, no sharing.
+        await VerifyOwnedInitialTargetAsync(profile, plan, id, autostart: false, requireStopped: true, ct);
+        RequireExistingEmptyInitialRecoveryFolder(root);
+        _authorizedInitialTarget = plan;
+        _initialProvisionSiteId = id;
+        _initialIisSiteId = id;
+        _initialProvisionVerified = true;
+        _iisAttempt.Observe("INITIAL_EMPTY_RECOVERY_VERIFIED siteId=" + id + "; backup policy unchanged");
+        _runner.Report("[RECOVERY] Verified empty, dedicated initial target; no previous application to back up.");
     }
 
     // Read-only planning for source-based first installation; the explicit classic

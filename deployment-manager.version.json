@@ -1,6 +1,6 @@
 {
-  "version": "383.0.0",
+  "version": "384.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "GWD-V383-IIS-PS-PROGRESS: distinguish initial IIS PowerShell progress diagnostics from actual failure; Windows Build/Publish NOT_RUN."
+  "commitNote": "GWD-V384-EMPTY-INITIAL-RECOVERY: verified empty initial IIS retry without mandatory application backup; shared version in Open Project; Windows acceptance NOT_RUN."
 }

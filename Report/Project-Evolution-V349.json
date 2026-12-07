@@ -1081,6 +1081,18 @@
       "runtime": "PENDING_USER",
       "notes": "Confirmed V382 RunInitialIisConfigurationAsync rejects any nonempty stderr before reading GWD_IIS_SITE_ID. Screenshot visibly contains typed progress-only records Preparing modules for first use; exact exit code, stdout sentinel and real machine IIS state cannot be established from screenshot. This is a confirmed false-failure source defect, not proof previous creation succeeded. V383 sets ProgressPreference=SilentlyContinue before Add-Type, preserves ErrorActionPreference=Stop; shared initial IIS operation only admits successful exit, empty stderr or complete strictly typed canonical progress-only CLIXML (bounded XML, prohibited DTD, no external resolver, exact namespace/record shape and stream, rejects mixed/error/warning/unknown/truncated stderr), exactly one positive site ID matching expected identity when supplied, no truncated stdout. Raw command output remains in existing log; concise failures refer to log rather than displaying progress XML. Independent IIS verification, locks, mutation intent, recovery marker and manual uncertain-creation protections remain intact. Twenty synthetic C# tests added and wired into IisSafety.Tests; not compiled/run because SDK unavailable. Eleven source guard assertions passed. No live IIS/SQL/Deploy or marker cleanup; NSPOffice source unchanged.",
       "outstanding": "Acquire new Diagnostic Bundle / Deployment-Error-20261207-153724.txt and current read-only site/pool/path/port inventory to establish previous attempt state. Do not retry/create, clear markers, or delete resources on uncertain ownership. Owner Windows Release build and compiled fixture tests, isolated first-use PowerShell provisioning/verification and real error/uncertain result cases. Screenshot times 14:16 V380 vs 02:56 V382 are different failed attempts, not comparable performance acceptance."
+    },
+    {
+      "id": "GWD-V384-EMPTY-INITIAL-RECOVERY",
+      "title": "Recover verified empty first-install IIS target without forcing Backup or Keep Previous; centralized version in Open Project",
+      "request": "Owner 2026-12-07: retry failed initial deployment without mandatory application backup; show current GWD version on startup/Open Project and main form.",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "24a93b28ab022c1d86828456803d40270717b5a7",
+      "build": "NOT_RUN",
+      "test": "SOURCE_REVIEW_ONLY; CSHARP_FIXTURES_ADDED_NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "V382 supplied deployment log records initial creation intent, PowerShell success and site ID 1, stopped dedicated site/pool, FILE_DEPLOY/CONFIGURE/START/HEALTH/COMMIT skipped. V383 BeginIisAttempt enforced backup before considering empty target. V384 narrowly admits owned pre-transfer initial journals with all inherited markers, no changed files, exact target and creation intent and verified empty directory; modern .NET Full IIS Deploy only, wildcard IP. Rechecks actual stopped site/pool/binding/path/CLR/autostart/exclusive ownership under lease; seals staging using existing initial-install path and checks empty folder before STOP and swap. Retains original markers/history through verified completion; nonempty, foreign, ambiguous or transferred cases retain prior policy. User protection settings unchanged. Startup Open Project title uses ProductInfo.DisplayVersion as does main form. No actual IIS/SQL or operational database action.",
+      "outstanding": "Windows Release build, smoke fixtures, isolated V382-to-V384 retry with both options OFF, negative cases and health/commit verification. No executable generated."
     }
   ],
   "validation": {

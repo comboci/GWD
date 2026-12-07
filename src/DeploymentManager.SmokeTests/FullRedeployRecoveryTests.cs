@@ -50,6 +50,32 @@ internal static class FullRedeployRecoveryTests
             retry.Stage("HEALTH", "FAILED");
         }
         Check(markers.All(x => File.Exists(x) && File.ReadAllText(x) == "prior"), "failed retry retains prior evidence");
+        var initialJournalPolicy = typeof(IisDeploymentAttempt).GetMethod("IsPreTransferInitialJournal", BindingFlags.Static | BindingFlags.NonPublic)!;
+        const string initialIntent = "INITIAL_TARGET_CREATE_INTENT site=fixture; pool=fixture; root=fixture; binding=*:8080:; CLR=";
+        bool QualifiesInitialJournal(bool changed, bool resolved, string fileStage, string startStage, string intent)
+        {
+            var json = System.Text.Json.JsonSerializer.Serialize(new {
+                MutationStarted = true, FilesChanged = changed, Resolved = resolved,
+                Stages = new Dictionary<string,string> { ["FILE_DEPLOY"] = fileStage, ["CONFIGURE"] = "SKIPPED",
+                    ["START"] = startStage, ["HEALTH"] = "SKIPPED", ["COMMIT"] = "SKIPPED" },
+                Observations = new[] { intent }
+            });
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            return (bool)initialJournalPolicy.Invoke(null, new object[] { document.RootElement, initialIntent })!;
+        }
+        Check(QualifiesInitialJournal(false, false, "SKIPPED", "SKIPPED", initialIntent), "empty initial retry pre-transfer journal eligible");
+        Check(!QualifiesInitialJournal(true, false, "SKIPPED", "SKIPPED", initialIntent), "changed payload cannot use initial retry");
+        Check(!QualifiesInitialJournal(false, true, "SKIPPED", "SKIPPED", initialIntent), "resolved journal cannot use initial retry");
+        Check(!QualifiesInitialJournal(false, false, "RUNNING", "SKIPPED", initialIntent), "started transfer cannot use initial retry");
+        Check(!QualifiesInitialJournal(false, false, "SKIPPED", "PASS", initialIntent), "started application cannot use initial retry");
+        Check(!QualifiesInitialJournal(false, false, "SKIPPED", "SKIPPED", "other target"), "different initial intent cannot use initial retry");
+        var emptyPolicy = typeof(DeploymentService).GetMethod("IsExistingEmptyInitialRecoveryFolder", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var emptyTarget = Path.Combine(sandbox, "initial-empty");
+        Check(!(bool)emptyPolicy.Invoke(null, new object[] { emptyTarget })!, "missing folder is not verified empty");
+        Directory.CreateDirectory(emptyTarget);
+        Check((bool)emptyPolicy.Invoke(null, new object[] { emptyTarget })!, "existing empty folder eligible");
+        File.WriteAllText(Path.Combine(emptyTarget, "unexpected.txt"), "preserve");
+        Check(!(bool)emptyPolicy.Invoke(null, new object[] { emptyTarget })!, "unexpected file blocks initial retry");
         var runtimePolicy = typeof(DeploymentService).GetMethod("ShouldVerifyRuntime", BindingFlags.Static | BindingFlags.NonPublic)!;
         bool RequiresRuntime(params bool[] inputs) => (bool)runtimePolicy.Invoke(null, inputs.Cast<object>().ToArray())!;
         Check(!new DeploymentManagerSettings().AdvancedHealthCheck && !RequiresRuntime(false, false, false, false, false, false),

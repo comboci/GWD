@@ -56,6 +56,46 @@ public sealed class IisDeploymentAttempt : IDisposable
         AssertOwnership();
         return _inheritedMarkers.Values.Contains(owner, StringComparer.Ordinal);
     }
+    // The inherited marker must refer to one complete, matching earlier
+    // attempt. No marker is archived or cleared by this qualification.
+    internal bool HasOwnedPreTransferInitialRecovery(string initialIntent)
+    {
+        AssertOwnership();
+        if (!RequiresFullRedeploy || MutationStarted || Resolved || _contentRoot is null
+            || _inheritedMarkers.Count != _unresolved.Length) return false;
+        var owners = _inheritedMarkers.Values.Distinct(StringComparer.Ordinal).ToArray();
+        if (owners.Length != 1) return false;
+        var path = DeploymentPathSafety.Normalize(Path.Combine(Path.GetDirectoryName(_journal)!, owners[0] + ".json"));
+        var info = new FileInfo(path);
+        if (!info.Exists || info.Length is < 2 or > 4194304 ||
+            (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return false;
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var root = document.RootElement;
+        if (!root.TryGetProperty("AttemptId", out var owner) || owner.GetString() != owners[0]
+            || !root.TryGetProperty("ContentRoot", out var content) ||
+                !string.Equals(content.GetString(), _contentRoot, StringComparison.OrdinalIgnoreCase)
+            || !root.TryGetProperty("TargetKeys", out var keys) || keys.ValueKind != JsonValueKind.Array
+            || !keys.EnumerateArray().Select(x => x.GetString()).Order(StringComparer.Ordinal)
+                .SequenceEqual(_targetKeys.Order(StringComparer.Ordinal))) return false;
+        return IsPreTransferInitialJournal(root, initialIntent);
+    }
+
+    internal static bool IsPreTransferInitialJournal(JsonElement root, string initialIntent)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("MutationStarted", out var mutation) || mutation.ValueKind != JsonValueKind.True
+            || !root.TryGetProperty("FilesChanged", out var changed) || changed.ValueKind != JsonValueKind.False
+            || !root.TryGetProperty("Resolved", out var resolved) || resolved.ValueKind != JsonValueKind.False
+            || !root.TryGetProperty("Stages", out var stages) || stages.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("Observations", out var observations) || observations.ValueKind != JsonValueKind.Array)
+            return false;
+        foreach (var stage in new[] { "FILE_DEPLOY", "CONFIGURE", "START", "HEALTH", "COMMIT" })
+            if (!stages.TryGetProperty(stage, out var value) || value.ValueKind != JsonValueKind.String
+                || value.GetString() is not ("PENDING" or "SKIPPED")) return false;
+        return observations.EnumerateArray().Any(x => x.ValueKind == JsonValueKind.String
+            && string.Equals(x.GetString(), initialIntent, StringComparison.OrdinalIgnoreCase));
+    }
+
     private bool _filesChanged;
     public bool FilesChanged
     {

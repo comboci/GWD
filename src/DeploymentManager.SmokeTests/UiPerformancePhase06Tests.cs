@@ -68,5 +68,33 @@ internal static class UiPerformancePhase06Tests
         try { LogPreviewReader.CopySnapshotAsync(log, log).GetAwaiter().GetResult(); }
         catch (IOException) { rejected = true; }
         Check(rejected && File.ReadAllText(log) == "original evidence", "self-copy cannot replace original log");
+        var fullText = "FIRST — آغاز\r\n" + new string('x', LogPreviewReader.InitialTailBytes + 100) + "\r\nLAST — پایان\r\n";
+        File.WriteAllText(log, fullText, new System.Text.UTF8Encoding(true));
+        Check(LogPreviewReader.ReadSnapshotTextAsync(log).GetAwaiter().GetResult() == fullText &&
+            File.ReadAllText(log) == fullText, "complete clipboard text includes omitted preview, Unicode and original line endings");
+        using (var cancelled = new CancellationTokenSource())
+        {
+            cancelled.Cancel();
+            rejected = false;
+            try { LogPreviewReader.ReadSnapshotTextAsync(log, cancelled.Token).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { rejected = true; }
+            Check(rejected, "cancelled full log copy fails without returning a partial snapshot");
+        }
+        using (var large = new FileStream(log, FileMode.Open, FileAccess.Write))
+            large.SetLength(LogPreviewReader.MaxClipboardSnapshotBytes + 1L);
+        rejected = false;
+        try { LogPreviewReader.ReadSnapshotTextAsync(log).GetAwaiter().GetResult(); }
+        catch (IOException) { rejected = true; }
+        Check(rejected, "oversize full log copy is rejected, never truncated");
+        File.WriteAllBytes(log, new byte[] { 0xE2, 0x82 });
+        rejected = false;
+        try { LogPreviewReader.ReadSnapshotTextAsync(log).GetAwaiter().GetResult(); }
+        catch (System.Text.DecoderFallbackException) { rejected = true; }
+        Check(rejected, "incomplete UTF-8 snapshot is rejected");
+        File.WriteAllText(log, "before\0after");
+        rejected = false;
+        try { LogPreviewReader.ReadSnapshotTextAsync(log).GetAwaiter().GetResult(); }
+        catch (IOException) { rejected = true; }
+        Check(rejected, "embedded NUL is rejected rather than truncating clipboard text");
     }
 }

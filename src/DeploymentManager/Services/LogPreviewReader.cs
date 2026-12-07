@@ -9,6 +9,8 @@ public static class LogPreviewReader
 {
     public const int MaxBatchBytes = 64 * 1024;
     public const int InitialTailBytes = 200_000;
+    // Large sessions remain fully exportable even if too large for safe clipboard use.
+    public const int MaxClipboardSnapshotBytes = 32 * 1024 * 1024;
 
     public static LogPreviewBatch ReadBatch(string path, long offset, bool initial)
     {
@@ -53,6 +55,26 @@ public static class LogPreviewReader
             value is >= 0xE0 and <= 0xEF ? 3 :
             value is >= 0xF0 and <= 0xF4 ? 4 : 1;
         return expected > count - lead ? lead : count;
+    }
+
+    // The full textual snapshot uses the same fixed-length append-only boundary
+    // as export. A partial UTF-8 character, NUL or oversize log is rejected rather
+    // than silently putting truncated or corrupted evidence on the clipboard.
+    public static async Task<string> ReadSnapshotTextAsync(string source, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var input = new FileStream(source, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, MaxBatchBytes, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var length = input.Length;
+        if (length > MaxClipboardSnapshotBytes)
+            throw new IOException("Log exceeds the 32 MiB clipboard limit. Use Export full log instead.");
+        var bytes = new byte[checked((int)length)];
+        await input.ReadExactlyAsync(bytes.AsMemory(), ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        var first = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+        var text = new UTF8Encoding(false, true).GetString(bytes, first, bytes.Length - first);
+        if (text.Contains('\0')) throw new IOException("Log contains NUL characters. Use Export full log instead.");
+        return text;
     }
 
     // A full, exact-length snapshot of the original file at open time. Appends

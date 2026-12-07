@@ -1,6 +1,6 @@
 {
-  "version": "387.0.0",
+  "version": "388.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V387: bounded dedicated existing Data Protection keyring ACL repair, early source/staged ACL preflight, preserved key bytes, resumed initial IIS identity/autostart completion. Windows acceptance NOT_RUN."
+  "commitNote": "V388: Copy full log to clipboard from the complete selected session snapshot, independently of preview/filter. V387 operational ACL repair passed; HTTP 503 root cause pending. Windows acceptance NOT_RUN."
 }

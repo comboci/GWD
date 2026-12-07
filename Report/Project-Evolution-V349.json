@@ -1129,6 +1129,18 @@
       "runtime": "PENDING_USER",
       "notes": "Source confirmed V386 allowed ACL replacement only for empty declared project-specific default. V387 repair requires exact local Full Single Folder application-named Windows CommonApplicationData declaration, unchanged effective path, dedicated pool SID and existing ownership/mutation checks. Bounded flat standard key/revocation XML inventory; reject foreign pools, unsupported/mixed deny/public ACLs, other files/directories, linked/aliased key files and unsafe paths. Read-only preflight before workspace/SDK publish plus exact staged config check before STOP. Hold read handles against writes/delete; plan entire ACL inventory; narrow only known broad allow ACEs, preserve other grants and owners, protect inheritance, add System/admin and dedicated pool access, verify all ACLs and file hashes. No key content written, removed, regenerated, or logged; partial ACL hardening not rolled back to insecure grants. Actual ACL mutation still occurs after verified STOP under existing lease; no claim read-only preflight establishes write permission. Generic explicit or unknown keyring retains fail-closed policy. Resumed original initial retry uses journal-bound unique prior observed site ID, existing stopped target verification, mandatory HTTP/release proof and restores initial autostart completion after successful transfer. NSPOffice source unchanged, no operational SQL/IIS/keyring mutation. Actual invalid SID and inventory not supplied in screenshot.",
       "outstanding": "Owner Windows Release Build, isolated ACL fixtures and operational retry. Verify actual keyring path, inherited/explicit public ACEs, key file ownership and unchanged bytes, profile/DPAPI decryption and HTTP release. Unknown/foreign/linked/unqualified keyrings remain manual review; no runtime success or speed claim."
+    },
+    {
+      "id": "GWD-V388-FULL-LOG-CLIPBOARD",
+      "title": "Copy complete live/historical session log directly to clipboard",
+      "request": "Owner 2026-12-07 requested a Copy full log button in Log Utility to paste complete diagnostic text without exporting a file.",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "830b3043858f3ecde80951209b9a41c2261313b1",
+      "build": "NOT_RUN",
+      "test": "SOURCE_ANCHOR_CHECKS; CSHARP_FIXTURES_ADDED_NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "Selected original session path captured at click; fixed-length async UTF-8 snapshot independent of filter/tail/preview. No temporary file or log mutation. Clipboard on UI STA with contention retries; cancellation and transfer mutual exclusion; empty, malformed UTF-8, NUL and >32 MiB rejected without silent truncation. Export remains available. Operational V387 log: private ACL verified with two unchanged keys; build/publish, file deploy, configure and start passed; ANCM event 1032 confirmed app started; HTTP 503 after four probes remains unresolved. NSPOffice source includes schema/recovery availability gates; response body unavailable in export. No changes to IIS, SQL, health policy or application code.",
+      "outstanding": "Windows Release build, clipboard acceptance for active and historical sessions including filtered/truncated preview, busy clipboard, cancellation, and oversized file fallback. Independently diagnose 503 from actual response body; no deployment success claimed."
     }
   ],
   "validation": {

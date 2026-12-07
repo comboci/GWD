@@ -20,10 +20,11 @@ internal sealed class IndependentLogUtilityForm : Form
     private readonly Label _status = new() { Dock = DockStyle.Fill, AutoEllipsis = true, Padding = new Padding(8) };
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 750 };
     private readonly Button _export = UtilityWindowUi.Action("Export full log", "save");
-    private readonly Button _cancelExport = UtilityWindowUi.Action("Cancel export", "stop");
+    private readonly Button _cancelExport = UtilityWindowUi.Action("Cancel transfer", "stop");
     private readonly Button _bookmark = UtilityWindowUi.Action("Toggle bookmark", "bookmark");
     private readonly Button _nextBookmark = UtilityWindowUi.Action("Next bookmark", "bookmark");
     private readonly Button _copy = UtilityWindowUi.Action("Copy line", "copy");
+    private readonly Button _copyFull = UtilityWindowUi.Action("Copy full log", "copy");
     private LogUtilityPreview.Entry[] _visible = [];
     private CancellationTokenSource? _exportRequest;
     private string _path = "";
@@ -49,7 +50,7 @@ internal sealed class IndependentLogUtilityForm : Form
         var folder = UtilityWindowUi.Action("Log folder", "folder");
         var latest = UtilityWindowUi.Action("Jump to latest", "run");
         _filter.Items.AddRange(["All", "Errors", "Warnings", "Success", "IIS", "SQL", "Build", "Bookmarks"]); _filter.SelectedIndex = 0;
-        bar.Controls.AddRange([_sessions, refresh, _filter, _search, _filterText, find, _bookmark, _nextBookmark, _copy, _live, latest, _export, _cancelExport, folder]);
+        bar.Controls.AddRange([_sessions, refresh, _filter, _search, _filterText, find, _bookmark, _nextBookmark, _copy, _copyFull, _live, latest, _export, _cancelExport, folder]);
 
         // Virtual rows avoid rebuilding a large rich-text document on every poll.
         // Selection detail is selectable text; original snapshot export stays exact.
@@ -109,6 +110,7 @@ internal sealed class IndependentLogUtilityForm : Form
         _bookmark.Click += (_, _) => ToggleSelectedBookmark();
         _nextBookmark.Click += (_, _) => FindNext(true);
         _copy.Click += (_, _) => CopyLine();
+        _copyFull.Click += async (_, _) => await CopyFullLogAsync();
         _view.SelectionChanged += (_, _) => { if (!_rendering) ShowSelection(); };
         _view.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) { _live.Checked = false; ShowSelection(); } };
         KeyPreview = true;
@@ -132,7 +134,7 @@ internal sealed class IndependentLogUtilityForm : Form
             {
                 e.Cancel = true;
                 _exportRequest?.Cancel();
-                _status.Text = "Export cancellation requested; close after it completes.";
+                _status.Text = "Log transfer cancellation requested; close after it completes.";
             }
         };
         Disposed += (_, _) => { _generation++; _timer.Stop(); _timer.Dispose(); _exportRequest?.Cancel(); };
@@ -257,6 +259,7 @@ internal sealed class IndependentLogUtilityForm : Form
         _detail.Text = line?.Text ?? "";
         _bookmark.Enabled = line is { Complete: true };
         _copy.Enabled = line is not null;
+        _copyFull.Enabled = !_exporting;
         _nextBookmark.Enabled = _visible.Any(x => _preview.IsBookmarked(x.Id));
         _cancelExport.Enabled = _exporting && _exportRequest?.IsCancellationRequested == false;
     }
@@ -291,6 +294,40 @@ internal sealed class IndependentLogUtilityForm : Form
         catch (Exception ex) { _status.Text = SecretRedactor.Redact(ex.Message); }
     }
 
+    private async Task CopyFullLogAsync()
+    {
+        if (_exporting || ClosingOrDisposed) return;
+        var path = SelectedPath();
+        using var request = new CancellationTokenSource();
+        _exportRequest = request; _exporting = true; _export.Enabled = false; _copyFull.Enabled = false; _cancelExport.Enabled = true;
+        _exportMessage = "Reading complete log snapshot…"; UpdateStatus();
+        try
+        {
+            var source = DeploymentPathSafety.RequireExclusiveLocalTarget(path);
+            var managed = DeploymentPathSafety.RequireExclusiveLocalTarget(_directory);
+            if (!DeploymentPathSafety.Contains(managed, source))
+                throw new IOException("Log source is outside the managed log directory.");
+            // Read the original session, not the filtered or bounded preview.
+            // Resume on the STA UI thread for the clipboard operation.
+            var text = await Task.Run(() => LogPreviewReader.ReadSnapshotTextAsync(source, request.Token), request.Token);
+            request.Token.ThrowIfCancellationRequested();
+            if (ClosingOrDisposed) return;
+            if (text.Length == 0) { _exportMessage = "Log is empty; clipboard unchanged."; return; }
+            var data = new DataObject();
+            data.SetText(text, TextDataFormat.UnicodeText);
+            Clipboard.SetDataObject(data, true, 5, 100);
+            _exportMessage = $"Full log snapshot copied: {Path.GetFileName(source)} ({text.Length:N0} characters).";
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        { if (!ClosingOrDisposed) _exportMessage = "Log copy cancelled."; }
+        catch (Exception ex) { if (!ClosingOrDisposed) _exportMessage = SecretRedactor.Redact(ex.Message); }
+        finally
+        {
+            _exporting = false; _exportRequest = null;
+            if (!ClosingOrDisposed) { _export.Enabled = true; ShowSelection(); UpdateStatus(); }
+        }
+    }
+
     private void UpdateStatus()
     {
         if (ClosingOrDisposed) return;
@@ -308,7 +345,7 @@ internal sealed class IndependentLogUtilityForm : Form
             FileName = Path.GetFileNameWithoutExtension(path) + "-export.log", OverwritePrompt = false };
         if (picker.ShowDialog(this) != DialogResult.OK) return;
         using var request = new CancellationTokenSource();
-        _exportRequest = request; _exporting = true; _export.Enabled = false; _cancelExport.Enabled = true;
+        _exportRequest = request; _exporting = true; _export.Enabled = false; _copyFull.Enabled = false; _cancelExport.Enabled = true;
         _exportMessage = "Exporting original snapshot…"; UpdateStatus();
         try
         {

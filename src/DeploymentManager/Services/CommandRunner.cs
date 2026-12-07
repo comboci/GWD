@@ -42,6 +42,7 @@ public sealed class CommandRunner
 
     public async Task<CommandResult> RunAsync(string fileName, string arguments, string? workingDirectory = null, CancellationToken ct = default, TimeSpan? timeout = null, IReadOnlyDictionary<string, string?>? environment = null)
     {
+        ct.ThrowIfCancellationRequested();
         var performance = _performance.Value;
         var stage = performance?.CurrentWork?.Stage ?? "Unclassified";
         var nativeTool = Path.GetFileNameWithoutExtension(fileName);
@@ -186,13 +187,15 @@ public sealed class CommandRunner
             try
             {
                 await process.WaitForExitAsync(linked.Token);
-                process.WaitForExit(); // flush async stdout/stderr events
+                // WaitForExitAsync includes redirected stream completion and
+                // honors the linked cancellation/deadline. Never do a second,
+                // unbounded drain after the process has signaled exit.
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeoutCts?.IsCancellationRequested == true)
             {
-                try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (Exception ex) { InternalDiagnostics.Record(ex, "Kill timed-out process tree"); }
                 qualityStatus = "TimedOut";
-                try { if (process.WaitForExit(5000)) { process.WaitForExit(); qualityExitCode = process.ExitCode; } } catch (Exception ex) { InternalDiagnostics.Record(ex, "Flush stopped process output"); }
+                qualityExitCode = StopAndObserveRootExit(process, "Timeout");
+                Report(InterruptionEvidence("TIMEOUT", fileName, qualityExitCode));
                 var configuredTimeout = timeout ?? TimeSpan.Zero;
                 var message = $"Process timed out after {configuredTimeout.TotalMinutes:0.#} minute(s): {fileName} {arguments}";
                 Report("TIMEOUT: " + message);
@@ -200,10 +203,9 @@ public sealed class CommandRunner
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (Exception ex) { InternalDiagnostics.Record(ex, "Kill cancelled process tree"); }
                 qualityStatus = "Cancelled";
-                try { if (process.WaitForExit(5000)) { process.WaitForExit(); qualityExitCode = process.ExitCode; } } catch (Exception ex) { InternalDiagnostics.Record(ex, "Flush stopped process output"); }
-                Report($"CANCELLED: {Path.GetFileName(fileName)} process tree was stopped by the operator.");
+                qualityExitCode = StopAndObserveRootExit(process, "Cancellation");
+                Report(InterruptionEvidence("CANCELLED", fileName, qualityExitCode));
                 throw;
             }
             catch
@@ -268,15 +270,28 @@ public sealed class CommandRunner
     }
 
     private static void StopUnexpectedProcess(Process process)
+        => _ = StopAndObserveRootExit(process, "Failed process supervision");
+
+    // A best-effort Kill(true) and an observed root exit do not prove that
+    // detached children stopped or stopped writing. Leave that claim unknown.
+    private static int? StopAndObserveRootExit(Process process, string reason)
     {
-        try
-        {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-            if (process.WaitForExit(5000)) process.WaitForExit();
-            else InternalDiagnostics.Record(new TimeoutException("Process termination could not be confirmed."), "Stop unexpected process tree");
-        }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Stop unexpected process tree"); }
+        try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        catch (Exception ex) { RecordStopDiagnostic(ex, reason + " / request stop"); }
+        try { return process.WaitForExit(5000) ? process.ExitCode : null; }
+        catch (Exception ex) { RecordStopDiagnostic(ex, reason + " / observe root exit"); return null; }
     }
+
+    private static void RecordStopDiagnostic(Exception exception, string context)
+    {
+        try { InternalDiagnostics.Record(exception, context); }
+        catch { /* Do not mask cancellation or timeout with diagnostics I/O. */ }
+    }
+
+    private static string InterruptionEvidence(string state, string executable, int? rootExitCode)
+        => $"{state}: {Path.GetFileName(executable)}; root exit " +
+            (rootExitCode.HasValue ? $"observed ({rootExitCode.Value})" : "NOT_CONFIRMED") +
+            "; descendant termination NOT_VERIFIED.";
 
     private static void AppendBounded(StringBuilder buffer, string line, int maxChars)
     {
@@ -339,17 +354,7 @@ public sealed class CommandRunner
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            try
-            {
-                if (!process.HasExited) process.Kill(entireProcessTree: true);
-                if (process.WaitForExit(5000)) Report($"CANCELLED: interactive process {Path.GetFileName(fileName)} stopped.");
-                else Report($"CANCELLED: interactive process {Path.GetFileName(fileName)} termination could not be confirmed.");
-            }
-            catch (Exception ex)
-            {
-                InternalDiagnostics.Record(ex, "Stop cancelled interactive process tree");
-                Report($"CANCELLED: interactive process {Path.GetFileName(fileName)} termination failed.");
-            }
+            Report(InterruptionEvidence("CANCELLED", fileName, StopAndObserveRootExit(process, "Interactive cancellation")));
             throw;
         }
     }

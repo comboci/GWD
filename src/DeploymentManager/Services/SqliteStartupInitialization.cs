@@ -1,0 +1,87 @@
+using System.Text;
+using System.Text.Json;
+using GenericWeb.DeploymentManager.Models;
+
+namespace GenericWeb.DeploymentManager.Services;
+
+// Optional, application-declared SQLite startup contract. GWD never executes
+// application code as administrator and never constructs a database/schema.
+// The application consumes a single-use authorization under its runtime identity.
+internal static class SqliteStartupInitialization
+{
+    internal const string Mode = "GwdStartupOnceV1";
+    internal const string MarkerSuffix = ".gwd-initialize";
+    internal const string MarkerContents = "GWD-SQLITE-INITIALIZE-V1\n";
+
+    internal static string SourceFolder(DeploymentProfile profile) =>
+        profile.BuildMode == "Prepared IIS Publish" ? profile.ReadyPublishFolder : profile.SourceFolder;
+
+    internal static string? ReadRelativeFile(string folder, DeploymentProfile profile)
+    {
+        if (profile.DatabaseMode != DatabaseContract.Local || profile.DatabaseProvider != "SQLite" ||
+            string.IsNullOrWhiteSpace(folder)) return null;
+        var manifest = Path.Combine(folder, "deployment.manifest.json");
+        if (!SourceMetadata.OptionalFile(manifest)) return null;
+        using var doc = JsonDocument.Parse(SourceMetadata.ReadText(manifest, 2 * 1024 * 1024),
+            new JsonDocumentOptions { MaxDepth = 32 });
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("database", out var database) ||
+            database.ValueKind != JsonValueKind.Object || !database.TryGetProperty("initialization", out var init))
+            return null;
+        if (!root.TryGetProperty("schemaVersion", out var schema) || !schema.TryGetInt32(out var n) || n != 1 ||
+            init.ValueKind != JsonValueKind.Object || !init.TryGetProperty("mode", out var mode) ||
+            mode.ValueKind != JsonValueKind.String || mode.GetString() != Mode ||
+            !database.TryGetProperty("provider", out var provider) || provider.ValueKind != JsonValueKind.String ||
+            !string.Equals(provider.GetString(), "SQLite", StringComparison.OrdinalIgnoreCase) ||
+            !database.TryGetProperty("connectionStringName", out var key) || key.ValueKind != JsonValueKind.String ||
+            !string.Equals(key.GetString(), profile.ConnectionStringName, StringComparison.OrdinalIgnoreCase) ||
+            !init.TryGetProperty("relativeFile", out var relative) || relative.ValueKind != JsonValueKind.String)
+            throw new IOException("Invalid or incompatible SQLite startup initialization declaration.");
+        var file = relative.GetString()!.Replace('\\', '/');
+        if (file.Split('/').Any(s => s is "" or "." or "..") || file.IndexOfAny([':', '*', '?']) >= 0)
+            throw new IOException("SQLite startup initialization requires a literal relative database file path.");
+        return file;
+    }
+
+    // Require the declared database to be the exact child of the selected
+    // persistent-data root, including on updates. Missing databases may only
+    // be initialized in an unused directory tree, not beside existing assets.
+    internal static void ValidatePlacement(DeploymentProfile profile, string file, string relative)
+    {
+        var root = DeploymentPathSafety.RequireExclusiveLocalTarget(ProjectStorage.Data(profile));
+        var expected = DeploymentPathSafety.RelativeFile(root, relative);
+        if (!string.Equals(expected, DeploymentPathSafety.Normalize(file), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("SQLite path must match the declared file under Project Settings / Persistent data: " + expected);
+        if (File.Exists(file)) return;
+        var parent = Path.GetDirectoryName(expected)!;
+        if (!Directory.Exists(root) || !Directory.Exists(parent))
+            throw new IOException("Create the dedicated empty persistent-data and database directories first.");
+        var current = root;
+        while (!string.Equals(current, parent, StringComparison.OrdinalIgnoreCase))
+        {
+            var part = Path.GetRelativePath(current, parent).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
+            var next = DeploymentPathSafety.Normalize(Path.Combine(current, part));
+            if (Directory.EnumerateFileSystemEntries(current).Any(item =>
+                !string.Equals(DeploymentPathSafety.Normalize(item), next, StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("SQLite first initialization requires an unused dedicated persistent-data root.");
+            current = next;
+        }
+        if (Directory.EnumerateFileSystemEntries(parent).Any())
+            throw new IOException("SQLite first initialization requires an empty database directory; existing data or authorization is retained.");
+    }
+
+    // The caller must prove a newly created exclusive IIS site/pool in the
+    // current attempt before authorizing. The marker is never reissued for
+    // an existing site or a missing database following a failed/retried start.
+    internal static void Authorize(DeploymentProfile profile, string file, string relative, bool freshTarget)
+    {
+        if (!freshTarget || profile.DatabaseCreationPolicy != "Application initializes")
+            throw new IOException("Missing SQLite database: one-time initialization requires explicit consent and a newly created IIS target. Use the application's reviewed initializer for recovery; no database was created.");
+        ValidatePlacement(profile, file, relative);
+        if (File.Exists(file)) throw new IOException("SQLite database appeared before authorization; no initialization marker was written.");
+        var marker = DeploymentPathSafety.Normalize(file + MarkerSuffix);
+        using var stream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        stream.Write(Encoding.UTF8.GetBytes(MarkerContents));
+        stream.Flush(true);
+    }
+}

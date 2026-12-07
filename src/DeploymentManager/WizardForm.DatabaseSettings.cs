@@ -238,6 +238,8 @@ public sealed partial class WizardForm
             try
             {
                 var path = ClassicWorkflow ? DatabaseContract.RequireExistingLocalFile(owner) : DatabaseContract.RequireLocalFile(owner);
+                var startup = SqliteStartupInitialization.ReadRelativeFile(SqliteStartupInitialization.SourceFolder(owner),owner);
+                if(startup is not null) SqliteStartupInitialization.ValidatePlacement(owner,path,startup);
                 if(owner.DatabaseProvider=="Access")
                 {
                     var snapshot=owner.SnapshotForHealth();
@@ -250,7 +252,8 @@ public sealed partial class WizardForm
                 if(status.IsDisposed || owner.DatabaseFilePath!=path)return;
                 status.Text = existing
                     ? "Existing SQLite database opened read-only; schema metadata was readable."
-                    : "New SQLite file location checked. No database has been created.";
+                    : startup is null ? "New SQLite file location checked. No database has been created."
+                    : "Declared one-time SQLite initialization: new dedicated IIS target required. No database has been created.";
                 status.ForeColor = Color.ForestGreen;
             }
             catch (Exception ex)

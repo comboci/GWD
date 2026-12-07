@@ -73,6 +73,38 @@ internal static class GenericPublishContractTests
         p.RequiresNode=true;rejected=false;
         try{write.Invoke(null,[p,published]);}catch(TargetInvocationException ex) when(ex.InnerException is InvalidOperationException){rejected=true;}
         Check(rejected,"Independent frontend cannot opt out of marker verification");
+        // Generic declared startup authorization fixture: no project name,
+        // external script, executable invocation or IIS mutation is involved.
+        var sqliteSource=Path.Combine(root,"sqlite-startup-contract");
+        var sqliteData=Path.Combine(root,"sqlite-startup-data");
+        var sqliteFile=Path.Combine(sqliteData,"database","Sample.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(sqliteFile)!);
+        Write(sqliteSource,"deployment.manifest.json","{\"schemaVersion\":1,\"version\":\"1.0.0\",\"database\":{\"provider\":\"SQLite\",\"connectionStringName\":\"Sample\",\"initialization\":{\"mode\":\"GwdStartupOnceV1\",\"relativeFile\":\"database/Sample.db\"}}}");
+        var sqliteProfile=new DeploymentProfile{SourceFolder=sqliteSource,DatabaseMode=DatabaseContract.Local,DatabaseProvider="SQLite",
+            ConnectionStringName="Sample",DatabaseFilePath=sqliteFile,PersistentDataRoot=sqliteData,DatabaseCreationPolicy="Application initializes"};
+        var initType=typeof(DatabaseContract).Assembly.GetType("GenericWeb.DeploymentManager.Services.SqliteStartupInitialization")!;
+        var read=initType.GetMethod("ReadRelativeFile",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var authorize=initType.GetMethod("Authorize",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var relative=(string)read.Invoke(null,[sqliteSource,sqliteProfile])!;
+        Check(relative=="database/Sample.db","Generic SQLite startup declaration read without project-specific routing");
+        void RejectAuthorization(bool fresh,string detail)
+        {
+            bool refused=false;
+            try{authorize.Invoke(null,[sqliteProfile,sqliteFile,relative,fresh]);}
+            catch(TargetInvocationException ex) when(ex.InnerException is IOException){refused=true;}
+            Check(refused,detail);
+        }
+        RejectAuthorization(false,"Missing database on existing or retried target cannot receive initialization authorization");
+        sqliteProfile.DatabaseCreationPolicy="";
+        RejectAuthorization(true,"One-time SQLite creation requires operator consent");
+        sqliteProfile.DatabaseCreationPolicy="Application initializes";
+        File.WriteAllText(Path.Combine(sqliteData,"old-asset.txt"),"retain");
+        RejectAuthorization(true,"Existing persistent data blocks fresh SQLite authorization");
+        File.Delete(Path.Combine(sqliteData,"old-asset.txt"));
+        authorize.Invoke(null,[sqliteProfile,sqliteFile,relative,true]);
+        Check(File.ReadAllText(sqliteFile+".gwd-initialize")=="GWD-SQLITE-INITIALIZE-V1\n"&&!File.Exists(sqliteFile),
+            "Fresh consent writes a marker only; no database or schema is fabricated");
+        RejectAuthorization(true,"Existing marker cannot be overwritten or reissued");
         Console.WriteLine("Generic publish contract fixtures passed; no actual compiled application or IIS mutation in these tests.");
     }
 }

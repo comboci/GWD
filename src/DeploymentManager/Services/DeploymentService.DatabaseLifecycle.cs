@@ -43,6 +43,31 @@ public sealed partial class DeploymentService
         if(!DatabaseContract.NeedsSql(profile))WriteConnectionString(publishFolder,profile);
         await DatabaseLifecycle.PrepareAsync(profile,_sql,ct,requireExistingSqlDatabase);
         if(DatabaseContract.NeedsSql(profile))WriteConnectionString(publishFolder,profile);
+        if(profile.DatabaseMode==DatabaseContract.Local && profile.DatabaseProvider=="SQLite")
+        {
+            var declared=SqliteStartupInitialization.ReadRelativeFile(SqliteStartupInitialization.SourceFolder(profile),profile);
+            var published=SqliteStartupInitialization.ReadRelativeFile(publishFolder,profile);
+            if(!string.Equals(declared,published,StringComparison.Ordinal))
+                throw new IOException("Published SQLite startup declaration differs from the selected application contract.");
+            if(published is not null)
+            {
+                var file=DatabaseContract.RequireLocalFile(profile);
+                SqliteStartupInitialization.ValidatePlacement(profile,file,published);
+                if(!File.Exists(file))
+                {
+                    if(requireExistingSqlDatabase || _initialProvisionPending is not { } plan ||
+                        !_initialProvisionVerified || _initialProvisionSiteId is not long id)
+                        throw new IOException("Declared SQLite initialization is only allowed on a newly created verified IIS target; existing or retried targets require the application's explicit initializer.");
+                    await VerifyOwnedInitialTargetAsync(profile,plan,id,autostart:false,requireStopped:true,ct);
+                    await RequireRecoveryRootOutsideIisAsync(ProjectStorage.Data(profile),ct);
+                    ct.ThrowIfCancellationRequested();
+                    SqliteStartupInitialization.Authorize(profile,file,published,freshTarget:true);
+                    _initialStartupHealthRequired=true;
+                    _iisAttempt!.Observe("SQLITE_STARTUP_ONCE_AUTHORIZED");
+                    _runner.Report("[DATABASE] One-time SQLite startup authorization written; application must initialize under its own IIS identity and pass HTTP/database checks.");
+                }
+            }
+        }
         _runner.Report("[DATABASE] Preparation completed for selected database mode; schema and live health verification remain separate.");
     }
 

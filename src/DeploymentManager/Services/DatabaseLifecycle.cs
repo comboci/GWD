@@ -20,7 +20,11 @@ public static class DatabaseLifecycle
         if(profile.DatabaseMode==DatabaseContract.Local)
         {
             var path=DatabaseContract.RequireLocalFile(profile);
-            if (!File.Exists(path)) return new(false,"New SQLite location confirmed; application initializes the database.");
+            var startup=SqliteStartupInitialization.ReadRelativeFile(SqliteStartupInitialization.SourceFolder(profile),profile);
+            if(startup is not null) SqliteStartupInitialization.ValidatePlacement(profile,path,startup);
+            if (!File.Exists(path)) return new(false,startup is null
+                ? "New SQLite location confirmed; application initializes the database."
+                : "Declared one-time SQLite startup initialization; requires a new exclusive IIS target and explicit consent.");
             await Task.Run(()=>SqliteSnapshotIntegrity.OpenExistingReadOnly(path),ct);
             return new(true,"Existing SQLite database opened read-only; schema metadata was readable.");
         }
@@ -37,8 +41,8 @@ public static class DatabaseLifecycle
 
     // The ordinary SQL provisioning service retains its existing SQL semantics.
     // File DBs are app-owned: GWD validates the location, never creates a dummy
-    // file or fabricates a schema. Explicit separate initializer hooks, app
-    // authentication and coordinated database snapshots are not yet enabled.
+    // file or fabricates a schema. Declared one-time startup authorization is
+    // handled by the activation owner, not by this placement service.
     internal static async Task PrepareAsync(DeploymentProfile profile,SqlServerService sql,CancellationToken ct,bool requireExistingSqlDatabase=false)
     {
         if(profile.DatabaseMode==DatabaseContract.External || profile.DatabaseProvider=="Access")return; // The selected published connection was checked at activation.

@@ -642,9 +642,9 @@ public sealed partial class WizardForm : Form
         var cleanupMenu = new ToolStripMenuItem("Clean Previous Versions");
         cleanupMenu.Click += async (_, _) => { if (CanNavigateInteractively()) await CleanupPreviousVersionsAsync(); };
         actionsMenu.DropDownItems.Add(cleanupMenu);
-        var cleanIisMenu = new ToolStripMenuItem("IIS Utility / Clean IIS...");
-        cleanIisMenu.Click += (_, _) => OpenIisUtility();
-        actionsMenu.DropDownItems.Add(cleanIisMenu);
+        var iisMaintenanceMenu = new ToolStripMenuItem("IIS server maintenance...");
+        iisMaintenanceMenu.Click += (_, _) => OpenIisUtility(serverMaintenance: true);
+        actionsMenu.DropDownItems.Add(iisMaintenanceMenu);
         var deploymentCleanupMenu = new ToolStripMenuItem("Deployment Cleanup...");
         deploymentCleanupMenu.Click += async (_, _) => { if (CanNavigateInteractively()) await ShowDeploymentCleanupAsync(); };
         actionsMenu.DropDownItems.Add(deploymentCleanupMenu);

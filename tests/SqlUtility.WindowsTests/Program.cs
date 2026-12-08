@@ -6,6 +6,21 @@ using GenericWeb.DeploymentManager.Services;
 
 namespace GenericWeb.DeploymentManager.SqlUtility.WindowsTests;
 
+internal static class UtilityTestRunner
+{
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        switch (args)
+        {
+            case []: SqlUtilityWorkspaceTests.Run(); break;
+            case ["--iis"]: IisBindingFixture.CheckProjection(); IisWorkspaceTests.Run(); break;
+            case ["--iis-bindings-only"]: IisBindingFixture.CheckProjection(); break;
+            default: throw new ArgumentException("Expected no arguments, --iis, or --iis-bindings-only.");
+        }
+    }
+}
+
 internal static class SqlUtilityWorkspaceTests
 {
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -13,8 +28,7 @@ internal static class SqlUtilityWorkspaceTests
     private static readonly Type SqlForm = Product.GetType("GenericWeb.DeploymentManager.UI.Utilities.IndependentSqlUtilityForm", true)!;
     private static readonly DateTime Created = new(2026, 3, 12);
 
-    [STAThread]
-    private static void Main()
+    internal static void Run()
     {
         using var form = OpenUnshown();
         var grid = Field<DataGridView>(form, "_databases");

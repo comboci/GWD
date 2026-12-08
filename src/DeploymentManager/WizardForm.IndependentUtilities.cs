@@ -18,15 +18,23 @@ public sealed partial class WizardForm
 
     // Modeless windows never navigate the Wizard, borrow its profile, or
     // require a source selection. Read-only inspection has its own runners.
-    private void OpenIisUtility()
+    private void OpenIisUtility() => OpenIisUtility(serverMaintenance: false);
+
+    private void OpenIisUtility(bool serverMaintenance)
     {
         if (_ownedResourcesReleased || _utilityShutdownPending || IsDisposed || Disposing) return;
-        if (_iisUtilityWindow is { IsDisposed: false } existing) { ActivateUtility(existing); return; }
+        if (_iisUtilityWindow is { IsDisposed: false } existing)
+        {
+            if (serverMaintenance) existing.ShowServerMaintenance();
+            ActivateUtility(existing);
+            return;
+        }
         var runner = NewUtilityRunner("IIS");
         var window = new IndependentIisUtilityForm(runner, _appData.Root, CanStartUtilityMutation, RunUtilityMutationAsync);
         _iisUtilityWindow = window;
         window.FormClosed += (_, _) => { if (ReferenceEquals(_iisUtilityWindow, window)) _iisUtilityWindow = null; };
         window.Show(this);
+        if (serverMaintenance) window.ShowServerMaintenance();
     }
 
     private void OpenSqlDatabaseUtility()

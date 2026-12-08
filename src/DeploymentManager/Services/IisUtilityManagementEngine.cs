@@ -18,9 +18,31 @@ internal sealed partial class IisUtilityManagementEngine
         this.runner = runner;
         this.appRoot = appRoot;
     }
-    internal sealed record Snapshot(IisGlobalCleanup.Inventory Inventory, string RedirectionHash);
+    internal sealed record Snapshot(IisGlobalCleanup.Inventory Inventory, string RedirectionHash)
+    {
+        internal BindingTarget[] HttpBindings { get; } = HttpBindingTargets(Inventory);
+    }
     internal sealed record SiteTarget(string Name, long Id);
     internal sealed record BindingTarget(string Site, long SiteId, string Protocol, string Information);
+    internal static BindingTarget[] HttpBindingTargets(IisGlobalCleanup.Inventory inventory)
+    {
+        var result = new List<BindingTarget>();
+        foreach (var site in inventory.Sites)
+        {
+            foreach (var raw in site.Bindings)
+            {
+                var separator = raw.IndexOf('/');
+                if (separator < 0) throw new IOException($"Incomplete binding on website '{site.Name}'.");
+                var protocol = raw[..separator].ToLowerInvariant();
+                if (protocol is not ("http" or "https")) continue;
+                var information = raw[(separator + 1)..];
+                if (information.Length == 0) throw new IOException($"Empty {protocol} binding on website '{site.Name}'.");
+                result.Add(new(site.Name, site.Id, protocol, information));
+            }
+        }
+        return result.ToArray();
+    }
+
     internal sealed record Change(string Action, string Site = "", long SiteId = 0, string Pool = "",
         string Root = "", string Ip = "*", int Port = 0, string Host = "", string Runtime = "",
         SiteTarget[]? Sites = null, string[]? Pools = null, BindingTarget[]? Bindings = null);

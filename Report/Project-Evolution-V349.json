@@ -1321,6 +1321,18 @@
       "runtime": "WinForms fixture not executed on native Windows. Local Wine/Xvfb could not start before managed code. No operational SQL connection or deployment performed.",
       "notes": "Active database is shared across the catalog selector, single-select grid, explorer and administrative actions. Explicit refresh verifies server and prior database identity and retains the current workspace. Connection details collapse after connect. Inspect and full backup sit beside the active database. Recovery and administration use separate menus. Explorer expansion stays on the current tab. Prepared SELECT selects only the appended statement, and the execution confirmation states its scope. Published query output retains the actual starting server/database, start time, execution scope and outcome across target or connection changes.",
       "outstanding": "Native Windows keyboard/mouse, 100/150/200% DPI and High Contrast acceptance. Run dotnet run --project tests/SqlUtility.WindowsTests/SqlUtility.WindowsTests.csproj -c Release. The existing full SmokeTests project also has 10 pre-existing compile errors reproduced at the V395 baseline. IIS utility scope follows separately."
+    },
+    {
+      "id": "GWD-IIS-UTILITY-UI-01",
+      "title": "Edit bindings from the selected website, identify inspected ports and isolate server-wide cleanup",
+      "release": "V397",
+      "status": "IMPLEMENTED_PENDING_WINDOWS_UI_ACCEPTANCE",
+      "baseline": "6bc946cdefead1cf4442fe05d913369250352e50",
+      "build": "Release cross-build on Linux with .NET SDK 10.0.401 and EnableWindowsTargeting passed for DeploymentManager and SqlUtility.WindowsTests, with zero warnings and zero errors.",
+      "test": "The --iis-bindings-only fixture ran against the compiled production code. It covered exact binding identities on two websites with the same port, IPv6, FTP exclusion and invalid port rejection. Source checks verify-v349-iis-utility.cjs, verify-v360-clean-iis.cjs and verify-v361-utilities.cjs passed. The wider verify-iis-safety.cjs stops at a missing RestoreHostedFolderSafelyAsync source anchor on both V397 and its unchanged V396 baseline.",
+      "runtime": "Native Windows WinForms acceptance is pending. No operational IIS configuration, server cleanup, deployment or SQL action was performed.",
+      "notes": "Websites opens HTTP(S) bindings for the selected site name and ID. Editing requires a chosen HTTP row and reviews the original and proposed endpoints. The port scanner clears its evidence when an input, listener selection or inventory changes and displays a local timestamp on completed checks. Server maintenance contains Clean IIS and removal of all HTTP(S) bindings. Bulk removal previews the machine, count and bindings from all sites and defaults to Cancel.",
+      "outstanding": "Run dotnet run --project tests/SqlUtility.WindowsTests/SqlUtility.WindowsTests.csproj -c Release -- --iis on native Windows, then verify keyboard and mouse interaction, 100/150/200% DPI and High Contrast."
     }
   ],
   "validation": {

@@ -24,20 +24,22 @@ public sealed class IisPortSafety(CommandRunner runner)
             if(string.IsNullOrWhiteSpace(site.Bindings))continue;
             foreach(var value in site.Bindings.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries))
             {
-                var match=Regex.Match(value,@"\A(?<protocol>[^/]+)/(?<ip>\[[^\]]+\]|[^:]*):(?<port>[0-9]+):(?<host>.*)\z");
-                if(!match.Success)
-                {
-                    if(value.StartsWith("http/",StringComparison.OrdinalIgnoreCase)||value.StartsWith("https/",StringComparison.OrdinalIgnoreCase))
-                        throw new FormatException("Incomplete HTTP binding: "+site.Name);
-                    continue;
-                }
-                var proto=match.Groups["protocol"].Value.ToLowerInvariant();
-                if(proto is not ("http" or "https"))continue;
-                if(!int.TryParse(match.Groups["port"].Value,out var port)||port is <1 or >65535)throw new FormatException("Invalid binding port.");
-                result.Add(new(site.Name,site.State,proto,match.Groups["ip"].Value,port,match.Groups["host"].Value));
+                var binding = ParseBinding(site.Name, site.State, value);
+                if (binding is not null) result.Add(binding);
             }
         }
         return result.ToArray();
+    }
+
+    internal static Binding? ParseBinding(string site, string state, string value)
+    {
+        if (!value.StartsWith("http/", StringComparison.OrdinalIgnoreCase) &&
+            !value.StartsWith("https/", StringComparison.OrdinalIgnoreCase)) return null;
+        var match = Regex.Match(value, @"\A(?<protocol>[^/]+)/(?<ip>\[[^\]]+\]|[^:]*):(?<port>[0-9]+):(?<host>.*)\z");
+        if (!match.Success) throw new FormatException("Incomplete HTTP binding: " + site);
+        if (!int.TryParse(match.Groups["port"].Value, out var port) || port is < 1 or > 65535)
+            throw new FormatException("Invalid binding port.");
+        return new(site, state, match.Groups["protocol"].Value.ToLowerInvariant(), match.Groups["ip"].Value, port, match.Groups["host"].Value);
     }
     public static Result Evaluate(int port,string site,string host,IEnumerable<Binding> bindings,bool tcpListening,bool urlReserved,string ip = "*")
     {

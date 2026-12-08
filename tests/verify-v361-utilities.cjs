@@ -94,7 +94,18 @@ assert(sqlSecurity.includes('commitAttempted && created is not null')&&sqlSecuri
 const wizardMain=read('WizardForm.cs'), utilityUi=read('UI/Utilities/UtilityWindowUi.cs'), logPreview=read('Services/LogUtilityPreview.cs'), logReader=read('Services/LogPreviewReader.cs');
 assert(owner.includes('HasActiveUtilityWork')&&owner.includes('!_utilityShutdownPending')&&wizardMain.includes('_utilityMutationRunning || HasActiveUtilityWork')&&utilityUi.includes('HasPendingWork => Busy'));
 assert(owner.includes('_v345CleanupCancellation?.Cancel()')&&wizardMain.includes('_utilityMutationRunning || _utilityShutdownPending || _cleanupWorker'));
-assert(iis.includes('_snapshot = null;\n            await _mutate(async token =>\n            {\n                var backup = await Task.Run(() => _cleanup.ExecuteAsync'));
+const cleanIis = iis.slice(iis.indexOf('private async Task CleanAsync()'));
+assert.match(cleanIis, /InvalidateInventory\(\);\s*await _mutate\([\s\S]*?_cleanup\.ExecuteAsync/);
+const invalidation = iis.match(/private void InvalidateInventory\(\)\s*\{([^}]+)\}/)?.[1] ?? '';
+assert(invalidation.includes('_inventoryValid = false;') && invalidation.includes('_snapshot = null;') && invalidation.includes('InvalidatePortInspection();'));
+assert(iis.includes('all ? _snapshot?.HttpBindings ?? [] : SelectedBindings()'));
+assert.match(iis, /dialog\.CancelButton = cancel;\s*dialog\.AcceptButton = cancel/);
+assert.match(iis, /private bool PublishPortInspection\([^)]*\)\s*\{\s*if \(!IsCurrentPortInspection\(revision, port\)\) return false;/);
+assert(iis.includes('_port.TextChanged += (_, _) => InvalidatePortInspection()') &&
+    iis.includes('_port.ValueChanged += (_, _) => InvalidatePortInspection()'));
+assert(wizardMain.includes('OpenIisUtility(serverMaintenance: true)') &&
+    owner.includes('if (serverMaintenance) existing.ShowServerMaintenance()') &&
+    owner.includes('if (serverMaintenance) window.ShowServerMaintenance()'));
 assert(sql.includes('InventoryVerifiedAsync(spec, server, token)')&&sql.includes('x.Id == previous.Id && x.Created == previous.Created')&&engine.includes('InventoryVerifiedAsync'));
 assert(sql.includes('_database.SelectedItem = selected is { Accessible: true } ? selected.Name : null'));
 assert(sql.includes('await InspectAsync(node, showPhysicalFiles: false)')&&sql.includes('if (showPhysicalFiles)'));

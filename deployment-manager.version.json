@@ -1,6 +1,6 @@
 {
-  "version": "396.0.0",
+  "version": "397.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V396 SQL utility workspace: synchronized catalog selection, compact connection and database actions, prepared-query execution scope, and persistent query output provenance."
+  "commitNote": "V397 IIS Utility: edit HTTP bindings from the selected website, clear stale port inspection results, and place server-wide cleanup in Server maintenance."
 }

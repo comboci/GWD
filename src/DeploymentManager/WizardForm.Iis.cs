@@ -28,6 +28,11 @@ public sealed partial class WizardForm
         if (!IsRemoteTarget && _profile.IisSiteSelection == "New" &&
             (_profile.UseDefaultIisWebsite || IisHostingPathPolicy.IsSharedContainer(_profile.HostingRoot)))
             SelectNewDedicatedIisTarget();
+        if (!IsRemoteTarget && !_profile.UseDefaultIisWebsite && (!_loadedProjectProfile || _profile.IisSiteSelection == "New") &&
+            _profile.IisSiteSelection != "Existing" && _liveIisInventory?.Current.Observation is { Fresh: true } first &&
+            !first.Sites.Any(s => s.Name.Equals(_profile.SiteName, StringComparison.OrdinalIgnoreCase)) &&
+            first.SuggestPort(_profile.HttpPort) is int suggested)
+            _profile.HttpPort = suggested;
         var view = new IisManagementView(_iisState.Installed, _iisState.Detail, _profile.UseDefaultIisWebsite,
             _profile.HttpPort, _profile.HostHeader, _profile.HealthPath, _profile.HostingRoot, _profile.SiteName, _profile.AppPoolName);
         CancelIisPageReads();
@@ -50,7 +55,7 @@ public sealed partial class WizardForm
         view.SiteChoices.SelectedItem = _profile.IisSiteSelection switch { "New" => newTarget, "Existing" => existingTarget, _ => manualTarget };
         view.SiteChoices.Enabled = !IsRemoteTarget;
         view.ApplySettings.Visible = false;
-        view.UseObservedTarget.Visible = IisUtilityOpen;
+        view.UseObservedTarget.Visible = !IsRemoteTarget;
         view.UseObservedTarget.Enabled = false;
         var install = view.Install;
         var refresh = view.RefreshButton;
@@ -75,9 +80,31 @@ public sealed partial class WizardForm
         targetPort.EnabledChanged += (_, _) => view.UseHttp80.Enabled = !IsRemoteTarget && targetPort.Enabled;
         // Only edit the pending profile field. Applying a live binding still
         // requires the existing fresh inventory, port check and confirmation.
-        view.UseHttp80.Click += (_, _) =>
+        view.UseHttp80.Click += async (_, _) =>
         {
-            if (CanNavigateInteractively() && !IsRemoteTarget && targetPort.Enabled) targetPort.Value = 80;
+            if (!CanNavigateInteractively() || IsRemoteTarget || !targetPort.Enabled) return;
+            var owner = _profile;
+            var candidate = owner.SnapshotForHealth();
+            var previousPort = candidate.HttpPort;
+            candidate.HttpPort = 80;
+            view.UseHttp80.Enabled = false;
+            try
+            {
+                var result = await new IisPortSafety(_runner).InspectAsync(candidate, readLifetime.Token);
+                if (view.IsDisposed || !ReferenceEquals(owner, _profile) || owner.HttpPort != previousPort ||
+                    owner.SiteName != candidate.SiteName || owner.HostHeader != candidate.HostHeader ||
+                    owner.IisBindingIp != candidate.IisBindingIp || owner.TargetMode != candidate.TargetMode) return;
+                if (result.BlocksDeployment || (result.Potential && !result.ReservationOnly &&
+                    candidate.IisSiteSelection != "Existing"))
+                {
+                    MessageBox.Show(this, result.Detail, "HTTP 80 unavailable", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                targetPort.Value = 80;
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (!view.IsDisposed) MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "HTTP 80 check failed", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            finally { if (!view.IsDisposed) view.UseHttp80.Enabled = !IsRemoteTarget && targetPort.Enabled; }
         };
         var targetHost = view.TargetHost;
         var targetHealth = view.TargetHealth;
@@ -92,7 +119,7 @@ public sealed partial class WizardForm
         CancellationTokenSource? inventoryRequest = null;
         bool applyingSiteChoice = false;
         bool targetEdited = false;
-        bool initialInventoryPending = !IisUtilityOpen && !_loadedProjectProfile;
+        bool initialInventoryPending = !IisUtilityOpen;
         view.EnableClassicFeatures.Visible=view.PrepareClassicTarget.Visible=ClassicWorkflow;
         view.EnableClassicFeatures.Enabled=view.PrepareClassicTarget.Enabled=ClassicWorkflow&&!IsRemoteTarget;
         view.EnableClassicFeatures.Click+=async(_,_)=>await BusyAsync(view.EnableClassicFeatures,async()=>
@@ -118,7 +145,7 @@ public sealed partial class WizardForm
         recoveryReview.Click += async (_, _) =>
         {
             if (_operationRunning || _autoDeployRunning || _dependencySyncRunning) return;
-            using var dialog = new Form { Text = "Review previous deployment", Width = 680, Height = 260, StartPosition = FormStartPosition.CenterParent };
+            using var dialog = new GwdForm { Text = "Review previous deployment", Width = 680, Height = 260, StartPosition = FormStartPosition.CenterParent };
             GwdUi.ConfigureForm(dialog);
             var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
                 AutoScroll = true, Padding = new Padding(12) };
@@ -196,7 +223,9 @@ public sealed partial class WizardForm
                 // Debounce keystrokes in host/IP/name fields; only the latest
                 // complete selection needs a new external read.
                 await Task.Delay(250, request.Token);
-                var evidence = await Task.Run(() => new IisPortSafety(_runner).InspectAsync(profile, request.Token, allowCachedReservations: !refresh), request.Token);
+                var evidence = _liveIisInventory is not null && profile.TargetMode == "Local Server"
+                    ? (await _liveIisInventory.ReadAsync(request.Token, force: refresh)).Evaluate(profile)
+                    : await Task.Run(() => new IisPortSafety(_runner).InspectAsync(profile, request.Token, allowCachedReservations: !refresh), request.Token);
                 if (!Current()) return;
                 portEvidence = evidence;
                 RenderPort();
@@ -301,6 +330,8 @@ public sealed partial class WizardForm
                         view.TargetRoot.Text = _profile.HostingRoot;
                         view.TargetSite.Text = _profile.SiteName;
                         view.TargetPool.Text = _profile.AppPoolName;
+                        if (_liveIisInventory?.Current.Observation is { Fresh: true } live && live.SuggestPort(_profile.HttpPort) is int free)
+                        { _profile.HttpPort = free; targetPort.Value = free; }
                         targetPort.Enabled = targetHost.Enabled = view.TargetIp.Enabled = true;
                         view.TargetRoot.ReadOnly = false;
                     }
@@ -385,7 +416,9 @@ public sealed partial class WizardForm
                 !poolGrid.IsDisposed && !poolGrid.Disposing && poolGrid.Parent is not null && poolGrid.Columns.Count == 2;
             try
             {
-                var inventory = await Task.Run(async () =>
+                var live = _liveIisInventory is not null && !IsRemoteTarget
+                    ? await _liveIisInventory.ReadAsync(request.Token, force: refreshPort) : null;
+                var inventory = live is not null ? (sites: live.Sites, pools: live.Pools) : await Task.Run(async () =>
                 {
                     var sites = await _environment.ListIisSitesAsync(request.Token);
                     var pools = await _environment.ListIisAppPoolsAsync(request.Token);
@@ -440,12 +473,32 @@ public sealed partial class WizardForm
                             x.Binding.Ip.Equals(IisEndpoint.BindingIp(_profile), StringComparison.OrdinalIgnoreCase) &&
                             x.Binding.Host.Equals(_profile.HostHeader, StringComparison.OrdinalIgnoreCase)).ToArray();
                         var resolved = matches.Length == 1 ? matches[0] : exact.Length == 1 ? exact[0] : null;
+                        // Saved identity must match the observed root and pool before automatic reconciliation.
+                        if (_loadedProjectProfile && resolved is not null &&
+                            (!resolved.Site.AppPool.Equals(_profile.AppPoolName, StringComparison.OrdinalIgnoreCase) ||
+                             !string.Equals(Path.TrimEndingDirectorySeparator(Environment.ExpandEnvironmentVariables(resolved.Site.PhysicalPath)),
+                                Path.TrimEndingDirectorySeparator(_profile.HostingRoot), StringComparison.OrdinalIgnoreCase)))
+                            resolved = null;
                         if (resolved is not null && !string.IsNullOrWhiteSpace(resolved.Site.AppPool) &&
                             !string.IsNullOrWhiteSpace(resolved.Site.PhysicalPath) &&
                             inventory.pools.Any(x => x.Name.Equals(resolved.Site.AppPool, StringComparison.OrdinalIgnoreCase)))
                         {
                             view.SiteChoices.SelectedItem = resolved;
                             ApplySiteChoice(resolved, explicitSelection: false);
+                        }
+                    }
+                    if (initialInventoryPending && !targetEdited && !IsRemoteTarget && !_profile.UseDefaultIisWebsite &&
+                        (!_loadedProjectProfile || _profile.IisSiteSelection == "New") &&
+                        _profile.IisSiteSelection != "Existing" && live is not null &&
+                        !inventory.sites.Any(s => s.Name.Equals(_profile.SiteName, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        if (live.SuggestPort(_profile.HttpPort) is int available && available != _profile.HttpPort)
+                        {
+                            applyingSiteChoice = true;
+                            try { _profile.HttpPort = available; targetPort.Value = available; }
+                            finally { applyingSiteChoice = false; }
+                            InvalidateIisSelectionEvidence();
+                            _ = CheckPortAsync();
                         }
                     }
                     initialInventoryPending = false;
@@ -494,12 +547,12 @@ public sealed partial class WizardForm
         view.Disposed += (_, _) => { _iisPageInventoryTask = null; };
         // Start and retain the task synchronously so Next/Auto Deploy can join it.
         if (_iisState.Installed) _ = LoadSites(refreshPort: false);
-        else if (IisUtilityOpen)
-            // Compile-only and newly loaded profiles need not have inventoried IIS.
+        else if (!IsRemoteTarget)
+            // Newly loaded profiles need not have inventoried IIS.
             // Opening the utility is explicit permission to read that inventory.
             BeginInvoke(new Action(async () =>
             {
-                if (view.IsDisposed || !IisUtilityOpen || !CanNavigateInteractively()) return;
+                if (view.IsDisposed || _pageIndex != 3 || !CanNavigateInteractively()) return;
                 await BusyAsync(refresh, async () =>
                 {
                     await RefreshIisStatus();

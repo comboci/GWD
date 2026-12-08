@@ -32,7 +32,7 @@ public sealed partial class WizardForm
             }
 
             // First independent confirmation: show exactly what will be removed.
-            using (var preview = new Form { Text = "Clean IIS — confirmation 1 of 2", StartPosition = FormStartPosition.CenterParent, Width = 1000, Height = 700 })
+            using (var preview = new GwdForm { Text = "Clean IIS — confirmation 1 of 2", StartPosition = FormStartPosition.CenterParent, Width = 1000, Height = 700 })
             {
                 var banner = new Label
                 {
@@ -68,7 +68,7 @@ public sealed partial class WizardForm
             CancelIisPageReads();
             CancelBackgroundVerification();
             _v345CleanupCancellation?.Cancel();
-            using var progressDialog = new Form
+            using var progressDialog = new GwdForm
             {
                 Text = "Clean IIS — working", StartPosition = FormStartPosition.CenterParent,
                 Width = 620, Height = 170, FormBorderStyle = FormBorderStyle.FixedDialog,

@@ -30,7 +30,7 @@ public sealed partial class WizardForm
     private async Task OpenBuildDependencyPoliciesAsync()
     {
         if (!CanNavigateInteractively() || !DrainSettingsSaves()) return;
-        using var form = new Form { Text = "Dependency policies by build mode", Width = 700, Height = 410,
+        using var form = new GwdForm { Text = "Dependency policies by build mode", Width = 700, Height = 410,
             MinimumSize = new Size(540, 340), StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(form);
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(16) };
@@ -140,7 +140,7 @@ public sealed partial class WizardForm
     private void OpenDependencyCenter(int requestedAction = 0)
     {
         if (!CanNavigateInteractively()) return;
-        using var window = new Form
+        using var window = new GwdForm
         {
             Text = "Dependencies — " + ProductInfo.DisplayVersion, Width = 900, Height = 530,
             MinimumSize = new Size(480, 340), StartPosition = FormStartPosition.CenterParent,

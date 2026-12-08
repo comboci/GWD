@@ -760,7 +760,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
 
     private string? AskNewDatabaseName()
     {
-        using var dialog = new Form { Text = "Restore as new database", Width = 540, Height = 190,
+        using var dialog = new GwdForm { Text = "Restore as new database", Width = 540, Height = 190,
             StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false };
         GwdUi.ConfigureForm(dialog);
         var box = new TextBox { Dock = DockStyle.Top, Text = "Restored_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") };
@@ -775,7 +775,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
 
     private bool ConfirmRestorePreview(string server, SqlUtilityEngine.PreparedRestore plan)
     {
-        using var dialog = new Form { Text = "Review SQL restore", Width = 900, Height = 660, StartPosition = FormStartPosition.CenterParent };
+        using var dialog = new GwdForm { Text = "Review SQL restore", Width = 900, Height = 660, StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(dialog);
         var text = new TextBox { ReadOnly = true, Multiline = true, WordWrap = false, ScrollBars = ScrollBars.Both, Dock = DockStyle.Fill,
             Text = "Target SQL instance: " + server + "\r\n\r\n" + plan.Description, Font = GwdUi.MonoReading };

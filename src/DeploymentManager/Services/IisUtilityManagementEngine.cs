@@ -107,7 +107,22 @@ internal sealed partial class IisUtilityManagementEngine
             throw new IOException("IIS configuration changed since Scan. Refresh and review the operation again.");
     }
 
-    private static List<FileStream> AcquireTargetLocks(Snapshot snapshot, Change change)
+    internal string? PendingRecoveryDetails()
+    {
+        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "GenericWeb.DeploymentManager", "TargetLocks");
+        DeploymentPathSafety.Normalize(directory);
+        if (!Directory.Exists(directory)) return null;
+        var unresolved = Directory.EnumerateFileSystemEntries(directory, "*.unresolved", SearchOption.TopDirectoryOnly)
+            .Take(21).ToArray();
+        if (unresolved.Length == 0) return null;
+        var details = unresolved.Take(20).Select(path => Path.GetFileName(path) + ": " +
+            IisDeploymentAttempt.DescribeUnresolvedMarker(path, Path.Combine(appRoot, "IisAttempts")));
+        return "Unresolved IIS deployment evidence exists. Select the owning project and open Project IIS Target Settings / Review previous deployment. Verified full redeployment may be needed. Do not delete markers manually.\r\n\r\n" +
+            string.Join("\r\n", details) + (unresolved.Length > 20 ? "\r\nAdditional markers exist." : "");
+    }
+
+    private List<FileStream> AcquireTargetLocks(Snapshot snapshot, Change change)
     {
         var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "GenericWeb.DeploymentManager", "TargetLocks");
@@ -129,8 +144,10 @@ internal sealed partial class IisUtilityManagementEngine
                     FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
             // Do not change server configuration over unresolved deployment
             // evidence, even when the affected site was already removed.
-            if (Directory.EnumerateFileSystemEntries(directory, "*.unresolved", SearchOption.TopDirectoryOnly).Any())
-                throw new IOException("Unresolved IIS deployment evidence exists. Resolve the recovery attempt before management changes.");
+            // A protective configuration-only backup is allowed; live mutations
+            // and restore still require resolution of all relevant recovery evidence.
+            if (change.Action != "backup" && PendingRecoveryDetails() is string recovery)
+                throw new IOException(recovery);
             return leases;
         }
         catch { foreach (var lease in leases) lease.Dispose(); throw; }
@@ -143,7 +160,7 @@ internal sealed partial class IisUtilityManagementEngine
         var result = await runner.RunAsync(Path.Combine(IisRoot, "appcmd.exe"), "add backup \"" + name + "\"",
             ct: ct, timeout: TimeSpan.FromMinutes(1));
         if (result.ExitCode != 0 || !string.IsNullOrWhiteSpace(result.Error))
-            throw new IOException("IIS configuration backup failed. No management change authorized.");
+            throw new IOException("IIS configuration backup failed (exit " + result.ExitCode + "). No management change authorized. " + SecretRedactor.Redact(result.Error + " " + result.Output));
         var path = Path.Combine(BackupRoot, name, "applicationHost.config");
         if (HashFile(path) != snapshot.Inventory.Fingerprint)
             throw new IOException("IIS configuration backup differs from approved snapshot. No management change authorized.");
@@ -257,7 +274,7 @@ internal sealed partial class IisUtilityManagementEngine
         if (IisEndpoint.BindingIp(profile) != change.Ip) throw new IOException("Binding IP must be normalized.");
         _ = IisEndpoint.LocalHost(profile);
         var result = await new IisPortSafety(runner).InspectAsync(profile, ct);
-        if (result.BlocksDeployment || (requireUnused && (result.Potential ||
+        if (result.BlocksDeployment || (requireUnused && ((result.Potential && !result.ReservationOnly) ||
             IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x => x.Port == change.Port))))
             throw new IOException(result.Detail);
     }

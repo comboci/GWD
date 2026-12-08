@@ -3,7 +3,7 @@ using GenericWeb.DeploymentManager.Services;
 
 namespace GenericWeb.DeploymentManager;
 
-public sealed class DeploymentHistoryForm : Form
+public sealed class DeploymentHistoryForm : GwdForm
 {
     private readonly DeploymentHistoryService _history;
     private readonly string? _preferredProjectId;

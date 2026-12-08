@@ -7,7 +7,7 @@ namespace GenericWeb.DeploymentManager.UI.Pages;
 
 // This regular-user host never initializes the deployment wizard or any
 // IIS/SQL monitor. Opening the admin GUI is an explicit separate OS launch.
-internal sealed class StandardToolsLauncher : Form
+internal sealed class StandardToolsLauncher : GwdForm
 {
     private readonly Label _detail = new() { AutoSize = true, MaximumSize = new Size(540, 0) };
     private const string Headline = "Build tools • standard user";
@@ -15,7 +15,7 @@ internal sealed class StandardToolsLauncher : Form
     internal StandardToolsLauncher()
     {
         Text = "GWD " + ProductInfo.DisplayVersion + " — " + Headline;
-        Icon = SystemIcons.Application;
+        Icon = GwdUi.WindowIcon;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(600, 275);

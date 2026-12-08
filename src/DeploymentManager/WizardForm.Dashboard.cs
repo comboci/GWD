@@ -22,7 +22,7 @@ public sealed partial class WizardForm
         if (IsDisposed || Disposing || _visualResourcesStopped) return;
         if (_diagnosticResetRunning) return;
         if (_dashboardWindow is { IsDisposed: false }) { _dashboardWindow.Activate(); return; }
-        var window = new Form { Text = "Deployment status and evidence", Width = 900, Height = 620, StartPosition = FormStartPosition.CenterParent };
+        var window = new GwdForm { Text = "Deployment status and evidence", Width = 900, Height = 620, StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(window);
         var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(GwdUi.MediumSpace) };
         table.RowStyles.Add(new RowStyle(SizeType.AutoSize));

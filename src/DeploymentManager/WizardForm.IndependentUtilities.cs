@@ -31,6 +31,7 @@ public sealed partial class WizardForm
         }
         var runner = NewUtilityRunner("IIS");
         var window = new IndependentIisUtilityForm(runner, _appData.Root, CanStartUtilityMutation, RunUtilityMutationAsync);
+        if (_liveIisInventory is not null) window.AttachLiveInventory(_liveIisInventory);
         window.SessionLogRequested += (_, _) => OpenIndependentLogUtility("IIS");
         _iisUtilityWindow = window;
         window.FormClosed += (_, _) => { if (ReferenceEquals(_iisUtilityWindow, window)) _iisUtilityWindow = null; };
@@ -119,6 +120,7 @@ public sealed partial class WizardForm
             {
                 // Invalidate observations, never change the selected project,
                 // credentials, physical root or saved profile from a utility.
+                _liveIisInventory?.RequestRefresh();
                 InvalidateEnvironmentEvidence();
                 InvalidateIisSelectionEvidence();
                 InvalidateSqlAdvisory();

@@ -125,7 +125,7 @@ internal sealed partial class IndependentSqlUtilityForm
 
     private (string Name, string Preset)? AskSecurityIdentity(string title, string initial, bool roles)
     {
-        using var dialog = new Form { Text = title, Width = 580, Height = roles ? 260 : 200, StartPosition = FormStartPosition.CenterParent };
+        using var dialog = new GwdForm { Text = title, Width = 580, Height = roles ? 260 : 200, StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(dialog);
         var panel = UtilityWindowUi.Stack(roles ? 5 : 3); panel.Padding = new Padding(12);
         for (var i = 0; i < (roles ? 5 : 3); i++) panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -146,7 +146,7 @@ internal sealed partial class IndependentSqlUtilityForm
 
     private string? AskDatabaseRole(bool grant)
     {
-        using var dialog = new Form { Text = grant ? "Grant explicit database role" : "Revoke explicit database role",
+        using var dialog = new GwdForm { Text = grant ? "Grant explicit database role" : "Revoke explicit database role",
             Width = 500, Height = 170, StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(dialog);
         var options = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };

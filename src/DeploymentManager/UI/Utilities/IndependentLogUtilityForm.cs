@@ -5,7 +5,7 @@ namespace GenericWeb.DeploymentManager.UI.Utilities;
 
 // Log viewing is independent of every management/deployment mutation gate.
 // Existing bounded UTF-8 reader and exact-length snapshot exporter are reused.
-internal sealed class IndependentLogUtilityForm : Form
+internal sealed class IndependentLogUtilityForm : GwdForm
 {
     private readonly string _directory;
     private readonly Func<string> _activePath;
@@ -39,7 +39,7 @@ internal sealed class IndependentLogUtilityForm : Form
     {
         _directory = directory; _activePath = activePath;
         Text = "GWD | Log Utility"; Width = 1200; Height = 820; MinimumSize = new Size(800, 560);
-        StartPosition = FormStartPosition.CenterParent; GwdUi.ConfigureForm(this); Icon = SystemIcons.Information;
+        StartPosition = FormStartPosition.CenterParent; GwdUi.ConfigureForm(this); Icon = GwdUi.WindowIcon;
         var root = UtilityWindowUi.Stack(4);
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54)); root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));

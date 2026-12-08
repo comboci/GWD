@@ -24,7 +24,7 @@ internal sealed partial class IndependentSqlUtilityForm
     {
         var eligible = space.Files.Where(f => f.Bytes > 1048576L).ToArray();
         if (eligible.Length == 0) throw new IOException("All transaction log files are already 1 MiB or smaller.");
-        using var dialog = new Form { Text = "Shrink log file — " + space.Database.Name, Width = 620, Height = 250,
+        using var dialog = new GwdForm { Text = "Shrink log file — " + space.Database.Name, Width = 620, Height = 250,
             StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(dialog);
         var file = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Transaction log file" };

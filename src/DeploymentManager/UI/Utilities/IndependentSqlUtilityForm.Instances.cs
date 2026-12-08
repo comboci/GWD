@@ -115,7 +115,7 @@ internal sealed partial class IndependentSqlUtilityForm
 
     private string? AskAdminPassword(string title, string description)
     {
-        using var dialog = new Form { Text = title, Width = 620, Height = 300, StartPosition = FormStartPosition.CenterParent };
+        using var dialog = new GwdForm { Text = title, Width = 620, Height = 300, StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(dialog);
         var panel = UtilityWindowUi.Stack(6); panel.Padding = new Padding(12);
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -203,7 +203,7 @@ internal sealed partial class IndependentSqlUtilityForm
 
     private string? AskExpressVersion()
     {
-        using var dialog = new Form { Text = "SQL Server Express version", Width = 500, Height = 170, StartPosition = FormStartPosition.CenterParent };
+        using var dialog = new GwdForm { Text = "SQL Server Express version", Width = 500, Height = 170, StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(dialog);
         var versions = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
         versions.Items.AddRange(ExpressVersions.Cast<object>().ToArray()); versions.SelectedIndex = 1;

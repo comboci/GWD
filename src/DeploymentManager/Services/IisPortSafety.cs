@@ -9,7 +9,10 @@ namespace GenericWeb.DeploymentManager.Services;
 /// <summary>Read-only port inventory; a reservation alone is not a conflict.</summary>
 public sealed class IisPortSafety(CommandRunner runner)
 {
-    public sealed record Result(bool BlocksDeployment,bool Conflict,bool Potential,string Detail);
+    public sealed record Result(bool BlocksDeployment,bool Conflict,bool Potential,string Detail)
+    {
+        internal bool ReservationOnly { get; init; }
+    }
     public sealed record Binding(string Site,string State,string Protocol,string Ip,int Port,string Host);
     private static readonly ConditionalWeakTable<CommandRunner, UrlReservationInventory> Reservations = new();
 
@@ -55,7 +58,8 @@ public sealed class IisPortSafety(CommandRunner runner)
         if(selected.Any(x=>!x.Site.Equals(site,StringComparison.OrdinalIgnoreCase)))warnings.Add("other host-specific bindings share this port; inspect IP/host routing");
         if(urlReserved)warnings.Add("HTTP.sys URL reservation present (not proof of a conflict)");
         if(tcpListening&&activeKnown&&!own)warnings.Add("TCP listener is consistent with IIS but exact service ownership has not been proven");
-        return new(false,false,warnings.Count>0,$"HTTP port {port}: "+(own?"selected site's existing binding":"no definite conflicting binding")+(warnings.Count>0?"; "+string.Join("; ",warnings):"."));
+        return new(false,false,warnings.Count>0,$"HTTP port {port}: "+(own?"selected site's existing binding":"no definite conflicting binding")+(warnings.Count>0?"; "+string.Join("; ",warnings):"."))
+        { ReservationOnly = urlReserved && warnings.Count == 1 && !tcpListening && selected.Length == 0 };
     }
     public async Task<Result> InspectAsync(DeploymentProfile profile,CancellationToken ct=default,
         bool allowCachedReservations=false)

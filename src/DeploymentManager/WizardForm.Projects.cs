@@ -218,7 +218,9 @@ public sealed partial class WizardForm
         finally { _pageActionRunning = false; if (!IsDisposed && !Disposing) UpdateNavigationState(); }
     }
 
-    private void ResetProjectSession(DeploymentProfile next, bool locked)
+    private void ResetProjectSession(DeploymentProfile next, bool locked) => ResetProjectSessionCore(next, locked, render: true);
+
+    private void ResetProjectSessionCore(DeploymentProfile next, bool locked, bool render)
     {
         // Cancel old evidence producers and dispose presenters before switching.
         InvalidateSqlAdvisory();
@@ -239,6 +241,12 @@ public sealed partial class WizardForm
         RefreshSoftwareOperationPolicy();
         _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
         _sourceLocked = locked;
+        _explicitCompileEntry = null;
+        _directCompileResultKey = null;
+        _confirmedSqliteInstall = null;
+        _databaseStageRequested = false;
+        _verifiedIisTarget = null;
+        _iisTargetCheckedAt = _locationCheckedAt = 0;
         _selectedProjectPath = null;
         _loadedProjectProfile = false;
         _iisUtilityReturnPage = null;
@@ -288,7 +296,7 @@ public sealed partial class WizardForm
         // Do not leave a blank wizard if log rotation fails.
         try { _logService.StartNewSession(); }
         catch (Exception ex) { InternalDiagnostics.Record(ex, "New project log session"); }
-        ShowPage(0);
+        if (render) ShowPage(0);
     }
 
     private void ExportSourceFromMenu()

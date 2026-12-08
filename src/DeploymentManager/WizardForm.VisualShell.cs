@@ -221,7 +221,7 @@ public sealed partial class WizardForm
     {
         if (_diagnosticResetRunning) return;
         if (_noticeWindow is { IsDisposed: false }) { _noticeWindow.Activate(); return; }
-        var dialog = new Form { Text = "Session notifications", Width = 820, Height = 460, StartPosition = FormStartPosition.CenterParent };
+        var dialog = new GwdForm { Text = "Session notifications", Width = 820, Height = 460, StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(dialog);
         var box = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = true, Text = NotificationText() };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, Padding = new Padding(GwdUi.MediumSpace) };

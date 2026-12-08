@@ -6,7 +6,7 @@ using static GenericWeb.DeploymentManager.UI.Controls.WizardLayout;
 
 namespace GenericWeb.DeploymentManager.UI.Pages;
 
-internal sealed class CompileOnlyForm : Form
+internal sealed class CompileOnlyForm : GwdForm
 {
     private readonly TextBox _source = new(), _entry = new(), _framework = new(), _runtime = new(), _platform = new();
     private readonly ComboBox _configuration = Choice("Release", "Debug");
@@ -31,7 +31,7 @@ internal sealed class CompileOnlyForm : Form
         _deployment = deployment;
         _runner = runner;
         Text = "Compile Only";
-        Icon = SystemIcons.Application;
+        Icon = GwdUi.WindowIcon;
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(900, 690);

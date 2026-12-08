@@ -267,7 +267,7 @@ public sealed partial class DeploymentService
                 throw new IOException("New target overlaps existing IIS virtual directory: "+name);
         }
         var port=await new IisPortSafety(_runner).InspectBindingsAsync(profile,IisPortSafety.ParseBindings(sites),ct,allowCachedReservations);
-        if(port.BlocksDeployment||port.Potential||IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x=>x.Port==profile.HttpPort))
+        if(port.BlocksDeployment||(port.Potential&&!port.ReservationOnly)||IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x=>x.Port==profile.HttpPort))
             throw new IOException("Initial IIS port ownership is not unambiguously free: "+port.Detail);
         var features=await CheckInitialRuntimeFeaturesAsync(runtime,ct);
         if(!features.Installed)throw new IOException(features.Detail);

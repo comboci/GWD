@@ -2,7 +2,7 @@ using GenericWeb.DeploymentManager.Services;
 
 namespace GenericWeb.DeploymentManager;
 
-public sealed class BuildPerformanceForm : Form
+public sealed class BuildPerformanceForm : GwdForm
 {
     public BuildPerformanceForm(BuildPerformanceTrace trace)
     {

@@ -39,10 +39,39 @@ public static class GwdUi
         internal bool Destructive { get; set; }
     }
 
+    private static readonly Lazy<Icon> SharedWindowIcon = new(CreateWindowIcon);
+    public static Icon WindowIcon => SharedWindowIcon.Value;
+
+    private static Icon CreateWindowIcon()
+    {
+        using var image = new Bitmap(32, 32);
+        using var graphics = Graphics.FromImage(image);
+        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using var ocean = new SolidBrush(Color.FromArgb(29, 111, 194));
+        using var land = new SolidBrush(Color.FromArgb(96, 190, 120));
+        using var meridian = new Pen(Color.FromArgb(185, 225, 245), 1.2f);
+        graphics.FillEllipse(ocean, 2, 2, 28, 28);
+        graphics.FillPolygon(land, new Point[] { new(5, 10), new(10, 6), new(15, 7), new(16, 12), new(11, 14), new(10, 20), new(7, 17) });
+        graphics.FillPolygon(land, new Point[] { new(18, 5), new(24, 8), new(28, 13), new(23, 16), new(25, 21), new(20, 26), new(17, 18), new(19, 13) });
+        graphics.DrawEllipse(meridian, 9, 2, 14, 28);
+        graphics.DrawLine(meridian, 2, 16, 30, 16);
+        graphics.DrawArc(meridian, 3, 7, 26, 11, 0, 180);
+        graphics.DrawArc(meridian, 3, 14, 26, 11, 180, 180);
+        var handle = image.GetHicon();
+        try { using var native = Icon.FromHandle(handle); return (Icon)native.Clone(); }
+        finally { DestroyIcon(handle); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr handle);
+
     public static bool HighContrast => SystemInformation.HighContrast;
 
     public static void ConfigureForm(Form form)
     {
+        form.Icon = WindowIcon;
+        if (form is GwdForm managed && (form is WizardForm || form is UI.Pages.StandardToolsLauncher)) managed.MakePrimary();
+        else form.ShowInTaskbar = false;
         form.AutoScaleDimensions = new SizeF(96F, 96F);
         form.AutoScaleMode = AutoScaleMode.Dpi;
         form.Font = Body;

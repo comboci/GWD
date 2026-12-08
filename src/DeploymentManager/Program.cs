@@ -21,15 +21,21 @@ internal static class Program
         if (!WindowsOperationPrivilege.IsElevated())
         {
             using var standard = new StandardToolsLauncher();
+            standard.MakePrimary();
             Application.Run(standard);
             return;
         }
 
         // The existing deployment wizard is reached only from an already
         // elevated process; it never auto-elevates a compiler request.
-        using var start = new StartWindow(new Services.AppDataService());
+        var appData = new Services.AppDataService();
+        using var liveIis = new IisLiveInventory(appData.Root);
+        liveIis.Start();
+        using var start = new StartWindow(appData);
+        start.MakePrimary();
         if (start.ShowDialog() != DialogResult.OK) return;
-        using var main = new WizardForm();
+        using var main = new WizardForm(liveIis);
+        main.MakePrimary();
         main.InitializeStartupProject(start.SelectedProfile);
         Application.Run(main);
     }

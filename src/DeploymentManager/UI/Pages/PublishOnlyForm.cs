@@ -4,7 +4,7 @@ using GenericWeb.DeploymentManager.Services;
 
 namespace GenericWeb.DeploymentManager.UI.Pages;
 
-internal sealed class PublishOnlyForm : Form
+internal sealed class PublishOnlyForm : GwdForm
 {
     private readonly TextBox _source = new(), _project = new(), _framework = new(), _runtime = new(), _output = new();
     private readonly ComboBox _configuration = Choice("Release", "Debug");
@@ -27,7 +27,7 @@ internal sealed class PublishOnlyForm : Form
         _run = run;
         _protectedPaths = defaults;
         Text = "Publish Only";
-        Icon = SystemIcons.Application;
+        Icon = GwdUi.WindowIcon;
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(800, 475);

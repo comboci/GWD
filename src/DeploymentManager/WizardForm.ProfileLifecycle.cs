@@ -46,11 +46,12 @@ public sealed partial class WizardForm
     {
         if(string.IsNullOrWhiteSpace(loaded.Profile.ApplicationName))throw new InvalidDataException("Profile identity is incomplete.");
         var fileHash=WorkspaceSynchronizer.Hash(path);
-        ResetProjectSession(loaded.Profile,loaded.SourceLocked);
+        ResetProjectSessionCore(loaded.Profile,loaded.SourceLocked,render:false);
         _selectedProjectPath=Path.GetFullPath(path);
         _loadedProjectProfile=true;
         _savedProfileFingerprint=ProfileFingerprint();_savedProfileFileHash=fileHash;
         _autoDeployAllowed=true;
+        ShowPage(0);
         new RecentProjectStore(_appData).RecordUse(path);
         UpdateNavigationState();
     }
@@ -186,7 +187,7 @@ public sealed partial class WizardForm
     private void OpenGlobalSettingsHub()
     {
         if(!CanNavigateInteractively()||!DrainSettingsSaves())return;
-        using var form=new Form{Text="Settings — global defaults",StartPosition=FormStartPosition.CenterParent,Width=540,Height=260};
+        using var form=new GwdForm{Text="Settings — global defaults",StartPosition=FormStartPosition.CenterParent,Width=540,Height=260};
         var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(16)};
         panel.Controls.Add(new Label{Text="These settings apply to new projects. Existing saved profiles are not rewritten.",AutoSize=true,MaximumSize=new Size(480,0)});
         var paths=new Button{Text="Repository / Workspace / Release paths...",AutoSize=true};
@@ -200,7 +201,7 @@ public sealed partial class WizardForm
     private void OpenProjectSettings()
     {
         if(!CanNavigateInteractively())return;
-        using var form=new Form{Text="Project Settings",StartPosition=FormStartPosition.CenterParent,Width=760,Height=640};
+        using var form=new GwdForm{Text="Project Settings",StartPosition=FormStartPosition.CenterParent,Width=760,Height=640};
         var scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true};
         var grid=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=2,Padding=new Padding(12)};
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));

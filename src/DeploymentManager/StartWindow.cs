@@ -2,7 +2,7 @@ using GenericWeb.DeploymentManager.Services;
 
 namespace GenericWeb.DeploymentManager;
 
-internal sealed class StartWindow : Form
+internal sealed class StartWindow : GwdForm
 {
     private readonly RecentProjectStore store;
     private readonly ListView recent = new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false};
@@ -126,7 +126,7 @@ internal sealed class StartWindow : Form
     private void RenameSelected()
     {
         if(SelectedEntry() is not {Valid:true} entry||IsActive(entry))return;
-        using var form=new Form{Text="Rename Project — profile only",StartPosition=FormStartPosition.CenterParent,Width=510,Height=180};
+        using var form=new GwdForm{Text="Rename Project — profile only",StartPosition=FormStartPosition.CenterParent,Width=510,Height=180};
         var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(12)};
         var name=new TextBox{Text=entry.Name,Width=450};
         var ok=new Button{Text="Rename",DialogResult=DialogResult.OK,AutoSize=true};

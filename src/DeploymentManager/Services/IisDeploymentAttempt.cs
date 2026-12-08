@@ -394,11 +394,14 @@ public sealed class IisDeploymentAttempt : IDisposable
 
     // Diagnostic-only inspection: marker text is untrusted and never used to
     // authorize deletion, rollback or any IIS mutation.
-    private static string DescribeUnresolvedMarker(string markerPath, string journalRoot)
+    internal static string DescribeUnresolvedMarker(string markerPath, string journalRoot)
     {
         try
         {
-            var length = new FileInfo(markerPath).Length;
+            var marker = new FileInfo(markerPath);
+            if ((marker.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                return "marker unsafe; journal state UNVERIFIED";
+            var length = marker.Length;
             if (length is < 1 or > 128)
                 return "marker owner unreadable/invalid; journal state UNVERIFIED";
             var ownerId = File.ReadAllText(markerPath).Trim();
@@ -420,7 +423,9 @@ public sealed class IisDeploymentAttempt : IDisposable
                 root.TryGetProperty(name, out var flag) &&
                 (flag.ValueKind == JsonValueKind.True || flag.ValueKind == JsonValueKind.False)
                     ? flag.GetBoolean().ToString().ToLowerInvariant() : "unknown";
-            return $"attempt={ownerId}; journal={journalPath}; resolved={Flag("Resolved")}; " +
+            var contentRoot = root.TryGetProperty("ContentRoot", out var content) && content.ValueKind == JsonValueKind.String
+                ? (content.GetString() ?? "").Replace('\r', ' ').Replace('\n', ' ') : "(unverified)";
+            return $"attempt={ownerId}; content_root={contentRoot}; journal={journalPath}; resolved={Flag("Resolved")}; " +
                    $"mutation_started={Flag("MutationStarted")}; files_changed={Flag("FilesChanged")}; MANUAL_REVIEW_REQUIRED";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or System.Security.SecurityException)

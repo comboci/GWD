@@ -43,6 +43,121 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
     private bool _inventoryNeedsScan;
     private long _portInspectionRevision;
     private string? _portStatus;
+    private IisLiveInventory? _liveInventory;
+    private IisLiveInventory.Observation? _renderedLive;
+    private IDisposable? _fastLiveConsumer;
+    private System.Windows.Forms.Timer? _liveTimer;
+    private int _reviewDepth;
+
+    internal void AttachLiveInventory(IisLiveInventory inventory)
+    {
+        if (_liveInventory is not null) return;
+        _liveInventory = inventory;
+        _fastLiveConsumer = inventory.FastConsumer();
+        _liveTimer = new System.Windows.Forms.Timer { Interval = 500 };
+        _liveTimer.Tick += (_, _) => ApplyLatestLive();
+        Shown += (_, _) => _liveTimer.Start();
+        Disposed += (_, _) => { _liveTimer.Stop(); _liveTimer.Dispose(); _fastLiveConsumer?.Dispose(); };
+    }
+
+    private void ApplyLatestLive()
+    {
+        if (_liveInventory is null || Busy || ClosingOrDisposed || _reviewDepth != 0 ||
+            !Enabled || Application.OpenForms.Cast<Form>().Any(f => f != this && f.Visible && f.Modal)) return;
+        var state = _liveInventory.Current;
+        if (state.Observation is not { Fresh: true } latest)
+        {
+            if (_inventoryValid) InvalidateInventory();
+            _summary.Text = state.Error is null ? "Waiting for a fresh IIS observation..." : "Live IIS unavailable — " + state.Error;
+            return;
+        }
+        if (_inventoryValid && _renderedLive is { } prior && latest.SameDisplay(prior))
+        {
+            _renderedLive = latest;
+            _summary.Text = LiveSummary(latest);
+            return;
+        }
+        try { RenderLiveCore(latest); }
+        catch (Exception ex)
+        {
+            InvalidateInventory();
+            _summary.Text = "Live inventory could not be displayed — " + SecretRedactor.Redact(ex.Message);
+        }
+    }
+
+    private static string LiveSummary(IisLiveInventory.Observation live) =>
+        $"{live.Sites.Count} sites • {live.Configuration.HttpBindings.Length} HTTP(S) bindings • {live.Pools.Count} pools • Checked {live.CheckedAt:HH:mm:ss}";
+
+    private void RenderLiveCore(IisLiveInventory.Observation live)
+    {
+        var sites = SelectedSites().ToHashSet();
+        var pools = SelectedPools().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var bindings = SelectedBindings().ToHashSet();
+        _inventoryValid = false;
+        _sites.SuspendLayout(); _pools.SuspendLayout(); _bindings.SuspendLayout(); _ports.SuspendLayout();
+        try
+        {
+            _sites.Rows.Clear(); _pools.Rows.Clear(); _bindings.Rows.Clear(); _ports.Rows.Clear();
+            var ids = live.Configuration.Inventory.Sites.ToDictionary(s => s.Name, s => s.Id, StringComparer.OrdinalIgnoreCase);
+            foreach (var site in live.Sites)
+            {
+                var row = _sites.Rows.Add(site.Name, site.State, site.Bindings, site.PhysicalPath, site.AppPool);
+                _sites.Rows[row].Tag = new IisUtilityManagementEngine.SiteTarget(site.Name, ids[site.Name]);
+            }
+            foreach (var pool in live.Pools)
+            {
+                var row = _pools.Rows.Add(pool.Name, pool.State, IisPoolRuntimeOptions.Display(live.Configuration.PoolRuntimes.GetValueOrDefault(pool.Name)));
+                _pools.Rows[row].Tag = pool.Name;
+            }
+            var states = live.Sites.ToDictionary(s => s.Name, s => s.State, StringComparer.OrdinalIgnoreCase);
+            foreach (var target in live.Configuration.HttpBindings)
+            {
+                var endpoint = ReadBinding(target, states[target.Site]);
+                var row = _bindings.Rows.Add(endpoint.Site, endpoint.State, endpoint.Protocol, endpoint.Ip, endpoint.Port, endpoint.Host);
+                _bindings.Rows[row].Tag = target;
+            }
+            var parsed = IisPortSafety.ParseBindings(live.Sites);
+            foreach (var listener in live.Listeners.OrderBy(x => x.Port).ThenBy(x => x.Address.ToString()))
+            {
+                var related = parsed.Where(x => x.Port == listener.Port).Select(x => x.Site).Distinct().ToArray();
+                _ports.Rows.Add(listener.Address.ToString(), listener.Port, related.Length == 0 ? "No recorded HTTP(S) binding" : string.Join(", ", related));
+            }
+            RestoreSelection(_sites, tag => tag is IisUtilityManagementEngine.SiteTarget site && sites.Contains(site));
+            RestoreSelection(_pools, tag => tag is string pool && pools.Contains(pool));
+            RestoreSelection(_bindings, tag => tag is IisUtilityManagementEngine.BindingTarget binding && bindings.Contains(binding));
+            _snapshot = live.Configuration;
+            _renderedLive = live;
+            _inventoryValid = true;
+            _inventoryNeedsScan = false;
+            InvalidatePortInspection();
+            _summary.Text = LiveSummary(live);
+            RefreshState();
+        }
+        finally { _sites.ResumeLayout(); _pools.ResumeLayout(); _bindings.ResumeLayout(); _ports.ResumeLayout(); }
+
+        static void RestoreSelection(DataGridView grid, Func<object?, bool> selected)
+        {
+            grid.CurrentCell = null;
+            grid.ClearSelection();
+            foreach (DataGridViewRow row in grid.Rows)
+            {
+                if (!selected(row.Tag)) continue;
+                grid.CurrentCell ??= row.Cells[0];
+                row.Selected = true;
+            }
+        }
+    }
+
+    private async Task RunReviewAsync(Func<Task> action)
+    {
+        _reviewDepth++;
+        try { await action(); }
+        finally { _reviewDepth--; }
+    }
+
+    private string SuggestedHttpPort()
+        => _liveInventory?.Current.Observation is { Fresh: true } live && live.SuggestPort() is int port
+            ? port.ToString(CultureInfo.InvariantCulture) : "";
 
     internal IndependentIisUtilityForm(CommandRunner runner, string appRoot, Func<bool> canMutate, UtilityMutation mutate)
         : base("IIS Utility", "Local server • " + Environment.MachineName + " • Websites, bindings, pools and TCP listeners", "server", canMutate)
@@ -51,7 +166,9 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         _cleanup = new IisGlobalCleanup(runner, appRoot); _mutate = mutate;
         _management = new IisUtilityManagementEngine(runner, appRoot);
         var toolbar = UtilityWindowUi.Toolbar();
-        toolbar.Controls.AddRange([_scan, CancelWork, _summary]);
+        var recoveryDetails = UtilityWindowUi.Action("Recovery details...", "search");
+        toolbar.Controls.AddRange([_scan, CancelWork, recoveryDetails, _summary]);
+        recoveryDetails.Click += async (_, _) => await RunReviewAsync(ShowRecoveryDetailsAsync);
         var top = UtilityWindowUi.Stack(2);
         top.AutoSize = true;
         top.RowStyles.Add(new RowStyle(SizeType.AutoSize)); top.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
@@ -82,8 +199,8 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             Command("Create verified backup", "save", () => ExecuteAsync(new("backup"), "Create a configuration-only IIS backup?"), () => true),
             _inspectBackup,
             Command("Restore selected...", "refresh", RestoreSelectedAsync, () => SelectedBackup() is not null, true));
-        _inspectBackup.Click += async (_, _) => await PreviewSelectedBackupAsync();
-        _siteBindings.Click += async (_, _) => await OpenSiteBindingsAsync();
+        _inspectBackup.Click += async (_, _) => await RunReviewAsync(PreviewSelectedBackupAsync);
+        _siteBindings.Click += async (_, _) => await RunReviewAsync(OpenSiteBindingsAsync);
         UtilityWindowUi.Tab(_tabs, "Server certificates", _certificates);
         var portPanel = UtilityWindowUi.Stack(3);
         portPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -116,7 +233,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         workspace.Controls.Add(_tabs, 0, 1);
         LayoutRoot.Controls.Add(workspace, 0, 2);
         _scan.Click += async (_, _) => await ScanAsync();
-        _clean.Click += async (_, _) => await CleanAsync();
+        _clean.Click += async (_, _) => await RunReviewAsync(CleanAsync);
         _inspectPort.Click += async (_, _) => await InspectPortAsync();
         _port.TextChanged += (_, _) => InvalidatePortInspection();
         _port.ValueChanged += (_, _) => InvalidatePortInspection();
@@ -130,7 +247,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         InvalidatePortInspection();
         RefreshWorkspaceMode();
         GwdUi.StyleTree(this);
-        Shown += async (_, _) => await ScanAsync();
+        Shown += async (_, _) => await ScanCoreAsync(force: false);
     }
 
     protected override UtilityReadiness Readiness => _inventoryValid && _snapshot is not null
@@ -159,7 +276,9 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         InvalidatePortInspection();
     }
 
-    private async Task ScanAsync()
+    private Task ScanAsync() => ScanCoreAsync(force: true);
+
+    private async Task ScanCoreAsync(bool force)
     {
         var previousSites = SelectedSites().ToHashSet();
         if (Busy || ClosingOrDisposed) return;
@@ -173,15 +292,19 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             SetStatus("Reading IIS inventory and local TCP listeners.", GwdUi.Feedback.Loading);
             var inventory = await Task.Run(async () =>
             {
-                var state = await _environment.CheckIisAsync();
-                if (!state.Installed) throw new IOException(state.Detail);
-                var snapshot = await _management.CaptureAsync(ct);
-                var sites = await _environment.ListIisSitesAsync(ct);
-                var pools = await _environment.ListIisAppPoolsAsync(ct);
+                var live = _liveInventory is null ? null : await _liveInventory.ReadAsync(ct, force);
+                if (live is null)
+                {
+                    var state = await _environment.CheckIisAsync();
+                    if (!state.Installed) throw new IOException(state.Detail);
+                }
+                var snapshot = live?.Configuration ?? await _management.CaptureAsync(ct);
+                var sites = live?.Sites ?? await _environment.ListIisSitesAsync(ct);
+                var pools = live?.Pools ?? await _environment.ListIisAppPoolsAsync(ct);
                 var states = sites.ToDictionary(s => s.Name, s => s.State, StringComparer.OrdinalIgnoreCase);
                 var bindings = snapshot.HttpBindings.Select(target =>
                     (Target: target, Endpoint: ReadBinding(target, states[target.Site]))).ToArray();
-                var listeners = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
+                var listeners = live?.Listeners ?? IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
                 IisUtilityManagementEngine.RequireCurrent(snapshot);
                 var warnings = new List<string>();
                 IisUtilityManagementEngine.Backup[] backups = [];
@@ -191,7 +314,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
                 try { certificates = IisUtilityManagementEngine.ListCertificates(); }
                 catch (Exception ex) { warnings.Add("Certificates: " + SecretRedactor.Redact(ex.Message)); }
                 IisUtilityManagementEngine.RequireCurrent(snapshot);
-                return (sites, pools, bindings, listeners, snapshot, backups, certificates, warnings);
+                return (sites, pools, bindings, listeners, snapshot, backups, certificates, warnings, live);
             }, ct);
             ct.ThrowIfCancellationRequested();
             if (ClosingOrDisposed) return;
@@ -231,12 +354,14 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             foreach (var certificate in _certificateChoices)
                 _certificates.Rows.Add(certificate.Store, certificate.Subject, certificate.Expires.ToString("yyyy-MM-dd"), certificate.Thumbprint);
             _snapshot = inventory.snapshot;
+            _renderedLive = inventory.live;
             foreach (var listener in inventory.listeners.OrderBy(x => x.Port).ThenBy(x => x.Address.ToString()))
             {
                 var related = inventory.bindings.Where(x => x.Endpoint.Port == listener.Port).Select(x => x.Target.Site).Distinct().ToArray();
                 _ports.Rows.Add(listener.Address.ToString(), listener.Port, related.Length == 0 ? "No recorded HTTP(S) binding" : string.Join(", ", related));
             }
             _inventoryValid = true;
+            _inventoryNeedsScan = false;
             InvalidatePortInspection();
             _summary.Text = $"{inventory.sites.Count} sites  •  {inventory.bindings.Length} HTTP(S) bindings  •  {inventory.pools.Count} pools";
             SetStatus(inventory.warnings.Count == 0 ? "Inventory read. A binding is not proof of TCP process ownership." :
@@ -255,7 +380,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         {
             RefreshState();
             if (!MayMutate || !_inventoryValid || _snapshot is null || !eligible()) return;
-            try { await command(); }
+            try { await RunReviewAsync(command); }
             catch (Exception ex) { SetStatus(SecretRedactor.Redact(ex.Message), GwdUi.Feedback.Error); }
         };
         return button;
@@ -365,7 +490,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
 
     private Form CreateSiteBindingsDialog(IisUtilityManagementEngine.SiteTarget site)
     {
-        var dialog = new Form { Text = "Website bindings — " + site.Name, Width = 740, Height = 420,
+        var dialog = new GwdForm { Text = "Website bindings — " + site.Name, Width = 740, Height = 420,
             StartPosition = FormStartPosition.CenterParent, MinimizeBox = false };
         GwdUi.ConfigureForm(dialog);
         var layout = UtilityWindowUi.Stack(3);
@@ -438,7 +563,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         }, cancellable: false);
         // An uncertain or failed operation also invalidates the displayed snapshot.
         // Leave the error visible until the operator explicitly scans again.
-        if (completed && !ClosingOrDisposed) await ScanAsync();
+        if (completed && !ClosingOrDisposed) { _liveInventory?.RequestRefresh(); await ScanAsync(); }
     }
 
     private async Task RecordConfirmedAsync(string scope, string reviewed, Func<CancellationToken, Task<string?>> operation,
@@ -511,7 +636,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
 
     private string[]? EditFields(string title, string description, Action<string[]>? validate, params (string Name, string Value, string[]? Choices)[] fields)
     {
-        using var dialog = new Form { Text = title, Width = 760, Height = Math.Min(650, 200 + fields.Length * 52),
+        using var dialog = new GwdForm { Text = title, Width = 760, Height = Math.Min(650, 200 + fields.Length * 52),
             StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false };
         GwdUi.ConfigureForm(dialog);
         var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoScroll = true, Padding = new Padding(12) };
@@ -572,7 +697,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             input => { _ = Endpoint(input[3], input[4]); },
             ("Site name", "NewSite", null), ("Pool name", "NewSitePool", null),
             ("Physical directory", IisHostingPathPolicy.Suggest("NewSite"), null), ("IP address", "*", null),
-            ("HTTP port", "8080", null), ("Host header", "", null), ("Managed runtime", IisPoolRuntimeOptions.Supported[0], IisPoolRuntimeOptions.Supported));
+            ("HTTP port", SuggestedHttpPort(), null), ("Host header", "", null), ("Managed runtime", IisPoolRuntimeOptions.Supported[0], IisPoolRuntimeOptions.Supported));
         if (values is null) return;
         var endpoint = Endpoint(values[3], values[4]);
         var change = new IisUtilityManagementEngine.Change("new-site", Site: values[0], Pool: values[1],
@@ -633,7 +758,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
                 _ = Endpoint(input[1], input[2]);
             },
             ("Website", chosen, choices), ("IP address", current?.Ip ?? "*", null),
-            ("HTTP port", current?.Port.ToString() ?? "8080", null), ("Host header", current?.Host ?? "", null));
+            ("HTTP port", current?.Port.ToString() ?? SuggestedHttpPort(), null), ("Host header", current?.Host ?? "", null));
         if (values is null || !ReferenceEquals(snapshot, _snapshot)) return;
         var site = snapshot.Inventory.Sites.Single(x => x.Name == values[0] && (old is null || x.Id == old.SiteId));
         var endpoint = Endpoint(values[1], values[2]);
@@ -649,7 +774,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
 
     private bool ReviewText(string title, string description, bool confirm, string confirmCaption = "Review and continue")
     {
-        using var dialog = new Form { Text = title, Width = 900, Height = 680, StartPosition = FormStartPosition.CenterParent };
+        using var dialog = new GwdForm { Text = title, Width = 900, Height = 680, StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(dialog);
         var text = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, WordWrap = false,
             ScrollBars = ScrollBars.Both, Font = GwdUi.MonoReading, Text = description };
@@ -664,6 +789,17 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         dialog.Controls.Add(text); dialog.Controls.Add(buttons); dialog.CancelButton = cancel; dialog.AcceptButton = cancel;
         GwdUi.StyleTree(dialog);
         return dialog.ShowDialog(this) == DialogResult.OK;
+    }
+
+    private async Task ShowRecoveryDetailsAsync()
+    {
+        string? detail = null;
+        var complete = await WorkAsync("Reading recovery evidence", async ct =>
+        {
+            detail = await Task.Run(_management.PendingRecoveryDetails, ct);
+        });
+        if (complete && !ClosingOrDisposed)
+            ReviewText("IIS recovery — read-only evidence", detail ?? "No unresolved target-lock markers were found. This is not application health or deployment proof.", false);
     }
 
     private async Task PreviewSelectedBackupAsync()
@@ -682,8 +818,19 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         if (!MayMutate || snapshot is null || backup is null) return;
         IisUtilityManagementEngine.RestorePreview? preview = null;
         var prepared = await WorkAsync("Preparing IIS restore", async ct => { preview = await Task.Run(() => _management.PreviewRestore(snapshot, backup), ct); });
-        if (!prepared || preview is null || ClosingOrDisposed ||
-            !ReviewText("IIS restore — review current and target configuration", preview.Description, true)) return;
+        if (!prepared || preview is null || ClosingOrDisposed) return;
+        string? blocked = null;
+        var checkedRecovery = await WorkAsync("Checking restore recovery gate", async ct =>
+        {
+            blocked = await Task.Run(_management.PendingRecoveryDetails, ct);
+        });
+        if (!checkedRecovery || ClosingOrDisposed) return;
+        if (blocked is not null)
+        {
+            ReviewText("Restore blocked — recovery evidence", blocked + "\r\n\r\nThe backup is retained; no restore was attempted.\r\n\r\n" + preview.Description, false);
+            return;
+        }
+        if (!ReviewText("IIS restore — review current and target configuration", preview.Description, true)) return;
         if (MessageBox.Show(this, "FINAL CONFIRMATION: replace server-wide IIS configuration using " + backup.Name +
             "?\r\nIIS will be temporarily stopped. A verified safety backup is required. Application files and SQL databases are not restored.",
             "Confirm configuration restore", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;

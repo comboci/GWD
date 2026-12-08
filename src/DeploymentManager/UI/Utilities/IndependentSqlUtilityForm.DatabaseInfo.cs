@@ -24,7 +24,7 @@ internal sealed partial class IndependentSqlUtilityForm
                 return;
             }
 
-            using var dialog = new Form
+            using var dialog = new GwdForm
             {
                 Text = "Open Physical File Folder — " + target.Name,
                 Size = new Size(720, 275), StartPosition = FormStartPosition.CenterParent

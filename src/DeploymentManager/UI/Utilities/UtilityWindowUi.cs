@@ -146,7 +146,7 @@ internal static class UtilityWindowUi
     }
 }
 
-internal abstract class UtilityWorkspaceForm : Form
+internal abstract class UtilityWorkspaceForm : GwdForm
 {
     private readonly Func<bool> _canMutate;
     private readonly System.Windows.Forms.Timer _pulse = new() { Interval = 500 };
@@ -171,7 +171,7 @@ internal abstract class UtilityWorkspaceForm : Form
         MinimumSize = new Size(820, 560);
         StartPosition = FormStartPosition.CenterParent;
         GwdUi.ConfigureForm(this);
-        Icon = SystemIcons.Application;
+        Icon = GwdUi.WindowIcon;
         LayoutRoot = UtilityWindowUi.Stack(4);
         LayoutRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
         LayoutRoot.RowStyles.Add(new RowStyle(SizeType.AutoSize));

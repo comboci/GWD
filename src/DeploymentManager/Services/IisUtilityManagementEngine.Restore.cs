@@ -187,7 +187,7 @@ internal sealed partial class IisUtilityManagementEngine
                     ct: CancellationToken.None, timeout: TimeSpan.FromMinutes(2));
                 if (result.ExitCode != 0 || !string.IsNullOrWhiteSpace(result.Error) ||
                     result.Output.Contains("[... earlier process output omitted", StringComparison.Ordinal))
-                    throw new IOException("Native IIS restore failed or is uncertain.");
+                    throw new IOException("Native IIS restore failed or is uncertain (exit " + result.ExitCode + "): " + SecretRedactor.Redact(result.Error + " " + result.Output));
                 services.EnsureStopped();
                 if (Signature(LiveRestoreFiles(files.Keys)) != preview.CandidateSignature)
                     throw new IOException("Restored configuration bytes do not match the approved backup.");

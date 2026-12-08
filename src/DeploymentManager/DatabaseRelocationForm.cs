@@ -6,7 +6,7 @@ using System.Data;
 namespace GenericWeb.DeploymentManager;
 
 /// <summary>Local SQL Server database inspection and guarded MDF/LDF relocation.</summary>
-internal sealed class DatabaseRelocationForm : Form
+internal sealed class DatabaseRelocationForm : GwdForm
 {
     private readonly DeploymentProfile _profile;
     private readonly SqlServerService _sql;

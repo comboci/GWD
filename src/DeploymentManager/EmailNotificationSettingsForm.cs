@@ -2,7 +2,7 @@ using GenericWeb.DeploymentManager.Services;
 
 namespace GenericWeb.DeploymentManager;
 
-public sealed class EmailNotificationSettingsForm : Form
+public sealed class EmailNotificationSettingsForm : GwdForm
 {
     private readonly CheckBox _enabled = new() { Text = "Enable email notifications", AutoSize = true };
     private readonly CheckBox _success = new() { Text = "Success", AutoSize = true };

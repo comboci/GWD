@@ -1,6 +1,6 @@
 namespace GenericWeb.DeploymentManager;
 
-public sealed class AutoYesConfirmationForm : Form
+public sealed class AutoYesConfirmationForm : GwdForm
 {
     private readonly Button _yes = new() { Width = 120, Height = 34 };
     private readonly Button _no = new() { Text = "No", Width = 120, Height = 34 };

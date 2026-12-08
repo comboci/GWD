@@ -3,7 +3,7 @@ using GenericWeb.DeploymentManager.Services;
 
 namespace GenericWeb.DeploymentManager;
 
-public sealed partial class DiagnosticsCenterForm : Form
+public sealed partial class DiagnosticsCenterForm : GwdForm
 {
     private readonly AppDataService _appData;
     private readonly DeploymentHistoryService _history;
@@ -765,7 +765,7 @@ public sealed partial class DiagnosticsCenterForm : Form
 
     private void ShowExportComplete(string path)
     {
-        using var dialog = new Form
+        using var dialog = new GwdForm
         {
             Text = "Diagnostic export complete",
             Width = 720,

@@ -2,7 +2,7 @@ using GenericWeb.DeploymentManager.Services;
 
 namespace GenericWeb.DeploymentManager;
 
-public sealed class SettingsForm : Form
+public sealed class SettingsForm : GwdForm
 {
     private readonly AppDataService _appData;
     private readonly DeploymentManagerSettings _settings;
@@ -181,7 +181,7 @@ public sealed class SettingsForm : Form
             {
                 var report = await Task.Run(() => PostSuccessArtifactCleanup.ReadStatus(_appData.Root));
                 if (IsDisposed || Disposing) return;
-                using var dialog = new Form { Text = "Background Cleanup status", Width = 850, Height = 560, StartPosition = FormStartPosition.CenterParent };
+                using var dialog = new GwdForm { Text = "Background Cleanup status", Width = 850, Height = 560, StartPosition = FormStartPosition.CenterParent };
                 dialog.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Text = report });
                 dialog.ShowDialog(this);
             }

@@ -43,7 +43,7 @@ internal sealed partial class IndependentSqlUtilityForm
 
     private string? AskLifecycleName(string title, string initial, string description = "Enter an unused name for the new user database.")
     {
-        using var dialog = new Form { Text = title, Width = 560, Height = 190, StartPosition = FormStartPosition.CenterParent };
+        using var dialog = new GwdForm { Text = title, Width = 560, Height = 190, StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(dialog);
         var input = new TextBox { Dock = DockStyle.Top, Text = initial };
         var note = new Label { Dock = DockStyle.Top, Height = 48, Text = description, Padding = new Padding(6) };
@@ -65,7 +65,7 @@ internal sealed partial class IndependentSqlUtilityForm
 
     private bool ReviewLifecycle(string title, string detail, string? requiredName = null)
     {
-        using var dialog = new Form { Text = title, Width = 920, Height = 690, StartPosition = FormStartPosition.CenterParent };
+        using var dialog = new GwdForm { Text = title, Width = 920, Height = 690, StartPosition = FormStartPosition.CenterParent };
         GwdUi.ConfigureForm(dialog);
         var text = new TextBox { ReadOnly = true, Multiline = true, WordWrap = false, ScrollBars = ScrollBars.Both, Dock = DockStyle.Fill,
             Text = detail, Font = GwdUi.MonoReading };

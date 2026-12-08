@@ -3,7 +3,7 @@ using GenericWeb.DeploymentManager.Services;
 
 namespace GenericWeb.DeploymentManager;
 
-public sealed class LogForm : Form
+public sealed class LogForm : GwdForm
 {
     private const int MaxUiChars = 500_000;
     private readonly RichTextBox _box = new() { ReadOnly = true, ScrollBars = RichTextBoxScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill, Font = GwdUi.MonoReading, BackColor = Color.White };

@@ -13,7 +13,7 @@ using static GenericWeb.DeploymentManager.UI.Controls.WizardLayout;
 
 namespace GenericWeb.DeploymentManager;
 
-public sealed partial class WizardForm : Form
+public sealed partial class WizardForm : GwdForm
 {
     private DeploymentProfile _profile = new();
     private readonly AppDataService _appData = new();
@@ -179,12 +179,19 @@ public sealed partial class WizardForm : Form
     private string ProfilesFolder => _appData.Profiles;
 
     private bool _ownedResourcesReleased;
+    private readonly IisLiveInventory? _liveIisInventory;
 
     public WizardForm() : this(startBackgroundHealth: true) { }
 
     // The isolated Windows owner fixture exercises disposal without host probes.
-    private WizardForm(bool startBackgroundHealth)
+    private WizardForm(bool startBackgroundHealth) : this(startBackgroundHealth, null) { }
+
+    internal WizardForm(IisLiveInventory inventory) : this(true, inventory) { }
+
+    private WizardForm(bool startBackgroundHealth, IisLiveInventory? inventory)
     {
+        _liveIisInventory = inventory ?? (startBackgroundHealth ? new IisLiveInventory(_appData.Root) : null);
+        _liveIisInventory?.Start();
         _logService = new LogService(_appData);
         _persistentState = _appData.LoadState();
         _projectOutcomeIsCurrent = _persistentState.CurrentProjectHasRecordedResult;
@@ -1109,6 +1116,7 @@ public sealed partial class WizardForm : Form
 
     private void UpdateNavigationState()
     {
+        _liveIisInventory?.SetPaused(_operationRunning || _autoDeployRunning || _utilityMutationRunning || _dependencySyncRunning);
         if (!_standaloneCompileOpen) _healthMonitor.SubmitProfile(_profile, sqlAdvisoryOnly: IndependentSqlWorkflow);
         if (IsDisposed || Disposing || _visualResourcesStopped) return;
         if (IndependentSqlWorkflow && !SimpleIisCopyMode && !DirectCompileOnly) RenderSqlAdvisoryHeader();
@@ -1123,7 +1131,7 @@ public sealed partial class WizardForm : Form
             0 => (navigationSourceReady || (DirectCompileOnly && ExplicitCompileEntry is not null)) && (DirectCompileOnly || (StandardModeAllowed && !string.IsNullOrWhiteSpace(_profile.ApplicationName))),
             1 => CanLeaveTargetPage(),
             2 => FreshEnvironment || _environmentScanTask is { IsCompleted: false },
-            3 => localOnly || _iisState.Installed,
+            3 => localOnly || SimpleIisCopyMode || _iisState.Installed,
             4 => InstallersPageReady(),
             5 => FullDeploySqlStage ? FullDeploySqlReady : TechnologyDatabaseAllowed && _profile.DatabaseMode != DatabaseContract.Unknown && (localOnly || IsRemoteTarget || _profile.DatabaseMode == DatabaseContract.None || _profile.DatabaseMode is (DatabaseContract.Local or DatabaseContract.External) || (DatabaseContract.NeedsSql(_profile) && !string.IsNullOrWhiteSpace(_profile.SqlInstance) && _sqlAdminConnectionVerified && !string.IsNullOrWhiteSpace(_profile.DatabaseName) && _databaseConnectionVerified)),
             6 => localOnly || !string.IsNullOrWhiteSpace(_profile.HostingRoot),
@@ -1392,7 +1400,7 @@ public sealed partial class WizardForm : Form
                         // Direct navigation to Review is not validation evidence.
                         await ValidateTargetPage(ct);
                         ct.ThrowIfCancellationRequested();
-                        if (!ReuseSavedIisTarget && !string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) await ValidateIisSitePageAsync(ct);
+                        if (!string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) await ValidateIisSitePageAsync(ct);
                         if (!IndependentSqlWorkflow && !await EnsureDatabasePlacementAsync(ct)) return;
                         if (!ProjectProfileSaved)
                         {
@@ -1497,7 +1505,7 @@ public sealed partial class WizardForm : Form
             await RunDirectCompileOnlyAsync();
             return;
         }
-        if (BuildDependencyModes.IsSimpleIisMode(_profile.BuildMode) && _pageIndex is (0 or 7))
+        if (BuildDependencyModes.IsSimpleIisMode(_profile.BuildMode) && _pageIndex is (0 or 3 or 7))
         {
             if (!StandardModeAllowed)
             {
@@ -1506,9 +1514,10 @@ public sealed partial class WizardForm : Form
             }
             if (_pageIndex == 0)
             {
-                if (StandardModeAllowed && EnsureNavigationSourceReadiness()) ShowPage(7);
+                if (StandardModeAllowed && EnsureNavigationSourceReadiness()) ShowPage(3);
                 return;
             }
+            if (_pageIndex == 3) { ShowPage(7); return; }
             if (!ProjectProfileSaved) { await SaveSelectedProjectAsync(choosePath: false); return; }
             await RunSelectedStandardIisModeAsync();
             return;
@@ -1576,7 +1585,7 @@ public sealed partial class WizardForm : Form
                     break;
                 case 7:
                     await ValidateTargetPage();
-                    if (!ReuseSavedIisTarget && !string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) await ValidateIisSitePageAsync();
+                    if (!string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase)) await ValidateIisSitePageAsync();
                     if (!IndependentSqlWorkflow && !await EnsureDatabasePlacementAsync()) return;
                     if (!ProjectProfileSaved)
                     {
@@ -1591,7 +1600,7 @@ public sealed partial class WizardForm : Form
             // before the Source page's background check has completed.
             if (nextPage == 5 && FullDeploySqlStage && !FullDeploySqlReady)
                 await RequireFullDeploySqlStageAsync();
-            while (nextPage is >= 2 and <= 6 && CanSkipVerifiedStage(nextPage))
+            while (nextPage is >= 2 and <= 6 && nextPage != 3 && CanSkipVerifiedStage(nextPage))
             {
                 AppendLog("[AUTO-VERIFY][REUSE] " + _steps[nextPage] + " — current evidence reused.");
                 if (nextPage == 6 && _profile.BuildMode != "Fast Local Test") ValidateDeploymentLocationPage();
@@ -2251,7 +2260,7 @@ public sealed partial class WizardForm : Form
         catch (IOException)
         {
             // If Review was reached directly, return to the settings that need correction.
-            if (_pageIndex == 7 && !IsRemoteTarget && !ReuseSavedIisTarget) ShowPage(3);
+            if (_pageIndex == 7 && !IsRemoteTarget) ShowPage(3);
             throw;
         }
         finally { UpdateStepIndicator(); }
@@ -2288,7 +2297,7 @@ public sealed partial class WizardForm : Form
     private async Task ShowDeploymentCleanupAsync()
     {
         if (_operationRunning) return;
-        using var dialog = new Form { Text = "Deployment Cleanup — review before deletion", Width = 1050, Height = 540, StartPosition = FormStartPosition.CenterParent };
+        using var dialog = new GwdForm { Text = "Deployment Cleanup — review before deletion", Width = 1050, Height = 540, StartPosition = FormStartPosition.CenterParent };
         var list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false };
         list.Columns.Add("Type", 170);
         list.Columns.Add("Path", 540);
@@ -2946,7 +2955,7 @@ public sealed partial class WizardForm : Form
                 AppendLog("[PROFILE] First installation succeeded; save the Existing IIS selection explicitly before the next deployment.");
             // The outcome is durable and all operation leases have been released.
             // A modeless success window leaves the main UI and hosted runtime usable.
-            var dialog = new Form { Text = v345SuccessTitle!, StartPosition = FormStartPosition.CenterParent,
+            var dialog = new GwdForm { Text = v345SuccessTitle!, StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
                 ShowInTaskbar = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
             var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(18),
@@ -3428,6 +3437,7 @@ public sealed partial class WizardForm : Form
         if (_ownedResourcesReleased) return;
         _ownedResourcesReleased = true;
         CloseIndependentUtilities();
+        _liveIisInventory?.Dispose();
         _acceptUiLogLines = false;
         CancelIisPageReads();
         _deployment.CancelSourceInventoryPrefetch();
@@ -3478,7 +3488,7 @@ public sealed partial class WizardForm : Form
         var excluded = exclusions.ToArray();
         Exception? failure = null;
         var running = true;
-        using var progress = new Form
+        using var progress = new GwdForm
         {
             Text = "Export clean source", Width = 480, Height = 132,
             FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
@@ -3558,7 +3568,7 @@ public sealed partial class WizardForm : Form
         public void ApplyTo(DeploymentProfile p) { p.ApplicationName=ApplicationName;p.SourceFolder=SourceFolder;p.ApiProjectPath=ApiProjectPath;p.BuildMode=BuildMode;p.DependencyResolutionMode=DependencyResolutionMode;p.OfflineBuild=DependencyResolutionMode.Equals("Offline Only",StringComparison.OrdinalIgnoreCase);p.ReadyPublishFolder=ReadyPublishFolder;p.DeploymentRepositoryFolder=DeploymentRepositoryFolder;p.WorkspaceRoot=WorkspaceRoot;p.DeploymentRoot=DeploymentRoot;p.BackupRoot=BackupRoot;p.HostingRoot=HostingRoot;p.DeploymentLayout=DeploymentLayout;p.CleanupPreviousDeployments=CleanupPreviousDeployments;p.UseDefaultIisWebsite=UseDefaultIisWebsite;p.SiteName=SiteName;p.AppPoolName=AppPoolName;p.HttpPort=HttpPort;p.HostHeader=HostHeader;p.HealthPath=HealthPath;p.SqlInstance=SqlInstance;p.DatabaseName=DatabaseName;p.UseWindowsAuthentication=UseWindowsAuthentication;p.SqlUserName=SqlUserName;p.PreserveProductionDirectories=PreserveProductionDirectories?.ToArray() ?? [];p.DataProtectionKeyRingPath=DataProtectionKeyRingPath ?? string.Empty;p.DataProtectionRequiresUserProfile=DataProtectionRequiresUserProfile; }
     }
 
-    private sealed class CleanExportOptionsForm : Form
+    private sealed class CleanExportOptionsForm : GwdForm
     {
         private readonly CheckedListBox _list = new() { Dock = DockStyle.Fill, CheckOnClick = true };
         public IReadOnlyCollection<string> Exclusions => _list.Items.Cast<string>().Except(_list.CheckedItems.Cast<string>(), StringComparer.OrdinalIgnoreCase).ToArray();

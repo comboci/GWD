@@ -559,6 +559,20 @@ public sealed partial class WizardForm
         source.TextChanged += (_, _) =>
         {
             if (SameSourceFolder(_profile.SourceFolder, source.Text)) return;
+            if (_profile.SourceFolder.Length > 0 && _profile.BuildMode != "Prepared IIS Publish")
+            {
+                // A different source is a new project session, not an edit to the old profile.
+                var selected = source.Text.Trim();
+                var mode = _profile.BuildMode;
+                var fresh = CreateBlankProject(_appData.GetDeploymentRepositoryFolder(), _appData.GetWorkspaceRoot(), _dependencyModes);
+                fresh.SourceFolder = selected;
+                fresh.BuildMode = mode;
+                fresh.DependencyResolutionMode = _dependencyModes.ForBuild(mode);
+                fresh.OfflineBuild = fresh.DependencyResolutionMode == "Offline Only";
+                ResetProjectSession(fresh, false);
+                AppendLog("[PROJECT] Source folder changed; previous project settings and credentials detached. Select the new IIS target and database.");
+                return;
+            }
             if (_profile.BuildMode != "Prepared IIS Publish")
                 app.Clear();
             _explicitCompileEntry = null;

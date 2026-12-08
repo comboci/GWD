@@ -8,7 +8,7 @@ public sealed partial class WizardForm
 {
     private bool EditDatabaseConfiguration(DeploymentProfile owner,IWin32Window parent)
     {
-        using var form=new Form{Text="Database / Connection Settings",StartPosition=FormStartPosition.CenterParent,Width=760,Height=590};
+        using var form=new GwdForm{Text="Database / Connection Settings",StartPosition=FormStartPosition.CenterParent,Width=760,Height=590};
         var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,AutoScroll=true,Padding=new Padding(16)};
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         void Row(string caption,Control c){var i=grid.RowCount++;grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.Controls.Add(new Label{Text=caption,AutoSize=true},0,i);grid.Controls.Add(c,1,i);}

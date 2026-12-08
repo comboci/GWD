@@ -2,7 +2,7 @@ using GenericWeb.DeploymentManager.Services;
 
 namespace GenericWeb.DeploymentManager;
 
-internal sealed class SqlPasswordResetForm : Form
+internal sealed class SqlPasswordResetForm : GwdForm
 {
     private readonly TextBox _password = new() { UseSystemPasswordChar = true, Width = 340, MaxLength = 128 };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(640, 0) };

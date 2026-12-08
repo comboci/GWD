@@ -11,6 +11,102 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v403Review": {
+    "release": "403.0.0",
+    "baseline": "5c7f6cea114b44ad5f93c6c366307f930f54df66",
+    "items": [
+      {
+        "id": "GWD-V403-RR-01",
+        "title": "Configuration backup",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "Services/IisUtilityManagementEngine.cs",
+        "notes": "Configuration-only backup no longer blocked by historical unresolved markers; locks and hash verification retained; report native error details. SQL/application backup behavior unchanged.",
+        "acceptance": "With an unresolved marker but no active operation, create a verified IIS configuration backup. Verify hash, file existence and no live IIS or database mutation.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V403-RR-02",
+        "title": "Configuration restore",
+        "status": "OPEN_PARTIAL_IMPLEMENTATION",
+        "source": "Services/IisUtilityManagementEngine.Restore.cs; UI/Utilities/IndependentIisUtilityForm.cs",
+        "notes": "Restore preview and early recovery-gate diagnostics improved; native exit/error details included. Actual restore failure was not reproduced; existing strict scope, safety backup, and verification retained.",
+        "acceptance": "On isolated Windows IIS, create configuration-only backup, change a test binding, restore and verify configuration bytes/service states. Reproduce any remaining failure with receipt. Never restore production DB.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V403-RR-03",
+        "title": "IIS stage visible after loading a profile",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "WizardForm.Navigation.cs; WizardForm.Iis.cs; WizardForm.cs",
+        "notes": "IIS stage visible and manually traversed for IIS deployment modes, including saved targets; compile-only excluded. Existing target checks remain mandatory.",
+        "acceptance": "Load an existing Portfolio profile; navigate to IIS and view/reconcile binding, pool and path. Save profile; switch to NSPOffice and verify separate IIS identity.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V403-RR-04",
+        "title": "Recovery lock details and verified recovery path",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "Services/IisDeploymentAttempt.cs; Services/IisUtilityManagementEngine.cs; UI/Utilities/IndependentIisUtilityForm.cs",
+        "notes": "Display attempt ID, journal path, content root, marker status; explicit recovery details dialog and existing verified recovery workflow. Genuine unresolved mutations remain blocked.",
+        "acceptance": "Provoke a failed test deployment; view Recovery details, confirm correct attempt/root, complete approved recovery; verify mutation remains blocked until evidence is resolved.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V403-RR-05",
+        "title": "Escape on application-owned secondary windows",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "GwdForm.cs; application forms and dialogs",
+        "notes": "Shared base handles Escape through CancelButton or title-bar Close path, honoring operation/unsaved-work guards.",
+        "acceptance": "Open IIS Utility, Edit HTTP, SQL, log, settings and dialogs; Escape closes only active child; check in-progress mutation close guard.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V403-RR-06",
+        "title": "Only main window in taskbar",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "GwdForm.cs; Program.cs; application forms and dialogs",
+        "notes": "Secondary application-owned forms use ShowInTaskbar=false; current primary launcher/wizard stays visible.",
+        "acceptance": "Open several utilities and edit dialogs; one GWD taskbar entry per running GUI process.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V403-RR-07",
+        "title": "Common colored globe window icon",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "GwdUi.cs; GwdForm.cs",
+        "notes": "Shared process-lifetime generated blue/green globe icon; native system dialogs retain system icon.",
+        "acceptance": "Inspect main, utilities, dialogs at standard and high DPI.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V403-RR-08",
+        "title": "Full project session reset on profile/source change",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "WizardForm.Projects.cs; WizardForm.ProfileLifecycle.cs; WizardForm.SourceAndTarget.cs",
+        "notes": "Reset source/SQL/IIS/consent/verification and compile state; loaded profile metadata applied before first render. Changing an ordinary project source folder detaches the old profile and uses a fresh session. Global defaults and durable recovery markers retained.",
+        "acceptance": "Deploy Portfolio, load NSPOffice and inspect no old status/credentials/DB/target; change source after Start Over and confirm new dedicated project identity; cancel file chooser without mutation.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V403-RR-09",
+        "title": "Smart port selection",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "Services/IisLiveInventory.cs; Services/IisPortSafety.cs; Services/DeploymentService.InitialIis.cs; WizardForm.Iis.cs; UI/Utilities/IndependentIisUtilityForm.cs",
+        "notes": "Suggest unused port excluding all HTTP(S) bindings (including stopped sites), TCP listeners and URL reservations. Use HTTP 80 validates before assigning; reservation-only not treated as proof of a conflict for a new otherwise unused port; authoritative preflight remains.",
+        "acceptance": "Create running and stopped sites on 8080/8081; expect next verified free candidate. Test port 80 with URLACL only and actual listener/conflicting binding; recheck at deployment.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V403-RR-10",
+        "title": "Central live IIS monitoring",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "Services/IisLiveInventory.cs; Program.cs; WizardForm.cs; WizardForm.Iis.cs; UI/Utilities/IndependentIisUtilityForm.cs",
+        "notes": "One read-only coalesced process monitor in elevated GUI from startup, 15s/3s idle/utility intervals after scan, stable config fingerprint reused; fresh UI snapshots, pause background polling during operations, close utilities without stopping monitor. Existing authoritative safety probes remain separate.",
+        "acceptance": "Change binding externally while utility open; verify updates, selected rows remain selected, modal edit not overwritten, no overlap/flicker/unbounded logging, profile reset preserves monitor, exit cancels worker. Non-elevated build launcher remains IIS-free.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED"
+      }
+    ]
+  },
   "v402Review": {
     "release": "402.0.0",
     "baseline": "d3199cb9d9137041652b0ae12fad825401d7eabd",

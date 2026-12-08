@@ -3,7 +3,7 @@ using System.Text;
 
 namespace GenericWeb.DeploymentManager;
 
-public sealed class ErrorReportForm : Form
+public sealed class ErrorReportForm : GwdForm
 {
     private readonly string _errorReportPath;
     private readonly string _sessionLogPath;

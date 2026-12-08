@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v405Review": {
+    "release": "405.0.0",
+    "baseline": "fbae16fcfc00f949a275e038c7cfa0d9967dda8d",
+    "items": [
+      {
+        "id": "GWD-PERF-01",
+        "title": "Reuse successful Windows IIS feature evidence only for intermediate checks within the current authorized first-install attempt",
+        "status": "OPEN",
+        "source": "Services/DeploymentService.InitialIis.cs; Services/InitialIisFeatureEvidence.cs; tests/IisSafety.Tests/InitialIisFeatureEvidenceTests.cs",
+        "notes": "Owner diagnostic bundle 2026-12-08: five pairs of DISM feature reads inside one Office IIS attempt (13:28:06 through 13:34:52), plus three pairs before the target lease. Keep fresh authorization and final pre-mutation verification under the port lease. Standalone previews remain fresh; no global or cross-attempt cache. No changes to port, target ownership, IIS identity or database policy.",
+        "acceptance": "On isolated Windows with existing required features, repeat first-install Office flow and compare DISM command counts: expected 10 to 4 inside the same attempt, 3 intermediate reuse records; fresh pre-mutation DISM still required. Confirm disabled/ambiguous features, cancellation, timeout, feature-set changes and new attempts cannot reuse failed/stale evidence to authorize creation. Compare wall time and confirm all prior IIS/DB safety checks remain.",
+        "verification": "OPEN; NO_SOURCE_CHANGE; DATABASE_NOT_TOUCHED"
+      }
+    ]
+  },
   "v404Review": {
     "release": "404.0.0",
     "baseline": "9574134c40c9c285558bc44d3847d7a049131da3",

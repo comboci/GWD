@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v407Review": {
+    "release": "407.0.0",
+    "baseline": "2a39864e36a5af58360c466c646b3462d53164c4",
+    "items": [
+      {
+        "id": "GWD-PERF-02",
+        "title": "Consolidate redundant AppCmd reads within a single fresh IIS validation boundary",
+        "status": "OPEN",
+        "source": "Services/IisSafety.cs; Services/DeploymentService.cs; Services/DeploymentService.InitialIis.cs; Services/DeploymentService.RuntimePolicy.cs; Services/DeploymentService.DatabaseLifecycle.cs; Services/DeploymentService.RecoveryPoints.cs; tests/IisSafety.Tests/Program.cs",
+        "notes": "Owner V402 log, Office attempt 9574e100fe0044dd981d06d6e995a4a4: 141 successful AppCmd command records in attempt observations (139 reads, 2 START writes; 28.069 s cumulative); separate process-coverage metric previously reported 142. Consolidate only overlapping reads within a single logical boundary, never reuse live IIS state across Build, STOP/START, DB/recovery checks, mutations or file batches. No changes to database operations, path safety, backup/health policy or port checks.",
+        "acceptance": "Repeat isolated Office first install and existing-site Portfolio update. Compare command counts and measured wall time; verify fresh distinct readbacks before/after recovery verification, STOP/START, configure, final runtime completion and first-install autostart mutation. Wrong site ID, shared pool, unexpected state, incomplete inventory, target appearing after approval and wrong binding/path must still fail closed. No production DB mutation during validation.",
+        "verification": "OPEN; NO_SOURCE_CHANGE; DATABASE_NOT_TOUCHED"
+      }
+    ]
+  },
   "v406Review": {
     "release": "406.0.0",
     "baseline": "deaba39db8179c0784f8d1d5d88e58f594d35659",

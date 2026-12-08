@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v402Review": {
+    "release": "402.0.0",
+    "baseline": "d3199cb9d9137041652b0ae12fad825401d7eabd",
+    "items": [
+      {
+        "id": "GWD-V402-SQLITE-FOLDER-BROWSE",
+        "title": "Provide a Browse Folder button for persistent SQLite data placement; keep file selection separate for existing or restored databases",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "src/DeploymentManager/WizardForm.SqlitePlacement.cs",
+        "notes": "The Windows folder picker starts at the current folder when it exists and supports creating a new folder. OK uses the existing SelectRoot path and safety validation; Cancel leaves settings unchanged. A changed location requires fresh first-install consent. No database is created by the picker. Manual Use folder remains available.",
+        "acceptance": "Windows: choose a different dedicated folder, verify the declared database path changes and prior consent clears; confirm again; cancel a subsequent browse and verify no settings change; verify existing database selection remains separate.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED"
+      }
+    ]
+  },
   "v401Review": {
     "release": "401.0.0",
     "baseline": "81fd562f65c78ba396ea5a77f7d6ca6bc3f09df7",

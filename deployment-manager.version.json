@@ -1,6 +1,6 @@
 {
-  "version": "401.0.0",
+  "version": "402.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V401 SQLite deployment choices, SQL Object Explorer and file and log management, and legible technology logos."
+  "commitNote": "V402 Browse and select the persistent SQLite data folder using the standard Windows folder picker."
 }

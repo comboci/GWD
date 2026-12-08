@@ -32,6 +32,7 @@ public sealed partial class WizardForm
             ? "Use a database from a previous installation or confirm a first installation on this server."
             : "Select the existing database for this deployment.";
         var root = new TextBox { Width = 560, Text = ProjectStorage.Data(owner), AccessibleName = "Persistent data folder" };
+        var browse = new Button { AutoSize = true, Text = "Browse Folder...", AccessibleName = "Browse persistent data folder" };
         var apply = new Button { AutoSize = true, Text = "Use folder" };
         var file = new TextBox { Width = 660, ReadOnly = true, AccessibleName = "Persistent SQLite database" };
         var status = new Label { AutoSize = true, MaximumSize = new Size(740, 0) };
@@ -39,7 +40,7 @@ public sealed partial class WizardForm
         var confirm = new Button { AutoSize = true, Text = "Confirm first installation...", Enabled = false };
         var refresh = new Button { AutoSize = true, Text = "Recheck" };
         body.Controls.Add(new Label { AutoSize = true, Text = "Persistent data folder" });
-        body.Controls.Add(Wrap(root, apply));
+        body.Controls.Add(Wrap(root, browse, apply));
         body.Controls.Add(new Label { AutoSize = true, Text = "SQLite database for " + owner.ConnectionStringName });
         body.Controls.Add(file);
         body.Controls.Add(status);
@@ -153,6 +154,20 @@ public sealed partial class WizardForm
             file.Clear();
             ShowState("Choose Use folder to review the database path.", Color.DarkOrange);
             UpdateNavigationState();
+        };
+        browse.Click += async (_, _) =>
+        {
+            using var pick = new FolderBrowserDialog
+            {
+                Description = "Choose the dedicated persistent data folder for SQLite",
+                UseDescriptionForTitle = true,
+                ShowNewFolderButton = true
+            };
+            var currentFolder = root.Text.Trim();
+            if (Directory.Exists(currentFolder)) pick.SelectedPath = currentFolder;
+            // Reuse the manual path validation and revoke first-install consent only on selection.
+            if (pick.ShowDialog(this) == DialogResult.OK)
+                await SelectRoot(pick.SelectedPath);
         };
         apply.Click += async (_, _) => await SelectRoot(root.Text);
         existing.Click += async (_, _) =>

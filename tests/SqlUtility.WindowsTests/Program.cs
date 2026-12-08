@@ -29,6 +29,7 @@ internal static class UtilityTestRunner
             case ["--iis-bindings-only"]: IisBindingFixture.CheckProjection(); break;
             case ["--iis-runtime-only"]: IisPoolRuntimeTests.Run(); break;
             case ["--iis-state-only"]: IisActionStateFixture.Check(); break;
+            case ["--perf03-hash-retry"]: Perf03HashRetryFixture.Run(); break;
             case ["--utility-status-only"]: UtilityStatusFixture.Check(); break;
             case ["--utility-status"]: UtilityStatusFixture.Check(); UtilityStatusFixture.CheckForms(); break;
             case ["--session-log"]: SessionLogTests.RunViewer(); break;

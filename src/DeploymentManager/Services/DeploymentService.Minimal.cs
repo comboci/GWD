@@ -583,7 +583,7 @@ public sealed partial class DeploymentService
                     }
                     else
                     {
-                        if (!ExistsRegularFile(destination) || hashes.Read(destination, ct) != previous)
+                        if (!ExistsRegularFile(destination) || hashes.ReadForReplacement(destination, ct) != previous)
                             throw new IOException("Hosted file changed before replacement: " + destination);
                         // Preserve the original security metadata, without a second backup.
                         File.Replace(temporary, destination, null, ignoreMetadataErrors: false);

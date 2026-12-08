@@ -88,6 +88,20 @@ public static class WorkspaceSynchronizer
             catch { _faulted = true; throw; }
         }
 
+        // Only the replacement loop may retry a sharing/lock violation.
+        // Discard any partial digest before handing that exception back to
+        // the existing bounded retry policy. Other failures remain terminal.
+        internal string ReadForReplacement(string file, CancellationToken ct)
+        {
+            try { return Read(file, ct); }
+            catch (IOException ex) when ((ex.HResult & 0xFFFF) is 32 or 33)
+            {
+                _ = _hash.GetHashAndReset();
+                _faulted = false;
+                throw;
+            }
+        }
+
         public void Dispose()
         {
             var buffer = _buffer;

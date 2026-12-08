@@ -14,10 +14,14 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
     private IisUtilityManagementEngine.Snapshot? _snapshot;
     private readonly UtilityMutation _mutate;
     private readonly List<(Button Button, Func<bool> Eligible)> _actions = new();
-    private readonly DataGridView _backups = UtilityWindowUi.Grid("Configuration backup", "Created", "ApplicationHost SHA-256");
+    private readonly DataGridView _backups = UtilityWindowUi.Grid("Configuration backup", "Created", "ApplicationHost SHA-256", "Restore scope / status");
     private readonly DataGridView _certificates = UtilityWindowUi.Grid("Store", "Subject", "Expires", "Thumbprint");
     private IisUtilityManagementEngine.CertificateChoice[] _certificateChoices = [];
     private readonly Button _inspectBackup = UtilityWindowUi.Action("Preview restore", "search");
+    private readonly Button _createBackup = UtilityWindowUi.Action("Create verified backup", "save");
+    private readonly Button _refreshBackups = UtilityWindowUi.Action("Refresh backups", "refresh");
+    private readonly Button _restoreBackup = UtilityWindowUi.Action("Restore selected...", "refresh", danger: true);
+    private bool _backupInventoryLoaded;
     private readonly Button _siteBindings = UtilityWindowUi.Action("Website bindings...", "binding");
     private readonly Button _scan = UtilityWindowUi.Action("Scan / Refresh", "refresh", primary: true);
     private readonly TabPage _maintenanceTab;
@@ -86,7 +90,8 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
     }
 
     private static string LiveSummary(IisLiveInventory.Observation live) =>
-        $"{live.Sites.Count} sites • {live.Configuration.HttpBindings.Length} HTTP(S) bindings • {live.Pools.Count} pools • Checked {live.CheckedAt:HH:mm:ss}";
+        $"{live.Sites.Count} sites • {live.Configuration.HttpBindings.Length} HTTP(S) bindings • {live.Pools.Count} pools • Checked {live.CheckedAt:HH:mm:ss}" +
+        (live.PortError is null ? "" : " • Port evidence unavailable");
 
     private void RenderLiveCore(IisLiveInventory.Observation live)
     {
@@ -122,6 +127,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
                 var related = parsed.Where(x => x.Port == listener.Port).Select(x => x.Site).Distinct().ToArray();
                 _ports.Rows.Add(listener.Address.ToString(), listener.Port, related.Length == 0 ? "No recorded HTTP(S) binding" : string.Join(", ", related));
             }
+            if (!live.ListenersKnown) _ports.Rows.Add("Unavailable", "", "TCP listener inventory unavailable; do not infer free ports.");
             RestoreSelection(_sites, tag => tag is IisUtilityManagementEngine.SiteTarget site && sites.Contains(site));
             RestoreSelection(_pools, tag => tag is string pool && pools.Contains(pool));
             RestoreSelection(_bindings, tag => tag is IisUtilityManagementEngine.BindingTarget binding && bindings.Contains(binding));
@@ -195,11 +201,11 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             Command("Stop", "stop", () => PoolActionAsync("stop-pool"), () => _poolActions.Stop),
             Command("Recycle", "refresh", () => PoolActionAsync("recycle-pool"), () => _poolActions.Stop),
             Command("Delete selected", "trash", DeletePoolsAsync, () => _poolActions.Delete, true));
-        AddManagementTab("Configuration backups", _backups,
-            Command("Create verified backup", "save", () => ExecuteAsync(new("backup"), "Create a configuration-only IIS backup?"), () => true),
-            _inspectBackup,
-            Command("Restore selected...", "refresh", RestoreSelectedAsync, () => SelectedBackup() is not null, true));
+        AddManagementTab("Configuration backups", _backups, _refreshBackups, _createBackup, _inspectBackup, _restoreBackup);
+        _refreshBackups.Click += async (_, _) => await RefreshBackupsAsync();
+        _createBackup.Click += async (_, _) => await RunReviewAsync(CreateConfigurationBackupAsync);
         _inspectBackup.Click += async (_, _) => await RunReviewAsync(PreviewSelectedBackupAsync);
+        _restoreBackup.Click += async (_, _) => await RunReviewAsync(RestoreSelectedAsync);
         _siteBindings.Click += async (_, _) => await RunReviewAsync(OpenSiteBindingsAsync);
         UtilityWindowUi.Tab(_tabs, "Server certificates", _certificates);
         var portPanel = UtilityWindowUi.Stack(3);
@@ -247,7 +253,11 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         InvalidatePortInspection();
         RefreshWorkspaceMode();
         GwdUi.StyleTree(this);
-        Shown += async (_, _) => await ScanCoreAsync(force: false);
+        Shown += async (_, _) =>
+        {
+            await ScanCoreAsync(force: false);
+            if (!ClosingOrDisposed && !_backupInventoryLoaded) await RefreshBackupsAsync();
+        };
     }
 
     protected override UtilityReadiness Readiness => _inventoryValid && _snapshot is not null
@@ -262,7 +272,12 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         _siteBindings.Enabled = !Busy && _inventoryValid && _snapshot is not null && OneSite();
         _scan.Enabled = !Busy; _inspectPort.Enabled = !Busy && _inventoryValid && TryGetPortInput(out _);
         _clean.Enabled = MayMutate && _inventoryValid;
-        _inspectBackup.Enabled = !Busy && _inventoryValid && SelectedBackup() is not null;
+        // Backup catalog and configuration-only actions do not depend on
+        // live TCP/URLACL observations or running website states.
+        _refreshBackups.Enabled = !Busy;
+        _createBackup.Enabled = MayMutate;
+        _inspectBackup.Enabled = !Busy && SelectedBackup() is not null;
+        _restoreBackup.Enabled = MayMutate && SelectedBackup() is not null;
         foreach (var action in _actions) action.Button.Enabled = MayMutate && _inventoryValid && _snapshot is not null && action.Eligible();
     }
 
@@ -288,7 +303,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             _certificateChoices = [];
             _certificates.Rows.Clear();
             _summary.Text = "Scanning…";
-            _sites.Rows.Clear(); _bindings.Rows.Clear(); _pools.Rows.Clear(); _ports.Rows.Clear(); _backups.Rows.Clear();
+            _sites.Rows.Clear(); _bindings.Rows.Clear(); _pools.Rows.Clear(); _ports.Rows.Clear();
             SetStatus("Reading IIS inventory and local TCP listeners.", GwdUi.Feedback.Loading);
             var inventory = await Task.Run(async () =>
             {
@@ -307,7 +322,8 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
                 var listeners = live?.Listeners ?? IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
                 IisUtilityManagementEngine.RequireCurrent(snapshot);
                 var warnings = new List<string>();
-                IisUtilityManagementEngine.Backup[] backups = [];
+                if (live?.PortError is string portError) warnings.Add("Port evidence unavailable: " + portError);
+                IisUtilityManagementEngine.Backup[]? backups = null;
                 IisUtilityManagementEngine.CertificateChoice[] certificates = [];
                 try { backups = IisUtilityManagementEngine.ListBackups(); }
                 catch (Exception ex) { warnings.Add("Backups: " + SecretRedactor.Redact(ex.Message)); }
@@ -345,11 +361,8 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
                 var row = _bindings.Rows.Add(binding.Site, binding.State, binding.Protocol, binding.Ip, binding.Port, binding.Host);
                 _bindings.Rows[row].Tag = target;
             }
-            foreach (var backup in inventory.backups)
-            {
-                var row = _backups.Rows.Add(backup.Name, backup.Created, backup.Fingerprint);
-                _backups.Rows[row].Tag = backup;
-            }
+            if (inventory.backups is { } backupRows) RenderBackupRows(backupRows);
+            else MarkBackupCatalogUnavailable();
             _certificateChoices = inventory.certificates;
             foreach (var certificate in _certificateChoices)
                 _certificates.Rows.Add(certificate.Store, certificate.Subject, certificate.Expires.ToString("yyyy-MM-dd"), certificate.Thumbprint);
@@ -360,6 +373,8 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
                 var related = inventory.bindings.Where(x => x.Endpoint.Port == listener.Port).Select(x => x.Target.Site).Distinct().ToArray();
                 _ports.Rows.Add(listener.Address.ToString(), listener.Port, related.Length == 0 ? "No recorded HTTP(S) binding" : string.Join(", ", related));
             }
+            if (inventory.live is { ListenersKnown: false })
+                _ports.Rows.Add("Unavailable", "", "TCP listener inventory unavailable; do not infer free ports.");
             _inventoryValid = true;
             _inventoryNeedsScan = false;
             InvalidatePortInspection();
@@ -769,8 +784,89 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             $"New HTTP binding: {change.Ip}:{change.Port}:{change.Host}");
     }
 
+    private void MarkBackupCatalogUnavailable()
+    {
+        _backupInventoryLoaded = false;
+        _backups.Rows.Clear();
+        RefreshState();
+    }
+
+    private void RenderBackupRows(IisUtilityManagementEngine.Backup[] backups)
+    {
+        var previous = SelectedBackup();
+        _backups.SuspendLayout();
+        try
+        {
+            _backupInventoryLoaded = false;
+            _backups.Rows.Clear();
+            foreach (var backup in backups)
+            {
+                var index = _backups.Rows.Add(backup.Name, backup.Created, backup.Fingerprint, backup.ScopeStatus);
+                _backups.Rows[index].Tag = backup;
+            }
+            _backups.CurrentCell = null;
+            _backups.ClearSelection();
+            if (previous is not null)
+            {
+                foreach (DataGridViewRow row in _backups.Rows)
+                {
+                    if (row.Tag is not IisUtilityManagementEngine.Backup backup || !backup.CanPreview ||
+                        backup.Name != previous.Name || backup.Fingerprint != previous.Fingerprint) continue;
+                    _backups.CurrentCell = row.Cells[0];
+                    row.Selected = true;
+                    break;
+                }
+            }
+            _backupInventoryLoaded = true;
+        }
+        finally { _backups.ResumeLayout(); RefreshState(); }
+    }
+
+    private async Task RefreshBackupsAsync()
+    {
+        if (Busy || ClosingOrDisposed) return;
+        var complete = await WorkAsync("Reading native IIS backup catalog", async ct =>
+        {
+            var backups = await Task.Run(IisUtilityManagementEngine.ListBackups, ct);
+            ct.ThrowIfCancellationRequested();
+            if (ClosingOrDisposed) return;
+            RenderBackupRows(backups);
+            var usable = backups.Count(b => b.CanPreview);
+            SetStatus($"IIS backup catalog: {backups.Length} entries, {usable} eligible for restore preview. A preview is not restore authorization.",
+                usable == backups.Length ? GwdUi.Feedback.Info : GwdUi.Feedback.Warning);
+        });
+        if (!complete && !ClosingOrDisposed) MarkBackupCatalogUnavailable();
+    }
+
+    private async Task CreateConfigurationBackupAsync()
+    {
+        if (!MayMutate || ClosingOrDisposed) return;
+        const string review = "Create a native local IIS configuration backup. ApplicationHost and supported included files are byte-verified. Restore eligibility is reviewed separately. No website payload, certificates or database is copied.";
+        if (MessageBox.Show(this, review + "\r\n\r\nContinue?", "Confirm IIS configuration backup",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        var complete = await WorkAsync("Creating IIS configuration backup", async ct =>
+        {
+            await RecordConfirmedAsync("Back up IIS configuration on " + Environment.MachineName, review, token =>
+                Task.Run(async () =>
+                {
+                    // Capture under the operation lease instead of relying on
+                    // a possibly failed or stale port/runtime inventory.
+                    var snapshot = await _management.CaptureAsync(token);
+                    return await _management.ExecuteAsync(snapshot, new("backup"), token);
+                }, token), ct);
+            SetStatus("IIS configuration backup verified. See Details and the backup catalog.", GwdUi.Feedback.Success);
+        }, cancellable: false);
+        if (ClosingOrDisposed) return;
+        _liveInventory?.RequestRefresh();
+        // Keep the new backup discoverable even if the server is stopped or
+        // unrelated TCP / URLACL inspection is unavailable.
+        await RefreshBackupsAsync();
+        if (complete && _liveInventory is null && !ClosingOrDisposed) await ScanAsync();
+    }
+
     private IisUtilityManagementEngine.Backup? SelectedBackup()
-        => _backups.SelectedRows.Count == 1 ? _backups.SelectedRows[0].Tag as IisUtilityManagementEngine.Backup : null;
+        => _backupInventoryLoaded && _backups.SelectedRows.Count == 1 &&
+            _backups.SelectedRows[0].Tag is IisUtilityManagementEngine.Backup { CanPreview: true } backup ? backup : null;
 
     private bool ReviewText(string title, string description, bool confirm, string confirmCaption = "Review and continue")
     {
@@ -804,21 +900,38 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
 
     private async Task PreviewSelectedBackupAsync()
     {
-        var snapshot = _snapshot; var backup = SelectedBackup();
-        if (Busy || snapshot is null || backup is null) return;
+        var backup = SelectedBackup();
+        if (Busy || backup is null) return;
         IisUtilityManagementEngine.RestorePreview? preview = null;
-        var complete = await WorkAsync("Previewing IIS restore", async ct => { preview = await Task.Run(() => _management.PreviewRestore(snapshot, backup), ct); });
+        var complete = await WorkAsync("Previewing IIS restore", async ct =>
+        {
+            preview = await Task.Run(async () =>
+            {
+                var snapshot = await _management.CaptureAsync(ct);
+                return _management.PreviewRestore(snapshot, backup);
+            }, ct);
+        });
         if (complete && preview is not null && !ClosingOrDisposed)
             ReviewText("IIS configuration restore — read-only preview", preview.Description, false);
     }
 
     private async Task RestoreSelectedAsync()
     {
-        var snapshot = _snapshot; var backup = SelectedBackup();
-        if (!MayMutate || snapshot is null || backup is null) return;
+        var backup = SelectedBackup();
+        if (!MayMutate || backup is null) return;
+        IisUtilityManagementEngine.Snapshot? snapshot = null;
         IisUtilityManagementEngine.RestorePreview? preview = null;
-        var prepared = await WorkAsync("Preparing IIS restore", async ct => { preview = await Task.Run(() => _management.PreviewRestore(snapshot, backup), ct); });
-        if (!prepared || preview is null || ClosingOrDisposed) return;
+        var prepared = await WorkAsync("Preparing IIS restore", async ct =>
+        {
+            var reviewed = await Task.Run(async () =>
+            {
+                var current = await _management.CaptureAsync(ct);
+                return (Snapshot: current, Preview: _management.PreviewRestore(current, backup));
+            }, ct);
+            snapshot = reviewed.Snapshot;
+            preview = reviewed.Preview;
+        });
+        if (!prepared || snapshot is null || preview is null || ClosingOrDisposed) return;
         string? blocked = null;
         var checkedRecovery = await WorkAsync("Checking restore recovery gate", async ct =>
         {
@@ -834,13 +947,20 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         if (MessageBox.Show(this, "FINAL CONFIRMATION: replace server-wide IIS configuration using " + backup.Name +
             "?\r\nIIS will be temporarily stopped. A verified safety backup is required. Application files and SQL databases are not restored.",
             "Confirm configuration restore", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        var approved = snapshot;
+        var approvedPreview = preview;
         var complete = await WorkAsync("Restoring IIS configuration", async ct =>
         {
             SetStatus("Verifying backup and restoring IIS configuration...", GwdUi.Feedback.Loading);
-            await RecordConfirmedAsync($"Restore IIS configuration on {Environment.MachineName} from {backup.Name}", preview.Description,
-                async token => await Task.Run(() => _management.RestoreAsync(snapshot, backup, preview, token), token), ct);
+            await RecordConfirmedAsync($"Restore IIS configuration on {Environment.MachineName} from {backup.Name}", approvedPreview.Description,
+                async token => await Task.Run(() => _management.RestoreAsync(approved, backup, approvedPreview, token), token), ct);
             SetStatus("Configuration restored and verified.", GwdUi.Feedback.Success);
         }, cancellable: false);
+        if (ClosingOrDisposed) return;
+        _liveInventory?.RequestRefresh();
+        // A failed or partial restore can still have created a safety backup.
+        // Refresh its catalog without implying that restoration succeeded.
+        await RefreshBackupsAsync();
         if (complete && !ClosingOrDisposed) await ScanAsync();
     }
 

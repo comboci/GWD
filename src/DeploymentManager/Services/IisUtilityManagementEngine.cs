@@ -58,7 +58,11 @@ internal sealed partial class IisUtilityManagementEngine
             throw new IOException("The current application pool runtime is unverified. Refresh the inventory and review the change.");
         if (change.Runtime == observed) throw new IOException("The selected runtime is already configured.");
     }
-    internal sealed record Backup(string Name, string Created, string Fingerprint);
+    internal sealed record Backup(string Name, string Created, string Fingerprint)
+    {
+        internal bool CanPreview { get; init; } = true;
+        internal string ScopeStatus { get; init; } = "Configuration scope read — preview required";
+    }
     private static string IisRoot => Path.Combine(Environment.SystemDirectory, "inetsrv");
     private static string Config => Path.Combine(IisRoot, "config", "applicationHost.config");
     private static string Redirection => Path.Combine(IisRoot, "config", "redirection.config");
@@ -156,33 +160,85 @@ internal sealed partial class IisUtilityManagementEngine
     private async Task<string> CreateBackupAsync(Snapshot snapshot, CancellationToken ct)
     {
         RequireCurrent(snapshot);
+        var before = ReadSupportedLiveFiles();
+        if (before["applicationHost.config"] != snapshot.Inventory.Fingerprint)
+            throw new IOException("IIS configuration changed before backup.");
         var name = "GWD-UTIL-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8];
-        var result = await runner.RunAsync(Path.Combine(IisRoot, "appcmd.exe"), "add backup \"" + name + "\"",
-            ct: ct, timeout: TimeSpan.FromMinutes(1));
-        if (result.ExitCode != 0 || !string.IsNullOrWhiteSpace(result.Error))
-            throw new IOException("IIS configuration backup failed (exit " + result.ExitCode + "). No management change authorized. " + SecretRedactor.Redact(result.Error + " " + result.Output));
-        var path = Path.Combine(BackupRoot, name, "applicationHost.config");
-        if (HashFile(path) != snapshot.Inventory.Fingerprint)
-            throw new IOException("IIS configuration backup differs from approved snapshot. No management change authorized.");
-        RequireCurrent(snapshot);
-        runner.Report("[IIS UTILITY] Verified configuration backup: " + name);
-        return name;
+        try
+        {
+            var result = await runner.RunAsync(Path.Combine(IisRoot, "appcmd.exe"), "add backup \"" + name + "\"",
+                ct: ct, timeout: TimeSpan.FromMinutes(1));
+            if (result.ExitCode != 0 || !string.IsNullOrWhiteSpace(result.Error) ||
+                result.Output.Contains("[... earlier process output omitted", StringComparison.Ordinal))
+                throw new IOException("Native IIS backup failed or is uncertain (exit " + result.ExitCode + "): " +
+                    SecretRedactor.Redact(result.Error + " " + result.Output));
+            var (included, unsupported) = ReadBackupScope(name);
+            if (included.Any(x => !before.TryGetValue(x.Key, out var hash) || hash != x.Value))
+                throw new IOException("An included configuration file differs from its pre-backup live fingerprint.");
+            RequireCurrent(snapshot);
+            if (Signature(ReadSupportedLiveFiles()) != Signature(before))
+                throw new IOException("Live configuration changed during backup.");
+            ct.ThrowIfCancellationRequested();
+            var finalBackup = ReadBackupScope(name);
+            if (Signature(finalBackup.Files) != Signature(included) ||
+                !finalBackup.Unsupported.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(unsupported))
+                throw new IOException("The new backup changed during verification.");
+            runner.Report("[IIS UTILITY] Verified configuration backup: " + name +
+                "; included and byte-verified: " + string.Join(", ", included.Keys) +
+                "; not included: " + string.Join(", ", before.Keys.Except(included.Keys, StringComparer.OrdinalIgnoreCase)));
+            if (unsupported.Length != 0)
+                runner.Report("[IIS UTILITY] Backup retained; unsupported native entries prevent automated restore: " +
+                    SecretRedactor.Redact(string.Join(", ", unsupported)));
+            return name;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new IOException("IIS backup could not be verified. No management change authorized. Backup name (inspect any retained directory): " +
+                name + ". " + SecretRedactor.Redact(ex.Message), ex);
+        }
     }
 
     internal static Backup[] ListBackups()
     {
         DeploymentPathSafety.Normalize(BackupRoot);
         if (!Directory.Exists(BackupRoot)) return [];
+        var directories = Directory.EnumerateDirectories(BackupRoot).Take(1001).ToArray();
+        if (directories.Length > 1000)
+            throw new IOException("IIS backup inventory exceeds the supported limit; archive old backups using IIS administration tools.");
         var result = new List<Backup>();
-        foreach (var path in Directory.EnumerateDirectories(BackupRoot).Take(1001))
+        foreach (var path in directories)
         {
-            if (result.Count >= 1000) throw new IOException("IIS backup inventory exceeds the supported limit.");
-            DeploymentPathSafety.Normalize(path);
-            var config = Path.Combine(path, "applicationHost.config");
-            if (!File.Exists(config)) continue;
-            result.Add(new(Path.GetFileName(path), Directory.GetCreationTime(path).ToString("yyyy-MM-dd HH:mm:ss"), HashFile(config)));
+            var name = Path.GetFileName(path);
+            var created = "";
+            var fingerprint = "";
+            try
+            {
+                var safe = BackupDirectory(name);
+                created = Directory.GetCreationTime(safe).ToString("yyyy-MM-dd HH:mm:ss");
+                var (files, unsupported) = ReadBackupScope(name);
+                fingerprint = files["applicationHost.config"];
+                result.Add(new(name, created, fingerprint)
+                {
+                    CanPreview = unsupported.Length == 0,
+                    ScopeStatus = unsupported.Length == 0
+                        ? "Preview required: " + string.Join(", ", files.Keys)
+                        : "Manual restore only — unsupported entries: " + SecretRedactor.Redact(string.Join(", ", unsupported))
+                });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+                NotSupportedException or System.Security.SecurityException)
+            {
+                // One broken, incomplete or unsupported backup must not hide
+                // the other backups. It is never offered as a verified restore.
+                result.Add(new(name, created, fingerprint)
+                {
+                    CanPreview = false,
+                    ScopeStatus = "Unavailable — " + SecretRedactor.Redact(ex.Message)
+                });
+            }
         }
-        return result.OrderByDescending(x => x.Created, StringComparer.Ordinal).ToArray();
+        return result.OrderByDescending(x => x.Created, StringComparer.Ordinal)
+            .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     internal async Task<string?> ExecuteAsync(Snapshot approved, Change change, CancellationToken ct)

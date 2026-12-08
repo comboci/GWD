@@ -18,8 +18,10 @@ internal sealed partial class IisUtilityManagementEngine
 
     private static string BackupDirectory(string name)
     {
-        if (!Regex.IsMatch(name, @"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\z", RegexOptions.CultureInvariant) ||
-            name.EndsWith('.'))
+        // Native IIS backups may have user-assigned names containing spaces
+        // or Unicode letters. Only a literal quoted leaf name is accepted.
+        if (!Regex.IsMatch(name, @"\A[\p{L}\p{N}_][\p{L}\p{N}_. -]{0,127}\z", RegexOptions.CultureInvariant) ||
+            name.EndsWith('.') || name.EndsWith(' '))
             throw new IOException("Only literal local AppCmd backup names are supported.");
         var path = DeploymentPathSafety.Normalize(Path.Combine(BackupRoot, name));
         if (!string.Equals(Path.GetDirectoryName(path), DeploymentPathSafety.Normalize(BackupRoot), StringComparison.OrdinalIgnoreCase))
@@ -27,27 +29,51 @@ internal sealed partial class IisUtilityManagementEngine
         return path;
     }
 
-    private static Dictionary<string, string> BackupFiles(string name)
+    private static (Dictionary<string, string> Files, string[] Unsupported) ReadBackupScope(string name)
     {
         var path = BackupDirectory(name);
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in Directory.EnumerateFileSystemEntries(path))
+        var unsupported = new List<string>();
+        var entries = Directory.EnumerateFileSystemEntries(path).Take(65).ToArray();
+        if (entries.Length > 64) throw new IOException("Unexpectedly large native backup directory.");
+        foreach (var entry in entries)
         {
             var file = Path.GetFileName(entry);
             if (!RestoreFileNames.Contains(file, StringComparer.OrdinalIgnoreCase) || Directory.Exists(entry))
-                throw new IOException("Backup contains unsupported legacy or additional configuration files. Use IIS Manager for that restore.");
+            {
+                unsupported.Add(file);
+                continue;
+            }
             files.Add(file, HashFile(entry));
         }
         if (!files.ContainsKey("applicationHost.config"))
             throw new IOException("Backup lacks applicationHost.config.");
+        return (files, unsupported.ToArray());
+    }
+
+    private static Dictionary<string, string> BackupFiles(string name)
+    {
+        var (files, unsupported) = ReadBackupScope(name);
+        if (unsupported.Length != 0)
+            throw new IOException("Backup contains unsupported native configuration entries; use IIS Manager for manual restore: " +
+                SecretRedactor.Redact(string.Join(", ", unsupported)));
         return files;
     }
 
     private static string Signature(Dictionary<string, string> files) =>
         string.Join("|", files.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(x => x.Key.ToUpperInvariant() + ":" + x.Value));
 
-    private static Dictionary<string, string> LiveRestoreFiles(IEnumerable<string> names)
-        => names.ToDictionary(x => x, x => HashFile(Path.Combine(IisRoot, "config", x)), StringComparer.OrdinalIgnoreCase);
+    private static Dictionary<string, string> ReadSupportedLiveFiles()
+    {
+        var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in RestoreFileNames)
+        {
+            var path = Path.Combine(IisRoot, "config", name);
+            try { files.Add(name, HashFile(path)); }
+            catch (FileNotFoundException) when (name != "applicationHost.config" && name != "redirection.config") { }
+        }
+        return files;
+    }
 
     private static XDocument LoadConfiguration(string path)
     {
@@ -123,7 +149,9 @@ internal sealed partial class IisUtilityManagementEngine
             throw new IOException("Backup changed since Scan. Refresh and review.");
         if (files.TryGetValue("redirection.config", out var redirection) && redirection != approved.RedirectionHash)
             throw new IOException("Backup redirection settings differ from this server. Shared or different configuration is not restored.");
-        var liveFiles = LiveRestoreFiles(files.Keys);
+        var liveFiles = ReadSupportedLiveFiles();
+        if (files.Keys.Any(name => !liveFiles.ContainsKey(name)))
+            throw new IOException("A candidate configuration file has no current local counterpart. Manual restore is required.");
         if (liveFiles["applicationHost.config"] != approved.Inventory.Fingerprint)
             throw new IOException("Current configuration changed.");
         // Both directions must be HTTP-only: restoring over a TLS-enabled
@@ -132,12 +160,15 @@ internal sealed partial class IisUtilityManagementEngine
         var target = ReadRestoreTopology(Path.Combine(BackupDirectory(selection.Name), "applicationHost.config"));
         RequireCurrent(approved);
         if (Signature(files) != Signature(BackupFiles(selection.Name)) ||
-            Signature(liveFiles) != Signature(LiveRestoreFiles(files.Keys)))
+            Signature(liveFiles) != Signature(ReadSupportedLiveFiles()))
             throw new IOException("Restore inventory changed during inspection.");
         var description = $"LOCAL SERVER: {Environment.MachineName}\r\nBackup: {selection.Name}\r\n" +
             "This replaces server-wide IIS configuration, temporarily stops IIS, and may autostart sites using restored settings.\r\n" +
             "Website files, certificates, databases and HTTP.sys configuration are NOT restored.\r\n\r\n" +
-            "Files: " + string.Join(", ", files.Keys) + "\r\n\r\nCURRENT SITES / POOLS\r\n" + current.Summary +
+            "Files to restore: " + string.Join(", ", files.Keys) +
+            "\r\nExisting supported configuration files not included in the candidate must remain unchanged: " +
+            string.Join(", ", liveFiles.Keys.Except(files.Keys, StringComparer.OrdinalIgnoreCase)) +
+            "\r\n\r\nCURRENT SITES / POOLS\r\n" + current.Summary +
             "\r\nRESTORED SITES / POOLS\r\n" + target.Summary;
         return new(selection.Name, Signature(files), Signature(liveFiles), description, target.Sites, target.Pools, target.Ports);
     }
@@ -156,18 +187,44 @@ internal sealed partial class IisUtilityManagementEngine
             }
             RequireApproved();
             var files = BackupFiles(selection.Name);
+            var liveFiles = ReadSupportedLiveFiles();
+            if (Signature(files) != preview.CandidateSignature || Signature(liveFiles) != preview.LiveSignature)
+                throw new IOException("Restore scope changed after review.");
+            var expected = new Dictionary<string, string>(liveFiles, StringComparer.OrdinalIgnoreCase);
+            foreach (var file in files) expected[file.Key] = file.Value;
+            var expectedSignature = Signature(expected);
             var priorSsl = await ReadSslRawAsync(ct);
             var safety = await CreateBackupAsync(approved, ct);
-            var safetyFiles = BackupFiles(safety);
-            // The native backup's complete file set must match the reviewed
-            // candidate and byte-verify against all current config files.
-            if (Signature(safetyFiles) != preview.LiveSignature ||
-                !safetyFiles.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(files.Keys))
-                throw new IOException("Safety backup does not cover the same complete configuration scope. No restore performed. Backup: " + safety);
-            RequireApproved();
-            ct.ThrowIfCancellationRequested();
-            using var services = new IisCleanupServiceLease();
+            try
+            {
+                var safetyFiles = BackupFiles(safety);
+                // A newer safety backup may include additional supported files.
+                // All candidate files must have verified recovery copies;
+                // every additional included file must also match live bytes.
+                if (files.Keys.Any(name => !safetyFiles.ContainsKey(name)) ||
+                    safetyFiles.Any(file => !liveFiles.TryGetValue(file.Key, out var hash) || hash != file.Value))
+                    throw new IOException("The safety backup does not cover the complete reviewed restore scope.");
+            }
+            catch (Exception ex)
+            {
+                throw new IOException("No restore performed. Safety backup retained: " + safety + ". " +
+                    SecretRedactor.Redact(ex.Message), ex);
+            }
+            IisCleanupServiceLease serviceLease;
+            try
+            {
+                RequireApproved();
+                ct.ThrowIfCancellationRequested();
+                serviceLease = new IisCleanupServiceLease();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new IOException("Native restore was not attempted. Safety backup retained: " +
+                    safety + ". " + SecretRedactor.Redact(ex.Message), ex);
+            }
+            using var services = serviceLease;
             Exception? failure = null;
+            var nativeRestoreAttempted = false;
             try
             {
                 await services.QuiesceAsync(ct);
@@ -182,6 +239,7 @@ internal sealed partial class IisUtilityManagementEngine
                 ct.ThrowIfCancellationRequested();
                 // We own the service lease; do not let AppCmd stop/start other
                 // services or force dependent service shutdown.
+                nativeRestoreAttempted = true;
                 var result = await runner.RunAsync(Path.Combine(IisRoot, "appcmd.exe"),
                     "restore backup \"" + selection.Name + "\" /stop:false",
                     ct: CancellationToken.None, timeout: TimeSpan.FromMinutes(2));
@@ -189,8 +247,8 @@ internal sealed partial class IisUtilityManagementEngine
                     result.Output.Contains("[... earlier process output omitted", StringComparison.Ordinal))
                     throw new IOException("Native IIS restore failed or is uncertain (exit " + result.ExitCode + "): " + SecretRedactor.Redact(result.Error + " " + result.Output));
                 services.EnsureStopped();
-                if (Signature(LiveRestoreFiles(files.Keys)) != preview.CandidateSignature)
-                    throw new IOException("Restored configuration bytes do not match the approved backup.");
+                if (Signature(ReadSupportedLiveFiles()) != expectedSignature)
+                    throw new IOException("Restored or untouched configuration bytes do not match the approved plan.");
             }
             catch (Exception ex) { failure = ex; }
             finally
@@ -199,14 +257,25 @@ internal sealed partial class IisUtilityManagementEngine
                 catch (Exception ex) { failure = failure is null ? ex : new AggregateException(failure, ex); }
             }
             if (failure is not null)
-                throw new IOException("Restore did not verify; configuration may have changed. No automatic retry or rollback. Safety backup: " + safety + ". " + SecretRedactor.Redact(failure.Message), failure);
-            var final = await CaptureAsync(CancellationToken.None);
-            if (final.Inventory.Fingerprint != selection.Fingerprint || final.RedirectionHash != approved.RedirectionHash ||
-                Signature(LiveRestoreFiles(files.Keys)) != preview.CandidateSignature ||
-                await ReadSslRawAsync(CancellationToken.None) != priorSsl ||
-                !final.Inventory.Sites.Select(s => (s.Name, s.Id)).ToHashSet().SetEquals(preview.Sites.Select(s => (s.Name, s.Id))) ||
-                !final.Inventory.Pools.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(preview.Pools))
-                throw new IOException("Restore postcondition failed. Review live IIS and safety backup: " + safety);
+                throw new IOException((nativeRestoreAttempted
+                    ? "Restore did not verify; configuration may have changed."
+                    : "Native restore was not attempted; inspect the IIS service-state result.") +
+                    " No automatic retry or rollback. Safety backup: " + safety + ". " + SecretRedactor.Redact(failure.Message), failure);
+            try
+            {
+                var final = await CaptureAsync(CancellationToken.None);
+                if (final.Inventory.Fingerprint != selection.Fingerprint || final.RedirectionHash != approved.RedirectionHash ||
+                    Signature(ReadSupportedLiveFiles()) != expectedSignature ||
+                    await ReadSslRawAsync(CancellationToken.None) != priorSsl ||
+                    !final.Inventory.Sites.Select(s => (s.Name, s.Id)).ToHashSet().SetEquals(preview.Sites.Select(s => (s.Name, s.Id))) ||
+                    !final.Inventory.Pools.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(preview.Pools))
+                    throw new IOException("Configuration or IIS topology does not match the approved restore.");
+            }
+            catch (Exception ex)
+            {
+                throw new IOException("Restore postcondition could not be verified. Review live IIS and safety backup: " +
+                    safety + ". " + SecretRedactor.Redact(ex.Message), ex);
+            }
             runner.Report("[IIS UTILITY] Configuration restore verified: " + selection.Name + "; safety backup: " + safety);
             return safety;
         }

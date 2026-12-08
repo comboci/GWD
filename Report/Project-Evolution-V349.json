@@ -11,6 +11,42 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v404Review": {
+    "release": "404.0.0",
+    "baseline": "9574134c40c9c285558bc44d3847d7a049131da3",
+    "items": [
+      {
+        "id": "GWD-V404-RR-01-FOLLOWUP",
+        "parent": "GWD-V403-RR-01",
+        "title": "Separate native IIS configuration backup and catalog from runtime/port readiness",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "Services/IisUtilityManagementEngine.cs; Services/IisUtilityManagementEngine.Restore.cs; UI/Utilities/IndependentIisUtilityForm.cs; UI/Utilities/IisOperationReceipt.cs",
+        "notes": "Backup command captures current configuration under the operation lease instead of requiring a live runtime/port scan. Hash-checks supported included configuration files against the unchanged live source; retains and reports any unverified backup. Refresh backups is independent, a damaged entry does not hide others, and unsupported entries are not advertised as eligible for automatic restore.",
+        "acceptance": "On isolated local IIS, create and find a backup with IIS running or stopped, with stale/failed TCP inventory and historical unresolved markers but no active mutation. Confirm supported included file fingerprints match. Introduce a deliberately invalid backup directory; other backups remain visible. Inspect receipt and verify no payload/database change.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; TESTS_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; GITHUB_ACTIONS_NOT_DISPATCHED; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V404-RR-02-FOLLOWUP",
+        "parent": "GWD-V403-RR-02",
+        "title": "Complete source corrections for native IIS configuration restore",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "Services/IisUtilityManagementEngine.Restore.cs; Services/IisUtilityManagementEngine.cs; UI/Utilities/IndependentIisUtilityForm.cs",
+        "notes": "Fresh configuration capture for preview independent of TCP/runtime inventory. Accept literal local backup names containing spaces/Unicode letters. A verified safety backup may include additional supported files; it must cover the selected restore scope. Compare all supported current/restored configuration files, including files that must remain unchanged, before and after the native restore. Report native-not-attempted versus uncertain restoration, retain safety-backup identity on postcondition failures, refresh the backup catalog even on failure. Existing explicit confirmation, exclusive operation/target leases, unresolved recovery gate, local HTTP-only and unsupported-file restrictions remain. The original owner-reported Windows failure has not been reproduced or runtime-verified.",
+        "acceptance": "On disposable HTTP-only IIS, create two native backups, including a literal name with spaces; preview an older candidate, change test binding, restore, verify files and IIS services/site/pool topology. Verify safety backup remains available; exercise unavailable port evidence, blocked unresolved marker, preflight failure, and post-verification diagnostics. Do not restore production data.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; TESTS_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; GITHUB_ACTIONS_NOT_DISPATCHED; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V404-RR-10-FOLLOWUP",
+        "parent": "GWD-V403-RR-10",
+        "title": "Separate incomplete port evidence from verified configuration observations",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "Services/IisLiveInventory.cs; UI/Utilities/IndependentIisUtilityForm.cs; WizardForm.Iis.cs",
+        "notes": "A failed TCP or URLACL read no longer erases otherwise verified site/pool configuration. Display partial port evidence explicitly and fail closed for recommendations/checks. Wizard port status follows shared fresh observations without a second scanner. Authoritative mutation and deployment validation remain separate.",
+        "acceptance": "On Windows test host, verify live status, stopped and started sites, port selection, and partial evidence error reporting. During a transient port read failure backup/configuration inspection remain available; no port is proposed as free. Restore normal observations and verify refresh.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; TESTS_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; GITHUB_ACTIONS_NOT_DISPATCHED; DATABASE_NOT_TOUCHED"
+      }
+    ]
+  },
   "v403Review": {
     "release": "403.0.0",
     "baseline": "5c7f6cea114b44ad5f93c6c366307f930f54df66",

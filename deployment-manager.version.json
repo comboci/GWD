@@ -1,6 +1,6 @@
 {
-  "version": "403.0.0",
+  "version": "404.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V403 runtime review: isolated project sessions, persistent IIS step, shared window policy, live IIS inventory, safer port selection and recovery diagnostics."
+  "commitNote": "V404 IIS configuration backup/restore completion, independent backup catalog and partial port-evidence isolation."
 }

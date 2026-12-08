@@ -53,7 +53,7 @@ internal sealed record IisOperationReceipt(DateTimeOffset Recorded, string Scope
         }
         var alreadyEmpty = cleanup && backup is null;
         var evidence = alreadyEmpty ? "IIS and the eligible physical tree were already empty." :
-            backup is null ? "" : "Verified configuration backup: " + backup;
+            backup is null ? "" : "Verified IIS configuration backup: " + backup + " (see operation scope; review restore eligibility separately).";
         publish(Create(scope, alreadyEmpty ? "No change" : "Verified", reviewed + (evidence.Length == 0 ? "" : "\r\n\r\n" + evidence)));
     }
 }

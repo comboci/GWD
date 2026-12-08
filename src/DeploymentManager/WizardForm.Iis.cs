@@ -116,6 +116,7 @@ public sealed partial class WizardForm
         (string TargetMode, string TargetHost, string Site, string Pool, int Port, string Host, string Ip)? portKey = null;
         bool blink=false;
         bool renderedTargetFresh = false;
+        IisLiveInventory.Observation? portObservation = null;
         CancellationTokenSource? inventoryRequest = null;
         bool applyingSiteChoice = false;
         bool targetEdited = false;
@@ -223,10 +224,12 @@ public sealed partial class WizardForm
                 // Debounce keystrokes in host/IP/name fields; only the latest
                 // complete selection needs a new external read.
                 await Task.Delay(250, request.Token);
-                var evidence = _liveIisInventory is not null && profile.TargetMode == "Local Server"
-                    ? (await _liveIisInventory.ReadAsync(request.Token, force: refresh)).Evaluate(profile)
+                var live = _liveIisInventory is not null && profile.TargetMode == "Local Server"
+                    ? await _liveIisInventory.ReadAsync(request.Token, force: refresh) : null;
+                var evidence = live is not null ? live.Evaluate(profile)
                     : await Task.Run(() => new IisPortSafety(_runner).InspectAsync(profile, request.Token, allowCachedReservations: !refresh), request.Token);
                 if (!Current()) return;
+                portObservation = live;
                 portEvidence = evidence;
                 RenderPort();
             }
@@ -245,10 +248,30 @@ public sealed partial class WizardForm
                 request.Dispose();
             }
         }
-        // The timer only refreshes presentation; it never invokes a process.
+        // Refresh advisory port evidence from the shared monitor without
+        // starting a second scanner or overwriting edited input fields.
         portTimer.Tick += (_, _) =>
         {
             blink = !blink;
+            if (_liveIisInventory is not null && !IsRemoteTarget && portRequest is null && portKey == CurrentPortKey())
+            {
+                var latest = _liveIisInventory.Current.Observation;
+                if (latest is { Fresh: true } && !ReferenceEquals(latest, portObservation))
+                {
+                    portObservation = latest;
+                    try { portEvidence = latest.Evaluate(_profile.SnapshotForHealth()); }
+                    catch (Exception ex) { portEvidence = new(true, false, true, "Port evidence unavailable: " + SecretRedactor.Redact(ex.Message)); }
+                    RenderPort();
+                    return;
+                }
+                if (latest is not { Fresh: true } && (portObservation is not null || portEvidence is { BlocksDeployment: false }))
+                {
+                    portObservation = null;
+                    portEvidence = new(true, false, true, "Waiting for a fresh IIS / port observation.");
+                    RenderPort();
+                    return;
+                }
+            }
             if (portEvidence is not null && (portEvidence.BlocksDeployment || renderedTargetFresh != FreshIisTarget)) RenderPort();
         };
         view.Disposed += (_, _) => { portRequest?.Cancel(); portTimer.Stop(); portTimer.Dispose(); };

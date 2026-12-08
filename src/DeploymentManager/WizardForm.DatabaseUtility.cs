@@ -64,6 +64,15 @@ public sealed partial class WizardForm
 
     private void RenderSqlAdvisoryHeader()
     {
+        // An optional test belongs to the project settings, even if it fails.
+        // Compile and file-copy modes have no SQL prerequisite.
+        if (DirectCompileOnly || SimpleIisCopyMode)
+        {
+            _sqlHealth.Text = "SQL: not required";
+            _sqlHealth.ForeColor = Color.DimGray;
+            _healthTip.SetToolTip(_sqlHealth, "See Project database settings for the optional connection test.");
+            return;
+        }
         var current = _sqlAdvisoryKey == CurrentSqlAdvisoryKey();
         var result = current ? _sqlAdvisoryResult : null;
         _sqlHealth.Text = "SQL: " + (current && _sqlAdvisoryRequest is not null ? "checking..." : SqlAdvisoryCaption(result));
@@ -77,10 +86,13 @@ public sealed partial class WizardForm
     {
         if (!DatabaseContract.NeedsSql(_profile)) return Task.FromResult<SqlDatabaseAdvisoryResult?>(null);
         var key = CurrentSqlAdvisoryKey();
+        var age = Environment.TickCount64 - _sqlAdvisoryCheckedAt;
+        var reuseLast = _sqlAdvisoryResult?.State == SqlDatabaseAdvisoryState.Reachable
+            ? age < 120000
+            : DirectCompileOnly && _sqlAdvisoryResult is not null && age < 30000;
         // A second Test/Next must join an in-flight check of the same selection.
         if (_sqlAdvisoryKey == key && _sqlAdvisoryTask is not null &&
-            (_sqlAdvisoryRequest is not null ||
-                (!force && _sqlAdvisoryResult?.State == SqlDatabaseAdvisoryState.Reachable && Environment.TickCount64 - _sqlAdvisoryCheckedAt < 120000)))
+            (_sqlAdvisoryRequest is not null || (!force && reuseLast)))
             return _sqlAdvisoryTask;
         InvalidateSqlAdvisory();
         var request = new CancellationTokenSource();
@@ -161,7 +173,7 @@ public sealed partial class WizardForm
                 var advisory = await SqlDatabaseAdvisoryProbe.CheckAsync(snapshot, ct);
                 if (advisory.State != SqlDatabaseAdvisoryState.Reachable) return (advisory, null);
             }
-            return (new(SqlDatabaseAdvisoryState.ConnectionFailed, DescribeSqlPreflightFailure(ex)), null);
+            return (new(SqlDatabaseAdvisoryState.ConnectionFailed, SqlDatabaseAdvisoryProbe.DescribeFailure(ex)), null);
         }
         catch (Exception ex)
         {
@@ -185,8 +197,8 @@ public sealed partial class WizardForm
         using var form = new Form { Text = "Project database settings", StartPosition = FormStartPosition.CenterParent, Width = 690, Height = 410 };
         GwdUi.ConfigureForm(form);
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(16) };
-        var detail = new Label { AutoSize = true, MaximumSize = new Size(620, 0) };
-        var status = new Label { AutoSize = true, MaximumSize = new Size(620, 0), Text = "Not checked" };
+        var detail = new Label { AutoSize = true, MaximumSize = new Size(620, 0), UseMnemonic = false };
+        var status = new Label { AutoSize = true, MaximumSize = new Size(620, 0), UseMnemonic = false };
         var edit = new Button { Text = "Connection settings...", AutoSize = true };
         var test = new Button { Text = "Test selected database", AutoSize = true };
         var create = new Button { Text = "Create missing database...", AutoSize = true };
@@ -211,27 +223,32 @@ public sealed partial class WizardForm
             catch (Exception ex) { if (!form.IsDisposed) MessageBox.Show(form, SecretRedactor.Redact(ex.Message), "Project database settings", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             finally { busy = false; if (!form.IsDisposed) Render(); }
         }
-        async Task CheckAsync(bool force)
+        void ShowStatus(SqlDatabaseAdvisoryResult? result)
+        {
+            status.Text = result is null
+                ? (DatabaseContract.NeedsSql(owner) ? "Not checked. Select Test selected database to check this connection." : "SQL Server is not selected.")
+                : "Last test: " + SqlAdvisoryCaption(result) + "\r\n" + result.Detail;
+            status.ForeColor = SqlAdvisoryColor(result);
+        }
+        async Task CheckAsync()
         {
             status.Text = "Checking selected database...";
             status.ForeColor = Color.DimGray;
-            var result = await RequestSqlAdvisoryAsync(force);
+            var result = await RequestSqlAdvisoryAsync(force: true);
             if (form.IsDisposed) return;
             if (result is null) { status.Text = "Check cancelled or selection changed; test the current connection."; return; }
-            status.Text = SqlAdvisoryCaption(result) + "\r\n" + result.Detail;
-            status.ForeColor = SqlAdvisoryColor(result);
+            ShowStatus(result);
         }
-        edit.Click += async (_, _) => await RunUtilityAsync(async () =>
+        edit.Click += (_, _) =>
         {
             if (!EditDatabaseConfiguration(owner, form)) return;
             _sql.Connections.Invalidate(owner, "Database utility connection changed");
             InvalidateSqlAdvisory();
             InvalidateEnvironmentEvidence();
             Render();
-            if (DatabaseContract.NeedsSql(owner)) await CheckAsync(true);
-            else { status.Text = "SQL Server not selected."; status.ForeColor = Color.DimGray; }
-        });
-        test.Click += async (_, _) => await RunUtilityAsync(() => CheckAsync(true));
+            ShowStatus(null);
+        };
+        test.Click += async (_, _) => await RunUtilityAsync(CheckAsync);
         create.Click += async (_, _) => await RunUtilityAsync(async () =>
         {
             var selected = owner.SnapshotForHealth();
@@ -250,7 +267,7 @@ public sealed partial class WizardForm
             if (MessageBox.Show(form, $"Create an empty database '{selected.DatabaseName}' on '{selected.SqlInstance}'?\r\nStorage: {selected.DatabaseCreationPolicy} {directory}\r\nExisting database files, application schema and IIS permissions will not be changed.",
                 "Confirm explicit SQL creation", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             await Task.Run(() => _sql.CreateDatabaseFromUtilityAsync(selected));
-            await CheckAsync(true);
+            await CheckAsync();
         });
         move.Click += (_, _) =>
         {
@@ -258,14 +275,14 @@ public sealed partial class WizardForm
             using var relocation = new DatabaseRelocationForm(owner, _sql);
             relocation.ShowDialog(form);
             InvalidateSqlAdvisory();
-            _ = RunUtilityAsync(() => CheckAsync(true));
+            _ = RunUtilityAsync(CheckAsync);
         };
         form.FormClosing += (_, e) => { if (busy) e.Cancel = true; };
         panel.Controls.Add(new Label { Text = "Independent database tools. Compilation never waits for a database connection.", AutoSize = true, MaximumSize = new Size(620, 0) });
         panel.Controls.AddRange([detail, status, edit, test, create, move, close]);
         form.Controls.Add(panel);
         Render();
-        form.Shown += async (_, _) => { if (DatabaseContract.NeedsSql(owner)) await RunUtilityAsync(() => CheckAsync(false)); };
+        ShowStatus(_sqlAdvisoryKey == CurrentSqlAdvisoryKey() ? _sqlAdvisoryResult : null);
         try { form.ShowDialog(this); }
         finally
         {

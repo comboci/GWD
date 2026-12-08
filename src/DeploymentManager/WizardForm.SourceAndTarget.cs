@@ -47,15 +47,19 @@ public sealed partial class WizardForm
         }
         var app = view.App;
         var database = view.Database;
-        DatabaseContract.Detection? detectedDatabase = null;
+        DatabaseContract.Detection? detected = null;
         void ShowDatabaseStatus(string detail = "", string? statusOverride = null)
         {
+            var declaredFile = detected is { Mode: DatabaseContract.Local } &&
+                detected.Provider == _profile.DatabaseProvider &&
+                string.Equals(detected.Key, _profile.ConnectionStringName, StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFileName(detected.SuggestedFile) : "";
+            var showDeclaredFile = !string.IsNullOrEmpty(declaredFile) && string.IsNullOrWhiteSpace(_profile.DatabaseFilePath);
             database.Text = _profile.DatabaseMode switch
             {
                 DatabaseContract.None => "—",
-                DatabaseContract.Local => !string.IsNullOrWhiteSpace(_profile.DatabaseFilePath) ? Path.GetFileName(_profile.DatabaseFilePath) :
-                    detectedDatabase is { } local && local.Provider == _profile.DatabaseProvider && local.Key == _profile.ConnectionStringName && !string.IsNullOrWhiteSpace(local.SuggestedFile)
-                        ? Path.GetFileName(local.SuggestedFile) : "Not selected",
+                DatabaseContract.Local when showDeclaredFile => declaredFile,
+                DatabaseContract.Local => string.IsNullOrWhiteSpace(_profile.DatabaseFilePath) ? "Not selected" : Path.GetFileName(_profile.DatabaseFilePath),
                 DatabaseContract.External => string.IsNullOrWhiteSpace(_profile.ConnectionStringName) ? "Not selected" : "Key: " + _profile.ConnectionStringName,
                 _ => string.IsNullOrWhiteSpace(_profile.DatabaseName) ? "Not detected" : _profile.DatabaseName
             };
@@ -65,7 +69,11 @@ public sealed partial class WizardForm
             var status = statusOverride ?? (_profile.DatabaseMode switch
             {
                 DatabaseContract.None => "Not required",
+                DatabaseContract.Unknown when detected is { Mode: DatabaseContract.Unknown } =>
+                    detected.Detail + (DirectCompileOnly ? " Optional for compilation." : ""),
+                DatabaseContract.Unknown when DirectCompileOnly => "Optional for compilation",
                 DatabaseContract.Unknown => "Selection required",
+                DatabaseContract.Local when showDeclaredFile => "Declared in source (deployment path not selected)",
                 DatabaseContract.Local when string.IsNullOrWhiteSpace(_profile.DatabaseFilePath) => "File location not verified",
                 _ => "Runtime not verified"
             });
@@ -265,6 +273,16 @@ public sealed partial class WizardForm
             if (acceptedStamp != Interlocked.Read(ref changeStamp)) InvalidateNavigationSourceReadiness();
         };
 
+        void ClearSourceDatabaseSelection()
+        {
+            detected = null;
+            DatabaseContract.AdoptDetection(_profile, new(DatabaseContract.Unknown, "", "", "", "", ""), "", preserve: false);
+            _profile.SqlFullDeployConnectionString = null;
+            _autoSelectedSqlInstance = false;
+            _sql.Connections.Invalidate(_profile, "Selected source or startup project changed");
+            InvalidateSqlAdvisory();
+        }
+
         void RunSourcePreflight(bool preserveIdentity = true, bool followWithEnvironment = true)
         {
             StopSourcePreflight();
@@ -276,6 +294,8 @@ public sealed partial class WizardForm
             var preferredProject=prepared||!preserveIdentity?null:_profile.ApiProjectPath;
             if(prepared||!preserveIdentity)SetStartupChoices(null);
             var input = prepared ? selectedPrepared : selectedSource;
+            if (_profile.DatabaseSelectionSource.Length > 0 && !SameSourceFolder(_profile.DatabaseSelectionSource, input))
+                ClearSourceDatabaseSelection();
             if (_sqlAdvisoryKey != CurrentSqlAdvisoryKey()) InvalidateSqlAdvisory();
             targetMode.Enabled=true;
             _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
@@ -322,8 +342,10 @@ public sealed partial class WizardForm
                 view.DatabaseStatus.Text = FullDeploySqlStage ? "SQL Server — checking database for Full IIS Deploy" : "SQL Server — checking database (optional)";
                 var result = await RequestSqlAdvisoryAsync();
                 if (result is null || !Current() || key != CurrentSqlAdvisoryKey()) return;
-                ShowDatabaseStatus(result.Detail, SqlAdvisoryCaption(result));
-                view.DatabaseStatus.ForeColor = SqlAdvisoryColor(result);
+                var optional = DirectCompileOnly || SimpleIisCopyMode;
+                var caption = SqlAdvisoryCaption(result);
+                ShowDatabaseStatus(result.Detail, optional ? "Optional connection test: " + caption : caption);
+                if (!optional) view.DatabaseStatus.ForeColor = SqlAdvisoryColor(result);
             }
 
             async Task RunSourceTestsAsync()
@@ -357,7 +379,7 @@ public sealed partial class WizardForm
                         _profile.RequiresNode = result.RequiresNode;
                     }
                     app.ReadOnly = false;
-                    detectedDatabase = result.Database;
+                    detected = result.Database;
                     if(result.Database is { } evidence)
                         DatabaseContract.AdoptDetection(_profile,evidence,input,preserveIdentity);
                     ShowDatabaseStatus(result.Database?.Detail ?? "No new database evidence was established for this source.",
@@ -365,9 +387,9 @@ public sealed partial class WizardForm
                     if (result.SuggestedIdentity is { Length: > 0 } inferred)
                     {
                         var simple = new string(inferred.Where(char.IsLetterOrDigit).ToArray());
-                        // A deliberate source/startup switch resets the application name.
-                        // A same-source refresh preserves an explicit operator edit; IIS identities remain separate.
-                        if (app.Text == expected.App && (!preserveIdentity || string.IsNullOrWhiteSpace(app.Text) || app.Text == "Web Application")) app.Text = inferred;
+                        // Source switches clear the previous application's name before scanning.
+                        // Keep edits made while this scan was running and on same-source refreshes.
+                        if (app.Text == expected.App && string.IsNullOrWhiteSpace(app.Text)) app.Text = inferred;
                         if (_profile.SiteName == expected.Site && string.IsNullOrWhiteSpace(_profile.SiteName)) _profile.SiteName = simple;
                         // Suggest only blank IIS identities; editing is confined to the IIS page.
                         if (_profile.AppPoolName == expected.Pool && string.IsNullOrWhiteSpace(_profile.AppPoolName)) _profile.AppPoolName = simple + "Pool";
@@ -382,7 +404,7 @@ public sealed partial class WizardForm
                     acceptedStamp = scannedStamp;
                     RememberNavigationSourceReadiness(prepared, input, result.Ready);
                     if (result.Ready && FullDeploySqlStage) InvalidateSqlAdvisory(); // accepted source preview may include changed connection declaration
-                    if (result.Ready && IndependentSqlWorkflow) _ = ShowSqlAdvisoryAsync();
+                    if (result.Ready && IndependentSqlWorkflow && !_pageActionRunning) _ = ShowSqlAdvisoryAsync();
                     UpdateNavigationState();
                     if (!prepared) AppendLog($"Source preflight completed: {Math.Max(0, result.Lines.Length - result.Failures)} passed, {result.Failures} failed.");
                     if (followWithEnvironment && result.Ready && Current())
@@ -437,15 +459,12 @@ public sealed partial class WizardForm
         startupProject.SelectedIndexChanged += (_,_)=>
         {
             if(applyingStartupChoices||startupProject.SelectedItem is not string selected||!CanNavigateInteractively())return;
+            if (string.Equals(_profile.ApiProjectPath, selected, StringComparison.OrdinalIgnoreCase)) return;
             _explicitCompileEntry = null;
             _profile.ApiProjectPath=selected;
-            // A different startup application must get its own identity and database detection.
-            app.Text = "";
-            detectedDatabase = null;
-            DatabaseContract.AdoptDetection(_profile, new(DatabaseContract.Unknown,"","","","","Startup project changed."), "", false);
-            _profile.SqlFullDeployConnectionString = null;
-            InvalidateSqlAdvisory();
-            _sql.Connections.Invalidate(_profile, "Startup project changed");
+            app.Clear();
+            // A different startup application must get its own database detection.
+            ClearSourceDatabaseSelection();
             InvalidateNavigationSourceReadiness();InvalidateEnvironmentEvidence();
             RunSourcePreflight();
         };
@@ -464,7 +483,7 @@ public sealed partial class WizardForm
             using var dialog = new FolderBrowserDialog { Description = "Select the new project release/source folder", SelectedPath = startingFolder };
             if (dialog.ShowDialog(this) == DialogResult.OK && !view.IsDisposed && !view.Disposing)
             {
-                if (source.Text == dialog.SelectedPath)
+                if (SameSourceFolder(source.Text, dialog.SelectedPath))
                 {
                     InvalidateEnvironmentEvidence();
                     RunSourcePreflight();
@@ -523,8 +542,15 @@ public sealed partial class WizardForm
             var selected = preparedPublish.Text.Trim();
             try { selected = string.IsNullOrWhiteSpace(selected) ? string.Empty : Path.GetFullPath(selected); } catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { }
             if (preparedPublish.Text != selected) { preparedPublish.Text = selected; return; }
-            if (!string.Equals(_profile.ReadyPublishFolder, selected, StringComparison.Ordinal))
+            if (!SameSourceFolder(_profile.ReadyPublishFolder, selected))
+            {
+                if (_profile.BuildMode == "Prepared IIS Publish")
+                {
+                    if (_profile.ReadyPublishFolder.Length > 0) app.Clear();
+                    ClearSourceDatabaseSelection();
+                }
                 InvalidateEnvironmentEvidence();
+            }
             _profile.ReadyPublishFolder = selected;
             if (string.Equals(_profile.BuildMode, "Prepared IIS Publish", StringComparison.OrdinalIgnoreCase))
                 RunSourcePreflight();
@@ -532,17 +558,14 @@ public sealed partial class WizardForm
         preparedPublish.TextChanged += (_, _) => CommitAndValidatePreparedPublish();
         source.TextChanged += (_, _) =>
         {
+            if (SameSourceFolder(_profile.SourceFolder, source.Text)) return;
+            if (_profile.BuildMode != "Prepared IIS Publish")
+                app.Clear();
             _explicitCompileEntry = null;
             _offlineDependenciesReady = false;
             _offlineDependenciesDetail = "Source changed; dependency readiness must be rechecked if required.";
             _profile.ApiProjectPath = string.Empty;
-            app.Text = "";
-            detectedDatabase = null;
-            DatabaseContract.AdoptDetection(_profile, new(DatabaseContract.Unknown,"","","","","Source changed."), source.Text.Trim(), false);
-            _profile.SqlFullDeployConnectionString = null;
-            InvalidateSqlAdvisory();
-            _sql.Connections.Invalidate(_profile, "Source changed");
-            _autoSelectedSqlInstance = false;
+            if (_profile.BuildMode != "Prepared IIS Publish") ClearSourceDatabaseSelection();
             InvalidateEnvironmentEvidence();
             RunSourcePreflight(preserveIdentity: false, followWithEnvironment: true);
         };
@@ -550,7 +573,7 @@ public sealed partial class WizardForm
         {
             var previous = _profile.ApplicationName;
             _profile.ApplicationName = app.Text.Trim();
-            if (!string.IsNullOrWhiteSpace(_profile.ApplicationName) && !RequiresExistingIisTarget)
+            if (!RequiresExistingIisTarget)
                 _profile.HostingRoot = UpdateAutoHostingRootForApplicationName(_profile.HostingRoot, previous, _profile.ApplicationName);
             UpdateNavigationState();
         };
@@ -617,6 +640,10 @@ public sealed partial class WizardForm
             view.Disposed += (_, _) => Shown -= RunInitialSourceTests;
         }
     }
+
+    private static bool SameSourceFolder(string previous, string selected) =>
+        string.Equals(Path.TrimEndingDirectorySeparator(previous.Trim()), Path.TrimEndingDirectorySeparator(selected.Trim()),
+            StringComparison.OrdinalIgnoreCase);
 
     private void BuildTargetPage()
     {

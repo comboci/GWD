@@ -56,17 +56,6 @@ public sealed partial class WizardForm
         }
     }
 
-    private static string DescribeSqlPreflightFailure(SqlException ex)
-    {
-        var detail = SecretRedactor.Redact(ex.Message);
-        return "SQL error " + ex.Number + ": " + detail +
-            (ex.Number is 0 or -2 or 2 or 26 or 40 or 53 or 10060 or 10061
-                ? "\r\nCheck the selected SQL instance name, running SQL Server service and connectivity. This is not proof of an invalid password."
-                : ex.Number is 4060 or 911 or 916
-                    ? "\r\nCheck database existence and access for the selected login."
-                    : "");
-    }
-
     // Explicit Test/Next/Auto Deploy/Deploy only. Background health and
     // speculative source/SQL scans must remain strictly read-only.
     private async Task<string> VerifySqlWithTimedRecoveryAsync(CancellationToken ct = default, bool allowReset = true, bool preferConfiguredPassword = false)

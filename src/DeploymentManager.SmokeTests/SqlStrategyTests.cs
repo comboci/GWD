@@ -93,13 +93,9 @@ internal static class SqlStrategyTests
         object? Seed() => from.Invoke(null, [p, declared.ConnectionString]);
         object? Value(object seed, string property) => type.GetProperty(property,
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(seed);
-        void Reject(string name)
-        {
-            try { _ = Seed(); }
-            catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is InvalidOperationException)
-            { Check(true, name); return; }
-            throw new InvalidOperationException(name);
-        }
+        declared.Encrypt = SqlConnectionEncryptOption.Strict;
+        declared.HostNameInCertificate = "fixture.sql.test";
+        declared.MultiSubnetFailover = true;
         var seed = Seed()!;
         Check((string)Value(seed, "Server")! == p.SqlInstance &&
             (string)Value(seed, "Database")! == p.DatabaseName &&
@@ -109,17 +105,31 @@ internal static class SqlStrategyTests
             (bool)Value(seed, "TrustCertificate")!, "SQL utility defaults preserve exact selected SQL credentials");
         Check(!p.SqlCredentialConfigured && p.SqlPassword == "", "prefill does not modify deployment credentials");
         Check(!seed.ToString()!.Contains(declared.Password, StringComparison.Ordinal), "prefill type does not render the secret in ToString");
+        // Inspect the actual builder used for inventory, never open a network connection.
+        var specType = type.Assembly.GetType("GenericWeb.DeploymentManager.Services.SqlUtilityConnectionSpec", true)!;
+        var spec = Activator.CreateInstance(specType, [p.SqlInstance, false, p.SqlUserName, declared.Password, true])!;
+        var members = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var template = (string)Value(seed, "ConnectionString")!;
+        Check(new SqlConnectionStringBuilder(template).Password.Length == 0, "transport template excludes the project password");
+        specType.GetProperty("DeclaredConnection", members)!.SetValue(spec, template);
+        var built = (SqlConnectionStringBuilder)specType.GetMethod("BuildConnection", members)!.Invoke(spec, ["master"])!;
+        Check(built.Encrypt.Equals(declared.Encrypt) && built.HostNameInCertificate == declared.HostNameInCertificate &&
+            built.MultiSubnetFailover && built.InitialCatalog == "master" && built.Password == declared.Password,
+            "Independent utility inventory preserves the selected TLS settings and exact login");
         p.SqlInstance = "different-instance";
-        Reject("utility does not borrow source password for another server");
+        Check((string)Value(Seed()!, "Password")! == "", "utility does not borrow source password for another server");
         p.SqlInstance = declared.DataSource;
         p.SqlUserName = "different-user";
-        Reject("utility does not borrow source password for another login");
+        Check((string)Value(Seed()!, "Password")! == "", "utility does not borrow source password for another login");
         p.SqlUserName = declared.UserID;
         p.SqlPassword = "Synthetic-explicit-72!";
         p.SqlCredentialConfigured = true;
         Check((string)Value(Seed()!, "Password")! == p.SqlPassword, "explicit project credential wins");
-        p.SqlPassword = ""; p.SqlCredentialConfigured = true;
-        Reject("explicitly cleared project password does not silently fall back");
+        p.SqlPassword = "";
+        var missing = Seed()!;
+        Check((string)Value(missing, "Password")! == "" && (string)Value(missing, "Server")! == declared.DataSource &&
+            (string)Value(missing, "User")! == declared.UserID && !(bool)Value(missing, "Integrated")!,
+            "missing password preserves the selected server, SQL login and catalog for manual completion");
         p.UseWindowsAuthentication = true;
         var integrated = Seed()!;
         Check((bool)Value(integrated, "Integrated")! &&

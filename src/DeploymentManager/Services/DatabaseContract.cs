@@ -374,7 +374,11 @@ public static class DatabaseContract
                 return new(External,declared,declaredKey,"","","Provider declared; verify an existing named connection.");
             if(declared.Length>0)
                 return unknown with{Detail="Explicit provider declaration lacks a usable connection key; do not infer a different provider."};
-            if(dependencies.Count>1)return unknown with{Detail="Multiple provider dependencies; select a connection key."};
+            if(dependencies.Count>1)
+            {
+                var names = dependencies.Select(p => p == "SqlServer" ? "SQL Server" : p).Order(StringComparer.Ordinal);
+                return unknown with { Detail = "Source references " + string.Join(", ", names) + ". No active provider is declared." };
+            }
             if(sqlDependency&&!sqliteDependency&&!accessDependency)
                 return new(SqlServer,"SqlServer",suggestedKey,"","","SQL Server dependency detected; connection and database must be established.");
             if(sqliteDependency&&!sqlDependency&&!accessDependency)
@@ -437,6 +441,7 @@ public static class DatabaseContract
             profile.UseWindowsAuthentication=sql.IntegratedSecurity;
             profile.SqlUserName=sql.IntegratedSecurity ? "" : sql.UserID;
             profile.SqlPassword=sql.IntegratedSecurity ? "" : sql.Password;
+            profile.SqlCredentialConfigured = !sql.IntegratedSecurity && sql.ShouldSerialize("Password");
         }
         else
         {

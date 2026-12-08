@@ -31,6 +31,7 @@ call :suite "SQL workspace"
 call :suite "IIS workspace" --iis
 call :suite "Workspace readiness" --utility-status
 call :suite "Current session log" --session-log
+call :suite "Source identity" --source-identity
 >> "%report%" echo.
 >> "%report%" echo Finished %DATE% %TIME% - %failures% failed suite(s).
 echo Report: "%report%"

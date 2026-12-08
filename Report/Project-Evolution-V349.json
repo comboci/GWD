@@ -1405,6 +1405,17 @@
       "runtime": "Native Windows interaction and visual acceptance remain pending. Run Run-UI-Tests.cmd in the extracted review bundle for isolated SQL, IIS, readiness and log-viewer tests. No operational IIS or SQL changes were performed.",
       "notes": "Confirmed IIS changes retain the reviewed scope, outcome, timestamp and verified backup name when available, across scans and tab changes. Cancelling a review preserves the previous result. SQL connection and IIS inventory readiness are shown independently of the current operation and GWD mutation gate. Instances & services groups service, authentication and setup commands. Security / Users places login and access actions with server logins, and direct role actions with database users.",
       "outstanding": "Verify the three utility stages together in the Windows GUI, including keyboard selection, menus and focus, 1366x768, 100/150/200% scaling and High Contrast. The review launcher saves native test results to a separate report for each run."
+    },
+    {
+      "id": "GWD-V400-SOURCE-IDENTITY-SQL",
+      "release": "V400",
+      "title": "Refresh project identity on source changes and use the selected project's SQL settings",
+      "status": "IMPLEMENTED_PENDING_WINDOWS_UI_ACCEPTANCE",
+      "baseline": "72dba95620ecc5315b934bf197df8ec0ab6b2b32",
+      "notes": "Switching source or startup project clears the previous application and SQL selection before discovery. A same-source refresh preserves a manually edited application name. The database summary shows a declared local file separately from its deployment path and names ambiguous provider dependencies. Project settings display the selected authentication and last matching test. Opening or editing the settings dialog in Compile Only does not start another SQL test. Source discovery can still request an independent background check. The independent utility can load the current project's SQL settings into an existing window, preserves active operator sessions until requested, and sizes its wrapped toolbar to the available width.",
+      "test": "Portable metadata checks passed against Portfolio revisions 84e7afd and f4fe846. Synthetic SQL connection-builder checks passed for endpoint, login, TLS and password isolation across server, catalog and user changes. No-emit C# analysis found zero errors in the application and SQL Utility Windows test sources. verify-v361-utilities and verify-v294-diagnostic-reset passed.",
+      "knownBaseline": "V399 already returned ten errors in the full SmokeTests source analysis. Legacy source checks verify-v299-project-workflow, verify-v347-generic-profile and verify-v349-sql-utility also failed on V399.",
+      "outstanding": "Owner Windows build and runtime review, including source switching, the SQL utility under both authentication modes and connection to the intended SQL instance. No deployment or operational database access performed."
     }
   ],
   "validation": {

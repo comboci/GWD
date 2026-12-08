@@ -41,15 +41,17 @@ public sealed partial class WizardForm
     private void OpenSqlDatabaseUtility()
     {
         if (_ownedResourcesReleased || _utilityShutdownPending || IsDisposed || Disposing) return;
-        var defaults = SqlUtilityProjectDefaults.TryCreate(_profile.SnapshotForHealth());
+        SqlUtilityProjectDefaults? CurrentDefaults() => SqlUtilityProjectDefaults.TryCreate(_profile.SnapshotForHealth());
         if (_sqlUtilityWindow is { IsDisposed: false } existing)
         {
-            existing.RefreshProjectDefaults(defaults);
+            existing.OfferProjectDefaults(CurrentDefaults());
             ActivateUtility(existing);
             return;
         }
         var runner = NewUtilityRunner("SQL");
+        var defaults = CurrentDefaults();
         var window = new IndependentSqlUtilityForm(runner, CanStartUtilityMutation, RunUtilityMutationAsync, defaults);
+        window.ProjectSettingsRequested += (_, _) => window.OfferProjectDefaults(CurrentDefaults(), requested: true);
         window.SessionLogRequested += (_, _) => OpenIndependentLogUtility("SQL");
         _sqlUtilityWindow = window;
         window.FormClosed += (_, _) => { if (ReferenceEquals(_sqlUtilityWindow, window)) _sqlUtilityWindow = null; };

@@ -14,7 +14,7 @@ internal sealed class SqlUtilityConnectionSpec(string server, bool integrated, s
     internal string? DeclaredConnection { get; init; }
     internal SqlUtilityConnectionSpec ForSqlLogin(string login, string candidatePassword) =>
         new(Server, false, login, candidatePassword, trustCertificate);
-    internal async Task<SqlConnection> OpenAsync(string database, CancellationToken ct)
+    internal SqlConnectionStringBuilder BuildConnection(string database)
     {
         if (string.IsNullOrWhiteSpace(Server) || (!integrated && (string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(password))))
             throw new InvalidOperationException("Select an instance and enter the required credentials.");
@@ -32,7 +32,12 @@ internal sealed class SqlUtilityConnectionSpec(string server, bool integrated, s
         builder.ApplicationName = "GWD SQL Utility";
         builder.UserID = integrated ? "" : user.Trim();
         builder.Password = integrated ? "" : password;
-        var connection = new SqlConnection(builder.ConnectionString);
+        return builder;
+    }
+
+    internal async Task<SqlConnection> OpenAsync(string database, CancellationToken ct)
+    {
+        var connection = new SqlConnection(BuildConnection(database).ConnectionString);
         try { await connection.OpenAsync(ct); return connection; }
         catch { await connection.DisposeAsync(); throw; }
     }

@@ -12,11 +12,16 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
     private readonly UtilityMutation _mutate;
     private readonly Label _instanceCaption = UtilityWindowUi.Caption("Instance");
     private readonly Button _connectionSettings = UtilityWindowUi.Action("Connection settings", "edit");
+    private readonly Button _useProjectSettings = UtilityWindowUi.Action("Use project settings", "edit");
+    internal event EventHandler? ProjectSettingsRequested;
+    private bool _readingInitialInventory;
     private bool _editingConnection;
+    private bool _keepConnection;
+    private string? _projectConnectionTemplate;
     private readonly ComboBox _instance = new() { Width = 220, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(4, 8, 4, 4) };
-    private readonly ComboBox _auth = new() { Width = 155, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(4, 8, 4, 4) };
-    private readonly TextBox _user = new() { Width = 100, PlaceholderText = "Login", Margin = new Padding(4, 8, 4, 4) };
-    private readonly TextBox _password = new() { Width = 135, UseSystemPasswordChar = true, PlaceholderText = "Password", Margin = new Padding(4, 8, 4, 4) };
+    private readonly ComboBox _auth = new() { Width = 194, AccessibleName = "Authentication", DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(4, 8, 4, 4) };
+    private readonly TextBox _user = new() { Width = 120, AccessibleName = "SQL login", PlaceholderText = "Login", Margin = new Padding(4, 8, 4, 4) };
+    private readonly TextBox _password = new() { Width = 135, AccessibleName = "SQL password", UseSystemPasswordChar = true, PlaceholderText = "Password", Margin = new Padding(4, 8, 4, 4) };
     private readonly CheckBox _trust = new() { Text = "Trust server certificate", AutoSize = true, Padding = new Padding(0, 7, 0, 0) };
     private readonly Button _discover = UtilityWindowUi.Action("Discover", "search");
     private readonly Button _connect = UtilityWindowUi.Action("Connect / Refresh", "refresh", primary: true);
@@ -49,8 +54,6 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
     private bool _updatingSelection;
     private bool _navigatingCatalogGrid;
     private bool _projectDefaultsActive;
-    private string? _projectConnectionTemplate;
-    private bool _connectionEdited;
     private string? _initialProjectDatabase;
     private sealed record ObjectTarget(string Database, SqlUtilityObject Object);
 
@@ -66,7 +69,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         var connectionTools = UtilityWindowUi.Toolbar();
         connectionTools.Controls.AddRange([_serverSummary, _connectionSettings, _instanceCaption, _instance, _discover, _auth, _user, _password, _trust, _connect, CancelWork]);
         var databaseTools = UtilityWindowUi.Toolbar();
-        databaseTools.Controls.AddRange([UtilityWindowUi.Caption("Active database"), _database, _inspect, _backup]);
+        databaseTools.Controls.AddRange([UtilityWindowUi.Caption("Active database"), _database, _inspect, _backup, _useProjectSettings]);
         top.Controls.Add(connectionTools, 0, 0); top.Controls.Add(databaseTools, 0, 1); top.Controls.Add(Mode, 0, 2);
         LayoutRoot.RowStyles[1].SizeType = SizeType.Absolute;
         LayoutRoot.RowStyles[1].Height = 124;
@@ -137,13 +140,12 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         UtilityWindowUi.Tab(_results, "Messages", _messages);
         LayoutRoot.Controls.Add(split, 0, 2);
         _editor.Text = "-- Choose an instance and database explicitly.\r\nSELECT DB_NAME() AS CurrentDatabase, @@SERVERNAME AS ServerName;\r\n";
-        // Seed before wiring change events; the utility owns only a transient
-        // copy. No deployment setting or source file is changed.
-        if (defaults is not null) LoadProjectDefaults(defaults);
-        foreach (var control in new Control[] { _instance, _user }) control.TextChanged += (_, _) => ConnectionIdentityChanged();
-        _password.TextChanged += (_, _) => { if (!_updatingSelection) _connectionEdited = true; InvalidateConnection(); };
-        _auth.SelectedIndexChanged += (_, _) => { ConnectionIdentityChanged(); RefreshState(); };
-        _trust.CheckedChanged += (_, _) => { if (!_updatingSelection) _connectionEdited = true; InvalidateConnection(); };
+        _useProjectSettings.Click += (_, _) => ProjectSettingsRequested?.Invoke(this, EventArgs.Empty);
+        _instance.TextChanged += (_, _) => ConnectionIdentityChanged(serverChanged: true);
+        _user.TextChanged += (_, _) => ConnectionIdentityChanged();
+        _password.TextChanged += (_, _) => ConnectionEdited();
+        _auth.SelectedIndexChanged += (_, _) => ConnectionIdentityChanged();
+        _trust.CheckedChanged += (_, _) => ConnectionEdited();
         _discover.Click += async (_, _) => await DiscoverAsync();
         _connect.Click += async (_, _) => await ConnectAsync();
         _connectionSettings.Click += (_, _) =>
@@ -216,14 +218,56 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         };
         _openScript.Click += async (_, _) => await OpenScriptAsync();
         _saveScript.Click += async (_, _) => await SaveScriptAsync();
-        RefreshWorkspaceMode();
+        OfferProjectDefaults(defaults);
+        RefreshState();
         GwdUi.StyleTree(this);
         Shown += async (_, _) =>
         {
-            await DiscoverAsync();
-            if (!ClosingOrDisposed) await ScanInstanceServicesAsync();
+            _readingInitialInventory = true;
+            try
+            {
+                await DiscoverAsync();
+                if (!ClosingOrDisposed) await ScanInstanceServicesAsync(reportStatus: false);
+            }
+            finally { _readingInitialInventory = false; }
         };
     }
+
+    internal void OfferProjectDefaults(SqlUtilityProjectDefaults? defaults, bool requested = false)
+    {
+        // Initial registry/SCM scans do not open SQL and preserve the current input.
+        if ((Busy && !_readingInitialInventory) || (!requested && (_keepConnection || _session is not null))) return;
+        if (defaults is null && (requested || !_projectDefaultsActive))
+        {
+            if (requested) SetStatus("The selected project has no supported SQL Server connection.");
+            return;
+        }
+        InvalidateConnection();
+        _updatingSelection = true;
+        try
+        {
+            _instance.Text = defaults?.Server ?? "";
+            _auth.SelectedIndex = defaults?.Integrated == false ? 1 : 0;
+            _user.Text = defaults?.User ?? "";
+            _password.Text = defaults?.Password ?? "";
+            _trust.Checked = defaults?.TrustCertificate ?? false;
+        }
+        finally { _updatingSelection = false; }
+        _keepConnection = false;
+        _projectDefaultsActive = defaults is not null;
+        _projectConnectionTemplate = defaults?.ConnectionString;
+        _initialProjectDatabase = defaults?.Database;
+        _editingConnection = false;
+        _queryTarget.Text = defaults is null ? "Target: none" : "Project database: " + defaults.Database + " (connect to verify)";
+        Text = "GWD | SQL Server Utility" + (defaults is null ? "" : " — defaults: " + SecretRedactor.Redact(defaults.Project));
+        SetStatus(defaults is null ? "Select an instance and authentication to connect." :
+            $"Project settings: {defaults.Server} / {defaults.Database}. {ConnectionPrompt()}");
+        RefreshState();
+    }
+
+    private string ConnectionPrompt() => string.IsNullOrWhiteSpace(_instance.Text) ? "Enter an instance to connect." :
+        _auth.SelectedIndex != 0 && (string.IsNullOrWhiteSpace(_user.Text) || _password.TextLength == 0) ?
+            "Enter the SQL login and password to connect." : "Select Connect to verify these settings.";
 
     // DataGridView automatically selects its first row when given focus. Only
     // an explicit catalog selection can become a target for an operation.
@@ -241,10 +285,12 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         _connectionSettings.Text = _connectionSettings.AccessibleName = _editingConnection ? "Hide connection settings" : "Connection settings";
         _connect.Text = _connect.AccessibleName = connected ? "Refresh" : "Connect";
         _instanceCaption.Visible = _instance.Visible = _auth.Visible = _discover.Visible = _trust.Visible = showSettings;
-        _instance.Enabled = _auth.Enabled = _trust.Enabled = _discover.Enabled = _connect.Enabled = !Busy;
+        _instance.Enabled = _auth.Enabled = _trust.Enabled = _discover.Enabled = _useProjectSettings.Enabled = !Busy;
+        _connect.Enabled = !Busy && !string.IsNullOrWhiteSpace(_instance.Text) &&
+            (integrated || (!string.IsNullOrWhiteSpace(_user.Text) && _password.TextLength > 0));
         _user.Visible = _password.Visible = showSettings && !integrated;
         _user.Enabled = _password.Enabled = !Busy && !integrated;
-        _database.Enabled = _tree.Enabled = _databases.Enabled = !Busy;
+        _database.Enabled = _tree.Enabled = _databases.Enabled = !Busy && connected;
         _inspect.Enabled = !Busy && ActiveDatabase is not null;
         _browse.Enabled = !Busy && _inspectedDatabase is not null && _inspectedDatabase == ActiveDatabase?.Name &&
             _files.SelectedRows.Count == 1 && _inventory is not null && IsVerifiedLocal();
@@ -259,51 +305,30 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         _editor.ReadOnly = Busy; _openScript.Enabled = _saveScript.Enabled = !Busy;
     }
 
-    private void LoadProjectDefaults(SqlUtilityProjectDefaults defaults)
+    private void ConnectionIdentityChanged(bool serverChanged = false)
     {
+        if (_updatingSelection) return;
         _updatingSelection = true;
         try
         {
-            _instance.Text = defaults.Server;
-            _auth.SelectedIndex = defaults.Integrated ? 0 : 1;
-            _user.Text = defaults.User;
-            _password.Text = defaults.Password;
-            _trust.Checked = defaults.TrustCertificate;
-            _initialProjectDatabase = defaults.Database;
-            _projectDefaultsActive = true;
-            _projectConnectionTemplate = defaults.ConnectionString;
-            _connectionEdited = false;
-            Text = "GWD | SQL Server Utility — defaults: " + SecretRedactor.Redact(defaults.Project);
-            _queryTarget.Text = "Project database: " + defaults.Database + " (connect to verify)";
+            // A password belongs to its server, login and authentication method.
+            _password.Clear();
+            if (serverChanged) _trust.Checked = false;
+            _projectConnectionTemplate = null;
         }
         finally { _updatingSelection = false; }
+        _projectDefaultsActive = false;
+        _initialProjectDatabase = null;
+        Text = "GWD | SQL Server Utility";
+        ConnectionEdited();
     }
 
-    internal void RefreshProjectDefaults(SqlUtilityProjectDefaults? defaults)
-    {
-        // An existing authenticated session or manual settings must not silently switch targets.
-        if (defaults is null || Busy || _session is not null || _connectionEdited) return;
-        LoadProjectDefaults(defaults);
-        RefreshState();
-    }
-
-    private void ConnectionIdentityChanged()
+    private void ConnectionEdited()
     {
         if (_updatingSelection) return;
-        _connectionEdited = true;
-        if (_projectDefaultsActive)
-        {
-            // Do not send inherited credentials to another server or login.
-            // Discard the pending catalog as well; the new target is manual.
-            _projectDefaultsActive = false;
-            _projectConnectionTemplate = null;
-            _initialProjectDatabase = null;
-            _updatingSelection = true;
-            try { _password.Clear(); }
-            finally { _updatingSelection = false; }
-            Text = "GWD | SQL Server Utility";
-        }
+        _keepConnection = true;
         InvalidateConnection();
+        SetStatus(ConnectionPrompt());
     }
 
     private void InvalidateConnection()
@@ -337,25 +362,39 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
                 _instance.Text = typed.Length > 0 ? typed : list.Count == 1 ? list[0].ServerName : "";
             }
             finally { _updatingSelection = false; }
-            if (!string.Equals(typed, _instance.Text, StringComparison.Ordinal)) InvalidateConnection();
-            SetStatus($"{list.Count} local SQL instances detected. Select or type an instance, then Connect.");
+            // A sole local discovery suggestion is not an operator edit. A
+            // subsequently selected project may still prefill this idle window.
+            SetStatus(_initialProjectDatabase is { } catalog
+                ? $"Project settings: {_instance.Text} / {catalog}. {ConnectionPrompt()}"
+                : $"{list.Count} local SQL instances detected. {ConnectionPrompt()}");
         });
     }
 
     private async Task ConnectAsync()
     {
         if (Busy) return;
+        _keepConnection = true;
         var previousServer = _inventory?.Server;
         var previousDatabase = ActiveDatabase;
         var spec = new SqlUtilityConnectionSpec(_instance.Text, _auth.SelectedIndex == 0, _user.Text, _password.Text, _trust.Checked)
-        { DeclaredConnection = _projectDefaultsActive ? _projectConnectionTemplate : null };
+            { DeclaredConnection = _projectDefaultsActive ? _projectConnectionTemplate : null };
         InvalidateConnection();
         await WorkAsync(previousServer is null ? "Connecting to SQL" : "Refreshing SQL catalog", async ct =>
         {
             SetStatus("Connecting to the selected instance using only the selected authentication.", GwdUi.Feedback.Loading);
-            var inventory = await Task.Run(() => previousServer is null
-                ? SqlUtilityEngine.InventoryAsync(spec, ct)
-                : SqlUtilityEngine.InventoryVerifiedAsync(spec, previousServer, ct), ct);
+            SqlUtilityInventory inventory;
+            try
+            {
+                inventory = await Task.Run(() => previousServer is null
+                    ? SqlUtilityEngine.InventoryAsync(spec, ct)
+                    : SqlUtilityEngine.InventoryVerifiedAsync(spec, previousServer, ct), ct);
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex)
+            {
+                var detail = $"SQL utility catalog on {spec.Server}: {SqlDatabaseAdvisoryProbe.DescribeFailure(ex)}";
+                _runner.Report(detail);
+                throw new InvalidOperationException(detail, ex);
+            }
             ct.ThrowIfCancellationRequested(); if (ClosingOrDisposed) return;
             _editingConnection = false;
             PublishCatalog(spec, inventory, previousDatabase);

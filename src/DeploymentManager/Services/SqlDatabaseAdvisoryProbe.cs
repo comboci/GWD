@@ -11,6 +11,9 @@ internal sealed record SqlDatabaseAdvisoryResult(SqlDatabaseAdvisoryState State,
 internal static class SqlDatabaseAdvisoryProbe
 {
     internal static SqlConnectionStringBuilder BuildConnection(DeploymentProfile profile, string declared, bool forProbe = true)
+        => BuildConnection(profile, declared, forProbe, allowMissingPassword: false);
+
+    internal static SqlConnectionStringBuilder BuildConnection(DeploymentProfile profile, string declared, bool forProbe, bool allowMissingPassword)
     {
         DatabaseContract.RequireSelection(profile);
         if (!DatabaseContract.NeedsSql(profile) || string.IsNullOrWhiteSpace(profile.SqlInstance))
@@ -27,7 +30,8 @@ internal static class SqlDatabaseAdvisoryProbe
             !builder.IntegratedSecurity && !profile.UseWindowsAuthentication &&
             string.Equals(builder.UserID, profile.SqlUserName, StringComparison.Ordinal);
         var password = profile.SqlCredentialConfigured ? profile.SqlPassword : sameSourceCredential ? builder.Password : "";
-        if (!profile.UseWindowsAuthentication && (string.IsNullOrWhiteSpace(profile.SqlUserName) || string.IsNullOrEmpty(password)))
+        if (!profile.UseWindowsAuthentication && !allowMissingPassword &&
+            (string.IsNullOrWhiteSpace(profile.SqlUserName) || string.IsNullOrEmpty(password)))
             throw new InvalidOperationException("SQL credentials are not configured for this exact target.");
         SecretRedactor.Register(password);
         if (!sameEndpoint) builder.FailoverPartner = "";
@@ -50,12 +54,28 @@ internal static class SqlDatabaseAdvisoryProbe
     internal static SqlConnectionStringBuilder BuildConnection(DeploymentProfile profile) =>
         BuildConnection(profile, DatabaseContract.SelectedConnection(profile));
 
+    internal static string DescribeFailure(SqlException error)
+    {
+        var hint = error.Number switch
+        {
+            18456 or 18452 => "Check the selected authentication method and login permissions.",
+            4060 or 911 or 916 => "Check the catalog name and the selected login's access.",
+            0 or -2 or 2 or 26 or 40 or 53 or 10060 or 10061 =>
+                "Check the SQL instance, running service, connection route and TLS settings.",
+            _ => ""
+        };
+        return $"SQL error {error.Number}: {SecretRedactor.Redact(error.Message)}" +
+            (hint.Length == 0 ? "" : "\r\n" + hint);
+    }
+
     internal static async Task<SqlDatabaseAdvisoryResult> CheckAsync(DeploymentProfile profile, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         SqlConnectionStringBuilder builder;
         try { builder = BuildConnection(profile); }
         catch (OperationCanceledException) { throw; }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        { return new(SqlDatabaseAdvisoryState.NotConfigured, SecretRedactor.Redact(ex.Message)); }
         catch (Exception)
         { return new(SqlDatabaseAdvisoryState.NotConfigured, "Selected connection or credentials are incomplete. Check the declared connection key and exact target."); }
 
@@ -87,11 +107,11 @@ SELECT CASE WHEN DB_ID(@db) IS NOT NULL THEN 1
                 var state = Convert.ToInt32(await query.ExecuteScalarAsync(ct));
                 return state == 0 && (ex.Number is 4060 or 911 or 916)
                     ? new(SqlDatabaseAdvisoryState.Absent, "Server reached; selected database does not exist. Create it explicitly in SQL Database Utility.")
-                    : new(SqlDatabaseAdvisoryState.ServerReachableDatabaseUnverified, "Server reachable; selected database connection failed (SQL error " + ex.Number + "): " + SecretRedactor.Redact(ex.Message));
+                    : new(SqlDatabaseAdvisoryState.ServerReachableDatabaseUnverified, "Server reachable; selected database connection failed. " + DescribeFailure(ex));
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception)
-            { return new(SqlDatabaseAdvisoryState.ConnectionFailed, "Server access not verified; selected database connection failed (SQL error " + ex.Number + "): " + SecretRedactor.Redact(ex.Message)); }
+            { return new(SqlDatabaseAdvisoryState.ConnectionFailed, "Server access not verified. " + DescribeFailure(ex)); }
         }
         catch (Exception)
         { return new(SqlDatabaseAdvisoryState.ConnectionFailed, "Selected database connection failed. Check SQL Database Utility."); }

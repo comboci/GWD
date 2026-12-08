@@ -1223,10 +1223,10 @@ public sealed partial class WizardForm : Form
             || value.Contains("0x8007052e", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string InferApplicationName(string selectedFolder, string apiProject)
+    private static string InferApplicationName(string selectedFolder, string apiProject, bool multipleApplications)
     {
         var canonical = DeploymentService.ResolveCanonicalSourceRoot(selectedFolder, apiProject);
-        var solution = Directory.EnumerateFiles(canonical, "*.sln", SearchOption.TopDirectoryOnly).FirstOrDefault();
+        var solution = multipleApplications ? null : Directory.EnumerateFiles(canonical, "*.sln", SearchOption.TopDirectoryOnly).FirstOrDefault();
         var raw = solution is not null ? Path.GetFileNameWithoutExtension(solution) : Path.GetFileNameWithoutExtension(apiProject);
         raw = Regex.Replace(raw, @"(?i)(\.Api|[-_. ]?v?\d+(?:\.\d+)+|[-_. ]?source)$", string.Empty);
         raw = Regex.Replace(raw, "(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ");
@@ -2130,7 +2130,7 @@ public sealed partial class WizardForm : Form
         if (string.IsNullOrWhiteSpace(hostingRoot) ||
             IisHostingPathPolicy.IsSharedContainer(hostingRoot) ||
             string.Equals(Path.TrimEndingDirectorySeparator(hostingRoot), IisHostingPathPolicy.Suggest(previousApplicationName), StringComparison.OrdinalIgnoreCase))
-            return IisHostingPathPolicy.Suggest(newApplicationName);
+            return string.IsNullOrWhiteSpace(newApplicationName) ? string.Empty : IisHostingPathPolicy.Suggest(newApplicationName);
 
         // Preserve a manually chosen dedicated directory.
         return hostingRoot;

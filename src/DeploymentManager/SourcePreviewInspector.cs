@@ -91,7 +91,7 @@ public sealed partial class WizardForm
                 CanWatch:Directory.Exists(folder),Database:database,Discovery:discovery,PackagePlan:packagePlan);
         }
         var sourceRoot=technology.Kind==WebTechnologyKind.AspNetCore?DeploymentService.ResolveCanonicalSourceRoot(folder,api):discovery.Root;
-        var name=technology.Kind==WebTechnologyKind.AspNetCore?InferApplicationName(folder,api):Path.GetFileNameWithoutExtension(api);
+        var name=technology.Kind==WebTechnologyKind.AspNetCore?InferApplicationName(folder, api, discovery.WebProjects.Length > 1):Path.GetFileNameWithoutExtension(api);
         lines.Add("Detected web project: "+api);
         if(discovery.FrameworkMajor>0)lines.Add($"Declared modern .NET major: {discovery.FrameworkMajor}");
         else if(technology.Frameworks.Length==0)lines.Add("Target framework requires further evaluation.");

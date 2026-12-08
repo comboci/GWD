@@ -57,8 +57,11 @@ internal static class V310WorkflowTests
         Write(multi,"backend/appsettings.Production.json","{\"ConnectionStrings\":{\"App\":\"Host=postgres;Database=Other\"}}");
         Check(DatabaseContract.Detect(multi,selected).Mode==DatabaseContract.Unknown,"unsupported populated connection cannot be replaced by manifest defaults");
         File.Delete(Path.Combine(multi,"deployment.manifest.json"));
-        Write(multi,"backend/Host.csproj","<Project Sdk=\"Microsoft.NET.Sdk.Web\"><ItemGroup><PackageReference Include=\"Microsoft.Data.Sqlite\"/></ItemGroup></Project>");
         Write(multi,"backend/appsettings.Production.json","{\"ConnectionStrings\":{\"App\":\"\"}}");
+        var ambiguous = DatabaseContract.Detect(multi,selected);
+        Check(ambiguous.Mode == DatabaseContract.Unknown && ambiguous.Detail.Contains("SQL Server") && ambiguous.Detail.Contains("SQLite"),
+            "both referenced providers are named when an empty connection cannot identify the active provider");
+        Write(multi,"backend/Host.csproj","<Project Sdk=\"Microsoft.NET.Sdk.Web\"><ItemGroup><PackageReference Include=\"Microsoft.Data.Sqlite\"/></ItemGroup></Project>");
         Check(DatabaseContract.Detect(multi,selected) is {Mode:DatabaseContract.Local,Provider:"SQLite",Key:"App",SuggestedFile:""},"single SQLite dependency and empty named connection guide first setup without creating a file");
         
         var data=Path.Combine(root,"external-db");Directory.CreateDirectory(data);

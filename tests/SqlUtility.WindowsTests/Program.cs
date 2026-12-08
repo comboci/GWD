@@ -32,6 +32,7 @@ internal static class UtilityTestRunner
             case ["--utility-status-only"]: UtilityStatusFixture.Check(); break;
             case ["--utility-status"]: UtilityStatusFixture.Check(); UtilityStatusFixture.CheckForms(); break;
             case ["--session-log"]: SessionLogTests.RunViewer(); break;
+            case ["--source-identity"]: SourceIdentityFixture.Run(); break;
             case ["--portable"]:
                 IisReceiptTests.Run();
                 UtilityStatusFixture.Check();
@@ -57,6 +58,7 @@ internal static partial class SqlUtilityWorkspaceTests
         var canMutate = false;
         using var form = OpenUnshown(() => canMutate);
         SessionLogTests.CheckShortcut(form);
+        VerifyProjectHandoff();
         canMutate = true;
         var grid = Field<DataGridView>(form, "_databases");
         var tree = Field<TreeView>(form, "_tree");
@@ -138,6 +140,61 @@ internal static partial class SqlUtilityWorkspaceTests
 
         VerifyQueryHistory(form, combo);
         Console.WriteLine("PASS — SQL utility target, query output provenance and prepared selection (in-memory catalogs, no SQL connection).");
+    }
+
+    private static void VerifyProjectHandoff()
+    {
+        using var form = OpenUnshown(() => false);
+        _ = form.Handle;
+        var server = Field<ComboBox>(form, "_instance");
+        var auth = Field<ComboBox>(form, "_auth");
+        var user = Field<TextBox>(form, "_user");
+        var password = Field<TextBox>(form, "_password");
+        var connect = Field<Button>(form, "_connect");
+        var editor = Field<RichTextBox>(form, "_editor");
+        var header = (TableLayoutPanel)server.Parent!.Parent!;
+        var originalScript = editor.Text = "SELECT 123;";
+        var declared = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder
+        {
+            DataSource = "project-instance", InitialCatalog = "project-catalog", UserID = "fixture-login",
+            Password = "fixture-value", TrustServerCertificate = true
+        };
+        var seed = Model("SqlUtilityProjectDefaults", "Fixture", declared);
+        void Offer(bool requested) => Call(form, "OfferProjectDefaults", seed, requested);
+        void CheckLayout()
+        {
+            form.PerformLayout();
+            var root = (TableLayoutPanel)header.Parent!;
+            root.PerformLayout();
+            header.PerformLayout();
+            var height = root.GetRowHeights()[1];
+            Check(height > 0 && height < form.ClientSize.Height / 2 && header.Height <= height,
+                "SQL connection toolbar leaves excessive space above the catalog.");
+        }
+
+        Offer(false);
+        Check(server.Text == declared.DataSource && auth.SelectedIndex == 1 && user.Text == declared.UserID &&
+            password.Text == declared.Password && connect.Enabled && Target(form) is null, "Idle window lost the project connection defaults.");
+        CheckLayout();
+        server.Text = "operator-instance";
+        Check(password.TextLength == 0 && !Field<CheckBox>(form, "_trust").Checked && !connect.Enabled &&
+            Field<string?>(form, "_projectConnectionTemplate") is null, "Changing the target retained credentials/TLS or enabled an incomplete login.");
+        Offer(false);
+        Check(server.Text == "operator-instance" && password.TextLength == 0, "Reactivating the window replaced an operator edit.");
+        auth.SelectedIndex = 0;
+        Check(connect.Enabled, "Windows authentication waited for SQL credentials.");
+        CheckLayout();
+        Offer(true);
+        Check(server.Text == declared.DataSource && password.Text == declared.Password && editor.Text == originalScript,
+            "Explicit project handoff discarded the editor or failed to apply the current credentials.");
+
+        var inventory = Inventory(Model("SqlUtilityServer", "verified", "machine", "16", "fixture"), Database("catalog", 5));
+        var spec = Model("SqlUtilityConnectionSpec", "verified", true, "", "", false);
+        Call(form, "PublishCatalog", spec, inventory, null);
+        Offer(false);
+        Check(ReferenceEquals(Field<object>(form, "_session"), spec), "Activating an open workspace replaced a verified session.");
+        Offer(true);
+        Check(Field<object?>(form, "_session") is null && editor.Text == originalScript, "Explicit retargeting reused earlier verification.");
     }
 
     private static void VerifyQueryHistory(Form form, ComboBox combo)

@@ -64,8 +64,9 @@ public sealed partial class WizardForm
     private void UpdateDashboard()
     {
         if (IsDisposed || Disposing || _visualResourcesStopped) return;
-        var name = (string.IsNullOrWhiteSpace(_profile.SourceFolder) && string.IsNullOrWhiteSpace(_profile.ReadyPublishFolder)) ||
-            string.IsNullOrWhiteSpace(_profile.ApplicationName) ? "No project selected" : SecretRedactor.Redact(_profile.ApplicationName);
+        var folder = _profile.BuildMode == "Prepared IIS Publish" ? _profile.ReadyPublishFolder : _profile.SourceFolder;
+        var name = string.IsNullOrWhiteSpace(folder) ? "No project selected" :
+            string.IsNullOrWhiteSpace(_profile.ApplicationName) ? "Application name not set" : SecretRedactor.Redact(_profile.ApplicationName);
         var mode = GenericWeb.DeploymentManager.Models.BuildDependencyModes.DisplayMode(_profile.BuildMode);
         var operation = _operationRunning ? "Operation running" : _autoDeployRunning ? "Auto Deploy running" :
             _dependencySyncRunning ? "Dependency sync" : _pageActionRunning || _navigationInProgress ? "Checking..." :

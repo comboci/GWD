@@ -31,7 +31,7 @@ internal sealed partial class IndependentSqlUtilityForm
         panel.Controls.Add(toolbar, 0, 0); panel.Controls.Add(_serviceSummary, 0, 1); panel.Controls.Add(_sqlServices, 0, 2);
         UtilityWindowUi.Tab(_workspace, "Instances & services", panel);
         _sqlServices.SelectionChanged += (_, _) => { if (!ClosingOrDisposed) RefreshState(); };
-        _scanServices.Click += async (_, _) => await LifecycleClickAsync(ScanInstanceServicesAsync);
+        _scanServices.Click += async (_, _) => await LifecycleClickAsync(() => ScanInstanceServicesAsync());
         _useInstance.Click += (_, _) =>
         {
             if (Busy || SelectedService()?.Instance is not { } registration) return;
@@ -64,7 +64,7 @@ internal sealed partial class IndependentSqlUtilityForm
         _downloadExpress.Enabled = _installExpress.Enabled = MayMutate;
     }
 
-    private async Task ScanInstanceServicesAsync()
+    private async Task ScanInstanceServicesAsync(bool reportStatus = true)
     {
         await WorkAsync("Reading SQL service states", async ct =>
         {
@@ -80,7 +80,7 @@ internal sealed partial class IndependentSqlUtilityForm
             }
             _sqlServices.ClearSelection();
             _serviceSummary.Text = $"{rows.Length} SQL service registrations. Select a row explicitly. Running SCM state is not proof of SQL authentication.";
-            SetStatus("Local SQL service inventory refreshed.", GwdUi.Feedback.Success);
+            if (reportStatus) SetStatus("Local SQL service inventory refreshed.", GwdUi.Feedback.Success);
         });
     }
 

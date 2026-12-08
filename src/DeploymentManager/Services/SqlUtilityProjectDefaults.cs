@@ -1,4 +1,5 @@
 using GenericWeb.DeploymentManager.Models;
+using Microsoft.Data.SqlClient;
 
 namespace GenericWeb.DeploymentManager.Services;
 
@@ -13,13 +14,22 @@ internal sealed class SqlUtilityProjectDefaults
     internal string Password { get; }
     internal bool TrustCertificate { get; }
     internal string Database { get; }
+
     internal string ConnectionString { get; }
 
-    private SqlUtilityProjectDefaults(string project, string server, bool integrated, string user,
-        string password, bool trustCertificate, string database, string connectionString)
+    private SqlUtilityProjectDefaults(string project, SqlConnectionStringBuilder connection)
     {
-        Project = project; Server = server; Integrated = integrated; User = user;
-        Password = password; TrustCertificate = trustCertificate; Database = database; ConnectionString = connectionString;
+        Project = project;
+        Server = connection.DataSource;
+        Integrated = connection.IntegratedSecurity;
+        User = Integrated ? "" : connection.UserID;
+        Password = Integrated ? "" : connection.Password;
+        TrustCertificate = connection.TrustServerCertificate;
+        Database = connection.InitialCatalog;
+        // The session supplies the password from its masked input at Connect.
+        // Keep every provider transport option without a second saved credential.
+        connection.Remove("Password");
+        ConnectionString = connection.ConnectionString;
     }
 
     internal static SqlUtilityProjectDefaults? TryCreate(DeploymentProfile profile)
@@ -46,11 +56,8 @@ internal sealed class SqlUtilityProjectDefaults
         // Reuse the deployment resolver: Production takes precedence, an
         // explicit session credential wins, and a source password is allowed
         // only for the exact selected endpoint, login and catalog.
-        var effective = SqlDatabaseAdvisoryProbe.BuildConnection(profile, declared, forProbe: false);
+        var effective = SqlDatabaseAdvisoryProbe.BuildConnection(profile, declared, forProbe: false, allowMissingPassword: true);
         return new(string.IsNullOrWhiteSpace(profile.ApplicationName) ? "selected project" : profile.ApplicationName,
-            effective.DataSource, effective.IntegratedSecurity,
-            effective.IntegratedSecurity ? "" : effective.UserID,
-            effective.IntegratedSecurity ? "" : effective.Password,
-            effective.TrustServerCertificate, effective.InitialCatalog, effective.ConnectionString);
+            effective);
     }
 }

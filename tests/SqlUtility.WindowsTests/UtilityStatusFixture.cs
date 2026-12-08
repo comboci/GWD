@@ -46,11 +46,14 @@ internal static class UtilityStatusFixture
         string Mode(Form form) => ((Label)workspace.GetField("Mode", Members)!.GetValue(form)!).Text;
         void Refresh(Form form) => workspace.GetMethod("RefreshState", Members)!.Invoke(form, null);
         Require(Mode(sql) == "SQL not connected" && Mode(iis) == "IIS not scanned", "initial forms");
+        var connect = (Button)sql.GetType().GetField("_connect", Members)!.GetValue(sql)!;
+        Require(!connect.Enabled, "empty server cannot connect");
+        ((ComboBox)sql.GetType().GetField("_instance", Members)!.GetValue(sql)!).Text = "Fixture";
         changesAllowed = false;
         Refresh(sql); Refresh(iis);
         Require(Mode(sql).Contains("Read-only") && Mode(iis).Contains("Read-only"), "external change gate");
         Require(((Button)iis.GetType().GetField("_scan", Members)!.GetValue(iis)!).Enabled &&
-            ((Button)sql.GetType().GetField("_connect", Members)!.GetValue(sql)!).Enabled, "independent read-only entry points");
+            connect.Enabled, "independent read-only entry points");
         changesAllowed = true;
         var spec = IisBindingFixture.Model("SqlUtilityConnectionSpec", "Fixture", true, "", "", false);
         var server = IisBindingFixture.Model("SqlUtilityServer", "Fixture", "fixture", "16", "Test");

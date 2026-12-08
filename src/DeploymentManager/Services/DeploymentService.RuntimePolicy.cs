@@ -123,8 +123,8 @@ public sealed partial class DeploymentService
         ct.ThrowIfCancellationRequested();
         if (RequiresAdvancedRuntimeVerification(profile, publishFolder))
             throw new IOException("Current deployment contract requires actual runtime verification.");
-        await RequireObservedSiteIdentityAsync(profile, ct);
-        await Iis().RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
+        var observed = await ObserveOwnedIisTargetAsync(profile, ct, "Started");
+        ValidateSelectedHttpBinding(profile, observed.Bindings);
         // Versioned layouts activate a verified child, not the hosting
         // container. Check actual ownership of that child without changing the
         // attempt's root identity or the saved profile.
@@ -133,13 +133,10 @@ public sealed partial class DeploymentService
             throw new IOException("Runtime completion target escapes the owned hosting root.");
         var selectedRoot = profile.SnapshotForHealth();
         selectedRoot.HostingRoot = publishFolder;
+        // This fresh complete VDIR inventory verifies both the exact selected
+        // root and non-overlap; a second lookup in the same boundary adds no
+        // separate condition. Final identity is still rechecked after disk/DB.
         await RequireExclusivePhysicalTargetAsync(selectedRoot, ct);
-        await RequireSelectedHttpBindingAsync(profile, ct);
-        if (await Iis().ValidateAsync(profile.SiteName, profile.AppPoolName, ct) != ("Started", "Started"))
-            throw new IOException("IIS site and application pool did not both reach Started.");
-        var path = await GetSitePhysicalPathAsync(profile, ct);
-        if (string.IsNullOrWhiteSpace(path) || !PathsEqual(path, publishFolder))
-            throw new IOException("IIS physical path does not match the activated release.");
         var disk = VerifyActivatedDeployment(profile, publishFolder);
         if (!disk.Ok) throw new IOException(disk.Detail);
         VerifyHostedAssemblyEvidence(publishFolder);

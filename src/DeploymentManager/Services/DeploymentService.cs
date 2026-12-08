@@ -150,13 +150,11 @@ public sealed partial class DeploymentService
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GenericWeb.DeploymentManager", "TargetLocks"),
             journalRoot, new[] { "site:" + profile.SiteName, "pool:" + profile.AppPoolName, "path:" + Path.GetFullPath(profile.HostingRoot).TrimEnd('\\', '/') },
             Guid.NewGuid().ToString("N"), _runner.Report, target, owner);
-        var state = await Iis().ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
-        if (state.Site != "Started" || state.Pool != "Started") throw new IOException("IIS site and pool must be started.");
+        // The fresh exclusive root observation proves state and pool assignment
+        // together; no second inverse root-pool lookup is necessary.
+        await Iis().ObserveExclusiveAsync(profile.SiteName, profile.AppPoolName, ct, expectedSiteId: null, requiredState: "Started");
         var actual = await GetSitePhysicalPathAsync(profile, ct);
         if (string.IsNullOrWhiteSpace(actual) || !PathsEqual(actual, target)) throw new IOException("IIS path mismatch.");
-        var pool = await Iis().CheckedAsync($"list app /app.name:\"{profile.SiteName}/\" /text:applicationPool", ct);
-        if (!string.Equals(pool.Output.Trim(), profile.AppPoolName, StringComparison.OrdinalIgnoreCase)) throw new IOException("IIS pool mismatch.");
-        await Iis().RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
         var health = await HealthCheckAsync(profile, ct);
         if (!health.Ok) throw new IOException(health.Detail);
         var api = await VerifyRunningApiReleaseAsync(profile, target, ct, recoveryProbe: true);
@@ -224,9 +222,16 @@ public sealed partial class DeploymentService
         // this attempt must not discard an already verified rollback receipt.
         IisStage("PREFLIGHT", "RUNNING");
         IisEndpoint.Validate(profile);
-        // A missing site is checked by the full initial-target plan below;
-        // do not run a separate duplicate port inventory for that branch.
-        var present=await GetSitePhysicalPathAsync(profile,ct);
+        // For an already-authorized but not-yet-created target, the full
+        // fresh initial-target plan below establishes absence itself. Do not
+        // run a second vdir/site inventory just to reach that same plan.
+        // This provisional null is never evidence of absence or permission
+        // to create; RequireAuthorizedAbsentTargetAsync must still succeed.
+        var authorizedFirstInstall = _authorizedInitialTarget is not null && !_initialProvisionVerified &&
+            _iisAttempt is { IsDisposed: false, Resolved: false, MutationStarted: false, RequiresFullRedeploy: false } &&
+            !_emptyInitialRecovery && _failedInitialStartupRecovery is null && !_initialStartupHealthRequired &&
+            !requireExistingTarget && profile.IisSiteSelection != "Existing" && profile.BuildMode == "Full IIS Deploy";
+        var present = authorizedFirstInstall ? null : await GetSitePhysicalPathAsync(profile,ct);
         var sqliteStartup=SqliteStartupInitialization.ReadRelativeFile(SqliteStartupInitialization.SourceFolder(profile),profile);
         if(sqliteStartup is not null)
         {
@@ -245,6 +250,8 @@ public sealed partial class DeploymentService
                 throw new IOException("IIS_SAVED_TARGET_MISSING: selected existing site is absent. Use Project / Project IIS Target Settings to select or explicitly set up a target. No site is created.");
             if(profile.BuildMode=="Fast IIS Update")throw new IOException("FAST_BASELINE_MISSING: site Not Present. No update without a verified baseline.");
             await RequireAuthorizedAbsentTargetAsync(profile,ct,allowCachedReservations);
+            if (authorizedFirstInstall)
+                _runner.Report("[IIS][PERF] Authorized first-install preflight used one fresh complete target plan; separate absence inventory omitted.");
             IisStage("PREFLIGHT","PASS");
             ReportIis("[PREFLIGHT] Confirmed free first-install target; IIS objects will be created only after verified staging.");
             return;
@@ -3015,6 +3022,17 @@ public sealed partial class DeploymentService
             throw new IOException("IIS site identity changed or was not observed by this deployment attempt.");
     }
 
+    // Replace redundant separate ID, root-pool and state probes only when
+    // all are needed in this same fresh boundary. Never cache live state.
+    private Task<IisSafety.ExclusiveObservation> ObserveOwnedIisTargetAsync(DeploymentProfile profile,
+        CancellationToken ct, string? requiredState = null)
+    {
+        RequireOwnedIisTarget(profile, requireMutation: true);
+        if (_initialIisSiteId is not long id)
+            throw new IOException("IIS site identity was not observed by this deployment attempt.");
+        return Iis().ObserveExclusiveAsync(profile.SiteName, profile.AppPoolName, ct, id, requiredState);
+    }
+
     public async Task StopSiteForDeploymentAsync(DeploymentProfile profile, CancellationToken ct = default)
     {
         RequireOwnedIisTarget(profile,requireMutation:false);
@@ -3546,14 +3564,11 @@ public sealed partial class DeploymentService
         if(File.Exists(Path.Combine(publishFolder,TechnologyPackageOnlyMarker)))
             throw new IOException("Package-only output cannot be configured on IIS.");
         RequireOwnedIisTarget(profile,requireMutation:true);
-        await RequireObservedSiteIdentityAsync(profile,ct);
         var folder=DeploymentPathSafety.RequireExclusiveLocalTarget(publishFolder);
         if(!DeploymentPathSafety.Contains(DeploymentPathSafety.Normalize(profile.HostingRoot),folder))
             throw new IOException("CONFIGURE target is outside the owned hosting root.");
         var iis = Iis();
-        var states = await iis.ObserveExclusiveAsync(profile.SiteName, profile.AppPoolName, ct);
-        if (states.SiteId != _initialIisSiteId || states.Site != "Stopped" || states.Pool != "Stopped")
-            throw new IOException("CONFIGURE blocked: original site identity and stopped site/pool must be verified.");
+        await ObserveOwnedIisTargetAsync(profile, ct, "Stopped");
         await GrantInitialTargetReadAccessAsync(profile,publishFolder,ct);
         if(_classicActivation is not null||File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
         {
@@ -4185,13 +4200,11 @@ public sealed partial class DeploymentService
     {
         var iis = Iis();
         if(_iisAttempt is {IsDisposed:false})
-        {
-            RequireOwnedIisTarget(profile,requireMutation:true);
-            await RequireObservedSiteIdentityAsync(profile,ct);
-        }
-        var observed = await iis.ObserveExclusiveAsync(profile.SiteName, profile.AppPoolName, ct);
-        if (_iisAttempt is { IsDisposed: false } && observed.SiteId != _initialIisSiteId)
-            throw new IOException("IIS site identity changed before START.");
+            await ObserveOwnedIisTargetAsync(profile, ct);
+        else
+            await iis.ObserveExclusiveAsync(profile.SiteName, profile.AppPoolName, ct);
+        // TransitionAsync still reads current state immediately before each
+        // mutation and polls it afterwards; never reuse this observation.
         await iis.TransitionAsync("apppool", profile.AppPoolName, "Started", ct);
         await iis.TransitionAsync("site", profile.SiteName, "Started", ct);
     }

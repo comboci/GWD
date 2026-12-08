@@ -1,6 +1,6 @@
 {
-  "version": "406.0.0",
+  "version": "407.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V406 Preserve each project's saved HTTP binding; display current, saved and live IIS context; confirm verified binding-only profile synchronization. Retains V405 GWD-PERF-01."
+  "commitNote": "V407 GWD-PERF-02: consolidate fresh AppCmd identity/state/ownership observations and remove duplicate authorized first-install inventory."
 }

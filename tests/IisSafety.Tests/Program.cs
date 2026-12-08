@@ -434,6 +434,63 @@ foreach (var kind in new[] { "site", "apppool" })
     Check(CommandArgumentEvidence.ForDiagnostics("dotnet.exe", "publish project -c Release") == "publish project -c Release",
         "ordinary SDK command evidence unchanged");
 }
+{
+    // One fresh grouped read proves ID, stable states and exclusive root.
+    const string siteXml = "<appcmd><SITE SITE.NAME=\"site\" SITE.ID=\"42\" state=\"Stopped\" bindings=\"http/*:8080:\" /></appcmd>";
+    var calls = new List<string>();
+    string currentXml = siteXml, currentPool = "Stopped", currentRoot = "site/";
+    var grouped = Fake(command => command switch
+    {
+        "list site /xml" => State(currentXml),
+        "list app /apppool.name:\"pool\" /text:app.name" => State(currentRoot),
+        "list apppool /name:\"pool\" /text:state" => State(currentPool),
+        _ => throw new InvalidOperationException(command)
+    }, calls);
+    var first = await grouped.ObserveExclusiveAsync("site", "pool", default, 42, "Stopped");
+    Check(first.SiteId == 42 && first.Site == "Stopped" && first.Pool == "Stopped" &&
+        first.Bindings == "http/*:8080:" && calls.Count == 3, "PERF-02 owned stopped observation uses three fresh reads");
+    await grouped.ObserveExclusiveAsync("site", "pool", default, 42, "Stopped");
+    Check(calls.Count == 6, "PERF-02 consecutive boundaries never reuse live IIS state");
+    currentXml = siteXml.Replace("SITE.ID=\"42\"", "SITE.ID=\"43\"");
+    var before = calls.Count;
+    await Fails(() => grouped.ObserveExclusiveAsync("site", "pool", default, 42, "Stopped"),
+        "PERF-02 changed site ID rejected even after earlier success", "IIS_SITE_ID_MISMATCH");
+    Check(calls.Count == before + 1, "PERF-02 site ID mismatch cannot authorize pool reads or writes");
+    currentXml = siteXml.Replace("state=\"Stopped\"", "state=\"Started\"");
+    before = calls.Count;
+    await Fails(() => grouped.ObserveExclusiveAsync("site", "pool", default, 42, "Stopped"),
+        "PERF-02 unexpectedly started site blocks stopped boundary", "IIS_REQUIRED_STATE_MISMATCH");
+    Check(calls.Count == before + 1, "PERF-02 wrong site state fails before pool query");
+    currentXml = siteXml;
+    currentRoot = "site/\nother/";
+    before = calls.Count;
+    await Fails(() => grouped.ObserveExclusiveAsync("site", "pool", default, 42, "Stopped"),
+        "PERF-02 shared pool is not an exclusive root", "IIS_SHARED_APPPOOL_SAFETY_BLOCK");
+    Check(calls.Count == before + 2, "PERF-02 shared pool blocks before pool state query");
+    currentRoot = "site/";
+    currentPool = "Started";
+    before = calls.Count;
+    await Fails(() => grouped.ObserveExclusiveAsync("site", "pool", default, 42, "Stopped"),
+        "PERF-02 running pool blocks stopped boundary", "IIS_REQUIRED_STATE_MISMATCH");
+    Check(calls.Count == before + 3, "PERF-02 both states independently required");
+    currentXml = "[... earlier process output omitted\n" + siteXml;
+    await Fails(() => grouped.ObserveExclusiveAsync("site", "pool", default, 42, "Stopped"),
+        "PERF-02 truncated fresh evidence never reuses prior success", "IIS_INVENTORY_INCOMPLETE");
+    currentXml = siteXml.Replace("state=\"Stopped\"", "state=\"Started\"");
+    before = calls.Count;
+    await grouped.ObserveExclusiveAsync("site", "pool", default, 42, "Started");
+    Check(calls.Count == before + 3 && calls.All(x => x.StartsWith("list ")),
+        "PERF-02 post-START fresh observation remains read-only");
+    using var cancelled = new CancellationTokenSource();
+    cancelled.Cancel();
+    before = calls.Count;
+    try
+    {
+        await grouped.ObserveExclusiveAsync("site", "pool", cancelled.Token, 42, "Started");
+        throw new Exception("Expected cancellation.");
+    }
+    catch (OperationCanceledException) { Check(calls.Count == before, "PERF-02 cancelled observation runs no command"); }
+}
 passed += await UrlReservationInventoryTests.RunAsync();
 passed += InitialIisCommandEvidenceTests.Run();
 passed += await InitialIisFeatureEvidenceTests.RunAsync();

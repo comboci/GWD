@@ -58,12 +58,10 @@ public sealed partial class DeploymentService
     private async Task<string> RequireRecoveryPhysicalSourceAsync(DeploymentProfile profile,CancellationToken ct)
     {
         RequireOwnedIisTarget(profile,requireMutation:true);
-        await RequireObservedSiteIdentityAsync(profile,ct);
-        await WaitForAppPoolStoppedAsync(profile,ct);
-        var states=await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct);
-        if(states.Site!="Stopped"||states.Pool!="Stopped")
-            throw new IOException("Coordinated recovery requires both the site and pool stopped.");
-        await Iis().RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
+        // One new observation establishes the same owned identity, both
+        // stopped states and exclusive pool. The separate physical-path
+        // corroboration below remains, including its second inventory.
+        await ObserveOwnedIisTargetAsync(profile, ct, "Stopped");
         var actual=await GetSitePhysicalPathAsync(profile,ct);
         if(string.IsNullOrWhiteSpace(actual))throw new IOException("Previous IIS physical path is unavailable.");
         var source=DeploymentPathSafety.RequireExclusiveLocalTarget(actual);

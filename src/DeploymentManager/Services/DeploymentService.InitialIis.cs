@@ -271,6 +271,10 @@ public sealed partial class DeploymentService
         IisHostingContract.RequireUnoccupied(profile.SiteName,profile.AppPoolName,profile.HttpPort,sites,pools);
         foreach(var (name,path) in IisInventoryParser.ParseVirtualDirectories(vdirXml))
         {
+            // Even an inconsistent inventory with an orphaned selected root
+            // VDIR must not be interpreted as a free first-install identity.
+            if (string.Equals(name,profile.SiteName+"/",StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Initial target inventory already contains the selected root virtual directory.");
             var other=DeploymentPathSafety.Normalize(Environment.ExpandEnvironmentVariables(path));
             if(DeploymentPathSafety.Contains(target,other)||DeploymentPathSafety.Contains(other,target))
                 throw new IOException("New target overlaps existing IIS virtual directory: "+name);

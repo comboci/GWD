@@ -10,20 +10,15 @@ public sealed partial class DeploymentService
     public async Task PrepareDatabaseForActivationAsync(DeploymentProfile profile,string publishFolder,CancellationToken ct=default,bool requireExistingSqlDatabase=false)
     {
         RequireOwnedIisTarget(profile,requireMutation:true);
-        await RequireObservedSiteIdentityAsync(profile,ct);
-        var states=await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct);
-        if(states.Site!="Stopped"||states.Pool!="Stopped")
-            throw new IOException("Database preparation requires the selected site and pool to be stopped.");
-        await Iis().RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
+        await ObserveOwnedIisTargetAsync(profile, ct, "Stopped");
         var actual=await GetSitePhysicalPathAsync(profile,ct);
         if(string.IsNullOrWhiteSpace(actual)||!PathsEqual(actual,publishFolder))
             throw new IOException("Database preparation target path differs from configured IIS path.");
         await RequireDeploymentRecoveryPointAsync(profile,ct);
         RequireOwnedIisTarget(profile,requireMutation:true);
-        await RequireObservedSiteIdentityAsync(profile,ct);
-        if(await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct)!=("Stopped","Stopped"))
-            throw new IOException("IIS state changed during recovery verification; database preparation blocked.");
-        await Iis().RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
+        // Recovery verification can take time: obtain entirely new IIS
+        // evidence here rather than reuse the preceding stopped observation.
+        await ObserveOwnedIisTargetAsync(profile, ct, "Stopped");
         var rechecked=await GetSitePhysicalPathAsync(profile,ct);
         if(_configuredPublishFolder is null||!PathsEqual(_configuredPublishFolder,publishFolder)||
             string.IsNullOrWhiteSpace(rechecked)||!PathsEqual(rechecked,publishFolder))

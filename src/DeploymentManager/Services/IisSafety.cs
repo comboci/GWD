@@ -128,9 +128,18 @@ public sealed class IisSafety
     // The exact single root application in the selected pool proves both its
     // assignment and exclusivity, so the redundant inverse query is unnecessary.
     // No observations are cached across callers, mutations, or file batches.
-    public async Task<ExclusiveObservation> ObserveExclusiveAsync(string site, string pool, CancellationToken ct)
+    public Task<ExclusiveObservation> ObserveExclusiveAsync(string site, string pool, CancellationToken ct)
+        => ObserveExclusiveAsync(site, pool, ct, expectedSiteId: null, requiredState: null);
+
+    // All evidence is freshly read for this one boundary. No observation is
+    // stored on the service or accepted as authority at a later boundary.
+    internal async Task<ExclusiveObservation> ObserveExclusiveAsync(string site, string pool, CancellationToken ct,
+        long? expectedSiteId, string? requiredState)
     {
         Name(site); Name(pool);
+        if (expectedSiteId is <= 0) throw new ArgumentOutOfRangeException(nameof(expectedSiteId));
+        if (requiredState is not (null or "Started" or "Stopped"))
+            throw new ArgumentException("Expected a stable IIS state.", nameof(requiredState));
         ct.ThrowIfCancellationRequested();
         var inventory = await CheckedAsync("list site /xml", ct);
         if (inventory.Output.Contains("[... earlier process output omitted", StringComparison.Ordinal))
@@ -139,12 +148,18 @@ public sealed class IisSafety
         try { selected = IisInventoryParser.ParseSiteObservation(inventory.Output, site); }
         catch (Exception ex) when (ex is FormatException or System.Xml.XmlException)
         { throw new IOException("IIS_INVENTORY_UNVERIFIED: complete site ID, state and binding evidence required.", ex); }
+        if (expectedSiteId is long expected && selected.Id != expected)
+            throw new IOException($"IIS_SITE_ID_MISMATCH: expected={expected}; actual={selected.Id}. Site identity changed.");
         if (selected.State is not ("Started" or "Stopped"))
             throw new IOException($"IIS_PREFLIGHT_FAILED: site={selected.State}; apppool=NotChecked. Resolve IIS site state before deployment.");
+        if (requiredState is not null && selected.State != requiredState)
+            throw new IOException($"IIS_REQUIRED_STATE_MISMATCH: site={selected.State}; required={requiredState}; apppool=NotChecked.");
         await RequireExclusivePoolAsync(site, pool, ct);
         var poolState = await StateAsync("apppool", pool, ct);
         if (poolState is not ("Started" or "Stopped"))
             throw new IOException($"IIS_PREFLIGHT_FAILED: site={selected.State}; apppool={poolState}. Deployment blocked; no automatic reset.");
+        if (requiredState is not null && poolState != requiredState)
+            throw new IOException($"IIS_REQUIRED_STATE_MISMATCH: site={selected.State}; apppool={poolState}; required={requiredState}.");
         ct.ThrowIfCancellationRequested();
         _log($"[IIS][OBSERVATION] site={site}; site_id={selected.Id}; site_state={selected.State}; pool={pool}; pool_state={poolState}; bindings={selected.Bindings}; exclusive_root=verified");
         return new(selected.Id, selected.State, poolState, selected.Bindings);

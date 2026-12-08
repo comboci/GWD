@@ -309,10 +309,7 @@ public sealed partial class DeploymentService
         if(profile.DeploymentLayout!="Single Folder"||profile.UseDefaultIisWebsite)
             throw new IOException("Manual file rollback requires a dedicated Single Folder target.");
         RequireOwnedIisTarget(profile,requireMutation:true);
-        await RequireObservedSiteIdentityAsync(profile,ct);
-        var states=await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct);
-        if(states.Site!="Stopped"||states.Pool!="Stopped")throw new IOException("Manual rollback preparation requires both IIS objects stopped.");
-        await Iis().RequireExclusivePoolAsync(profile.SiteName,profile.AppPoolName,ct);
+        await ObserveOwnedIisTargetAsync(profile, ct, "Stopped");
         await RequireExclusivePhysicalTargetAsync(profile,ct);
         if(!PathsEqual(Path.GetDirectoryName(DeploymentPathSafety.Normalize(prepared))!,Path.GetDirectoryName(DeploymentPathSafety.Normalize(profile.HostingRoot))!))
             throw new IOException("Manual rollback prepared copy must be a sibling of the live target.");
@@ -343,10 +340,9 @@ public sealed partial class DeploymentService
         if (ExistsRegularFile(Path.Combine(prepared, ClassicReleaseManifest)) &&
             ReadClassicRelease(prepared, ct).DatabaseBinding != ClassicDatabaseBinding(profile))
             throw new IOException("Classic backup database selection differs from the selected profile.");
-        await RequireObservedSiteIdentityAsync(profile,ct);
         await RequireExclusivePhysicalTargetAsync(profile,ct);
-        states=await Iis().ValidateAsync(profile.SiteName,profile.AppPoolName,ct);
-        if(states.Site!="Stopped"||states.Pool!="Stopped")throw new IOException("IIS state changed during manual rollback preparation.");
+        // Never reuse the pre-preparation state after copying persistent data.
+        await ObserveOwnedIisTargetAsync(profile, ct, "Stopped");
         RequireOwnedIisTarget(profile,requireMutation:true);
     }
 

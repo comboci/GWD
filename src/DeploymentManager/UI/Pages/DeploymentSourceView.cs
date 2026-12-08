@@ -58,8 +58,8 @@ internal sealed class DeploymentSourceView : UserControl
         App = new TextBox { Text = applicationName, Width = 260 };
         _technologyMark = new Label { AutoSize = true, Text = "?", TextAlign = ContentAlignment.MiddleCenter,
             ForeColor = Color.White, BackColor = Color.DimGray, Padding = new Padding(6, 3, 6, 3), AccessibleName = "Technology icon" };
-        _technologyLogo = new PictureBox { Size = new Size(40, 32), SizeMode = PictureBoxSizeMode.Zoom, Visible = false, Margin = new Padding(4, 1, 4, 1), AccessibleName = "Technology logo" };
-        _databaseLogo = new PictureBox { Size = new Size(36, 32), SizeMode = PictureBoxSizeMode.Zoom, Visible = false, Margin = new Padding(4, 1, 4, 1), AccessibleName = "Database technology logo" };
+        _technologyLogo = new SourceTechnologyLogo("Technology logo");
+        _databaseLogo = new SourceTechnologyLogo("Database technology logo");
         _technologyName = new Label { AutoSize = true, Text = "Technology not detected", MaximumSize = new Size(460, 0),
             Margin = new Padding(5, 5, 3, 3), AccessibleName = "Detected technology" };
         Database = new TextBox { Text = databaseName, Width = 190, ReadOnly = true, TabStop = false, AccessibleName = "Database name or file" };
@@ -174,13 +174,41 @@ internal sealed class DeploymentSourceView : UserControl
                 if (stream is not null)
                 {
                     using var image = Image.FromStream(stream);
-                    box.Image = new Bitmap(image);
+                    using var bitmap = new Bitmap(image);
+                    // The embedded artwork has transparent margins, especially the square ASP.NET Core graphic.
+                    var artwork = key switch
+                    {
+                        "aspnetcore" when bitmap.Size == new Size(591, 591) => new Rectangle(114, 131, 363, 320),
+                        "sqlserver" when bitmap.Size == new Size(288, 288) => new Rectangle(1, 27, 287, 233),
+                        "sqlite" when bitmap.Size == new Size(288, 288) => new Rectangle(16, 2, 256, 284),
+                        _ => new Rectangle(Point.Empty, bitmap.Size)
+                    };
+                    box.Image = bitmap.Clone(artwork, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
                 }
             }
             box.Tag = key;
         }
         box.Visible = box.Image is not null;
         box.AccessibleName = name + " logo";
+    }
+
+    private sealed class SourceTechnologyLogo : PictureBox
+    {
+        internal SourceTechnologyLogo(string accessibleName)
+        {
+            AccessibleName = accessibleName;
+            Size = new Size(68, 48);
+            SizeMode = PictureBoxSizeMode.Zoom;
+            Margin = new Padding(4, 1, 4, 1);
+            Visible = false;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            e.Graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            base.OnPaint(e);
+        }
     }
 
     internal void SetSourceIssue(string detail)

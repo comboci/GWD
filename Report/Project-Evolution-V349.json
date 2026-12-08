@@ -11,6 +11,32 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v401Review": {
+    "release": "401.0.0",
+    "baseline": "81fd562f65c78ba396ea5a77f7d6ca6bc3f09df7",
+    "items": [
+      {
+        "id": "GWD-V401-SQLITE",
+        "title": "Detect and review SQLite first installation, existing or migrated data, and missing data in Full IIS deployment",
+        "status": "IMPLEMENTED_PENDING_VALIDATION"
+      },
+      {
+        "id": "GWD-V401-EXPLORER",
+        "title": "Select and expand databases in Object Explorer and run database commands from their context menus",
+        "status": "IMPLEMENTED_PENDING_VALIDATION"
+      },
+      {
+        "id": "GWD-V401-SQL-OPERATIONS",
+        "title": "Attach and detach database files, open their folders, and manage transaction log reuse and size separately",
+        "status": "IMPLEMENTED_PENDING_VALIDATION"
+      },
+      {
+        "id": "GWD-V401-LOGOS",
+        "title": "Improve technology logo legibility on the project source page",
+        "status": "IMPLEMENTED_PENDING_VALIDATION"
+      }
+    ]
+  },
   "priorEvolution": {
     "path": "Report/Project-Evolution-V348.json",
     "rule": "All unresolved tasks and original V346/V347 carryover retained. Task IDs remain stable.",

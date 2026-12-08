@@ -4,6 +4,7 @@ internal static partial class SqlUtilityWorkspaceTests
 {
     internal static void RunAdministration()
     {
+        CheckLogRecoveryPolicy();
         var canMutate = false;
         using var form = OpenUnshown(() => canMutate);
         var workspace = Field<TabControl>(form, "_workspace");
@@ -64,7 +65,9 @@ internal static partial class SqlUtilityWorkspaceTests
         var server = Model("SqlUtilityServer", "FixtureServer", Environment.MachineName, "16", "Express");
         var spec = Model("SqlUtilityConnectionSpec", @".\UIFIX", true, "", "", false);
         Call(form, "PublishCatalog", spec, Inventory(server, db), null);
-        Field<ComboBox>(form, "_database").SelectedItem = "ScopeA";
+        var tree = Field<TreeView>(form, "_tree");
+        _ = tree.Handle;
+        tree.SelectedNode = (TreeNode)Call(form, "FindDatabaseNode", "ScopeA")!;
         workspace.SelectedTab = Field<TabPage>(form, "_securityPage");
         _ = logins.Handle;
         _ = users.Handle;
@@ -91,6 +94,28 @@ internal static partial class SqlUtilityWorkspaceTests
         Check(refresh.Enabled && securityCommands.All(name => !Item(name).Enabled),
             "Stale security inventory allowed a change or prevented a read-only refresh.");
         Console.WriteLine("PASS — SQL instances, service and security command placement, navigation and eligibility.");
+    }
+
+    private static void CheckLogRecoveryPolicy()
+    {
+        var engine = Product.GetType("GenericWeb.DeploymentManager.Services.SqlUtilityEngine", true)!;
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var policy = engine.GetMethod("RequiresLogBackup", flags)!;
+        var action = engine.GetNestedType("LogOperation", System.Reflection.BindingFlags.NonPublic)!;
+        bool RequiresBackup(string operation, string model) =>
+            (bool)policy.Invoke(null, [Enum.Parse(action, operation), model])!;
+        foreach (var model in new[] { "FULL", "BULK_LOGGED" })
+        {
+            Check(RequiresBackup("Clear", model) && RequiresBackup("Backup", model), "Log recovery chain lost its required backup.");
+            Check(!RequiresBackup("Shrink", model), "Shrinking a log should only resize its selected file.");
+        }
+        Check(!RequiresBackup("Clear", "SIMPLE") && !RequiresBackup("Shrink", "SIMPLE"), "Unexpected log backup in SIMPLE recovery.");
+        foreach (var (operation, model) in new[] { ("Backup", "SIMPLE"), ("Clear", "UNKNOWN") })
+        {
+            try { RequiresBackup(operation, model); }
+            catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is IOException) { continue; }
+            throw new InvalidOperationException("Unsupported log operation was accepted: " + operation + " / " + model);
+        }
     }
 
     private static Array Singleton(object value)

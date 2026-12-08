@@ -1,6 +1,6 @@
 {
-  "version": "400.0.0",
+  "version": "401.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V400 Runtime Review: source identity, SQLite detection, project connection defaults, advisory SQL health, utility layout and technology logos. Code-only; Windows build/runtime by owner."
+  "commitNote": "V401 SQLite deployment choices, SQL Object Explorer and file and log management, and legible technology logos."
 }

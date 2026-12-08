@@ -79,31 +79,55 @@ internal static class SqliteStartupInitialization
             throw new IOException("The application did not retain the required SQLite initialization claim.");
     }
 
-    // Require the declared database to be the exact child of the selected
-    // persistent-data root, including on updates. Missing databases may only
-    // be initialized in an unused directory tree, not beside existing assets.
+    internal static string ExpectedFile(DeploymentProfile profile, string relative) =>
+        DeploymentPathSafety.RelativeFile(DeploymentPathSafety.RequireExclusiveLocalTarget(ProjectStorage.Data(profile)), relative);
+
+    // A migrated database may live under a different persistent root. Accept it
+    // only if the entire declared relative path matches, including its filename.
+    internal static string RootForExistingFile(string file, string relative)
+    {
+        var full = DeploymentPathSafety.Normalize(file);
+        var root = full;
+        foreach (var part in relative.Split('/'))
+            root = Path.GetDirectoryName(root) ?? throw new IOException("The selected file does not match " + relative);
+        root = DeploymentPathSafety.RequireExclusiveLocalTarget(root);
+        if (!string.Equals(full, DeploymentPathSafety.RelativeFile(root, relative), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Place the migrated database at its declared path under the persistent data folder: " + relative);
+        return root;
+    }
+
+    // Inspection is read-only and permits missing directories in an otherwise
+    // unused tree. Only Authorize may create them for a verified fresh target.
     internal static void ValidatePlacement(DeploymentProfile profile, string file, string relative)
     {
         var root = DeploymentPathSafety.RequireExclusiveLocalTarget(ProjectStorage.Data(profile));
         var expected = DeploymentPathSafety.RelativeFile(root, relative);
         if (!string.Equals(expected, DeploymentPathSafety.Normalize(file), StringComparison.OrdinalIgnoreCase))
             throw new IOException("SQLite path must match the declared file under Project Settings / Persistent data: " + expected);
-        if (File.Exists(file)) return;
+        if (SourceMetadata.OptionalFile(file)) return;
         var parent = Path.GetDirectoryName(expected)!;
-        if (!Directory.Exists(root) || !Directory.Exists(parent))
-            throw new IOException("Create the dedicated empty persistent-data and database directories first.");
         var current = root;
-        while (!string.Equals(current, parent, StringComparison.OrdinalIgnoreCase))
+        while (true)
         {
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(current); }
+            catch (FileNotFoundException) { return; }
+            catch (DirectoryNotFoundException) { return; }
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                throw new IOException("Expected a plain directory at " + current);
+            if (string.Equals(current, parent, StringComparison.OrdinalIgnoreCase))
+            {
+                if (Directory.EnumerateFileSystemEntries(parent).Any())
+                    throw new IOException("Database missing beside existing data or initialization records. Restore or select the previous database.");
+                return;
+            }
             var part = Path.GetRelativePath(current, parent).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
             var next = DeploymentPathSafety.Normalize(Path.Combine(current, part));
             if (Directory.EnumerateFileSystemEntries(current).Any(item =>
                 !string.Equals(DeploymentPathSafety.Normalize(item), next, StringComparison.OrdinalIgnoreCase)))
-                throw new IOException("SQLite first initialization requires an unused dedicated persistent-data root.");
+                throw new IOException("Database missing in a previously used persistent data root. Restore or select the previous database.");
             current = next;
         }
-        if (Directory.EnumerateFileSystemEntries(parent).Any())
-            throw new IOException("SQLite first initialization requires an empty database directory; existing data or authorization is retained.");
     }
 
     // The caller must prove a newly created exclusive IIS site/pool in the
@@ -114,7 +138,9 @@ internal static class SqliteStartupInitialization
         if (!freshTarget || profile.DatabaseCreationPolicy != "Application initializes")
             throw new IOException("Missing SQLite database: one-time initialization requires explicit consent and a newly created IIS target. Use the application's reviewed initializer for recovery; no database was created.");
         ValidatePlacement(profile, file, relative);
-        if (File.Exists(file)) throw new IOException("SQLite database appeared before authorization; no initialization marker was written.");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        ValidatePlacement(profile, file, relative);
+        if (SourceMetadata.OptionalFile(file)) throw new IOException("SQLite database appeared before authorization; no initialization marker was written.");
         var marker = DeploymentPathSafety.Normalize(file + MarkerSuffix);
         using var stream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         stream.Write(Encoding.UTF8.GetBytes(MarkerContents));

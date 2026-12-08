@@ -99,7 +99,7 @@ public sealed partial class DeploymentService
         var file=DatabaseContract.RequireLocalFile(profile);
         RecoveryPointContract.RequireNoFileDatabaseSidecars(file,profile.DatabaseProvider);
         try{_=File.GetAttributes(file);}
-        catch(FileNotFoundException)
+        catch(IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             if(profile.DatabaseProvider!="SQLite"||profile.DatabaseCreationPolicy!="Application initializes")throw;
             return new("Absent","SQLite","","","","","");
@@ -242,7 +242,7 @@ public sealed partial class DeploymentService
                     throw new IOException("Recovery database path is not a regular file.");
                 exists=true;
             }
-            catch(FileNotFoundException){exists=false;}
+            catch(IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException){exists=false;}
             if(exists!=(manifest.Database.State=="File"))
                 throw new IOException("File database appeared or disappeared after the recovery point; no new database is adopted.");
             if(manifest.Database.State=="File")

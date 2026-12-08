@@ -2463,6 +2463,7 @@ public sealed partial class WizardForm : Form
         if(!StandardModeAllowed||!TechnologyDatabaseAllowed)throw new InvalidOperationException("Selected technology, build mode or database settings are incompatible. Classic SQL requires existing local Windows Authentication.");
         if (!_autoDeployRunning) _sqlResetAttempted = false;
         _profile.SqlFullDeployConnectionString = null;
+        RequireCurrentSqliteInstallConsent(_profile);
         var isFastLocalTest = string.Equals(_profile.BuildMode, "Fast Local Test", StringComparison.OrdinalIgnoreCase);
         var reuseIisTarget = ReuseSavedIisTarget;
         var requireExistingIisTarget = RequiresExistingIisTarget;

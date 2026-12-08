@@ -62,7 +62,6 @@ internal static partial class SqlUtilityWorkspaceTests
         canMutate = true;
         var grid = Field<DataGridView>(form, "_databases");
         var tree = Field<TreeView>(form, "_tree");
-        var combo = Field<ComboBox>(form, "_database");
         var editor = Field<RichTextBox>(form, "_editor");
         // Native selection events need handles. Showing the form would start real discovery.
         _ = form.Handle;
@@ -75,25 +74,29 @@ internal static partial class SqlUtilityWorkspaceTests
         var locked = Database("Unavailable", 7, accessible: false);
         var spec = Model("SqlUtilityConnectionSpec", "FixtureServer", true, "", "", false);
         var server = Model("SqlUtilityServer", "FixtureServer", "FixtureMachine", "16", "Fixture");
-        var catalog = Inventory(server, a, b, locked);
+        var master = Database("master", 1);
+        var catalog = Inventory(server, a, b, locked, master);
         void Publish(object inventory, object? previous) => Call(form, "PublishCatalog", spec, inventory, previous);
 
         Publish(catalog, null);
-        Check(Target(form) is null && combo.SelectedIndex == -1 && grid.SelectedRows.Count == 0,
+        Check(Target(form) is null && grid.SelectedRows.Count == 0,
             "A newly populated catalog chose an implicit target.");
         grid.CurrentCell = grid.Rows[0].Cells[0];
         RaiseGridKeyUp(grid, Keys.Tab);
         Check(Target(form) is null, "Receiving focus and a Tab key release implicitly chose the first row.");
 
-        combo.SelectedItem = "Catalog_A";
+        var system = tree.Nodes[0].Nodes[0].Nodes.Cast<TreeNode>().Single(n => n.Text == "System Databases");
+        Check(!system.IsExpanded && Equals(system.Nodes[0].Tag, master),
+            "System databases are not grouped in their own collapsed branch.");
+        tree.SelectedNode = (TreeNode)Call(form, "FindDatabaseNode", "Catalog_A")!;
         Check(ReferenceEquals(Target(form), a) && GridName(grid) == "Catalog_A" && Equals(tree.SelectedNode?.Tag, a),
-            "The selected combo target, highlighted row and tree disagree.");
+            "The selected tree target and highlighted row disagree.");
 
         var rowB = grid.Rows.Cast<DataGridViewRow>().Single(r => ReferenceEquals(r.Tag, b));
         PreviewGridKey(grid, Keys.Down);
         grid.CurrentCell = rowB.Cells[0];
         RaiseGridKeyUp(grid, Keys.Down);
-        Check(ReferenceEquals(Target(form), b) && Equals(combo.SelectedItem, "Catalog_B") && Equals(tree.SelectedNode?.Tag, b),
+        Check(ReferenceEquals(Target(form), b) && Equals(tree.SelectedNode?.Tag, b),
             "Moving the grid's current row by keyboard did not move the operation target.");
 
         grid.Sort(grid.Columns[0], ListSortDirection.Descending);
@@ -105,11 +108,24 @@ internal static partial class SqlUtilityWorkspaceTests
         Check(ReferenceEquals(Target(form), a) && GridName(grid) == "Catalog_A",
             "The tree selection did not update the grid and operation target.");
 
+        var databaseMenu = Field<ContextMenuStrip>(form, "_databaseMenu");
+        Check(nodeA.ContextMenuStrip == databaseMenu && grid.ContextMenuStrip == databaseMenu &&
+            tree.Nodes[0].ContextMenuStrip == tree.Nodes[0].Nodes[0].ContextMenuStrip &&
+            tree.Nodes[0].ContextMenuStrip != databaseMenu, "Menus must match their target scope.");
+        var logMenu = databaseMenu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "Transaction Log");
+        foreach (var name in new[] { "Clear Log...", "Shrink Log...", "Log Backup..." })
+            Check(logMenu.DropDownItems.Cast<ToolStripItem>().Any(item => item.Text == name), "Missing log command " + name);
+        editor.Clear();
+        databaseMenu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "New Query").PerformClick();
+        Check(ReferenceEquals(Target(form), a) &&
+            Field<TabControl>(form, "_workspace").SelectedTab == Field<TabPage>(form, "_queryPage"),
+            "New Query opened outside the selected database editor.");
+
         var unavailable = grid.Rows.Cast<DataGridViewRow>().Single(r => ReferenceEquals(r.Tag, locked));
         PreviewGridKey(grid, Keys.End);
         grid.CurrentCell = unavailable.Cells[0];
         RaiseGridKeyUp(grid, Keys.End);
-        Check(Target(form) is null && combo.SelectedIndex == -1 && !Field<Button>(form, "_run").Enabled,
+        Check(Target(form) is null && !Field<Button>(form, "_run").Enabled,
             "An inaccessible row retained the previous execution target.");
 
         Publish(catalog, b);
@@ -138,7 +154,7 @@ internal static partial class SqlUtilityWorkspaceTests
         editor.Select(0, 0);
         Check(run.Text == "Run entire script" && run.AccessibleName == run.Text, "Removing the selection did not relabel execution.");
 
-        VerifyQueryHistory(form, combo);
+        VerifyQueryHistory(form, tree);
         Console.WriteLine("PASS — SQL utility target, query output provenance and prepared selection (in-memory catalogs, no SQL connection).");
     }
 
@@ -197,7 +213,7 @@ internal static partial class SqlUtilityWorkspaceTests
         Check(Field<object?>(form, "_session") is null && editor.Text == originalScript, "Explicit retargeting reused earlier verification.");
     }
 
-    private static void VerifyQueryHistory(Form form, ComboBox combo)
+    private static void VerifyQueryHistory(Form form, TreeView tree)
     {
         var origin = Field<Label>(form, "_resultContext");
         var tabs = Field<TabControl>(form, "_results");
@@ -213,8 +229,8 @@ internal static partial class SqlUtilityWorkspaceTests
         Show("Catalog_A", started, true, true, false, [rows]);
         var first = origin.Text;
         Check(HasContext(first, "Catalog_A", started, "Selection", "Completed"), "Completed query output lacks its execution identity.");
-        combo.SelectedItem = "Catalog_B";
-        Check(origin.Text == first && Equals(combo.SelectedItem, "Catalog_B") &&
+        tree.SelectedNode = (TreeNode)Call(form, "FindDatabaseNode", "Catalog_B")!;
+        Check(origin.Text == first &&
             tabs.TabPages.Count == 2 && ReferenceEquals(tabs.TabPages[1].Controls.OfType<DataGridView>().Single().DataSource, rows),
             "Changing targets discarded the old results or relabeled them as the current database.");
         Call(form, "InvalidateConnection");

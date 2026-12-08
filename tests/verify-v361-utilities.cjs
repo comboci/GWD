@@ -134,7 +134,7 @@ assert(wizardMain.includes('OpenIisUtility(serverMaintenance: true)') &&
     owner.includes('if (serverMaintenance) existing.ShowServerMaintenance()') &&
     owner.includes('if (serverMaintenance) window.ShowServerMaintenance()'));
 assert(sql.includes('InventoryVerifiedAsync(spec, server, token)')&&sql.includes('x.Id == previous.Id && x.Created == previous.Created')&&engine.includes('InventoryVerifiedAsync'));
-assert(sql.includes('_database.SelectedItem = selected is { Accessible: true } ? selected.Name : null'));
+assert(sql.includes('_catalogSelection = selected;') && sql.includes('_tree.SelectedNode = treeSelection') && sql.includes('row.Selected = true'));
 assert(sql.includes('await InspectAsync(node, showPhysicalFiles: false)')&&sql.includes('if (showPhysicalFiles)'));
 assert(log.includes('_view.VirtualMode = true')&&log.includes('Toggle bookmark')&&log.includes('Next bookmark')&&log.includes('CellFormatting')&&logPreview.includes('MaximumLines = 6000'));
 assert(log.includes('_generation++; _readRequested = _manualRequested = false;')&&log.includes('generation != _generation')&&logPreview.includes('_skipInitialFragment'));

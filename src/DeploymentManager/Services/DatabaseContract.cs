@@ -480,10 +480,13 @@ public static class DatabaseContract
         if(p.DatabaseMode==None&&(!string.IsNullOrWhiteSpace(p.DatabaseName)||!string.IsNullOrWhiteSpace(p.SqlInstance)||!string.IsNullOrWhiteSpace(p.DatabaseFilePath)))
             throw new InvalidOperationException("No Database is selected but database settings remain; clear them explicitly.");
     }
-    public static string ValidateExternalDatabaseDirectory(DeploymentProfile p,string directory)
+    public static string ValidateExternalDatabaseDirectory(DeploymentProfile p,string directory) =>
+        ValidateDatabaseDirectory(p, directory, requireExisting: true);
+
+    private static string ValidateDatabaseDirectory(DeploymentProfile p, string directory, bool requireExisting)
     {
         var full=DeploymentPathSafety.RequireExclusiveLocalTarget(directory);
-        if(!Directory.Exists(full))throw new IOException("Choose an existing dedicated database directory. Grant the appropriate SQL service or application identity access; GWD will not grant broad permissions.");
+        if(requireExisting && !Directory.Exists(full))throw new IOException("Choose an existing dedicated database directory. Grant the appropriate SQL service or application identity access; GWD will not grant broad permissions.");
         foreach(var other in new[]{p.SourceFolder,p.ReadyPublishFolder,p.WorkspaceRoot,p.DeploymentRepositoryFolder,p.HostingRoot,p.BackupRoot,p.ApplicationBackupRoot,p.RecoveryBackupRoot,p.DatabaseBackupRoot}.Where(x=>!string.IsNullOrWhiteSpace(x)))
             DeploymentPathSafety.RequireSeparate(full,other);
         return full;
@@ -494,7 +497,14 @@ public static class DatabaseContract
         if(p.DatabaseMode!=Local)throw new InvalidOperationException("Local database mode required.");
         if(!Path.IsPathFullyQualified(p.DatabaseFilePath))throw new IOException("Choose an absolute local database file location.");
         var file=DeploymentPathSafety.Normalize(p.DatabaseFilePath);
-        ValidateExternalDatabaseDirectory(p,Path.GetDirectoryName(file)!);
+        var directory = Path.GetDirectoryName(file)!;
+        if (!Directory.Exists(directory) && p.DatabaseProvider == "SQLite" && p.DatabaseCreationPolicy == "Application initializes" &&
+            SqliteStartupInitialization.ReadRelativeFile(SqliteStartupInitialization.SourceFolder(p), p) is string relative)
+        {
+            ValidateDatabaseDirectory(p, directory, requireExisting: false);
+            SqliteStartupInitialization.ValidatePlacement(p, file, relative);
+        }
+        else ValidateExternalDatabaseDirectory(p, directory);
         if(!FileExtensionMatches(file,p.DatabaseProvider)||Directory.Exists(file))throw new IOException("Database extension or file path is incompatible with its provider.");
         return file;
     }
@@ -510,14 +520,14 @@ public static class DatabaseContract
         var file=ValidateLocalFileSelection(p);
         FileAttributes attributes;
         try{attributes=File.GetAttributes(file);}
-        catch(FileNotFoundException)
+        catch(IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             if(p.DatabaseProvider=="SQLite")
                 foreach(var suffix in new[]{"-wal","-shm","-journal"})
                 {
                     var sidecar=DeploymentPathSafety.Normalize(file+suffix);
                     try{_=File.GetAttributes(sidecar);}
-                    catch(FileNotFoundException){continue;}
+                    catch(IOException missing) when(missing is FileNotFoundException or DirectoryNotFoundException){continue;}
                     throw new IOException("SQLite main database is missing but a sidecar remains. Recovery is required; no new database authorized.");
                 }
             if(!allowFirstInitialization||p.DatabaseProvider!="SQLite"||p.DatabaseCreationPolicy!="Application initializes")

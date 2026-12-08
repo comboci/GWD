@@ -78,7 +78,7 @@ internal static class GenericPublishContractTests
         var sqliteSource=Path.Combine(root,"sqlite-startup-contract");
         var sqliteData=Path.Combine(root,"sqlite-startup-data");
         var sqliteFile=Path.Combine(sqliteData,"database","Sample.db");
-        Directory.CreateDirectory(Path.GetDirectoryName(sqliteFile)!);
+
         Write(sqliteSource,"deployment.manifest.json","{\"schemaVersion\":1,\"version\":\"1.0.0\",\"database\":{\"provider\":\"SQLite\",\"connectionStringName\":\"Sample\",\"initialization\":{\"mode\":\"GwdStartupOnceV1\",\"relativeFile\":\"database/Sample.db\"}}}");
         var sqliteProfile=new DeploymentProfile{SourceFolder=sqliteSource,DatabaseMode=DatabaseContract.Local,DatabaseProvider="SQLite",
             ConnectionStringName="Sample",DatabaseFilePath=sqliteFile,PersistentDataRoot=sqliteData,DatabaseCreationPolicy="Application initializes"};
@@ -94,13 +94,21 @@ internal static class GenericPublishContractTests
             catch(TargetInvocationException ex) when(ex.InnerException is IOException){refused=true;}
             Check(refused,detail);
         }
+        var preview=initType.GetMethod("ValidatePlacement",BindingFlags.Static|BindingFlags.NonPublic)!;
+        preview.Invoke(null,[sqliteProfile,sqliteFile,relative]);
+        Check(!Directory.Exists(sqliteData),"A first-install preview leaves the data folder untouched");
         RejectAuthorization(false,"Missing database on existing or retried target cannot receive initialization authorization");
         sqliteProfile.DatabaseCreationPolicy="";
         RejectAuthorization(true,"One-time SQLite creation requires operator consent");
         sqliteProfile.DatabaseCreationPolicy="Application initializes";
+        Check(!Directory.Exists(sqliteData),"Declining first-install consent leaves missing folders untouched");
+        Directory.CreateDirectory(sqliteData);
         File.WriteAllText(Path.Combine(sqliteData,"old-asset.txt"),"retain");
         RejectAuthorization(true,"Existing persistent data blocks fresh SQLite authorization");
         File.Delete(Path.Combine(sqliteData,"old-asset.txt"));
+        Directory.Delete(sqliteData);
+        var rootForExisting=initType.GetMethod("RootForExistingFile",BindingFlags.Static|BindingFlags.NonPublic)!;
+        Check(Equals(rootForExisting.Invoke(null,[sqliteFile,relative]),sqliteData),"Migration derives the persistent root from the entire declared relative path");
         authorize.Invoke(null,[sqliteProfile,sqliteFile,relative,true]);
         Check(File.ReadAllText(sqliteFile+".gwd-initialize")=="GWD-SQLITE-INITIALIZE-V1\n"&&!File.Exists(sqliteFile),
             "Fresh consent writes a marker only; no database or schema is fabricated");

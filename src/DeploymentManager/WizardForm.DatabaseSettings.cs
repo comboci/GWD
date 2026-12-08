@@ -236,6 +236,25 @@ public sealed partial class WizardForm
         _pageDescription.Text = "Verify the configured connection and persistent database location. Existing files are never replaced by this stage.";
         var owner = _profile;
         var body = VerticalPanel();
+        if (!ClassicWorkflow && !IsRemoteTarget && owner.DatabaseProvider == "SQLite")
+        {
+            try
+            {
+                var source = SqliteStartupInitialization.SourceFolder(owner);
+                if (SqliteStartupInitialization.ReadRelativeFile(source, owner) is string relative)
+                {
+                    BuildDeclaredSqlitePage(owner, body, relative, SqliteStartupInitialization.ReadHealthPath(source, owner));
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                AddDatabaseTypeSelector(body);
+                body.Controls.Add(new Label { AutoSize = true, Text = SecretRedactor.Redact(ex.Message), ForeColor = Color.Firebrick });
+                _content.Controls.Add(body);
+                return;
+            }
+        }
         var provider = new Label { Text = "Detected provider: " + owner.DatabaseProvider, AutoSize = true };
         var key = new TextBox { Text = owner.ConnectionStringName, Width = 420 };
         var file = new TextBox { Text = owner.DatabaseFilePath, Width = 620 };
@@ -471,6 +490,7 @@ public sealed partial class WizardForm
         var fingerprint=_sql.Connections.Fingerprint(owner);
         try
         {
+            RequireCurrentSqliteInstallConsent(owner);
             var placement=ClassicWorkflow
                 ?await _deployment.RequireClassicDatabaseAsync(snapshot,ct)
                 :await DatabaseLifecycle.RequirePlacementAsync(snapshot,_sql,ct);

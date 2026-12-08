@@ -129,6 +129,24 @@ OR EXISTS(SELECT 1 FROM sys.dm_tran_locks l WHERE l.request_session_id=s.session
         return target;
     }
 
+    internal static async Task<LifecycleReceipt> RenameDatabaseAsync(SqlUtilityConnectionSpec spec, SqlUtilityServer server,
+        LifecycleTarget approved, string newName, CancellationToken ct)
+    {
+        ValidateNewDatabaseName(newName);
+        await using var connection = await OpenLocalAdminAsync(spec, server, ct);
+        await RequireTargetAsync(connection, approved, "MULTI_USER", ct);
+        if (await CatalogAsync(connection, newName, ct) is not null)
+            throw new IOException("The requested database name is already in use.");
+        await ExecuteLifecycleCommandAsync(connection, IdentityGuard(approved, "MULTI_USER") +
+            "ALTER DATABASE " + QuoteIdentifier(approved.Selected.Name) + " MODIFY NAME = " + QuoteIdentifier(newName) + ";", ct);
+        var after = await CatalogAsync(connection, newName, ct);
+        // SQL Server updates create_date when the name changes. The database ID and GUIDs persist.
+        if (after is null || after.Id != approved.Stamp.Id || after.Guid != approved.Stamp.Guid ||
+            after.FamilyGuid != approved.Stamp.FamilyGuid || after.State != "ONLINE")
+            throw new IOException("Rename was issued; the database identity under the new name could not be verified.");
+        return new("Renamed " + approved.Selected.Name + " to " + newName + ".");
+    }
+
     private static async Task RequireUnregisteredPathsAsync(SqlConnection connection, IEnumerable<string> paths, CancellationToken ct, int? exceptDatabaseId = null)
     {
         var requested = paths.ToArray();

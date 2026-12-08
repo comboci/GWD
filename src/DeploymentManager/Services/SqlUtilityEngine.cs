@@ -120,13 +120,34 @@ ORDER BY d.name;
         return new(identity, databases.ToArray());
     }
 
+    private const string DatabaseFilesSql =
+        "SELECT name,type_desc,physical_name,CONVERT(bigint,size) FROM sys.database_files ORDER BY file_id;";
+
+    private static async Task<SqlUtilityFile[]> ReadFilesAsync(SqlDataReader reader, CancellationToken ct)
+    {
+        var files = new List<SqlUtilityFile>();
+        while (await reader.ReadAsync(ct))
+            files.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetInt64(3) / 128d));
+        return files.ToArray();
+    }
+
+    internal static async Task<SqlUtilityFile[]> DatabaseFilesAsync(SqlUtilityConnectionSpec spec, SqlUtilityServer server,
+        string database, CancellationToken ct)
+    {
+        await using var connection = await OpenVerifiedAsync(spec, server, database, ct);
+        await using var command = connection.CreateCommand();
+        command.CommandTimeout = 20;
+        command.CommandText = DatabaseFilesSql;
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await ReadFilesAsync(reader, ct);
+    }
+
     internal static async Task<SqlUtilityDetails> DetailsAsync(SqlUtilityConnectionSpec spec, SqlUtilityServer server, string database, CancellationToken ct)
     {
         await using var connection = await OpenVerifiedAsync(spec, server, database, ct);
         await using var cmd = connection.CreateCommand();
         cmd.CommandTimeout = 20;
-        cmd.CommandText = """
-SELECT name,type_desc,physical_name,CONVERT(bigint,size) FROM sys.database_files ORDER BY file_id;
+        cmd.CommandText = DatabaseFilesSql + "\n" + """
 SELECT TOP (5001) o.object_id,s.name,o.name,
  CASE WHEN o.type='U' THEN 'Tables' WHEN o.type='V' THEN 'Views'
       WHEN o.type IN ('P','PC') THEN 'Stored procedures'
@@ -137,18 +158,16 @@ ORDER BY s.name,o.name;
 SELECT TOP (2001) name,type_desc FROM sys.database_principals
 WHERE principal_id>4 AND type IN ('S','U','G','R','E','X','A','C','K') ORDER BY name;
 """;
-        var files = new List<SqlUtilityFile>();
         var objects = new List<SqlUtilityObject>();
         var users = new List<string>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-            files.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetInt64(3) / 128d));
+        var files = await ReadFilesAsync(reader, ct);
         if (await reader.NextResultAsync(ct))
             while (await reader.ReadAsync(ct))
                 objects.Add(new(reader.GetInt32(0), reader.GetString(1), reader.GetString(2), reader.GetString(3)));
         if (await reader.NextResultAsync(ct))
             while (await reader.ReadAsync(ct)) users.Add(reader.GetString(0) + " — " + reader.GetString(1));
-        return new(files.ToArray(), objects.Take(5000).ToArray(), users.Take(2000).ToArray(), objects.Count > 5000 || users.Count > 2000);
+        return new(files, objects.Take(5000).ToArray(), users.Take(2000).ToArray(), objects.Count > 5000 || users.Count > 2000);
     }
 
     internal static string QuoteIdentifier(string value) => "[" + value.Replace("]", "]]", StringComparison.Ordinal) + "]";

@@ -243,6 +243,15 @@ public sealed partial class WizardForm
                 staged.DeploymentRepositoryFolder = repo.Text.Trim();
                 staged.WorkspaceRoot = work.Text.Trim();
                 staged.InstallerCacheFolder = Path.Combine(staged.DeploymentRepositoryFolder, "Installers");
+                if (staged.DatabaseProvider == "SQLite" &&
+                    !string.Equals(ProjectStorage.Data(staged), ProjectStorage.Data(_profile), StringComparison.OrdinalIgnoreCase) &&
+                    SqliteStartupInitialization.ReadRelativeFile(SqliteStartupInitialization.SourceFolder(staged), staged) is string relative)
+                {
+                    var previous = SqliteStartupInitialization.ExpectedFile(_profile, relative);
+                    if (string.IsNullOrWhiteSpace(staged.DatabaseFilePath) || string.Equals(previous, staged.DatabaseFilePath, StringComparison.OrdinalIgnoreCase))
+                        staged.DatabaseFilePath = SqliteStartupInitialization.ExpectedFile(staged, relative);
+                    staged.DatabaseCreationPolicy = "";
+                }
                 ProjectStorage.Validate(staged);
             }
             catch (Exception ex)

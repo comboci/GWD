@@ -1,6 +1,6 @@
 {
-  "version": "405.0.0",
+  "version": "406.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V405 GWD-PERF-01: reuse exact enabled IIS features within the owned initial-install attempt, with fresh final DISM verification."
+  "commitNote": "V406 Preserve each project's saved HTTP binding; display current, saved and live IIS context; confirm verified binding-only profile synchronization. Retains V405 GWD-PERF-01."
 }

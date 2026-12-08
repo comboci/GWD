@@ -28,7 +28,7 @@ public sealed partial class WizardForm
         if (!IsRemoteTarget && _profile.IisSiteSelection == "New" &&
             (_profile.UseDefaultIisWebsite || IisHostingPathPolicy.IsSharedContainer(_profile.HostingRoot)))
             SelectNewDedicatedIisTarget();
-        if (!IsRemoteTarget && !_profile.UseDefaultIisWebsite && (!_loadedProjectProfile || _profile.IisSiteSelection == "New") &&
+        if (!IsRemoteTarget && !_profile.UseDefaultIisWebsite && _selectedProjectPath is null &&
             _profile.IisSiteSelection != "Existing" && _liveIisInventory?.Current.Observation is { Fresh: true } first &&
             !first.Sites.Any(s => s.Name.Equals(_profile.SiteName, StringComparison.OrdinalIgnoreCase)) &&
             first.SuggestPort(_profile.HttpPort) is int suggested)
@@ -47,7 +47,7 @@ public sealed partial class WizardForm
         var manualTarget = _loadedProjectProfile ? "Enter existing site name" : "Enter site name / create if missing";
         const string newTarget = "Create a new dedicated site (application folder)";
         const string existingTarget = "Existing site in profile";
-        view.TargetIp.Text = _profile.IisBindingIp;
+        view.TargetIp.Text = IisProfileBinding.From(_profile).Ip;
         view.Authentication.SelectedItem = _profile.IisAuthenticationMode;
         view.SiteChoices.Items.Add(manualTarget);
         view.SiteChoices.Items.Add(newTarget);
@@ -57,6 +57,7 @@ public sealed partial class WizardForm
         view.ApplySettings.Visible = false;
         view.UseObservedTarget.Visible = !IsRemoteTarget;
         view.UseObservedTarget.Enabled = false;
+        view.SaveObservedBinding.Visible = !IsRemoteTarget && _selectedProjectPath is not null;
         var install = view.Install;
         var refresh = view.RefreshButton;
         var advanced = view.Advanced;
@@ -121,6 +122,89 @@ public sealed partial class WizardForm
         bool applyingSiteChoice = false;
         bool targetEdited = false;
         bool initialInventoryPending = !IisUtilityOpen;
+        IisLiveInventory.Observation? bindingObservation = null;
+
+        void RenderBindingContext()
+        {
+            if (view.IsDisposed || view.Disposing) return;
+            var current = IisProfileBinding.From(_profile);
+            var saved = _savedIisBinding;
+            var latest = _liveIisInventory?.Current.Observation;
+            if (latest is { Fresh: true }) bindingObservation = latest;
+            else if (bindingObservation is not { Fresh: true } || _liveIisInventory is not null) bindingObservation = null;
+            var lines = new List<string>
+            {
+                "Saved in JSON: " + (saved is null ? "(not saved)" : saved.Site + " / " + saved.Endpoint),
+                "Selected: " + current.Site + " / " + current.Endpoint
+            };
+            var warning = false;
+            if (IsRemoteTarget) lines.Add("Live IIS: remote inventory is not available here.");
+            else if (bindingObservation is not { Fresh: true } observed)
+                lines.Add("Live IIS: waiting for verified local inventory.");
+            else
+            {
+                var sites = observed.Sites.Where(s => IisProfileBinding.Equal(s.Name, current.Site)).ToArray();
+                if (sites.Length != 1)
+                {
+                    lines.Add(sites.Length == 0 ? "Live IIS: the selected website was not found." : "Live IIS: ambiguous website identity.");
+                    warning = saved is not null && saved.SiteSelection != "New";
+                }
+                else
+                {
+                    try
+                    {
+                        var endpoints = IisProfileBinding.HttpBindings(sites[0]);
+                        var description = endpoints.Length == 0 ? "(no HTTP bindings)" :
+                            string.Join(" | ", endpoints.Take(4).Select(IisProfileBinding.DescribeEndpoint)) +
+                            (endpoints.Length > 4 ? $" | +{endpoints.Length - 4} more" : "");
+                        lines.Add("Live IIS: " + description);
+                        var identityMatches = current.MatchesSite(sites[0]);
+                        if (!identityMatches)
+                        {
+                            lines.Add("Website name matches, but pool or physical path differs. Review identity before adoption.");
+                            warning = true;
+                        }
+                        else if (saved is not null && saved.SameTarget(current) && !endpoints.Any(saved.MatchesEndpoint))
+                        {
+                            lines.Add("Saved binding differs from IIS. Save the verified live binding explicitly; the JSON is not rewritten automatically.");
+                            warning = true;
+                        }
+                        else if (!endpoints.Any(current.MatchesEndpoint))
+                        {
+                            lines.Add("Selected binding is not currently present in IIS.");
+                            warning = true;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        lines.Add("Live binding inventory unavailable: " + SecretRedactor.Redact(ex.Message));
+                        warning = true;
+                    }
+                }
+            }
+            var detail = string.Join("\r\n", lines);
+            if (view.BindingContext.Text != detail) view.BindingContext.Text = detail;
+            view.BindingContext.ForeColor = warning ? GwdUi.Warning : GwdUi.Ink;
+            try
+            {
+                view.SaveObservedBinding.Enabled = CanNavigateInteractively() &&
+                    inventoryRequest is null && ObservedBindingForSave(bindingObservation) is not null;
+            }
+            catch (Exception) { view.SaveObservedBinding.Enabled = false; }
+        }
+
+        view.SaveObservedBinding.Click += async (_, _) =>
+        {
+            if (!CanNavigateInteractively() || inventoryRequest is not null) return;
+            RenderBindingContext();
+            var candidate = ObservedBindingForSave(bindingObservation);
+            if (candidate is null) return;
+            var identities = bindingObservation?.Configuration.Inventory.Sites.Where(s =>
+                IisProfileBinding.Equal(s.Name, candidate.Site)).ToArray();
+            if (identities is not { Length: 1 }) return;
+            await SaveObservedIisBindingAsync(candidate, identities[0].Id);
+            if (!view.IsDisposed) RenderBindingContext();
+        };
         view.EnableClassicFeatures.Visible=view.PrepareClassicTarget.Visible=ClassicWorkflow;
         view.EnableClassicFeatures.Enabled=view.PrepareClassicTarget.Enabled=ClassicWorkflow&&!IsRemoteTarget;
         view.EnableClassicFeatures.Click+=async(_,_)=>await BusyAsync(view.EnableClassicFeatures,async()=>
@@ -230,6 +314,8 @@ public sealed partial class WizardForm
                     : await Task.Run(() => new IisPortSafety(_runner).InspectAsync(profile, request.Token, allowCachedReservations: !refresh), request.Token);
                 if (!Current()) return;
                 portObservation = live;
+                if (live is { Fresh: true }) bindingObservation = live;
+                RenderBindingContext();
                 portEvidence = evidence;
                 RenderPort();
             }
@@ -253,6 +339,7 @@ public sealed partial class WizardForm
         portTimer.Tick += (_, _) =>
         {
             blink = !blink;
+            RenderBindingContext();
             if (_liveIisInventory is not null && !IsRemoteTarget && portRequest is null && portKey == CurrentPortKey())
             {
                 var latest = _liveIisInventory.Current.Observation;
@@ -300,7 +387,8 @@ public sealed partial class WizardForm
             var port = choice.Binding.Port > 0 ? choice.Binding.Port : _profile.HttpPort;
             var host = choice.Binding.Port > 0 ? choice.Binding.Host : _profile.HostHeader;
             var ip = choice.Binding.Port > 0 ? choice.Binding.Ip : "*";
-            var auth = explicitSelection ? "Preserve" : _profile.IisAuthenticationMode;
+            var auth = explicitSelection && !IisProfileBinding.From(_profile).MatchesSite(choice.Site)
+                ? "Preserve" : _profile.IisAuthenticationMode;
             var changed = _profile.IisSiteSelection != "Existing" || _profile.UseDefaultIisWebsite ||
                 _profile.SiteName != choice.Site.Name || _profile.AppPoolName != choice.Site.AppPool ||
                 _profile.HostingRoot != root || _profile.HttpPort != port ||
@@ -334,6 +422,7 @@ public sealed partial class WizardForm
 
             if (changed) InvalidateIisSelectionEvidence();
             UpdateNavigationState();
+            RenderBindingContext();
             _ = CheckPortAsync();
         }
 
@@ -363,6 +452,7 @@ public sealed partial class WizardForm
                 InvalidateIisSelectionEvidence();
                 UpdateNavigationState();
                 view.ApplySettings.Visible = false;
+                RenderBindingContext();
                 _ = CheckPortAsync();
                 return;
             }
@@ -376,21 +466,33 @@ public sealed partial class WizardForm
             ApplySiteChoice(choice, explicitSelection: true);
             AppendLog("[IIS UTILITY] Observed site, binding, pool and path selected in profile; live IIS unchanged. Save Profile to retain them.");
         };
-        view.ApplySettings.Click += async (_, _) => await BusyAsync(view.ApplySettings, async () =>
+        view.ApplySettings.Click += async (_, _) =>
         {
-            if (IsRemoteTarget || inventoryRequest is not null || view.SiteChoices.SelectedItem is not IisSiteChoice choice) return;
-            var target = _profile.SnapshotForHealth();
-            var previousBinding = choice.Binding.Port == 0 ? "(none)" : $"{choice.Binding.Ip}:{choice.Binding.Port}:{choice.Binding.Host}";
-            var summary = $"Site: {choice.Site.Name}\r\nPhysical path: {choice.Site.PhysicalPath} → {target.HostingRoot}" +
-                $"\r\nHTTP binding: {previousBinding} → {IisEndpoint.BindingIp(target)}:{target.HttpPort}:{target.HostHeader}" +
-                $"\r\nApp pool: {choice.Site.AppPool} → {target.AppPoolName}\r\nAuthentication: {target.IisAuthenticationMode}";
-            if (MessageBox.Show(this, summary, "Confirm live IIS configuration", MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            await _deployment.ApplyExistingIisSettingsAsync(target, choice.Site, choice.Binding);
-            InvalidateIisSelectionEvidence();
-            await LoadSites();
-        });
+            IisPortSafety.Binding? verifiedBinding = null;
+            var owner = _profile;
+            await BusyAsync(view.ApplySettings, async () =>
+            {
+                if (IsRemoteTarget || inventoryRequest is not null || view.SiteChoices.SelectedItem is not IisSiteChoice choice) return;
+                var target = _profile.SnapshotForHealth();
+                var previousBinding = choice.Binding.Port == 0 ? "(none)" : $"{choice.Binding.Ip}:{choice.Binding.Port}:{choice.Binding.Host}";
+                var summary = $"Site: {choice.Site.Name}\r\nPhysical path: {choice.Site.PhysicalPath} → {target.HostingRoot}" +
+                    $"\r\nHTTP binding: {previousBinding} → {IisEndpoint.BindingIp(target)}:{target.HttpPort}:{target.HostHeader}" +
+                    $"\r\nApp pool: {choice.Site.AppPool} → {target.AppPoolName}\r\nAuthentication: {target.IisAuthenticationMode}";
+                if (MessageBox.Show(this, summary, "Confirm live IIS configuration", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                await _deployment.ApplyExistingIisSettingsAsync(target, choice.Site, choice.Binding);
+                verifiedBinding = new(target.SiteName, "", "http", IisEndpoint.BindingIp(target), target.HttpPort, target.HostHeader);
+                InvalidateIisSelectionEvidence();
+                _liveIisInventory?.RequestRefresh();
+                await LoadSites();
+            });
+            // The profile save is an independent explicit confirmation, not
+            // part of the live mutation. Root/pool/other edits remain pending.
+            if (verifiedBinding is not null && !view.IsDisposed && ReferenceEquals(owner, _profile))
+                await SaveObservedIisBindingAsync(verifiedBinding);
+        };
         portTimer.Start();
+        RenderBindingContext();
         targetHealth.TextChanged += (_, _) => { _profile.HealthPath = targetHealth.Text.Trim(); InvalidateIisSelectionEvidence(); UpdateNavigationState(); };
         _content.Controls.Add(view);
         _=CheckPortAsync();
@@ -448,6 +550,7 @@ public sealed partial class WizardForm
                     return (sites, pools);
                 }, request.Token);
                 if (!Current()) return;
+                if (live is { Fresh: true }) bindingObservation = live;
                 grid.SuspendLayout();
                 poolGrid.SuspendLayout();
                 try
@@ -471,48 +574,44 @@ public sealed partial class WizardForm
                         {
                             var choice = new IisSiteChoice(x, binding);
                             view.SiteChoices.Items.Add(choice);
-                            if (_profile.IisSiteSelection == "Existing" && x.Name.Equals(_profile.SiteName, StringComparison.OrdinalIgnoreCase) &&
-                                ((!IisUtilityOpen && bindings.Length == 1) || (binding.Port == _profile.HttpPort && binding.Ip.Equals(string.IsNullOrWhiteSpace(_profile.IisBindingIp) ? "*" : _profile.IisBindingIp, StringComparison.OrdinalIgnoreCase) &&
-                                    binding.Host.Equals(_profile.HostHeader, StringComparison.OrdinalIgnoreCase))))
+                            var currentBinding = IisProfileBinding.From(_profile);
+                            if (_profile.IisSiteSelection != "New" && currentBinding.MatchesSite(x) &&
+                                currentBinding.MatchesEndpoint(binding))
                             {
                                 view.SiteChoices.SelectedItem = choice;
                                 view.ApplySettings.Visible = !IsRemoteTarget;
                             }
                         }
                     }
-                    // Resolve an existing site by exact name on the first successful load.
-                    // Never infer a binding from multiple unmatched HTTP endpoints, or
-                    // overwrite manual edits/explicit new targets while the scan is in flight.
+                    // Select the saved/pending endpoint when it is present.
+                    // A single replacement may be shown for review, but never
+                    // silently overwrite a loaded profile or its pending fields.
                     if (initialInventoryPending && !IsRemoteTarget && !targetEdited && ReferenceEquals(_profile, requestedProfile) &&
                         requestedTarget == (_profile.IisSiteSelection, _profile.UseDefaultIisWebsite, _profile.SiteName,
                             _profile.AppPoolName, _profile.HostingRoot, _profile.HttpPort, _profile.HostHeader,
                             _profile.IisBindingIp, _profile.IisAuthenticationMode, _profile.TargetMode, _profile.TargetHost) &&
                         !_profile.UseDefaultIisWebsite && _profile.IisSiteSelection is ("Existing" or "By name"))
                     {
+                        var currentBinding = IisProfileBinding.From(_profile);
                         var matches = view.SiteChoices.Items.OfType<IisSiteChoice>()
-                            .Where(x => x.Site.Name.Equals(_profile.SiteName, StringComparison.OrdinalIgnoreCase) && x.Binding.Port > 0)
+                            .Where(x => x.Binding.Port > 0 && currentBinding.MatchesSite(x.Site))
                             .ToArray();
-                        var exact = matches.Where(x => x.Binding.Port == _profile.HttpPort &&
-                            x.Binding.Ip.Equals(IisEndpoint.BindingIp(_profile), StringComparison.OrdinalIgnoreCase) &&
-                            x.Binding.Host.Equals(_profile.HostHeader, StringComparison.OrdinalIgnoreCase)).ToArray();
-                        var resolved = matches.Length == 1 ? matches[0] : exact.Length == 1 ? exact[0] : null;
-                        // Saved identity must match the observed root and pool before automatic reconciliation.
-                        if (_loadedProjectProfile && resolved is not null &&
-                            (!resolved.Site.AppPool.Equals(_profile.AppPoolName, StringComparison.OrdinalIgnoreCase) ||
-                             !string.Equals(Path.TrimEndingDirectorySeparator(Environment.ExpandEnvironmentVariables(resolved.Site.PhysicalPath)),
-                                Path.TrimEndingDirectorySeparator(_profile.HostingRoot), StringComparison.OrdinalIgnoreCase)))
-                            resolved = null;
-                        if (resolved is not null && !string.IsNullOrWhiteSpace(resolved.Site.AppPool) &&
-                            !string.IsNullOrWhiteSpace(resolved.Site.PhysicalPath) &&
-                            inventory.pools.Any(x => x.Name.Equals(resolved.Site.AppPool, StringComparison.OrdinalIgnoreCase)))
+                        var exact = matches.Where(x => currentBinding.MatchesEndpoint(x.Binding)).ToArray();
+                        var resolved = exact.Length == 1 ? exact[0] : matches.Length == 1 ? matches[0] : null;
+                        if (resolved is not null && inventory.pools.Any(x =>
+                            IisProfileBinding.Equal(x.Name, resolved.Site.AppPool)))
                         {
                             view.SiteChoices.SelectedItem = resolved;
-                            ApplySiteChoice(resolved, explicitSelection: false);
+                            view.ApplySettings.Visible = !IsRemoteTarget;
+                            // Only a genuinely new unsaved session may adopt an
+                            // exact, already matching identity without confirmation.
+                            if (_selectedProjectPath is null && !_loadedProjectProfile && exact.Length == 1)
+                                ApplySiteChoice(resolved, explicitSelection: false);
                         }
                     }
                     if (initialInventoryPending && !targetEdited && !IsRemoteTarget && !_profile.UseDefaultIisWebsite &&
-                        (!_loadedProjectProfile || _profile.IisSiteSelection == "New") &&
-                        _profile.IisSiteSelection != "Existing" && live is not null &&
+                        _selectedProjectPath is null &&
+                        _profile.IisSiteSelection != "Existing" && live is { Fresh: true } &&
                         !inventory.sites.Any(s => s.Name.Equals(_profile.SiteName, StringComparison.OrdinalIgnoreCase)))
                     {
                         if (live.SuggestPort(_profile.HttpPort) is int available && available != _profile.HttpPort)
@@ -554,6 +653,7 @@ public sealed partial class WizardForm
                 {
                     inventoryRequest = null;
                     if (!_ownedResourcesReleased && !refreshSites.IsDisposed) refreshSites.Enabled = true;
+                    if (!view.IsDisposed) RenderBindingContext();
                 }
                 request.Dispose();
             }

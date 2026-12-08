@@ -11,6 +11,41 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v406Review": {
+    "release": "406.0.0",
+    "baseline": "deaba39db8179c0784f8d1d5d88e58f594d35659",
+    "preparedAgainst": "fbae16fcfc00f949a275e038c7cfa0d9967dda8d",
+    "notes": "Concurrent V405 GWD-PERF-01 commits retained. Binding source changes did not overlap those commits; rebased without force push.",
+    "items": [
+      {
+        "id": "GWD-V406-IIS-PROFILE-01",
+        "title": "Preserve the project JSON binding on load and distinguish saved, pending and live endpoints",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "Services/IisProfileBinding.cs; WizardForm.Iis.cs; WizardForm.IisProfileBinding.cs; UI/Pages/IisManagementView.cs; WizardForm.ProfileLifecycle.cs; WizardForm.Projects.cs",
+        "notes": "Existing HttpPort, IisBindingIp and HostHeader JSON schema retained. Capture a credential-free saved endpoint snapshot on load/save, reset it when switching projects, and never auto-adopt a different live port on loading or refreshing a saved profile. Prefer the exact saved/current endpoint on a matching site/pool/root. For a missing saved binding and multiple unmatched endpoints, require explicit selection. Only unsaved/new-target selection can suggest free ports; a saved project is not assigned a generic default during page load.",
+        "acceptance": "Save project A on 8085 and project B on 8080; reload each in turn and check that its own site, pool, path and exact endpoint are retained. External port change must display the original JSON value and actual binding separately. Multiple HTTP bindings must not cause implicit selection of an unrelated endpoint.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; TESTS_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; GITHUB_ACTIONS_NOT_DISPATCHED; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V406-IIS-PROFILE-02",
+        "title": "Explicit verified binding-only save in the active managed project",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "WizardForm.IisProfileBinding.cs; WizardForm.Iis.cs; WizardForm.IndependentUtilities.cs; UI/Utilities/IndependentIisUtilityForm.cs; Services/RecentProjectStore.cs",
+        "notes": "After verified Edit HTTP on the exact active profile's old endpoint, offer a separate confirmation to persist the new endpoint. Also provide Save live binding to project JSON for external changes or explicit matching selection. Re-read native website ID, pool, physical root and exact HTTP binding, verify disk profile hash and identity, use existing managed atomic verified profile writer with optimistic hash guard, then update in-memory endpoint and saved fingerprint. Logical changes are limited to HttpPort/IisBindingIp/HostHeader; other pending settings are not saved. Only active matching managed local dedicated existing profile is eligible; unrelated/inactive profiles are never rewritten, and a default-site or explicitly new target is not silently reconciled.",
+        "acceptance": "Load Portfolio profile with 8080, edit exact HTTP endpoint to 8085 via IIS Utility; decline save and verify JSON stays 8080, live shows 8085; accept explicit save and reload, verify 8085 persists. Confirm other pending settings remain unsaved and unrelated NSPOffice JSON unchanged. Exercise external file change, replaced site ID, pool/path mismatch and multiple endpoints. For inactive profiles, load correct profile and explicitly reconcile.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; TESTS_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; GITHUB_ACTIONS_NOT_DISPATCHED; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V406-IIS-PROFILE-03",
+        "title": "Consistent project/site/binding context across wizard pages and IIS utility",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "WizardForm.cs; WizardForm.IisProfileBinding.cs; WizardForm.ReviewAndLocation.cs; WizardForm.ProfileLifecycle.cs; Services/RecentProjectStore.cs; UI/Utilities/IndependentIisUtilityForm.cs",
+        "notes": "Persistent wizard header shows project, website and selected endpoint; saved/pending discrepancy and observed live discrepancy are distinguished. Project Settings, Review, recent-project catalog and independent IIS Utility display matching context. Compile Only explicitly states IIS is not used. Independent utility remains independent; active wizard context is labeled and does not authorize an implicit website/binding edit.",
+        "acceptance": "Navigate all wizard stages, load different profiles and open IIS Utility/site binding dialog. Verify labels identify current project/site/port and distinguish active wizard context from independently selected website. Check high-DPI layout, no cross-project port suggestions, and no new mutation during read-only refresh.",
+        "verification": "SOURCE_REVIEW_ONLY; BUILD_NOT_RUN; TESTS_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; GITHUB_ACTIONS_NOT_DISPATCHED; DATABASE_NOT_TOUCHED"
+      }
+    ]
+  },
   "v405Review": {
     "release": "405.0.0",
     "baseline": "fbae16fcfc00f949a275e038c7cfa0d9967dda8d",

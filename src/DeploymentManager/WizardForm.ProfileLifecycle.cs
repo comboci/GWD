@@ -16,8 +16,10 @@ public sealed partial class WizardForm
     };
     private string? _selectedProjectPath, _savedProfileFingerprint, _savedProfileFileHash;
     private bool _autoDeployAllowed;
-    private string ProfileFingerprint() => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-        JsonSerializer.Serialize(new{profile=ProjectOnlyProfileNode(_profile),locked=_sourceLocked}))));
+    private static string FingerprintForProfile(DeploymentProfile profile, bool sourceLocked) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            JsonSerializer.Serialize(new{profile=ProjectOnlyProfileNode(profile),locked=sourceLocked}))));
+    private string ProfileFingerprint() => FingerprintForProfile(_profile, _sourceLocked);
     private bool ProjectHasUnsavedChanges => _savedProfileFingerprint != ProfileFingerprint();
     private bool ProjectProfileSaved => _selectedProjectPath is not null && File.Exists(_selectedProjectPath) && !ProjectHasUnsavedChanges;
     private void RequireSavedProjectProfile()
@@ -50,6 +52,7 @@ public sealed partial class WizardForm
         _selectedProjectPath=Path.GetFullPath(path);
         _loadedProjectProfile=true;
         _savedProfileFingerprint=ProfileFingerprint();_savedProfileFileHash=fileHash;
+        _savedIisBinding=IisProfileBinding.From(loaded.Profile);
         _autoDeployAllowed=true;
         ShowPage(0);
         new RecentProjectStore(_appData).RecordUse(path);
@@ -103,6 +106,7 @@ public sealed partial class WizardForm
                 var verified=await Task.Run(()=>ReadProjectProfileFile(path!));
                 VerifyProjectProfile(captured,locked,verified);
                 _selectedProjectPath=path;_savedProfileFingerprint=fingerprint;_savedProfileFileHash=WorkspaceSynchronizer.Hash(path!);
+                _savedIisBinding=IisProfileBinding.From(verified.Profile);
                 new RecentProjectStore(_appData).RecordUse(path!);
                 AppendLog("[PROFILE] Verified saved project: "+path+" (credentials excluded).");
                 return !ProjectHasUnsavedChanges;
@@ -209,7 +213,9 @@ public sealed partial class WizardForm
         void Summary(string label,string value){var control=Add(label,value);control.ReadOnly=true;}
         Summary("Application (Project Source)",_profile.ApplicationName);
         Summary("IIS site (Project IIS target)",_profile.SiteName);Summary("App pool (Project IIS target)",_profile.AppPoolName);
-        Summary("HTTP port (Project IIS target)",_profile.HttpPort.ToString());Summary("Host header (Project IIS target)",_profile.HostHeader);Summary("Health endpoint (Project IIS target)",_profile.HealthPath);
+        Summary("Selected HTTP binding",IisProfileBinding.From(_profile).Endpoint);
+        Summary("Saved HTTP binding",_savedIisBinding?.Endpoint ?? "(not saved)");
+        Summary("Host header (Project IIS target)",_profile.HostHeader);Summary("Health endpoint (Project IIS target)",_profile.HealthPath);
         Summary("Source folder (Project Source)",_profile.SourceFolder);
         Summary("Hosting folder (Project IIS target)",_profile.HostingRoot);
         var deployment=Add("Deployment work root",_profile.DeploymentRoot);

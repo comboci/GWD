@@ -32,6 +32,8 @@ public sealed partial class WizardForm
         var runner = NewUtilityRunner("IIS");
         var window = new IndependentIisUtilityForm(runner, _appData.Root, CanStartUtilityMutation, RunUtilityMutationAsync);
         if (_liveIisInventory is not null) window.AttachLiveInventory(_liveIisInventory);
+        window.AttachProjectBindingContext(ProjectBindingCaption, () => _savedIisBinding);
+        window.VerifiedHttpBindingEdited += OnVerifiedUtilityBindingEditAsync;
         window.SessionLogRequested += (_, _) => OpenIndependentLogUtility("IIS");
         _iisUtilityWindow = window;
         window.FormClosed += (_, _) => { if (ReferenceEquals(_iisUtilityWindow, window)) _iisUtilityWindow = null; };

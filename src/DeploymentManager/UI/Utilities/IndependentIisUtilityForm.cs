@@ -52,6 +52,26 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
     private IDisposable? _fastLiveConsumer;
     private System.Windows.Forms.Timer? _liveTimer;
     private int _reviewDepth;
+    internal event Func<IisUtilityManagementEngine.Change, Task>? VerifiedHttpBindingEdited;
+    private Func<string>? _projectCaption;
+    private Func<IisProfileBinding?>? _activeSavedBinding;
+    private readonly Label _projectContext = new() { Dock = DockStyle.Fill, AutoEllipsis = true, UseMnemonic = false,
+        Visible = false, AccessibleName = "Active project context, not a website selection" };
+
+    internal void AttachProjectBindingContext(Func<string> caption, Func<IisProfileBinding?> savedBinding)
+    {
+        _projectCaption = caption;
+        _activeSavedBinding = savedBinding;
+        _projectContext.Visible = true;
+        RefreshProjectContext();
+    }
+
+    private void RefreshProjectContext()
+    {
+        if (_projectCaption is null || ClosingOrDisposed) return;
+        var value = "Active wizard (independent utility): " + _projectCaption();
+        if (_projectContext.Text != value) _projectContext.Text = value;
+    }
 
     internal void AttachLiveInventory(IisLiveInventory inventory)
     {
@@ -175,10 +195,15 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         var recoveryDetails = UtilityWindowUi.Action("Recovery details...", "search");
         toolbar.Controls.AddRange([_scan, CancelWork, recoveryDetails, _summary]);
         recoveryDetails.Click += async (_, _) => await RunReviewAsync(ShowRecoveryDetailsAsync);
-        var top = UtilityWindowUi.Stack(2);
+        var top = UtilityWindowUi.Stack(3);
         top.AutoSize = true;
         top.RowStyles.Add(new RowStyle(SizeType.AutoSize)); top.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        top.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _projectContext.AutoSize = true;
+        _projectContext.Padding = new Padding(8, 2, 8, 4);
+        top.ClientSizeChanged += (_, _) => _projectContext.MaximumSize = new Size(Math.Max(180, top.ClientSize.Width - 16), 0);
         top.Controls.Add(toolbar, 0, 0); top.Controls.Add(Mode, 0, 1);
+        top.Controls.Add(_projectContext, 0, 2);
         LayoutRoot.Controls.Add(top, 0, 1);
         AddManagementTab("Websites", _sites,
             _siteBindings,
@@ -265,6 +290,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
 
     protected override void RefreshCommands()
     {
+        RefreshProjectContext();
         _siteActions = SelectionActions(_sites);
         _poolActions = SelectionActions(_pools);
         if (_siteActionHint.Text != _siteActions.Hint) _siteActionHint.Text = _siteActions.Hint;
@@ -528,6 +554,9 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         var help = new Label { Dock = DockStyle.Fill, AutoSize = true, UseMnemonic = false, Padding = new Padding(2, 4, 2, 8) };
         help.Text = rows.Rows.Count == 0 ? "This website has no HTTP or HTTPS bindings." :
             "Select an HTTP binding to edit its port or address. HTTPS certificate actions are available on the Bindings tab.";
+        if (_activeSavedBinding?.Invoke() is { } saved && IisProfileBinding.Equal(saved.Site, site.Name))
+            help.Text += "\r\nActive project " + saved.Application + " — saved binding: " + saved.Endpoint +
+                ". Select the actual binding explicitly before editing.";
         var commands = UtilityWindowUi.Toolbar();
         var edit = UtilityWindowUi.Action("Edit HTTP binding...", "edit", primary: true);
         edit.Name = "EditWebsiteHttpBinding";
@@ -578,7 +607,22 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         }, cancellable: false);
         // An uncertain or failed operation also invalidates the displayed snapshot.
         // Leave the error visible until the operator explicitly scans again.
-        if (completed && !ClosingOrDisposed) { _liveInventory?.RequestRefresh(); await ScanAsync(); }
+        if (completed && !ClosingOrDisposed)
+        {
+            _liveInventory?.RequestRefresh();
+            // The profile synchronization callback is invoked only after the
+            // native edit's exact endpoint and site ID have been verified.
+            if (change.Action == "edit-binding" && VerifiedHttpBindingEdited is { } updateProfile)
+            {
+                try { await updateProfile(change); }
+                catch (Exception ex)
+                {
+                    _runner.Report("[PROFILE][IIS] Verified live edit; profile synchronization unavailable: " +
+                        SecretRedactor.Redact(ex.Message));
+                }
+            }
+            if (!ClosingOrDisposed) await ScanAsync();
+        }
     }
 
     private async Task RecordConfirmedAsync(string scope, string reviewed, Func<CancellationToken, Task<string?>> operation,

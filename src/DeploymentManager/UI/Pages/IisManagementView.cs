@@ -34,8 +34,11 @@ internal sealed class IisManagementView : UserControl
     internal TextBox TargetIp { get; } = new() { Dock = DockStyle.Fill, PlaceholderText = "* (all addresses)" };
     internal TextBox TargetRoot { get; } = new() { Dock = DockStyle.Fill };
     internal ComboBox Authentication { get; } = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
-    internal Button ApplySettings { get; } = new() { AutoSize = true, Text = "Review and apply to existing site" };
+    internal Button ApplySettings { get; } = new() { AutoSize = true, Text = "Review and apply selected fields to IIS" };
     internal Button UseObservedTarget { get; } = new() { AutoSize = true, Text = "Use observed target in profile", Visible = false };
+    internal Label BindingContext { get; } = new() { AutoSize = true, Dock = DockStyle.Fill, UseMnemonic = false,
+        AccessibleName = "Saved, selected and observed IIS bindings" };
+    internal Button SaveObservedBinding { get; } = new() { AutoSize = true, Text = "Save live binding to project JSON", Enabled = false };
     internal GroupBox Status { get; }
 
     internal IisManagementView(bool installed, string detail, bool defaultSite, int httpPort,
@@ -107,6 +110,7 @@ internal sealed class IisManagementView : UserControl
         TargetRoot.ReadOnly = defaultSite;
         TargetIp.Enabled = !defaultSite;
         Authentication.Items.AddRange(new object[] { "Preserve", "Anonymous", "Windows" });
+        AddRow(targetForm, "Project binding", BindingContext);
         AddRow(targetForm, "Select IIS target", SiteChoices);
         AddRow(targetForm, "Physical path", TargetRoot);
         TargetSite=new TextBox{Text=siteName,Dock=DockStyle.Fill};
@@ -116,7 +120,9 @@ internal sealed class IisManagementView : UserControl
         AddRow(targetForm, "HTTP port", Wrap(TargetPort, UseHttp80)); AddRow(targetForm, "Host header", TargetHost); AddRow(targetForm, "Health-check path", TargetHealth);
         AddRow(targetForm, "IP binding", TargetIp);
         AddRow(targetForm, "Authentication mode", Authentication);
-        AddRow(targetForm, "", Wrap(UseObservedTarget, ApplySettings));
+        AddRow(targetForm, "", Wrap(UseObservedTarget, SaveObservedBinding, ApplySettings));
+        targetForm.ClientSizeChanged += (_, _) =>
+            BindingContext.MaximumSize = new Size(Math.Max(180, targetForm.ClientSize.Width - 200), 0);
         targetSettings.Controls.Add(targetForm);
         root.Controls.Add(targetSettings,0,2); // standard settings never hidden by Advanced management
         root.Controls.Add(Management, 0, 3);

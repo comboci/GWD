@@ -253,6 +253,7 @@ public sealed partial class WizardForm
         _prerequisiteUtilityReturnPage = null;
         _savedProfileFingerprint = null;
         _savedProfileFileHash = null;
+        _savedIisBinding = null;
         _autoDeployAllowed = false;
         _sqlResetAttempted = false;
         _sql.Connections.Invalidate(_profile, "New or loaded project — verification required");

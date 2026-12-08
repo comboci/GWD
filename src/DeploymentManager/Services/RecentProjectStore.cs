@@ -63,7 +63,7 @@ internal sealed class RecentProjectStore(AppDataService data)
             var loaded=WizardForm.ReadProjectProfileFile(path);
             if(hash!=WorkspaceSynchronizer.Hash(path))throw new IOException("Profile changed while reading.");
             if(string.IsNullOrWhiteSpace(loaded.Profile.ApplicationName))throw new InvalidDataException("Profile identity incomplete.");
-            return new(name,path,time,true,"Application: "+loaded.Profile.ApplicationName+" | "+loaded.Profile.TargetMode+" / "+loaded.Profile.TargetHost+" / "+loaded.Profile.SiteName,hash,loaded.Profile,loaded.SourceLocked);
+            return new(name,path,time,true,"Application: "+loaded.Profile.ApplicationName+" | "+loaded.Profile.TargetMode+" / "+loaded.Profile.TargetHost+" / "+loaded.Profile.SiteName+" / "+IisProfileBinding.From(loaded.Profile).Endpoint,hash,loaded.Profile,loaded.SourceLocked);
         }
         catch(Exception ex){return new(name,path,time,false,SecretRedactor.Redact(ex.Message),hash,null,false);}
     }

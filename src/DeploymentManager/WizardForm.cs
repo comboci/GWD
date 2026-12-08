@@ -284,7 +284,11 @@ public sealed partial class WizardForm : GwdForm
             _trayBlinkVisible = !_trayBlinkVisible;
             _trayIcon.Icon = _trayBlinkVisible ? (_persistentState.LastResult == "Successful" ? _traySuccessIcon : _trayFailureIcon) : (Icon ?? SystemIcons.Application);
         };
-        _runtimeMetricsTimer.Tick += async (_, _) => await UpdateRuntimeMetricsAsync();
+        _runtimeMetricsTimer.Tick += async (_, _) =>
+        {
+            RefreshProjectBindingCaption();
+            await UpdateRuntimeMetricsAsync();
+        };
         _cleanupSchedule.Tick += (_, _) => StartV345Cleanup();
         Shown += (_, _) => { _cleanupSchedule.Start(); StartV345Cleanup(); };
         Disposed += (_, _) => { _cleanupSchedule.Dispose(); _v345CleanupCancellation?.Cancel(); };
@@ -478,12 +482,14 @@ public sealed partial class WizardForm : GwdForm
         right.Controls.Add(BuildDashboard(), 0, 0);
         _pageTitle.Font = GwdUi.Heading;
 
-        var header = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2 };
+        var header = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 2 };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.Controls.Add(_pageTitle, 0, 0);
         _stepIndicator.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         header.Controls.Add(_stepIndicator, 1, 0);
+        header.Controls.Add(_projectBindingContext, 0, 1);
+        header.SetColumnSpan(_projectBindingContext, 2);
 
         right.Controls.Add(header, 0, 1);
         right.Controls.Add(_pageDescription, 0, 2);
@@ -491,6 +497,7 @@ public sealed partial class WizardForm : GwdForm
         {
             var width = Math.Max(160, right.ClientSize.Width - right.Padding.Horizontal - 16);
             _pageDescription.MaximumSize = new Size(width, 0);
+            _projectBindingContext.MaximumSize = new Size(width, 0);
             _pageTitle.MaximumSize = new Size(Math.Max(140, width - _stepIndicator.PreferredSize.Width - 16), 0);
         };
         _content.Dock = DockStyle.Fill;
@@ -1119,6 +1126,7 @@ public sealed partial class WizardForm : GwdForm
         _liveIisInventory?.SetPaused(_operationRunning || _autoDeployRunning || _utilityMutationRunning || _dependencySyncRunning);
         if (!_standaloneCompileOpen) _healthMonitor.SubmitProfile(_profile, sqlAdvisoryOnly: IndependentSqlWorkflow);
         if (IsDisposed || Disposing || _visualResourcesStopped) return;
+        RefreshProjectBindingCaption();
         if (IndependentSqlWorkflow && !SimpleIisCopyMode && !DirectCompileOnly) RenderSqlAdvisoryHeader();
         _back.Enabled = _pageIndex > 0;
         // Review of a direct compile never starts a second source inventory.

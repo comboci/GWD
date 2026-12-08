@@ -55,7 +55,7 @@ internal sealed partial class IndependentSqlUtilityForm
 
     private bool SecurityLocalAdmin => MayMutate && _session is not null && IsVerifiedLocal() && _securityInventory is { Admin: true };
     private bool SecurityDatabaseReady => _securityInventory is { Stamp: not null, Database: { Id: > 4, ReadOnly: false } database } &&
-        database.Name == _database.SelectedItem as string;
+        database.Name == ActiveDatabase?.Name;
 
     private void RefreshSecurityCommands()
     {
@@ -85,7 +85,7 @@ internal sealed partial class IndependentSqlUtilityForm
     {
         var spec = _session; var server = _inventory?.Server;
         if (Busy || spec is null || server is null) return;
-        var database = SelectedBackupDatabase();
+        var database = ActiveDatabase;
         InvalidateSecurityInventory();
         await WorkAsync(async ct =>
         {

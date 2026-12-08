@@ -6,7 +6,12 @@ const owner=read('WizardForm.IndependentUtilities.cs'),nav=read('WizardForm.Navi
 const sql=read('UI/Utilities/IndependentSqlUtilityForm.cs'),engine=read('Services/SqlUtilityEngine.cs');
 const parser=read('Services/SqlUtilityScriptBatches.cs'),iis=read('UI/Utilities/IndependentIisUtilityForm.cs'),log=read('UI/Utilities/IndependentLogUtilityForm.cs');
 assert((owner.match(/window\.Show\(this\);/g)||[]).length===3 && !owner.includes('ShowDialog(') && !owner.includes('ShowPage('));
-assert(!owner.includes('EnsureNavigationSourceReadiness') && !owner.includes('_profile.'));
+// A new SQL utility may read a one-time project snapshot. No utility may
+// keep or mutate the wizard's live profile, or require a project to open.
+const readDefaults = 'SqlUtilityProjectDefaults.TryCreate(_profile.SnapshotForHealth())';
+assert(owner.includes(readDefaults));
+assert(!/\b_profile\b/.test(owner.replace(readDefaults, '')));
+assert(!owner.includes('EnsureNavigationSourceReadiness'));
 assert(owner.includes('_utilityMutationRunning = true;')&&owner.includes('AcquireOperationLeaseAsync')&&nav.includes('!_utilityMutationRunning'));
 assert(nav.includes('if (FullDeploySqlStage) { ShowPage(5); return; }')&&nav.includes('OpenProjectSqlSettings()'));
 assert(iis.includes('ListIisSitesAsync')&&iis.includes('ListIisAppPoolsAsync')&&iis.includes('GetActiveTcpListeners')&&iis.includes('_cleanup.ExecuteAsync'));
@@ -37,7 +42,7 @@ assert(iisTls.includes('!entries[0].IisOwned')&&iisTls.includes('!selected[0].Ii
 
 // UTIL-01C1: exact-session native backup and strict archive / restore-as-new.
 const sqlBackup=read('Services/SqlUtilityEngine.Backup.cs'), archive=read('Services/SqlUtilityBackupArchive.cs');
-assert(sql.includes('Full backup / ZIP...')&&sql.includes('Verify backup...')&&sql.includes('Restore as new...')&&sql.includes('ConfirmRestorePreview'));
+assert(sql.includes('Full backup / ZIP...')&&sql.includes('Verify backup...')&&sql.includes('Restore as new database...')&&sql.includes('ConfirmRestorePreview'));
 assert(sqlBackup.includes('OpenLocalAdminAsync')&&sqlBackup.includes('IS_SRVROLEMEMBER')&&sqlBackup.includes('RequireBackupCatalogAsync')&&sqlBackup.includes('stamp.Guid == Guid.Empty'));
 assert(sqlBackup.includes('COPY_ONLY, CHECKSUM, NOINIT')&&sqlBackup.includes('RESTORE VERIFYONLY FROM DISK=@media WITH FILE=1, CHECKSUM')&&sqlBackup.includes('File.Move(staged, output, overwrite: false)'));
 assert(archive.includes('zip.Entries.Count != 2')&&archive.includes('CopyAndHashAsync')&&archive.includes('MaxMediaBytes')&&archive.includes('ZIP database SHA-256 verification failed'));
@@ -59,7 +64,7 @@ assert(sqlLifecycleUi.includes('input.Text == requiredName')&&sqlLifecycleUi.inc
 
 // UTIL-01C2B: constrained in-place restore and same-family file mapping.
 const sqlExistingRestore=read('Services/SqlUtilityEngine.RestoreExisting.cs'), sqlRestoreLayout=read('Services/SqlUtilityRestoreLayout.cs');
-assert(sqlLifecycleUi.includes('Restore existing...')&&sqlLifecycleUi.includes('Confirm destructive existing database RESTORE')&&sqlLifecycleUi.includes('PickSafetyBackup()'));
+assert(sqlLifecycleUi.includes('Restore over existing database...')&&sqlLifecycleUi.includes('Confirm destructive existing database RESTORE')&&sqlLifecycleUi.includes('PickSafetyBackup()'));
 assert(sqlRestoreLayout.includes('selectedFamily != mediaFamily')&&sqlRestoreLayout.includes('f.Id == m.Id && f.Logical == m.Logical')&&sqlRestoreLayout.includes('Distinct(StringComparer.OrdinalIgnoreCase)'));
 assert(sqlExistingRestore.includes('CreateLifecycleSafetyAsync')&&sqlExistingRestore.includes('RequireExistingRestorePathsAsync')&&sqlExistingRestore.includes('RECOVERY, REPLACE, STATS=5')&&sqlExistingRestore.includes('IdentityGuard(target)'));
 assert(sqlExistingRestore.includes('VerifyRegisteredAsync')&&sqlExistingRestore.includes('RetainForReview')&&sqlExistingRestore.includes('Native RESTORE was attempted; manual catalog/media review required.'));
@@ -90,7 +95,9 @@ const wizardMain=read('WizardForm.cs'), utilityUi=read('UI/Utilities/UtilityWind
 assert(owner.includes('HasActiveUtilityWork')&&owner.includes('!_utilityShutdownPending')&&wizardMain.includes('_utilityMutationRunning || HasActiveUtilityWork')&&utilityUi.includes('HasPendingWork => Busy'));
 assert(owner.includes('_v345CleanupCancellation?.Cancel()')&&wizardMain.includes('_utilityMutationRunning || _utilityShutdownPending || _cleanupWorker'));
 assert(iis.includes('_snapshot = null;\n            await _mutate(async token =>\n            {\n                var backup = await Task.Run(() => _cleanup.ExecuteAsync'));
-assert(sql.includes('InventoryVerifiedAsync(spec, server, token)')&&sql.includes('x.Id == previous.Id && x.Created == previous.Created')&&sql.includes('else _database.SelectedIndex = -1;')&&engine.includes('InventoryVerifiedAsync'));
+assert(sql.includes('InventoryVerifiedAsync(spec, server, token)')&&sql.includes('x.Id == previous.Id && x.Created == previous.Created')&&engine.includes('InventoryVerifiedAsync'));
+assert(sql.includes('_database.SelectedItem = selected is { Accessible: true } ? selected.Name : null'));
+assert(sql.includes('await InspectAsync(node, showPhysicalFiles: false)')&&sql.includes('if (showPhysicalFiles)'));
 assert(log.includes('_view.VirtualMode = true')&&log.includes('Toggle bookmark')&&log.includes('Next bookmark')&&log.includes('CellFormatting')&&logPreview.includes('MaximumLines = 6000'));
 assert(log.includes('_generation++; _readRequested = _manualRequested = false;')&&log.includes('generation != _generation')&&logPreview.includes('_skipInitialFragment'));
-assert(log.includes('overwrite: false')&&log.includes('RequireSeparateLocalVolumePaths(managed, target)')&&logReader.includes('overwrite: overwrite')&&log.includes('Cancel export'));
+assert(log.includes('overwrite: false')&&log.includes('RequireSeparateLocalVolumePaths(managed, target)')&&logReader.includes('overwrite: overwrite')&&log.includes('_cancelExport.Click += (_, _) => _exportRequest?.Cancel()'));

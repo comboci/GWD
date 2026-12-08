@@ -1,6 +1,6 @@
 {
-  "version": "395.0.0",
+  "version": "396.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V395 AUD-10–12 and integrated source review: explicit backup/runtime evidence, bounded encoded-command diagnostics, nested SMTP categories and advice; portable IIS parser dependency repaired. Windows build/runtime and real SMTP acceptance NOT_RUN."
+  "commitNote": "V396 SQL utility workspace: synchronized catalog selection, compact connection and database actions, prepared-query execution scope, and persistent query output provenance."
 }

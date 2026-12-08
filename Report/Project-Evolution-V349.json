@@ -1309,6 +1309,18 @@
       "runtime": "PENDING_USER",
       "notes": "Reviewed cumulative AUD-01–09 commits V392 487c781, V393 2b66dad, V394 d3777e0 and NSPOffice V897 b8b70c2/13b7b72. Integrated finding: portable IisSafety.Tests links IisSafety.cs but lacked new observation parser introduced by AUD-02. Extract shared parser core into partial class, link same production file (no mock parser), add grouped observation fixture. Preserve native compiler, full byte hashes, fresh IIS lease, write-ahead journals, actual artifact observations and timing semantics. All 12 source work items recorded; AUD-01 measures cause on next run, AUD-12 delivery external validation remains open. No operational IIS/SQL/data changes or full source/runtime performance claim.",
       "outstanding": "Windows Release build, portable IIS regression, FullRedeploy/DiagnosticHistory fixtures, NSPOffice provider translation and nullable warning check, same-HEAD warm/repeat deployment with identical protection flags, changed project and frontend tests, actual SMTP test. Final acceptance requires fresh logs."
+    },
+    {
+      "id": "GWD-SQL-UTILITY-UI-01",
+      "title": "Synchronize SQL target selection and identify query input and output",
+      "release": "V396",
+      "status": "IMPLEMENTED_PENDING_WINDOWS_UI_ACCEPTANCE",
+      "baseline": "a462e3a0d485125bb80a427330145af7156810c6",
+      "build": "Release cross-build on Linux, .NET SDK 10.0.401 with EnableWindowsTargeting: DeploymentManager and SqlUtility.WindowsTests compiled with 0 warnings and 0 errors.",
+      "test": "node tests/verify-v361-utilities.cjs passed. Added an isolated WinForms fixture for explicit catalog focus/selection, keyboard and sort, current database identity, prepared statement scope and historical result provenance.",
+      "runtime": "WinForms fixture not executed on native Windows. Local Wine/Xvfb could not start before managed code. No operational SQL connection or deployment performed.",
+      "notes": "Active database is shared across the catalog selector, single-select grid, explorer and administrative actions. Explicit refresh verifies server and prior database identity and retains the current workspace. Connection details collapse after connect. Inspect and full backup sit beside the active database. Recovery and administration use separate menus. Explorer expansion stays on the current tab. Prepared SELECT selects only the appended statement, and the execution confirmation states its scope. Published query output retains the actual starting server/database, start time, execution scope and outcome across target or connection changes.",
+      "outstanding": "Native Windows keyboard/mouse, 100/150/200% DPI and High Contrast acceptance. Run dotnet run --project tests/SqlUtility.WindowsTests/SqlUtility.WindowsTests.csproj -c Release. The existing full SmokeTests project also has 10 pre-existing compile errors reproduced at the V395 baseline. IIS utility scope follows separately."
     }
   ],
   "validation": {

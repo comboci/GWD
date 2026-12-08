@@ -4,12 +4,12 @@ namespace GenericWeb.DeploymentManager.UI.Utilities;
 
 internal sealed partial class IndependentSqlUtilityForm
 {
-    private readonly Button _createDatabase = UtilityWindowUi.Action("Create database...", "add");
-    private readonly Button _attachDatabase = UtilityWindowUi.Action("Attach files...", "folder");
-    private readonly Button _detachDatabase = UtilityWindowUi.Action("Detach...", "stop", danger: true);
-    private readonly Button _dropDatabase = UtilityWindowUi.Action("Drop database...", "trash", danger: true);
-    private readonly Button _moveDatabase = UtilityWindowUi.Action("Move files...", "folder", danger: true);
-    private readonly Button _restoreExisting = UtilityWindowUi.Action("Restore existing...", "refresh", danger: true);
+    private readonly ToolStripMenuItem _createDatabase = new("Create database...");
+    private readonly ToolStripMenuItem _attachDatabase = new("Attach files...");
+    private readonly ToolStripMenuItem _detachDatabase = new("Detach...");
+    private readonly ToolStripMenuItem _dropDatabase = new("Drop database...");
+    private readonly ToolStripMenuItem _moveDatabase = new("Move files...");
+    private readonly ToolStripMenuItem _restoreExisting = new("Restore over existing database...");
 
     private void WireLifecycleCommands()
     {
@@ -35,7 +35,7 @@ internal sealed partial class IndependentSqlUtilityForm
     private void RefreshLifecycleCommands()
     {
         var local = MayMutate && _session is not null && IsVerifiedLocal();
-        var target = SelectedBackupDatabase();
+        var target = ActiveDatabase;
         _createDatabase.Enabled = _attachDatabase.Enabled = local;
         _detachDatabase.Enabled = _dropDatabase.Enabled = _moveDatabase.Enabled = _restoreExisting.Enabled =
             local && target is { Id: > 4, State: "ONLINE", Accessible: true, ReadOnly: false };
@@ -148,7 +148,7 @@ internal sealed partial class IndependentSqlUtilityForm
 
     private async Task DetachOrDropAsync(bool drop)
     {
-        var spec = _session; var server = _inventory?.Server; var selected = SelectedBackupDatabase();
+        var spec = _session; var server = _inventory?.Server; var selected = ActiveDatabase;
         if (!MayMutate || spec is null || server is null || !IsVerifiedLocal() || selected is not { Id: > 4, State: "ONLINE" }) return;
         var safety = PickSafetyBackup(); if (safety is null) return;
         var progress = BackupProgress();
@@ -165,7 +165,7 @@ internal sealed partial class IndependentSqlUtilityForm
 
     private async Task RestoreExistingDatabaseAsync()
     {
-        var spec = _session; var server = _inventory?.Server; var selected = SelectedBackupDatabase();
+        var spec = _session; var server = _inventory?.Server; var selected = ActiveDatabase;
         if (!MayMutate || spec is null || server is null || !IsVerifiedLocal() || selected is not { Id: > 4, State: "ONLINE" }) return;
         var source = PickBackupFile(); if (source is null) return;
         var directory = Path.GetExtension(source).Equals(".zip", StringComparison.OrdinalIgnoreCase)
@@ -195,7 +195,7 @@ internal sealed partial class IndependentSqlUtilityForm
 
     private async Task MoveDatabaseAsync()
     {
-        var spec = _session; var server = _inventory?.Server; var selected = SelectedBackupDatabase();
+        var spec = _session; var server = _inventory?.Server; var selected = ActiveDatabase;
         if (!MayMutate || spec is null || server is null || !IsVerifiedLocal() || selected is not { Id: > 4, State: "ONLINE" }) return;
         var directory = PickSqlDirectory("Move destination directory"); if (directory is null) return;
         var safety = PickSafetyBackup(); if (safety is null) return;

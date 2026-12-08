@@ -10,6 +10,9 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
     private readonly CommandRunner _runner;
     private readonly SqlServerService _sql;
     private readonly UtilityMutation _mutate;
+    private readonly Label _instanceCaption = UtilityWindowUi.Caption("Instance");
+    private readonly Button _connectionSettings = UtilityWindowUi.Action("Connection settings", "edit");
+    private bool _editingConnection;
     private readonly ComboBox _instance = new() { Width = 220, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(4, 8, 4, 4) };
     private readonly ComboBox _auth = new() { Width = 155, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(4, 8, 4, 4) };
     private readonly TextBox _user = new() { Width = 100, PlaceholderText = "Login", Margin = new Padding(4, 8, 4, 4) };
@@ -20,27 +23,31 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
     private readonly ComboBox _database = new() { Width = 220, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(4, 8, 4, 4) };
     private readonly Button _inspect = UtilityWindowUi.Action("Inspect database", "database");
     private readonly Button _backup = UtilityWindowUi.Action("Full backup / ZIP...", "save");
-    private readonly Button _verifyBackup = UtilityWindowUi.Action("Verify backup...", "search");
-    private readonly Button _restore = UtilityWindowUi.Action("Restore as new...", "refresh", danger: true);
+    private readonly ToolStripMenuItem _verifyBackup = new("Verify backup...");
+    private readonly ToolStripMenuItem _restore = new("Restore as new database...");
     private readonly Button _browse = UtilityWindowUi.Action("Open file folder", "folder");
     private readonly Button _preview = UtilityWindowUi.Action("Prepare SELECT", "script");
-    private readonly Button _run = UtilityWindowUi.Action("Run script / selection", "run", primary: true);
+    private readonly Button _run = UtilityWindowUi.Action("Run entire script", "run", primary: true);
     private readonly Button _openScript = UtilityWindowUi.Action("Open .sql", "folder");
     private readonly Button _saveScript = UtilityWindowUi.Action("Save .sql", "save");
     private readonly TreeView _tree = new() { Dock = DockStyle.Fill, HideSelection = false, ShowNodeToolTips = true };
     private readonly DataGridView _databases = UtilityWindowUi.Grid("Database", "State", "Recovery", "Read only", "Access", "Size MiB");
     private readonly DataGridView _files = UtilityWindowUi.Grid("Logical name", "Type", "Physical file path", "Size MiB");
-    private readonly RichTextBox _editor = new() { Dock = DockStyle.Fill, Font = GwdUi.MonoReading, AcceptsTab = true, WordWrap = false, DetectUrls = false };
+    private readonly RichTextBox _editor = new() { Dock = DockStyle.Fill, Font = GwdUi.MonoReading, AcceptsTab = true, HideSelection = false, WordWrap = false, DetectUrls = false };
     private readonly TextBox _messages = new() { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, WordWrap = false, ScrollBars = ScrollBars.Both, Font = GwdUi.MonoReading };
     private readonly TabControl _results = new() { Dock = DockStyle.Fill };
+    private readonly Label _resultContext = new() { AutoSize = true, Dock = DockStyle.Fill, UseMnemonic = false,
+        Text = "Query output will appear here after execution.", Padding = new Padding(4, 4, 4, 2) };
     private readonly TabControl _workspace = new() { Dock = DockStyle.Fill };
-    private readonly Label _serverSummary = new() { AutoSize = true, Padding = new Padding(8, 8, 0, 0) };
-    private readonly Label _queryTarget = new() { AutoSize = true, Padding = new Padding(8, 8, 0, 0) };
+    private readonly Label _serverSummary = new() { Text = "Not connected", UseMnemonic = false, AutoSize = true, Padding = new Padding(8, 8, 0, 0) };
+    private readonly Label _queryTarget = new() { UseMnemonic = false, AutoSize = true, Padding = new Padding(8, 8, 0, 0) };
     private readonly TabPage _queryPage;
     private SqlUtilityConnectionSpec? _session;
     private SqlUtilityInventory? _inventory;
     private string? _inspectedDatabase;
+    private SqlUtilityDatabase? _catalogSelection;
     private bool _updatingSelection;
+    private bool _navigatingCatalogGrid;
     private bool _projectDefaultsActive;
     private string? _initialProjectDatabase;
     private sealed record ObjectTarget(string Database, SqlUtilityObject Object);
@@ -54,9 +61,9 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         var top = UtilityWindowUi.Stack(3); top.AutoSize = true;
         top.RowStyles.Add(new RowStyle(SizeType.AutoSize)); top.RowStyles.Add(new RowStyle(SizeType.AutoSize)); top.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         var connectionTools = UtilityWindowUi.Toolbar();
-        connectionTools.Controls.AddRange([UtilityWindowUi.Caption("Instance"), _instance, _discover, _auth, _user, _password, _trust, _connect, CancelWork]);
+        connectionTools.Controls.AddRange([_serverSummary, _connectionSettings, _instanceCaption, _instance, _discover, _auth, _user, _password, _trust, _connect, CancelWork]);
         var databaseTools = UtilityWindowUi.Toolbar();
-        databaseTools.Controls.AddRange([UtilityWindowUi.Caption("Database"), _database, _inspect, _browse, _serverSummary]);
+        databaseTools.Controls.AddRange([UtilityWindowUi.Caption("Active database"), _database, _inspect, _backup]);
         top.Controls.Add(connectionTools, 0, 0); top.Controls.Add(databaseTools, 0, 1); top.Controls.Add(Mode, 0, 2);
         LayoutRoot.Controls.Add(top, 0, 1);
         var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, Size = new Size(1100, 600), SplitterDistance = 270, Panel1MinSize = 180, Panel2MinSize = 320 };
@@ -72,18 +79,31 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         var databasePanel = UtilityWindowUi.Stack(2);
         databasePanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         databasePanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var management = UtilityWindowUi.Toolbar();
-        management.Controls.AddRange([_backup, _verifyBackup, _restore, _restoreExisting, _createDatabase, _attachDatabase, _detachDatabase, _dropDatabase, _moveDatabase]);
+        var management = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Fill, TabStop = true, AccessibleName = "Database commands" };
+        var recovery = new ToolStripDropDownButton("Verify or restore backup");
+        recovery.DropDownItems.AddRange([_verifyBackup, _restore, new ToolStripSeparator(), _restoreExisting]);
+        var administration = new ToolStripDropDownButton("Manage databases");
+        administration.DropDownItems.AddRange([_createDatabase, _attachDatabase, new ToolStripSeparator(), _moveDatabase, _detachDatabase, _dropDatabase]);
+        management.Items.AddRange([recovery, administration]);
         databasePanel.Controls.Add(management, 0, 0);
         databasePanel.Controls.Add(_databases, 0, 1);
         UtilityWindowUi.Tab(_workspace, "Databases", databasePanel);
-        UtilityWindowUi.Tab(_workspace, "Physical files", _files);
+        var filePanel = UtilityWindowUi.Stack(2);
+        filePanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        filePanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var fileTools = UtilityWindowUi.Toolbar();
+        fileTools.Controls.Add(_browse);
+        filePanel.Controls.Add(fileTools, 0, 0);
+        filePanel.Controls.Add(_files, 0, 1);
+        UtilityWindowUi.Tab(_workspace, "Physical files", filePanel);
         BuildInstanceAdministrationTab();
         BuildSecurityAdministrationTab();
-        var query = UtilityWindowUi.Stack(3);
-        query.RowStyles.Add(new RowStyle(SizeType.AutoSize)); query.RowStyles.Add(new RowStyle(SizeType.Percent, 47)); query.RowStyles.Add(new RowStyle(SizeType.Percent, 53));
+        var query = UtilityWindowUi.Stack(4);
+        query.RowStyles.Add(new RowStyle(SizeType.AutoSize)); query.RowStyles.Add(new RowStyle(SizeType.Percent, 47));
+        query.RowStyles.Add(new RowStyle(SizeType.AutoSize)); query.RowStyles.Add(new RowStyle(SizeType.Percent, 53));
         var queryTools = UtilityWindowUi.Toolbar(); queryTools.Controls.AddRange([_run, _openScript, _saveScript, _queryTarget]);
-        query.Controls.Add(queryTools, 0, 0); query.Controls.Add(_editor, 0, 1); query.Controls.Add(_results, 0, 2);
+        query.Controls.Add(queryTools, 0, 0); query.Controls.Add(_editor, 0, 1);
+        query.Controls.Add(_resultContext, 0, 2); query.Controls.Add(_results, 0, 3);
         _queryPage = UtilityWindowUi.Tab(_workspace, "SQL editor", query);
         UtilityWindowUi.Tab(_results, "Messages", _messages);
         LayoutRoot.Controls.Add(split, 0, 2);
@@ -108,23 +128,44 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         _trust.CheckedChanged += (_, _) => InvalidateConnection();
         _discover.Click += async (_, _) => await DiscoverAsync();
         _connect.Click += async (_, _) => await ConnectAsync();
-        _database.SelectedIndexChanged += (_, _) =>
+        _connectionSettings.Click += (_, _) =>
         {
-            if (_updatingSelection) return;
-            _inspectedDatabase = null; _files.Rows.Clear(); _queryTarget.Text = "Target: " + (_database.SelectedItem as string ?? "none");
-            InvalidateSecurityInventory();
+            _editingConnection = !_editingConnection;
             RefreshState();
+            if (_editingConnection) _instance.Focus();
         };
+        _database.SelectedIndexChanged += (_, _) => SelectDatabase(_database.SelectedItem as string);
         _inspect.Click += async (_, _) => await InspectAsync();
+        _databases.MultiSelect = false;
         _databases.CellClick += (_, e) =>
         {
             if (e.RowIndex >= 0 && _databases.Rows[e.RowIndex].Tag is SqlUtilityDatabase db)
-            {
-                if (db.Accessible) SelectDatabase(db.Name);
-                else _database.SelectedIndex = -1;
-            }
+                SelectDatabase(db.Name);
         };
-        _databases.SelectionChanged += (_, _) => RefreshState();
+        // A focused grid may create a current cell on its own. Only navigation
+        // input or a row click can make that row the operator's database.
+        _databases.Enter += (_, _) =>
+        {
+            if (_catalogSelection is null && _databases.IsHandleCreated)
+                _databases.BeginInvoke(new Action(() =>
+                {
+                    if (!ClosingOrDisposed && _catalogSelection is null) _databases.ClearSelection();
+                }));
+        };
+        _databases.PreviewKeyDown += (_, e) =>
+            _navigatingCatalogGrid = IsGridNavigationKey(e.KeyCode) && !(e.Control && e.KeyCode == Keys.Tab);
+        _databases.CurrentCellChanged += (_, _) =>
+        {
+            if (_navigatingCatalogGrid) SelectCurrentCatalogRow();
+        };
+        _databases.KeyUp += (_, e) =>
+        {
+            var explicitNavigation = _navigatingCatalogGrid && IsGridNavigationKey(e.KeyCode);
+            _navigatingCatalogGrid = false;
+            if (explicitNavigation) SelectCurrentCatalogRow();
+        };
+        _databases.Leave += (_, _) => _navigatingCatalogGrid = false;
+        _databases.Sorted += (_, _) => SelectDatabase(_catalogSelection?.Name, _tree.SelectedNode);
         _backup.Click += async (_, _) => await BackupSelectedAsync();
         _verifyBackup.Click += async (_, _) => await VerifyBackupFileAsync();
         _restore.Click += async (_, _) => await RestoreBackupAsync();
@@ -135,19 +176,10 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
             if (node.Tag is SqlUtilityDatabase db && node.Nodes.Count == 1 && node.Nodes[0].Tag is null && node.Nodes[0].Text == "Expand to inspect")
             {
                 e.Cancel = true;
-                if (!Busy && db.Accessible) { SelectDatabase(db.Name); await InspectAsync(node); }
+                if (!Busy && db.Accessible) { SelectDatabase(db.Name); await InspectAsync(node, showPhysicalFiles: false); }
             }
         };
-        _tree.AfterSelect += (_, e) =>
-        {
-            if (e.Node?.Tag is SqlUtilityDatabase db)
-            {
-                if (db.Accessible) SelectDatabase(db.Name);
-                else _database.SelectedIndex = -1;
-            }
-            else if (e.Node?.Tag is ObjectTarget target) SelectDatabase(target.Database);
-            RefreshState();
-        };
+        _tree.AfterSelect += (_, e) => SelectDatabase(DatabaseForNode(e.Node)?.Name, e.Node);
         _databases.CellDoubleClick += async (_, e) =>
         {
             if (e.RowIndex >= 0 && _databases.Rows[e.RowIndex].Tag is SqlUtilityDatabase db && db.Accessible)
@@ -157,6 +189,8 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         _browse.Click += (_, _) => BrowseSelectedFile();
         _preview.Click += (_, _) => PrepareSelect();
         _run.Click += async (_, _) => await RunScriptAsync();
+        _editor.SelectionChanged += (_, _) => UpdateRunButton();
+        _editor.TextChanged += (_, _) => UpdateRunButton();
         _editor.KeyDown += async (_, e) =>
         {
             if (e.KeyCode == Keys.F5 || (e.Control && e.KeyCode == Keys.Enter))
@@ -172,19 +206,30 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         };
     }
 
-    private bool HasTarget => _session is not null && _inventory is not null && _database.SelectedItem is string;
+    // DataGridView automatically selects its first row when given focus. Only
+    // an explicit catalog selection can become a target for an operation.
+    private SqlUtilityDatabase? ActiveDatabase =>
+        _session is not null && _catalogSelection is { Accessible: true } db && Equals(_database.SelectedItem, db.Name) ? db : null;
     protected override void RefreshCommands()
     {
         var integrated = _auth.SelectedIndex == 0;
+        var connected = _session is not null;
+        var showSettings = !connected || _editingConnection;
+        _connectionSettings.Visible = connected;
+        _connectionSettings.Enabled = !Busy;
+        _connectionSettings.Text = _connectionSettings.AccessibleName = _editingConnection ? "Hide connection settings" : "Connection settings";
+        _connect.Text = _connect.AccessibleName = connected ? "Refresh" : "Connect";
+        _instanceCaption.Visible = _instance.Visible = _auth.Visible = _discover.Visible = _trust.Visible = showSettings;
         _instance.Enabled = _auth.Enabled = _trust.Enabled = _discover.Enabled = _connect.Enabled = !Busy;
+        _user.Visible = _password.Visible = showSettings && !integrated;
         _user.Enabled = _password.Enabled = !Busy && !integrated;
         _database.Enabled = _tree.Enabled = _databases.Enabled = !Busy;
-        _inspect.Enabled = !Busy && HasTarget;
-        _browse.Enabled = !Busy && _inspectedDatabase == _database.SelectedItem as string &&
+        _inspect.Enabled = !Busy && ActiveDatabase is not null;
+        _browse.Enabled = !Busy && _inspectedDatabase is not null && _inspectedDatabase == ActiveDatabase?.Name &&
             _files.SelectedRows.Count == 1 && _inventory is not null && IsVerifiedLocal();
-        _preview.Enabled = !Busy && _tree.SelectedNode?.Tag is ObjectTarget objectTarget && objectTarget.Object.Kind is ("Tables" or "Views");
-        _run.Enabled = MayMutate && HasTarget;
-        var selected = SelectedBackupDatabase();
+        _preview.Enabled = !Busy && SelectedQueryObject() is not null;
+        UpdateRunButton();
+        var selected = ActiveDatabase;
         _backup.Enabled = MayMutate && _session is not null && IsVerifiedLocal() && selected is { Id: > 4, State: "ONLINE", Accessible: true };
         _verifyBackup.Enabled = _restore.Enabled = MayMutate && _session is not null && IsVerifiedLocal();
         RefreshLifecycleCommands();
@@ -214,8 +259,14 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
     {
         if (_updatingSelection) return;
         _session = null; _inventory = null; _inspectedDatabase = null;
+        _catalogSelection = null;
         InvalidateSecurityInventory();
-        _database.Items.Clear(); _tree.Nodes.Clear(); _databases.Rows.Clear(); _files.Rows.Clear();
+        _updatingSelection = true;
+        try
+        {
+            _database.Items.Clear(); _tree.Nodes.Clear(); _databases.Rows.Clear(); _files.Rows.Clear();
+        }
+        finally { _updatingSelection = false; }
         _serverSummary.Text = "Not connected"; _queryTarget.Text = "Target: none";
         RefreshState();
     }
@@ -243,14 +294,26 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
     private async Task ConnectAsync()
     {
         if (Busy) return;
+        var previousServer = _inventory?.Server;
+        var previousDatabase = ActiveDatabase;
         var spec = new SqlUtilityConnectionSpec(_instance.Text, _auth.SelectedIndex == 0, _user.Text, _password.Text, _trust.Checked);
         InvalidateConnection();
         await WorkAsync(async ct =>
         {
             SetStatus("Connecting to the selected instance using only the selected authentication.", GwdUi.Feedback.Loading);
-            var inventory = await Task.Run(() => SqlUtilityEngine.InventoryAsync(spec, ct), ct);
+            var inventory = await Task.Run(() => previousServer is null
+                ? SqlUtilityEngine.InventoryAsync(spec, ct)
+                : SqlUtilityEngine.InventoryVerifiedAsync(spec, previousServer, ct), ct);
             ct.ThrowIfCancellationRequested(); if (ClosingOrDisposed) return;
-            PublishCatalog(spec, inventory, null);
+            _editingConnection = false;
+            PublishCatalog(spec, inventory, previousDatabase);
+            if (previousServer is not null)
+            {
+                var lostTarget = previousDatabase is not null && ActiveDatabase is null;
+                SetStatus(lostTarget ? "Catalog refreshed. The previous database is no longer available with the same identity. Select a database."
+                    : "Catalog refreshed.", lostTarget ? GwdUi.Feedback.Warning : GwdUi.Feedback.Success);
+                return;
+            }
             _workspace.SelectedIndex = 0;
             // One-shot preference, only after the user's explicit Connect and
             // a fresh server inventory. Never substitute a different catalog.
@@ -279,7 +342,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         _inspectedDatabase = null; _files.Rows.Clear();
         InvalidateSecurityInventory();
         _session = spec; _inventory = inventory;
-        _serverSummary.Text = inventory.Server.Name + " | " + inventory.Server.Version + " | " + inventory.Server.Edition;
+        _serverSummary.Text = $"Connected: {inventory.Server.Name}  •  {_auth.Text}  •  {inventory.Server.Edition} {inventory.Server.Version}";
         var root = new TreeNode(inventory.Server.Name) { ImageKey = "server", SelectedImageKey = "server" };
         var databases = new TreeNode("Databases (" + inventory.Databases.Length + ")") { ImageKey = "folder", SelectedImageKey = "folder" };
         root.Nodes.Add(databases);
@@ -298,28 +361,85 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
             }
             _tree.Nodes.Add(root); root.Expand(); databases.Expand();
             _database.SelectedIndex = -1;
+            _databases.CurrentCell = null;
+            _databases.ClearSelection();
+            _tree.SelectedNode = null;
+            _catalogSelection = null;
         }
         finally { _updatingSelection = false; }
-        _databases.ClearSelection();
         _queryTarget.Text = "Target: none";
         if (previous is not null && inventory.Databases.Any(x => x.Name == previous.Name &&
             x.Id == previous.Id && x.Created == previous.Created && x.Accessible && x.State == "ONLINE"))
             SelectDatabase(previous.Name);
     }
 
-    private void SelectDatabase(string name)
+    private static bool IsGridNavigationKey(Keys key) => key is Keys.Up or Keys.Down or Keys.Left or Keys.Right
+        or Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End or Keys.Tab or Keys.Enter or Keys.Space;
+
+    private void SelectCurrentCatalogRow()
     {
-        if (_database.Items.Contains(name) && !Equals(_database.SelectedItem, name)) _database.SelectedItem = name;
+        if (_databases.CurrentRow is { Tag: SqlUtilityDatabase db } row && (db != _catalogSelection || !row.Selected))
+            SelectDatabase(db.Name);
+    }
+
+    private static SqlUtilityDatabase? DatabaseForNode(TreeNode? node)
+    {
+        for (; node is not null; node = node.Parent)
+            if (node.Tag is SqlUtilityDatabase db) return db;
+        return null;
+    }
+
+    private void SelectDatabase(string? name, TreeNode? treeSelection = null)
+    {
+        if (_updatingSelection) return;
+        var selected = name is null ? null : _inventory?.Databases.FirstOrDefault(db => db.Name == name);
+        if (_catalogSelection != selected)
+        {
+            _inspectedDatabase = null;
+            _files.Rows.Clear();
+            InvalidateSecurityInventory();
+        }
+        _catalogSelection = selected;
+        _updatingSelection = true;
+        try
+        {
+            _database.SelectedItem = selected is { Accessible: true } ? selected.Name : null;
+            var row = selected is null ? null : _databases.Rows.Cast<DataGridViewRow>()
+                .FirstOrDefault(item => item.Tag is SqlUtilityDatabase db && db.Name == selected.Name);
+            if (row is null)
+            {
+                _databases.CurrentCell = null;
+                _databases.ClearSelection();
+            }
+            else
+            {
+                if (_databases.CurrentRow != row)
+                    _databases.CurrentCell = row.Cells[_databases.CurrentCell?.ColumnIndex ?? 0];
+                if (!row.Selected) row.Selected = true;
+            }
+            if (treeSelection is null && selected is not null)
+                treeSelection = DatabaseForNode(_tree.SelectedNode)?.Name == selected.Name
+                    ? _tree.SelectedNode : FindDatabaseNode(selected.Name);
+            if (_tree.SelectedNode != treeSelection) _tree.SelectedNode = treeSelection;
+            _queryTarget.Text = selected switch
+            {
+                { Accessible: true } => "Target: " + selected.Name,
+                not null => "Target: none (" + selected.Name + " is unavailable)",
+                _ => "Target: none"
+            };
+        }
+        finally { _updatingSelection = false; }
+        RefreshState();
     }
 
     private TreeNode? FindDatabaseNode(string name)
         => _tree.Nodes.Cast<TreeNode>().SelectMany(x => x.Nodes.Cast<TreeNode>()).SelectMany(x => x.Nodes.Cast<TreeNode>())
             .FirstOrDefault(n => n.Tag is SqlUtilityDatabase db && db.Name == name);
 
-    private async Task InspectAsync(TreeNode? selectedNode = null)
+    private async Task InspectAsync(TreeNode? selectedNode = null, bool showPhysicalFiles = true)
     {
-        if (!HasTarget || Busy) return;
-        var spec = _session!; var server = _inventory!.Server; var database = (string)_database.SelectedItem!;
+        if (Busy || ActiveDatabase is not { } selected) return;
+        var spec = _session!; var server = _inventory!.Server; var database = selected.Name;
         await WorkAsync(async ct =>
         {
             SetStatus("Reading catalog, object tree and physical files for " + database + ".", GwdUi.Feedback.Loading);
@@ -334,6 +454,8 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
             var node = selectedNode ?? FindDatabaseNode(database);
             if (node is not null)
             {
+                // Keep the database selected while replacing its object nodes.
+                _tree.SelectedNode = node;
                 node.Nodes.Clear();
                 foreach (var kind in new[] { "Tables", "Views", "Stored procedures", "Functions", "Synonyms" })
                 {
@@ -347,7 +469,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
                 foreach (var principal in details.Principals) users.Nodes.Add(principal);
                 node.Nodes.Add(users); node.Expand();
             }
-            _workspace.SelectedIndex = 1;
+            if (showPhysicalFiles) _workspace.SelectedIndex = 1;
             SetStatus($"{details.Files.Length} files; {details.Objects.Length} objects; {details.Principals.Length} principals." +
                 (details.Truncated ? " Metadata preview truncated." : ""), details.Truncated ? GwdUi.Feedback.Warning : GwdUi.Feedback.Success);
         });
@@ -374,30 +496,71 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         catch (Exception ex) { SetStatus(SecretRedactor.Redact(ex.Message), GwdUi.Feedback.Error); }
     }
 
+    private ObjectTarget? SelectedQueryObject()
+        => _tree.SelectedNode?.Tag is ObjectTarget target && ActiveDatabase?.Name == target.Database
+            && target.Object.Kind is ("Tables" or "Views") ? target : null;
+
     private void PrepareSelect()
     {
-        if (_tree.SelectedNode?.Tag is not ObjectTarget target || target.Object.Kind is not ("Tables" or "Views")) return;
-        SelectDatabase(target.Database);
+        if (Busy || SelectedQueryObject() is not { } target) return;
         var obj = target.Object;
-        _editor.AppendText("\r\nSELECT TOP (100) * FROM " + SqlUtilityEngine.QuoteIdentifier(obj.Schema) + "." + SqlUtilityEngine.QuoteIdentifier(obj.Name) + ";\r\n");
+        var statement = "SELECT TOP (100) * FROM " + SqlUtilityEngine.QuoteIdentifier(obj.Schema) + "." + SqlUtilityEngine.QuoteIdentifier(obj.Name) + ";";
+        if (_editor.TextLength > 0) _editor.AppendText(Environment.NewLine);
+        var start = _editor.TextLength;
+        _editor.AppendText(statement);
         _workspace.SelectedTab = _queryPage;
+        _editor.Focus();
+        _editor.Select(start, statement.Length);
+        _editor.ScrollToCaret();
+    }
+
+    private void UpdateRunButton()
+    {
+        var caption = _editor.SelectionLength > 0 ? "Run selection" : "Run entire script";
+        if (_run.Text != caption) _run.Text = _run.AccessibleName = caption;
+        _run.Enabled = MayMutate && ActiveDatabase is not null && _editor.TextLength > 0;
+    }
+
+    private void ShowQueryOutput(string server, string initialDatabase, DateTime started, bool selectionOnly, SqlUtilityScriptResult result)
+    {
+        for (var i = _results.TabPages.Count - 1; i >= 1; i--)
+        {
+            var page = _results.TabPages[i];
+            _results.TabPages.RemoveAt(i);
+            page.Dispose();
+        }
+        _messages.Text = result.Messages;
+        foreach (var table in result.Results)
+        {
+            var grid = UtilityWindowUi.Grid();
+            grid.AutoGenerateColumns = true;
+            grid.DataSource = table;
+            UtilityWindowUi.Tab(_results, table.TableName, grid);
+            GwdUi.StyleTree(grid);
+        }
+        _results.SelectedIndex = result.Completed && result.Results.Length > 0 ? 1 : 0;
+        var outcome = result.Completed ? "Completed" : result.Cancelled ? "Cancelled" : "Failed";
+        var scope = selectionOnly ? "Selection" : "Entire script";
+        _resultContext.Text = $"Last query output  •  {outcome}  •  {scope}  •  Started (local): {started:yyyy-MM-dd HH:mm:ss}\r\nServer: {server}    Initial database: {initialDatabase}";
     }
 
     private async Task RunScriptAsync()
     {
-        if (!MayMutate || !HasTarget) return;
-        var spec = _session!; var server = _inventory!.Server; var database = (string)_database.SelectedItem!;
-        var selectedBefore = SelectedBackupDatabase();
-        var script = _editor.SelectionLength > 0 ? _editor.SelectedText : _editor.Text;
+        if (!MayMutate || ActiveDatabase is not { } selectedBefore) return;
+        var spec = _session!; var server = _inventory!.Server; var database = selectedBefore.Name;
+        var selectionOnly = _editor.SelectionLength > 0;
+        var script = selectionOnly ? _editor.SelectedText : _editor.Text;
         string[] batches;
         try { batches = SqlUtilityScriptBatches.Parse(script); }
         catch (Exception ex) { SetStatus(ex.Message, GwdUi.Feedback.Warning); return; }
-        if (MessageBox.Show(this, $"Execute {batches.Length} SQL batch(es)?\r\nServer: {server.Name}\r\nInitial database: {database}\r\n\r\n" +
+        var scope = selectionOnly ? "selected text" : "entire script";
+        if (MessageBox.Show(this, $"Execute the {scope} ({batches.Length} SQL batches)?\r\nServer: {server.Name}\r\nInitial database: {database}\r\n\r\n" +
             "This is unrestricted T-SQL under the selected login. USE, three-part names and stored procedures can affect other databases. " +
             "Earlier statements may commit even if a later statement fails. The script will not be retried automatically.",
             "Confirm SQL execution", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         await WorkAsync(async ct =>
         {
+            var started = DateTime.Now;
             SetStatus("Executing explicitly confirmed SQL script.", GwdUi.Feedback.Loading);
             _runner.Report($"SQL utility script requested; batches={batches.Length}; script text and results not logged.");
             SqlUtilityScriptResult? result = null;
@@ -419,37 +582,20 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
                 catch (Exception ex) { refreshWarning = SecretRedactor.Redact(ex.Message); }
             }, ct, false);
             if (result is null || ClosingOrDisposed) return;
+            ShowQueryOutput(server.Name, database, started, selectionOnly, result);
             if (refreshed is not null) PublishCatalog(spec, refreshed, selectedBefore);
-            for (var i = _results.TabPages.Count - 1; i >= 1; i--) { var page = _results.TabPages[i]; _results.TabPages.RemoveAt(i); page.Dispose(); }
-            _messages.Text = result.Messages;
-            foreach (var table in result.Results)
-            {
-                var grid = UtilityWindowUi.Grid(); grid.AutoGenerateColumns = true; grid.DataSource = table;
-                UtilityWindowUi.Tab(_results, table.TableName, grid); GwdUi.StyleTree(grid);
-            }
-            _results.SelectedIndex = result.Completed && result.Results.Length > 0 ? 1 : 0;
             _runner.Report("SQL utility script outcome: " + (result.Completed ? "completed" : result.Cancelled ? "cancelled" : "failed") + "; inspect utility messages.");
             if (refreshed is null)
                 SetStatus("SQL execution ended; catalog not verified. Reconnect before any further SQL operation." +
                     (refreshWarning is null ? "" : " " + refreshWarning), GwdUi.Feedback.Warning);
             else
-                SetStatus(result.Completed ? (_database.SelectedItem is string
+                SetStatus(result.Completed ? (ActiveDatabase is not null
                     ? "SQL execution completed; fresh catalog verified." : "SQL execution completed; select a current database.")
                     : "SQL execution did not complete; refreshed catalog is available. Review Messages and committed effects.",
                     result.Completed ? GwdUi.Feedback.Success : GwdUi.Feedback.Warning);
         });
     }
 
-
-    private SqlUtilityDatabase? SelectedBackupDatabase()
-    {
-        // One explicit catalog selection shared by tree, combo and row click.
-        // DataGridView automatically selects its first row on initial render;
-        // that is not operator approval to back up that database.
-        return _database.SelectedItem is string name
-            ? _inventory?.Databases.SingleOrDefault(x => x.Name == name)
-            : null;
-    }
 
     private IProgress<string> BackupProgress() => new Progress<string>(message =>
     {
@@ -458,7 +604,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
 
     private async Task BackupSelectedAsync()
     {
-        var spec = _session; var server = _inventory?.Server; var database = SelectedBackupDatabase();
+        var spec = _session; var server = _inventory?.Server; var database = ActiveDatabase;
         if (!MayMutate || spec is null || server is null || !IsVerifiedLocal() || database is not { Id: > 4, State: "ONLINE" }) return;
         using var save = new SaveFileDialog
         {

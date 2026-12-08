@@ -151,6 +151,7 @@ internal abstract class UtilityWorkspaceForm : Form
     private readonly Func<bool> _canMutate;
     private readonly System.Windows.Forms.Timer _pulse = new() { Interval = 500 };
     private CancellationTokenSource? _request;
+    private string? _activity;
     private bool _cancellable;
     protected bool Busy => _request is not null;
     internal bool HasPendingWork => Busy;
@@ -158,7 +159,8 @@ internal abstract class UtilityWorkspaceForm : Form
     protected bool MayMutate => !Busy && _canMutate();
     protected bool ClosingOrDisposed => IsDisposed || Disposing;
     protected readonly Label Status = new() { Dock = DockStyle.Fill, AutoEllipsis = true, Padding = new Padding(8, 8, 8, 6) };
-    protected readonly Label Mode = new() { Dock = DockStyle.Fill, AutoEllipsis = true, Font = GwdUi.Small, Padding = new Padding(8, 6, 8, 6) };
+    protected readonly Label Mode = new() { Dock = DockStyle.Fill, AutoEllipsis = true, UseMnemonic = false,
+        AccessibleName = "Workspace status", Font = GwdUi.Small, Padding = new Padding(8, 4, 8, 2) };
     protected readonly Button CancelWork = UtilityWindowUi.Action("Cancel", "stop");
 
     protected UtilityWorkspaceForm(string title, string description, string icon, Func<bool> canMutate)
@@ -194,7 +196,11 @@ internal abstract class UtilityWorkspaceForm : Form
         LayoutRoot.Controls.Add(heading, 0, 0);
         LayoutRoot.Controls.Add(Status, 0, 3);
         Controls.Add(LayoutRoot);
-        CancelWork.Click += (_, _) => { if (_cancellable) _request?.Cancel(); };
+        CancelWork.Click += (_, _) =>
+        {
+            if (_cancellable) _request?.Cancel();
+            RefreshState();
+        };
         _pulse.Tick += (_, _) => { if (!ClosingOrDisposed) RefreshState(); };
         Shown += (_, _) => { _pulse.Start(); RefreshState(); };
         FormClosing += (_, e) =>
@@ -203,6 +209,7 @@ internal abstract class UtilityWorkspaceForm : Form
             {
                 e.Cancel = true;
                 if (_cancellable) _request?.Cancel();
+                RefreshWorkspaceMode();
                 SetStatus(_cancellable ? "Cancellation requested; close after the operation returns." : "Wait for the confirmed management operation to finish.", GwdUi.Feedback.Warning);
             }
         };
@@ -218,18 +225,33 @@ internal abstract class UtilityWorkspaceForm : Form
     protected void RefreshState()
     {
         if (ClosingOrDisposed) return;
-        var available = _canMutate();
-        Mode.Text = available ? "Management available" : "READ ONLY — deployment or another management operation owns the mutation gate";
-        Mode.ForeColor = GwdUi.HighContrast ? SystemColors.ControlText : available ? GwdUi.Success : GwdUi.Warning;
+        RefreshWorkspaceMode();
         CancelWork.Enabled = Busy && _cancellable && _request?.IsCancellationRequested == false;
         RefreshCommands();
     }
+    protected abstract UtilityReadiness Readiness { get; }
+    protected void RefreshWorkspaceMode()
+    {
+        if (ClosingOrDisposed) return;
+        var changesAllowed = _canMutate();
+        var cancelling = _request?.IsCancellationRequested == true;
+        var description = UtilityWorkspaceStatus.Describe(Readiness, _activity, changesAllowed, cancelling);
+        if (Mode.Text != description) Mode.AccessibleName = "Workspace status. " + description;
+        GwdUi.ShowFeedback(Mode, cancelling || !changesAllowed ? GwdUi.Feedback.Warning :
+            Busy ? GwdUi.Feedback.Loading : GwdUi.Feedback.Info, description);
+    }
+    protected void SetWorkPhase(string activity)
+    {
+        if (!Busy) return;
+        _activity = activity;
+        RefreshWorkspaceMode();
+    }
     protected abstract void RefreshCommands();
-    protected async Task<bool> WorkAsync(Func<CancellationToken, Task> action, bool cancellable = true)
+    protected async Task<bool> WorkAsync(string activity, Func<CancellationToken, Task> action, bool cancellable = true)
     {
         if (Busy || ClosingOrDisposed) return false;
         using var request = new CancellationTokenSource();
-        _request = request; _cancellable = cancellable;
+        _request = request; _cancellable = cancellable; _activity = activity;
         try
         {
             RefreshState();
@@ -247,7 +269,7 @@ internal abstract class UtilityWorkspaceForm : Form
         }
         finally
         {
-            _request = null; _cancellable = false;
+            _request = null; _cancellable = false; _activity = null;
             if (!ClosingOrDisposed) RefreshState();
         }
     }

@@ -198,6 +198,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         };
         _openScript.Click += async (_, _) => await OpenScriptAsync();
         _saveScript.Click += async (_, _) => await SaveScriptAsync();
+        RefreshWorkspaceMode();
         GwdUi.StyleTree(this);
         Shown += async (_, _) =>
         {
@@ -210,6 +211,8 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
     // an explicit catalog selection can become a target for an operation.
     private SqlUtilityDatabase? ActiveDatabase =>
         _session is not null && _catalogSelection is { Accessible: true } db && Equals(_database.SelectedItem, db.Name) ? db : null;
+    protected override UtilityReadiness Readiness => _session is not null && _inventory is not null
+        ? UtilityReadiness.SqlVerified : UtilityReadiness.SqlDisconnected;
     protected override void RefreshCommands()
     {
         var integrated = _auth.SelectedIndex == 0;
@@ -273,7 +276,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
 
     private async Task DiscoverAsync()
     {
-        await WorkAsync(async ct =>
+        await WorkAsync("Finding SQL instances", async ct =>
         {
             var list = await _sql.DetectInstancesAsync(ct);
             if (ClosingOrDisposed) return;
@@ -298,7 +301,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         var previousDatabase = ActiveDatabase;
         var spec = new SqlUtilityConnectionSpec(_instance.Text, _auth.SelectedIndex == 0, _user.Text, _password.Text, _trust.Checked);
         InvalidateConnection();
-        await WorkAsync(async ct =>
+        await WorkAsync(previousServer is null ? "Connecting to SQL" : "Refreshing SQL catalog", async ct =>
         {
             SetStatus("Connecting to the selected instance using only the selected authentication.", GwdUi.Feedback.Loading);
             var inventory = await Task.Run(() => previousServer is null
@@ -440,7 +443,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
     {
         if (Busy || ActiveDatabase is not { } selected) return;
         var spec = _session!; var server = _inventory!.Server; var database = selected.Name;
-        await WorkAsync(async ct =>
+        await WorkAsync("Inspecting database", async ct =>
         {
             SetStatus("Reading catalog, object tree and physical files for " + database + ".", GwdUi.Feedback.Loading);
             var details = await Task.Run(() => SqlUtilityEngine.DetailsAsync(spec, server, database, ct), ct);
@@ -558,7 +561,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
             "This is unrestricted T-SQL under the selected login. USE, three-part names and stored procedures can affect other databases. " +
             "Earlier statements may commit even if a later statement fails. The script will not be retried automatically.",
             "Confirm SQL execution", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-        await WorkAsync(async ct =>
+        await WorkAsync("Executing SQL script", async ct =>
         {
             var started = DateTime.Now;
             SetStatus("Executing explicitly confirmed SQL script.", GwdUi.Feedback.Loading);
@@ -619,7 +622,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
             "No existing output is overwritten. SQL Server must be able to access the selected local directory.",
             "Confirm SQL backup", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         var progress = BackupProgress();
-        await WorkAsync(async ct =>
+        await WorkAsync("Backing up database", async ct =>
         {
             SqlUtilityEngine.BackupReceipt? receipt = null;
             _runner.Report("[SQL UTILITY] Explicit full backup requested for " + server.Name + " / " + database.Name);
@@ -661,7 +664,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
             ? PickSqlDirectory("Temporary ZIP extraction directory") : Path.GetDirectoryName(file);
         if (directory is null) return;
         var progress = BackupProgress();
-        await WorkAsync(async ct =>
+        await WorkAsync("Verifying SQL backup", async ct =>
         {
             SqlUtilityEngine.MediaVerification? result = null;
             await _mutate(async token =>
@@ -719,7 +722,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         var progress = BackupProgress();
         bool restored = false;
         string? cleanupWarning = null;
-        var completed = await WorkAsync(async ct =>
+        var completed = await WorkAsync("Reviewing SQL restore", async ct =>
         {
             // Hold the common mutation gate and verified source-file handle
             // across the actual preview, explicit approval and native restore.
@@ -729,6 +732,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
                 try
                 {
                     if (ClosingOrDisposed || !ConfirmRestorePreview(server.Name, plan)) return;
+                    SetWorkPhase("Restoring SQL database");
                     _runner.Report("[SQL UTILITY] Confirmed restore as new: " + server.Name + " / " + database);
                     await Task.Run(() => SqlUtilityEngine.RestoreNewAsync(spec, server, plan, progress, token), token);
                     restored = true;
@@ -766,7 +770,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         using var picker = new OpenFileDialog { Filter = "SQL script (*.sql)|*.sql|Text files (*.txt)|*.txt", CheckFileExists = true };
         if (picker.ShowDialog(this) != DialogResult.OK) return;
         var path = picker.FileName;
-        await WorkAsync(async ct =>
+        await WorkAsync("Opening SQL script", async ct =>
         {
             if (new FileInfo(path).Length > 4_000_000) throw new IOException("SQL script file exceeds the editor limit.");
             var text = await File.ReadAllTextAsync(path, ct);
@@ -780,6 +784,6 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         using var picker = new SaveFileDialog { Filter = "SQL script (*.sql)|*.sql", DefaultExt = "sql", AddExtension = true, OverwritePrompt = true };
         if (picker.ShowDialog(this) != DialogResult.OK) return;
         var content = _editor.Text;
-        await WorkAsync(async ct => { await File.WriteAllTextAsync(picker.FileName, content, ct); SetStatus("SQL script saved to the selected file."); });
+        await WorkAsync("Saving SQL script", async ct => { await File.WriteAllTextAsync(picker.FileName, content, ct); SetStatus("SQL script saved to the selected file."); });
     }
 }

@@ -27,6 +27,7 @@ internal static class IisWorkspaceTests
         CheckStateControls(form, allowed => canMutate = allowed);
         CheckPortEvidence(form);
         CheckMaintenance(form);
+        IisReceiptTests.CheckForm(form);
         Console.WriteLine("PASS — scoped website bindings, stale port evidence and global maintenance placement.");
     }
 

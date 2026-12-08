@@ -13,8 +13,14 @@ internal static class UtilityTestRunner
     {
         switch (args)
         {
-            case []: SqlUtilityWorkspaceTests.Run(); break;
+            case []:
+                SqlUtilityWorkspaceTests.Run();
+                SqlUtilityWorkspaceTests.RunAdministration();
+                break;
+            case ["--sql-administration"]: SqlUtilityWorkspaceTests.RunAdministration(); break;
             case ["--iis"]:
+                IisReceiptTests.Run();
+                UtilityStatusFixture.CheckForms();
                 IisBindingFixture.CheckProjection();
                 IisPoolRuntimeTests.Run();
                 IisActionStateFixture.Check();
@@ -23,8 +29,12 @@ internal static class UtilityTestRunner
             case ["--iis-bindings-only"]: IisBindingFixture.CheckProjection(); break;
             case ["--iis-runtime-only"]: IisPoolRuntimeTests.Run(); break;
             case ["--iis-state-only"]: IisActionStateFixture.Check(); break;
+            case ["--utility-status-only"]: UtilityStatusFixture.Check(); break;
+            case ["--utility-status"]: UtilityStatusFixture.Check(); UtilityStatusFixture.CheckForms(); break;
             case ["--session-log"]: SessionLogTests.RunViewer(); break;
             case ["--portable"]:
+                IisReceiptTests.Run();
+                UtilityStatusFixture.Check();
                 IisBindingFixture.CheckProjection();
                 IisPoolRuntimeTests.Run();
                 IisActionStateFixture.Check();
@@ -35,7 +45,7 @@ internal static class UtilityTestRunner
     }
 }
 
-internal static class SqlUtilityWorkspaceTests
+internal static partial class SqlUtilityWorkspaceTests
 {
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private static readonly Assembly Product = typeof(CommandRunner).Assembly;

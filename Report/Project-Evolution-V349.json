@@ -1345,6 +1345,18 @@
       "runtime": "Native WinForms keyboard, High Contrast and DPI acceptance remains pending. No operational IIS or SQL changes or deployment were performed.",
       "notes": "The Application pools grid shows the observed managed runtime. A read failure is distinguishable from No Managed Code. The editor preselects the observed value and shows the current and proposed runtime before approval. Website and pool commands reflect the selected objects and their observed state. Path edits require a stopped site with a single root. Pool edit and delete require a stopped pool without application references. Mixed selections enable deletion only when every row qualifies. Session log in either workspace opens the current GWD session in the existing Log Utility with the SQL or IIS display filter. Copy full log reads the original unfiltered session.",
       "outstanding": "Run the native Windows test executable with no arguments, --iis and --session-log. Check keyboard access and readability at 100/150/200% DPI and in High Contrast."
+    },
+    {
+      "id": "GWD-UTILITY-UI-RUNTIME-REVIEW",
+      "title": "Retain IIS outcomes, clarify workspace readiness and group SQL administration for Windows review",
+      "release": "V399",
+      "status": "IMPLEMENTED_PENDING_WINDOWS_UI_ACCEPTANCE",
+      "baseline": "3894f1518604e2da2260ec38330cb07365056a6d",
+      "build": "The Release application and targeted WinForms test project cross-compiled with SDK 10.0.401, zero warnings and zero errors. The review build targets Windows x64 with its own .NET Windows Desktop runtime.",
+      "test": "Six compiled portable fixture groups passed, covering IIS operation outcomes, SQL and IIS readiness, HTTP(S) binding identity, pool runtime, service action availability, and log preview versus full snapshot. Source checks verify-v349-iis-utility, verify-v360-clean-iis, verify-v361-utilities and verify-v294-diagnostic-reset passed.",
+      "runtime": "Native Windows interaction and visual acceptance remain pending. Run Run-UI-Tests.cmd in the extracted review bundle for isolated SQL, IIS, readiness and log-viewer tests. No operational IIS or SQL changes were performed.",
+      "notes": "Confirmed IIS changes retain the reviewed scope, outcome, timestamp and verified backup name when available, across scans and tab changes. Cancelling a review preserves the previous result. SQL connection and IIS inventory readiness are shown independently of the current operation and GWD mutation gate. Instances & services groups service, authentication and setup commands. Security / Users places login and access actions with server logins, and direct role actions with database users.",
+      "outstanding": "Verify the three utility stages together in the Windows GUI, including keyboard selection, menus and focus, 1366x768, 100/150/200% scaling and High Contrast. The review launcher saves native test results to a separate report for each run."
     }
   ],
   "validation": {

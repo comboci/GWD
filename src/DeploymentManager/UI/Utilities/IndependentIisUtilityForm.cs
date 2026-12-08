@@ -35,7 +35,12 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
     private readonly TextBox _poolActionHint = ActionHint("Application pool command availability");
     private IisRuntimeActionPolicy.Availability _siteActions, _poolActions;
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
+    private readonly TextBox _operationSummary = new() { Anchor = AnchorStyles.Left | AnchorStyles.Right, ReadOnly = true,
+        AccessibleName = "Last IIS operation", Text = "No management operation recorded in this window." };
+    private readonly Button _operationDetails = UtilityWindowUi.Action("Details...", "search");
+    private IisOperationReceipt? _lastOperation;
     private bool _inventoryValid;
+    private bool _inventoryNeedsScan;
     private long _portInspectionRevision;
     private string? _portStatus;
 
@@ -89,7 +94,27 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         portPanel.Controls.Add(portTools, 0, 0); portPanel.Controls.Add(_ports, 0, 1); portPanel.Controls.Add(_detail, 0, 2);
         UtilityWindowUi.Tab(_tabs, "Port scanner", portPanel);
         _maintenanceTab = BuildMaintenanceTab();
-        LayoutRoot.Controls.Add(_tabs, 0, 2);
+        var workspace = UtilityWindowUi.Stack(2);
+        workspace.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        workspace.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var receiptBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3,
+            RowCount = 1, Padding = new Padding(6, 0, 6, 0), Margin = Padding.Empty };
+        receiptBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        receiptBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        receiptBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        receiptBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        receiptBar.Controls.Add(UtilityWindowUi.Caption("Last operation"), 0, 0);
+        receiptBar.Controls.Add(_operationSummary, 1, 0);
+        receiptBar.Controls.Add(_operationDetails, 2, 0);
+        _operationDetails.Enabled = false;
+        _operationDetails.AccessibleName = "Show details of the last IIS operation";
+        _operationDetails.Click += (_, _) =>
+        {
+            if (_lastOperation is { } last) ReviewText("Last IIS operation", last.FullText, false);
+        };
+        workspace.Controls.Add(receiptBar, 0, 0);
+        workspace.Controls.Add(_tabs, 0, 1);
+        LayoutRoot.Controls.Add(workspace, 0, 2);
         _scan.Click += async (_, _) => await ScanAsync();
         _clean.Click += async (_, _) => await CleanAsync();
         _inspectPort.Click += async (_, _) => await InspectPortAsync();
@@ -103,9 +128,13 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             InvalidatePortInspection();
         };
         InvalidatePortInspection();
+        RefreshWorkspaceMode();
         GwdUi.StyleTree(this);
         Shown += async (_, _) => await ScanAsync();
     }
+
+    protected override UtilityReadiness Readiness => _inventoryValid && _snapshot is not null
+        ? UtilityReadiness.IisLoaded : _inventoryNeedsScan ? UtilityReadiness.IisNeedsScan : UtilityReadiness.IisNotScanned;
 
     protected override void RefreshCommands()
     {
@@ -123,7 +152,9 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
     private void InvalidateInventory()
     {
         _inventoryValid = false;
+        _inventoryNeedsScan = true;
         _snapshot = null;
+        RefreshWorkspaceMode();
         _summary.Text = "Inventory needs a refresh.";
         InvalidatePortInspection();
     }
@@ -132,7 +163,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
     {
         var previousSites = SelectedSites().ToHashSet();
         if (Busy || ClosingOrDisposed) return;
-        var complete = await WorkAsync(async ct =>
+        var complete = await WorkAsync("Scanning IIS", async ct =>
         {
             InvalidateInventory();
             _certificateChoices = [];
@@ -398,16 +429,46 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
                 "Review IIS management action", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes
             : ReviewText(confirmationAction, preview, true, confirmationAction);
         if (!approved) return;
-        var completed = await WorkAsync(async ct =>
+        var completed = await WorkAsync("Applying IIS change", async ct =>
         {
-            InvalidateInventory();
             SetStatus("Verifying approved configuration and performing confirmed operation...", GwdUi.Feedback.Loading);
-            await _mutate(token => Task.Run(() => _management.ExecuteAsync(snapshot, change, token), token), ct, false);
+            await RecordConfirmedAsync(IisOperationReceipt.Describe(change, confirmationAction is not null), preview,
+                token => Task.Run(() => _management.ExecuteAsync(snapshot, change, token), token), ct);
             SetStatus("Management operation verified. Refreshing IIS inventory.", GwdUi.Feedback.Success);
         }, cancellable: false);
         // An uncertain or failed operation also invalidates the displayed snapshot.
         // Leave the error visible until the operator explicitly scans again.
         if (completed && !ClosingOrDisposed) await ScanAsync();
+    }
+
+    private async Task RecordConfirmedAsync(string scope, string reviewed, Func<CancellationToken, Task<string?>> operation,
+        CancellationToken ct, bool cleanup = false)
+    {
+        InvalidateInventory();
+        await IisOperationReceipt.RecordAsync(scope, reviewed, async () =>
+        {
+            string? backup = null;
+            var returned = false;
+            await _mutate(async token =>
+            {
+                backup = await operation(token);
+                returned = true;
+            }, ct, operationOwnsLease: cleanup);
+            if (!returned) throw new IOException("The confirmed operation did not return verification.");
+            return backup;
+        }, cleanup, ct, PublishOperation);
+    }
+
+    private void PublishOperation(IisOperationReceipt receipt)
+    {
+        _lastOperation = receipt;
+        if (!ClosingOrDisposed)
+        {
+            _operationSummary.Text = receipt.Summary;
+            _operationSummary.Select(0, 0);
+            _operationDetails.Enabled = true;
+        }
+        _runner.Report("[IIS UTILITY] " + receipt.FullText);
     }
 
     private Task SiteActionAsync(string action)
@@ -531,7 +592,9 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             if (proposed is null || !ReferenceEquals(snapshot, _snapshot)) return;
             if (proposed[0] == before)
             {
-                SetStatus($"The proposed runtime matches the observed {before} setting for '{pool}'.");
+                var detail = $"The proposed runtime matches the observed {before} setting for '{pool}'.";
+                PublishOperation(IisOperationReceipt.Create("Change runtime for " + pool, "No change", detail));
+                SetStatus(detail);
                 return;
             }
             var change = new IisUtilityManagementEngine.Change("edit-pool", Pool: pool,
@@ -608,7 +671,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         var snapshot = _snapshot; var backup = SelectedBackup();
         if (Busy || snapshot is null || backup is null) return;
         IisUtilityManagementEngine.RestorePreview? preview = null;
-        var complete = await WorkAsync(async ct => { preview = await Task.Run(() => _management.PreviewRestore(snapshot, backup), ct); });
+        var complete = await WorkAsync("Previewing IIS restore", async ct => { preview = await Task.Run(() => _management.PreviewRestore(snapshot, backup), ct); });
         if (complete && preview is not null && !ClosingOrDisposed)
             ReviewText("IIS configuration restore — read-only preview", preview.Description, false);
     }
@@ -618,17 +681,17 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         var snapshot = _snapshot; var backup = SelectedBackup();
         if (!MayMutate || snapshot is null || backup is null) return;
         IisUtilityManagementEngine.RestorePreview? preview = null;
-        var prepared = await WorkAsync(async ct => { preview = await Task.Run(() => _management.PreviewRestore(snapshot, backup), ct); });
+        var prepared = await WorkAsync("Preparing IIS restore", async ct => { preview = await Task.Run(() => _management.PreviewRestore(snapshot, backup), ct); });
         if (!prepared || preview is null || ClosingOrDisposed ||
             !ReviewText("IIS restore — review current and target configuration", preview.Description, true)) return;
         if (MessageBox.Show(this, "FINAL CONFIRMATION: replace server-wide IIS configuration using " + backup.Name +
             "?\r\nIIS will be temporarily stopped. A verified safety backup is required. Application files and SQL databases are not restored.",
             "Confirm configuration restore", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-        var complete = await WorkAsync(async ct =>
+        var complete = await WorkAsync("Restoring IIS configuration", async ct =>
         {
-            InvalidateInventory();
             SetStatus("Verifying backup and restoring IIS configuration...", GwdUi.Feedback.Loading);
-            await _mutate(token => Task.Run(() => _management.RestoreAsync(snapshot, backup, preview, token), token), ct, false);
+            await RecordConfirmedAsync($"Restore IIS configuration on {Environment.MachineName} from {backup.Name}", preview.Description,
+                async token => await Task.Run(() => _management.RestoreAsync(snapshot, backup, preview, token), token), ct);
             SetStatus("Configuration restored and verified.", GwdUi.Feedback.Success);
         }, cancellable: false);
         if (complete && !ClosingOrDisposed) await ScanAsync();
@@ -663,7 +726,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         var endpoint = Endpoint(values[1], values[2]);
         var certificate = _certificateChoices.Single(x => x.ToString() == values[5]);
         IisUtilityManagementEngine.TlsPlan? plan = null;
-        var ready = await WorkAsync(async ct =>
+        var ready = await WorkAsync("Preparing HTTPS change", async ct =>
         {
             plan = await Task.Run(() => _management.PreviewTlsAsync(snapshot,
                 new IisUtilityManagementEngine.SiteTarget(site.Name, site.Id), endpoint.Ip, endpoint.Port, values[3],
@@ -674,10 +737,15 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             (plan.Replace ? "Previous thumbprint: " + plan.PriorThumbprint + "\r\n" : "") +
             $"Certificate: {certificate}\r\n\r\nChange IIS and HTTP.sys SSL mapping? Configuration backup does not include private keys or SSL mappings.",
             "Confirm HTTPS configuration", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-        var complete = await WorkAsync(async ct =>
+        var complete = await WorkAsync("Applying HTTPS change", async ct =>
         {
-            InvalidateInventory();
-            await _mutate(token => Task.Run(() => _management.ExecuteTlsAsync(snapshot, plan, token), token), ct, false);
+            var operation = plan.Replace ? "Replace HTTPS certificate" : "Add HTTPS binding";
+            var scope = $"{operation} for {plan.Site} (ID {plan.SiteId}) • {plan.Information}";
+            var detail = $"Approved certificate: {plan.Certificate.Store} / {plan.Certificate.Thumbprint}" +
+                (plan.Replace ? $"\r\nPrevious certificate: {plan.PriorStore} / {plan.PriorThumbprint}" : "") +
+                "\r\nVerification covers the IIS binding and HTTP.sys mapping. Certificate trust and live TLS are outside this check.";
+            await RecordConfirmedAsync(scope, detail,
+                async token => await Task.Run(() => _management.ExecuteTlsAsync(snapshot, plan, token), token), ct);
             SetStatus("HTTPS mapping verified; live TLS/chain validation not performed.", GwdUi.Feedback.Success);
         }, cancellable: false);
         if (complete && !ClosingOrDisposed) await ScanAsync();
@@ -737,7 +805,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
     {
         if (Busy || !_inventoryValid || !TryGetPortInput(out var port)) return;
         var revision = ++_portInspectionRevision;
-        await WorkAsync(async ct =>
+        await WorkAsync("Inspecting HTTP port", async ct =>
         {
             ShowPortInspection($"Inspecting HTTP port {port}…", "Checking bindings, TCP listeners and HTTP.sys reservations.", GwdUi.Feedback.Loading);
             var probe = new DeploymentProfile { TargetMode = "Local Server", HttpPort = port, SiteName = "", HostHeader = "", IisBindingIp = "*" };
@@ -766,7 +834,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
     {
         if (!MayMutate || !_inventoryValid || _snapshot is null) return;
         var cleaned = false;
-        var complete = await WorkAsync(async ct =>
+        var complete = await WorkAsync("Reviewing IIS cleanup", async ct =>
         {
             var inventory = await Task.Run(() => _cleanup.InspectAsync(ct), ct);
             var physical = await Task.Run(IisInetpubCleanup.Inspect, ct);
@@ -777,17 +845,21 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
                 "Clean IIS — review", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             if (MessageBox.Show(this, "Final confirmation: physical files cannot be recovered from the IIS configuration backup. Proceed with the verified cleanup?",
                 "Clean IIS — confirm", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            SetWorkPhase("Cleaning IIS");
             var progress = new Progress<(int Percent, string Detail)>(x => SetStatus($"{x.Percent}% — {x.Detail}"));
             // The cleanup service obtains and verifies its existing global,
             // target and volume leases. The Wizard gate must not double-lock.
             // Invalidate before invoking a destructive operation, not just on
             // success: a failed Clean may already have changed server state.
-            InvalidateInventory();
-            await _mutate(async token =>
+            var scope = $"Clean IIS on {Environment.MachineName} • {physical.Root}";
+            var reviewed = $"Server-wide cleanup. Approved inventory: {inventory.Sites.Length} websites, {inventory.Pools.Length} application pools." +
+                $"\r\nPhysical scope: {physical.Root}\r\n{physical.Breakdown}";
+            await RecordConfirmedAsync(scope, reviewed, async token =>
             {
                 var backup = await Task.Run(() => _cleanup.ExecuteAsync(inventory, physical, progress, token), token);
                 _runner.Report("[CLEAN IIS] Verified. Configuration backup: " + (backup ?? "not needed"));
-            }, ct, true);
+                return backup;
+            }, ct, cleanup: true);
             cleaned = true;
             SetStatus("Clean IIS verified; refresh inventory.", GwdUi.Feedback.Success);
         }, cancellable: false);

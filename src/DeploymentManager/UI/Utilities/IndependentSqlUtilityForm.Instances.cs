@@ -5,16 +5,16 @@ namespace GenericWeb.DeploymentManager.UI.Utilities;
 internal sealed partial class IndependentSqlUtilityForm
 {
     private readonly DataGridView _sqlServices = UtilityWindowUi.Grid("Instance", "Service", "Kind", "State", "PID", "Startup", "Edition", "Version");
-    private readonly Button _scanServices = UtilityWindowUi.Action("Scan services", "refresh", primary: true);
-    private readonly Button _useInstance = UtilityWindowUi.Action("Use instance", "server");
-    private readonly Button _startService = UtilityWindowUi.Action("Start", "run");
-    private readonly Button _stopService = UtilityWindowUi.Action("Stop", "stop", danger: true);
-    private readonly Button _restartService = UtilityWindowUi.Action("Restart", "refresh", danger: true);
-    private readonly Button _resetSa = UtilityWindowUi.Action("Reset sa password...", "edit", danger: true);
-    private readonly Button _mixedMode = UtilityWindowUi.Action("Enable Mixed Mode...", "edit", danger: true);
-    private readonly Button _downloadExpress = UtilityWindowUi.Action("Download Express...", "save");
-    private readonly Button _installExpress = UtilityWindowUi.Action("Install new Express...", "add");
-    private readonly Label _serviceSummary = new() { AutoSize = true, Padding = new Padding(6), Text = "Scan local Windows services. SQL authentication not required." };
+    private readonly ToolStripButton _scanServices = new("Scan services", UtilityWindowUi.Image("refresh")) { AccessibleName = "Scan services", DisplayStyle = ToolStripItemDisplayStyle.ImageAndText };
+    private readonly ToolStripButton _useInstance = new("Use instance", UtilityWindowUi.Image("server")) { AccessibleName = "Use selected instance", DisplayStyle = ToolStripItemDisplayStyle.ImageAndText };
+    private readonly ToolStripMenuItem _startService = new("Start");
+    private readonly ToolStripMenuItem _stopService = new("Stop");
+    private readonly ToolStripMenuItem _restartService = new("Restart");
+    private readonly ToolStripMenuItem _resetSa = new("Reset sa password...");
+    private readonly ToolStripMenuItem _mixedMode = new("Enable Mixed Mode...");
+    private readonly ToolStripMenuItem _downloadExpress = new("Download Express...");
+    private readonly ToolStripMenuItem _installExpress = new("Install new Express...");
+    private readonly Label _serviceSummary = new() { AutoSize = true, Dock = DockStyle.Fill, UseMnemonic = false, Padding = new Padding(6), Text = "Scan local Windows services. SQL authentication not required." };
     private static readonly string[] ExpressVersions = ["SQL Server 2019 Express", "SQL Server 2022 Express"];
 
     private void BuildInstanceAdministrationTab()
@@ -23,9 +23,11 @@ internal sealed partial class IndependentSqlUtilityForm
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var toolbar = UtilityWindowUi.Toolbar();
-        toolbar.Controls.AddRange([_scanServices, _useInstance, _startService, _stopService, _restartService, _resetSa, _mixedMode,
-            _downloadExpress, _installExpress]);
+        var toolbar = SqlCommandBar("Instance and service commands", _scanServices, _useInstance, new ToolStripSeparator(),
+            SqlCommandMenu("Service controls", _startService, _stopService, _restartService),
+            SqlCommandMenu("Authentication", _mixedMode, _resetSa),
+            SqlCommandMenu("SQL Express setup", _downloadExpress, _installExpress));
+        _sqlServices.AccessibleName = "Local SQL services";
         panel.Controls.Add(toolbar, 0, 0); panel.Controls.Add(_serviceSummary, 0, 1); panel.Controls.Add(_sqlServices, 0, 2);
         UtilityWindowUi.Tab(_workspace, "Instances & services", panel);
         _sqlServices.SelectionChanged += (_, _) => { if (!ClosingOrDisposed) RefreshState(); };
@@ -64,7 +66,7 @@ internal sealed partial class IndependentSqlUtilityForm
 
     private async Task ScanInstanceServicesAsync()
     {
-        await WorkAsync(async ct =>
+        await WorkAsync("Reading SQL service states", async ct =>
         {
             _sqlServices.Rows.Clear();
             _serviceSummary.Text = "Reading local instance registration and SCM states...";
@@ -94,7 +96,7 @@ internal sealed partial class IndependentSqlUtilityForm
             $"Current state: {row.State}\r\nAction: {action}\r\n\r\n" +
             "Stopping/restarting may interrupt applications and SQL sessions. Only this selected service is controlled; " +
             "dependent services are not forcibly stopped and startup type is unchanged.")) return;
-        var ok = await WorkAsync(async ct =>
+        var ok = await WorkAsync("Changing SQL service state", async ct =>
         {
             var service = new SqlUtilityInstanceService(_runner);
             SqlUtilityInstanceService.ServiceRow? result = null;
@@ -150,7 +152,7 @@ internal sealed partial class IndependentSqlUtilityForm
             "The built-in sa enablement, passwords and network protocols will not be changed. " +
             (trust ? "The currently selected Trust server certificate option applies to this local SQL connection." :
                 "SQL connection requires trusted server certificate."))) return;
-        var ok = await WorkAsync(async ct =>
+        var ok = await WorkAsync("Enabling Mixed Mode", async ct =>
         {
             string? detail = null;
             await _mutate(async token =>
@@ -180,7 +182,7 @@ internal sealed partial class IndependentSqlUtilityForm
         if (!ConfirmInstanceAction("Confirm sa password change", "Reset built-in sa on " + registration.Endpoint +
             " only? Existing applications using sa may lose access until their credentials are updated. The project connection settings will not be edited.")) return;
         SecretRedactor.Register(password);
-        var ok = await WorkAsync(async ct =>
+        var ok = await WorkAsync("Resetting sa password", async ct =>
         {
             await _mutate(async token => await Task.Run(async () =>
             {
@@ -221,7 +223,7 @@ internal sealed partial class IndependentSqlUtilityForm
         if (picker.ShowDialog(this) != DialogResult.OK) return;
         var directory = picker.SelectedPath;
         var progress = new Progress<int>(value => SetStatus("Downloading Express: " + value + "%", GwdUi.Feedback.Loading));
-        await WorkAsync(async ct =>
+        await WorkAsync("Downloading SQL Express", async ct =>
         {
             string? path = null;
             await _mutate(async token =>
@@ -251,7 +253,7 @@ internal sealed partial class IndependentSqlUtilityForm
             "Install a new Database Engine with Windows authentication, current Windows account as administrator and network protocols disabled. " +
             "Existing instances are not upgraded, repaired or rebuilt.")) return;
         SqlUtilityInstanceService.InstallReceipt? receipt = null;
-        var ok = await WorkAsync(async ct =>
+        var ok = await WorkAsync("Installing SQL Express", async ct =>
         {
             await _mutate(async token =>
             {

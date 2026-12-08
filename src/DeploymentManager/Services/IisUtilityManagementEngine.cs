@@ -168,7 +168,7 @@ internal sealed partial class IisUtilityManagementEngine
         return result.OrderByDescending(x => x.Created, StringComparer.Ordinal).ToArray();
     }
 
-    internal async Task ExecuteAsync(Snapshot approved, Change change, CancellationToken ct)
+    internal async Task<string?> ExecuteAsync(Snapshot approved, Change change, CancellationToken ct)
     {
         RequireCurrent(approved);
         var leases = AcquireTargetLocks(approved, change);
@@ -178,7 +178,7 @@ internal sealed partial class IisUtilityManagementEngine
             ct.ThrowIfCancellationRequested();
             var configMutation = change.Action is "new-site" or "new-pool" or "edit-pool" or "delete-sites" or "delete-pools"
                 or "add-binding" or "edit-binding" or "delete-bindings" or "edit-root";
-            if (change.Action == "backup") { await CreateBackupAsync(approved, ct); return; }
+            if (change.Action == "backup") return await CreateBackupAsync(approved, ct);
             if (change.Action == "new-site")
             {
                 IisHostingContract.ValidateNewIdentity(change.Site, change.Pool, change.Port, change.Host);
@@ -245,6 +245,7 @@ internal sealed partial class IisUtilityManagementEngine
                     (backup is null ? "" : "Configuration backup: " + backup + ". ") + SecretRedactor.Redact(ex.Message), ex);
             }
             runner.Report("[IIS UTILITY] Verified " + change.Action + (backup is null ? "" : "; configuration backup " + backup));
+            return backup;
         }
         finally { foreach (var lease in leases) lease.Dispose(); }
     }

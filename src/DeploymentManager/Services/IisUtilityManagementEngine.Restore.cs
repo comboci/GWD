@@ -142,7 +142,7 @@ internal sealed partial class IisUtilityManagementEngine
         return new(selection.Name, Signature(files), Signature(liveFiles), description, target.Sites, target.Pools, target.Ports);
     }
 
-    internal async Task RestoreAsync(Snapshot approved, Backup selection, RestorePreview preview, CancellationToken ct)
+    internal async Task<string> RestoreAsync(Snapshot approved, Backup selection, RestorePreview preview, CancellationToken ct)
     {
         var leases = AcquireTargetLocks(approved, new Change("restore", Sites: preview.Sites, Pools: preview.Pools));
         try
@@ -208,6 +208,7 @@ internal sealed partial class IisUtilityManagementEngine
                 !final.Inventory.Pools.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(preview.Pools))
                 throw new IOException("Restore postcondition failed. Review live IIS and safety backup: " + safety);
             runner.Report("[IIS UTILITY] Configuration restore verified: " + selection.Name + "; safety backup: " + safety);
+            return safety;
         }
         finally { foreach (var lease in leases) lease.Dispose(); }
     }

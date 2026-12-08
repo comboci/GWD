@@ -8,34 +8,44 @@ internal sealed partial class IndependentSqlUtilityForm
     private readonly DataGridView _securityLogins = UtilityWindowUi.Grid("Login", "Type", "Disabled", "Default database", "Server roles", "Password policy");
     private readonly DataGridView _securityUsers = UtilityWindowUi.Grid("Database principal", "Type", "Authentication", "Mapped login", "Direct database roles");
     private readonly Button _scanSecurity = UtilityWindowUi.Action("Refresh security", "refresh", primary: true);
-    private readonly Button _newLogin = UtilityWindowUi.Action("New SQL login...", "add");
-    private readonly Button _newScopedLogin = UtilityWindowUi.Action("New login + user...", "add");
-    private readonly Button _mapUser = UtilityWindowUi.Action("Map login to database...", "binding");
-    private readonly Button _resetLogin = UtilityWindowUi.Action("Reset login password...", "edit", danger: true);
-    private readonly Button _grantRole = UtilityWindowUi.Action("Grant role...", "add");
-    private readonly Button _revokeRole = UtilityWindowUi.Action("Revoke role...", "trash", danger: true);
-    private readonly Label _securitySummary = new() { Dock = DockStyle.Fill, AutoEllipsis = true, Padding = new Padding(6), Text = "Connect, optionally choose a user database, then refresh security." };
+    private readonly ToolStripMenuItem _newLogin = new("New SQL login...");
+    private readonly ToolStripMenuItem _newScopedLogin = new("New login + user...");
+    private readonly ToolStripMenuItem _mapUser = new("Map login to database...");
+    private readonly ToolStripMenuItem _resetLogin = new("Reset login password...");
+    private readonly ToolStripMenuItem _grantRole = new("Grant role...");
+    private readonly ToolStripMenuItem _revokeRole = new("Revoke role...");
+    private readonly Label _securitySummary = new() { Dock = DockStyle.Fill, AutoSize = true, UseMnemonic = false, Padding = new Padding(6), Text = "Connect, optionally choose a user database, then refresh security." };
     private TabPage? _securityPage;
 
     private void BuildSecurityAdministrationTab()
     {
-        var panel = UtilityWindowUi.Stack(3);
+        var panel = UtilityWindowUi.Stack(2);
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var tools = UtilityWindowUi.Toolbar();
-        tools.Controls.AddRange([_scanSecurity, _newLogin, _newScopedLogin, _mapUser, _resetLogin, _grantRole, _revokeRole]);
-        panel.Controls.Add(tools, 0, 0); panel.Controls.Add(_securitySummary, 0, 1);
+        var header = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1 };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        header.Controls.Add(_scanSecurity, 0, 0);
+        header.Controls.Add(_securitySummary, 1, 0);
+        panel.Controls.Add(header, 0, 0);
         var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal,
             Size = new Size(850, 530), SplitterDistance = 250, Panel1MinSize = 100, Panel2MinSize = 100 };
         var logins = UtilityWindowUi.Stack(2);
         logins.RowStyles.Add(new RowStyle(SizeType.AutoSize)); logins.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        logins.Controls.Add(UtilityWindowUi.Caption("SERVER PRINCIPALS — select a login"), 0, 0); logins.Controls.Add(_securityLogins, 0, 1);
+        var loginTools = SqlCommandBar("Server login commands", new ToolStripLabel("Server logins") { Font = GwdUi.Section },
+            SqlCommandMenu("Accounts", _newLogin, new ToolStripSeparator(), _resetLogin),
+            SqlCommandMenu("Database access", _newScopedLogin, _mapUser));
+        _securityLogins.AccessibleName = "Server logins";
+        logins.Controls.Add(loginTools, 0, 0); logins.Controls.Add(_securityLogins, 0, 1);
         var users = UtilityWindowUi.Stack(2);
         users.RowStyles.Add(new RowStyle(SizeType.AutoSize)); users.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        users.Controls.Add(UtilityWindowUi.Caption("SELECTED DATABASE PRINCIPALS — direct roles only"), 0, 0); users.Controls.Add(_securityUsers, 0, 1);
+        var userTools = SqlCommandBar("Database user commands", new ToolStripLabel("Database users") { Font = GwdUi.Section },
+            SqlCommandMenu("Direct roles", _grantRole, _revokeRole));
+        _securityUsers.AccessibleName = "Users of the selected database";
+        users.Controls.Add(userTools, 0, 0); users.Controls.Add(_securityUsers, 0, 1);
         split.Panel1.Controls.Add(logins); split.Panel2.Controls.Add(users);
-        panel.Controls.Add(split, 0, 2);
+        panel.Controls.Add(split, 0, 1);
         _securityPage = UtilityWindowUi.Tab(_workspace, "Security / Users", panel);
         _securityLogins.SelectionChanged += (_, _) => { if (!ClosingOrDisposed) RefreshState(); };
         _securityUsers.SelectionChanged += (_, _) => { if (!ClosingOrDisposed) RefreshState(); };
@@ -87,7 +97,7 @@ internal sealed partial class IndependentSqlUtilityForm
         if (Busy || spec is null || server is null) return;
         var database = ActiveDatabase;
         InvalidateSecurityInventory();
-        await WorkAsync(async ct =>
+        await WorkAsync("Reading SQL security", async ct =>
         {
             var snapshot = await Task.Run(() => SqlUtilityEngine.ReadSecurityAsync(spec, server, database, ct), ct);
             if (ClosingOrDisposed) return;
@@ -152,7 +162,7 @@ internal sealed partial class IndependentSqlUtilityForm
     private async Task RunSecurityChangeAsync(string operation, Func<CancellationToken, Task<SqlUtilityEngine.SecurityReceipt>> action)
     {
         if (!SecurityLocalAdmin) return;
-        var ok = await WorkAsync(async ct =>
+        var ok = await WorkAsync("Applying SQL security change", async ct =>
         {
             SqlUtilityEngine.SecurityReceipt? result = null;
             await _mutate(async token =>

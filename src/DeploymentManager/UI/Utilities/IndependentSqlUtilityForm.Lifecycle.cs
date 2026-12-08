@@ -83,7 +83,9 @@ internal sealed partial class IndependentSqlUtilityForm
         }
         bar.Controls.AddRange([proceed, cancel]); dialog.Controls.Add(text); dialog.Controls.Add(bar);
         dialog.AcceptButton = cancel; dialog.CancelButton = cancel; GwdUi.StyleTree(dialog);
-        return dialog.ShowDialog(this) == DialogResult.OK;
+        var accepted = dialog.ShowDialog(this) == DialogResult.OK;
+        if (accepted) SetWorkPhase("Applying database change");
+        return accepted;
     }
 
     private async Task RunLifecycleAsync(string operation, string? selectedAfter,
@@ -91,7 +93,7 @@ internal sealed partial class IndependentSqlUtilityForm
     {
         if (!MayMutate) return;
         SqlUtilityEngine.LifecycleReceipt? receipt = null;
-        var complete = await WorkAsync(async ct =>
+        var complete = await WorkAsync("Reviewing database change", async ct =>
         {
             // Holds the shared mutation gate across preview, typed confirmation
             // and execution. The SQL session is independent of the project.

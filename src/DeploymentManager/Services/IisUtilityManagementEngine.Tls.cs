@@ -121,7 +121,7 @@ internal sealed partial class IisUtilityManagementEngine
             old is null ? "" : entries[0].Thumbprint, old is null ? "" : entries[0].Store, ssl.Raw);
     }
 
-    internal async Task ExecuteTlsAsync(Snapshot approved, TlsPlan plan, CancellationToken ct)
+    internal async Task<string> ExecuteTlsAsync(Snapshot approved, TlsPlan plan, CancellationToken ct)
     {
         var leases = AcquireTargetLocks(approved, new Change("tls", Site: plan.Site));
         try
@@ -179,6 +179,7 @@ internal sealed partial class IisUtilityManagementEngine
             }
             runner.Report("[IIS UTILITY] IIS and HTTP.sys HTTPS mapping verified; configuration backup: " + backup +
                 ". Certificate trust and live TLS handshake are not verified.");
+            return backup;
         }
         finally { foreach (var lease in leases) lease.Dispose(); }
     }

@@ -87,6 +87,26 @@ assert(sqlSecurityPolicy.includes('role is "db_datareader" or "db_datawriter"')&
 assert(sqlSecurity.includes('RequireFreshLoginIdentityAsync')&&sqlSecurity.includes('HAS_DBACCESS(@db)')&&sqlSecurity.includes('DisableNewLoginAsync')&&sqlSecurity.includes('LoginIdentityGuard(expected)')&&!sqlSecurity.includes('DROP LOGIN '));
 assert(sqlSecurity.includes('containsPassword: true')&&sqlSecurity.includes('SecretRedactor.Register(password)')&&sqlSecurityUi.includes('AskAdminPassword')&&sqlSecurityUi.includes('await _mutate(')&&sql.includes('InvalidateSecurityInventory()'));
 
+// Guard the administrative routes behind the regrouped menu items without invoking SQL or SCM.
+const adminBindings = [
+    [sqlInstancesUi, '_startService', '() => ChangeSqlServiceAsync("start")'],
+    [sqlInstancesUi, '_stopService', '() => ChangeSqlServiceAsync("stop")'],
+    [sqlInstancesUi, '_restartService', '() => ChangeSqlServiceAsync("restart")'],
+    [sqlInstancesUi, '_mixedMode', 'EnableMixedModeFromUtilityAsync'],
+    [sqlInstancesUi, '_resetSa', 'ResetSaFromUtilityAsync'],
+    [sqlInstancesUi, '_downloadExpress', 'DownloadExpressFromUtilityAsync'],
+    [sqlInstancesUi, '_installExpress', 'InstallExpressFromUtilityAsync'],
+    [sqlSecurityUi, '_newLogin', '() => CreateSecurityLoginAsync(false)'],
+    [sqlSecurityUi, '_newScopedLogin', '() => CreateSecurityLoginAsync(true)'],
+    [sqlSecurityUi, '_mapUser', 'MapSecurityUserAsync'],
+    [sqlSecurityUi, '_resetLogin', 'ResetSecurityLoginAsync'],
+    [sqlSecurityUi, '_grantRole', '() => ChangeSecurityRoleAsync(true)'],
+    [sqlSecurityUi, '_revokeRole', '() => ChangeSecurityRoleAsync(false)'],
+];
+for (const [source, item, operation] of adminBindings) {
+    assert(source.includes(item + '.Click += async (_, _) => await LifecycleClickAsync(' + operation + ')'), item);
+}
+
 assert(sqlInstances.includes('RequestMixedModeAsync')&&sqlInstances.includes('ReadRegisteredLoginMode')&&sqlInstances.includes('xp_instance_regwrite')&&sqlInstancesUi.includes('Enable Mixed Mode...')&&sqlInstances.includes('NOT active yet'));
 assert(sqlSecurity.includes('commitAttempted && created is not null')&&sqlSecurity.includes('await connection.DisposeAsync()')&&sqlSecurity.includes('Ambiguous role name'));
 
@@ -100,7 +120,9 @@ assert(log.includes('LogPreviewReader.ReadSnapshotTextAsync(source, request.Toke
 assert(owner.includes('HasActiveUtilityWork')&&owner.includes('!_utilityShutdownPending')&&wizardMain.includes('_utilityMutationRunning || HasActiveUtilityWork')&&utilityUi.includes('HasPendingWork => Busy'));
 assert(owner.includes('_v345CleanupCancellation?.Cancel()')&&wizardMain.includes('_utilityMutationRunning || _utilityShutdownPending || _cleanupWorker'));
 const cleanIis = iis.slice(iis.indexOf('private async Task CleanAsync()'));
-assert.match(cleanIis, /InvalidateInventory\(\);\s*await _mutate\([\s\S]*?_cleanup\.ExecuteAsync/);
+assert.match(cleanIis, /await RecordConfirmedAsync\([\s\S]*?_cleanup\.ExecuteAsync[\s\S]*?cleanup: true\)/);
+const confirmedIis = iis.slice(iis.indexOf('private async Task RecordConfirmedAsync('), iis.indexOf('private void PublishOperation('));
+assert.match(confirmedIis, /InvalidateInventory\(\);[\s\S]*?await _mutate\([\s\S]*?await operation\(token\)[\s\S]*?operationOwnsLease: cleanup/);
 const invalidation = iis.match(/private void InvalidateInventory\(\)\s*\{([^}]+)\}/)?.[1] ?? '';
 assert(invalidation.includes('_inventoryValid = false;') && invalidation.includes('_snapshot = null;') && invalidation.includes('InvalidatePortInspection();'));
 assert(iis.includes('all ? _snapshot?.HttpBindings ?? [] : SelectedBindings()'));

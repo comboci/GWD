@@ -324,17 +324,46 @@ public sealed partial class DeploymentService
             throw new IOException("Cannot seal initial staging outside the current unmutated attempt.");
         _iisAttempt.AssertOwnership();
         if(!HasIncompletePayload(stage))throw new IOException("Initial staging completion state is missing.");
-        _initialStagingProof=new(_iisAttempt.Id,DeploymentPathSafety.Normalize(stage),CaptureRecoveryInventory(stage,ct));
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        using var hashes=new WorkspaceSynchronizer.SequentialHashReader();
+        _initialStagingProof=new(_iisAttempt.Id,DeploymentPathSafety.Normalize(stage),CaptureRecoveryInventory(stage,ct,hashes));
         _iisAttempt.Observe("INITIAL_STAGING_SEALED files_and_directories="+_initialStagingProof.Inventory.Count);
+        _runner.Report($"[PERF][INITIAL_STAGING] phase=SEAL; mandatory_ownership=true; full_hash_reads={hashes.FilesRead}; logical_hash_bytes={hashes.BytesRead}; elapsed_ms={watch.ElapsedMilliseconds}");
     }
 
-    private void RequireInitialStaging(string stage,CancellationToken ct)
+    private InitialStagingProof RequireInitialStagingIdentity(string stage)
     {
         if(_initialStagingProof is not { } proof||_iisAttempt is not {IsDisposed:false,Resolved:false}||
             proof.Attempt!=_iisAttempt.Id||!PathsEqual(proof.Path,stage))
             throw new IOException("Staging does not belong to the current authorized initial installation.");
         _iisAttempt.AssertOwnership();
-        VerifyRecoveryInventory(stage,proof.Inventory,ct);
+        return proof;
+    }
+
+    private void RequireInitialStaging(string stage,CancellationToken ct,string phase="REVALIDATE")
+    {
+        var proof=RequireInitialStagingIdentity(stage);
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        using var hashes=new WorkspaceSynchronizer.SequentialHashReader();
+        VerifyRecoveryInventory(stage,proof.Inventory,ct,hashes);
+        _runner.Report($"[PERF][INITIAL_STAGING] phase={phase}; mandatory_ownership=true; full_hash_reads={hashes.FilesRead}; logical_hash_bytes={hashes.BytesRead}; elapsed_ms={watch.ElapsedMilliseconds}");
+    }
+
+    // Only the current newly provisioned modern single-folder target can
+    // use its sealed expected bytes during transfer planning. This is not
+    // evidence of current bytes; RequireInitialStaging before transfer and
+    // the per-file temporary/destination checks remain mandatory.
+    private InitialStagingPlanEvidence? InitialStagingEvidenceForPlan(DeploymentProfile profile,string stage)
+    {
+        if(_initialProvisionPending is not { Strategy: TechnologyBuildStrategy.DotNetPublish } initial ||
+            !_initialProvisionVerified || _initialProvisionSiteId is null ||
+            _iisAttempt is not { IsDisposed:false,Resolved:false,MutationStarted:true,RequiresFullRedeploy:false } ||
+            _emptyInitialRecovery || _failedInitialStartupPlan is not null ||
+            !UsesMinimalTransfer(profile) || _browserActivation is not null || _classicActivation is not null)
+            return null;
+        RequireInitialProfileIdentity(profile,initial);
+        var proof=RequireInitialStagingIdentity(stage);
+        return new InitialStagingPlanEvidence(proof.Inventory,MinimalMetadata);
     }
 
     private async Task ProvisionInitialTargetAsync(DeploymentProfile profile,string staging,bool browser,CancellationToken ct)
@@ -342,7 +371,7 @@ public sealed partial class DeploymentService
         // The activation preflight already checked this plan. Creation below
         // still re-reads reservations under the port lease immediately before mutation.
         await RequireAuthorizedAbsentTargetAsync(profile,ct,allowCachedReservations:true);
-        RequireInitialStaging(staging,ct);
+        RequireInitialStaging(staging,ct,"PRE_PROVISION");
         var plan=_authorizedInitialTarget!;
         if(browser!=(plan.Strategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild))
             throw new IOException("Staged payload technology differs from authorized initial IIS target.");

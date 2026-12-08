@@ -278,6 +278,8 @@ public sealed partial class DeploymentService
         var retryUnowned = new HashSet<string>(retry?.Unowned ?? [], StringComparer.OrdinalIgnoreCase);
         var approvedOverlay = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var collisions = new List<string>();
+        var sealedPlan = InitialStagingEvidenceForPlan(profile, staging);
+        var sealedHashesReused = 0;
         timing.Next("INCOMING_AND_HOSTED_HASH_SCAN");
         foreach (var file in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
         {
@@ -289,7 +291,18 @@ public sealed partial class DeploymentService
             var destination = DeploymentPathSafety.RelativeFile(profile.HostingRoot, relative);
             RequireMinimalParents(profile, destination);
             if (Directory.Exists(destination)) throw new IOException("Application file conflicts with an existing directory: " + relative);
-            var producedHash = hashes.Read(file, ct);
+            // A sealed expected digest is not a current-byte observation.
+            // Every file remains subject to path/ownership validation, and
+            // this first-install route rehashes the complete sealed staging
+            // tree before creating the transfer journal or writing live files.
+            string producedHash;
+            if (sealedPlan is not null)
+            {
+                _ = DeploymentPathSafety.RelativeFile(staging, relative);
+                producedHash = sealedPlan.TakeHash(relative);
+                sealedHashesReused++;
+            }
+            else producedHash = hashes.Read(file, ct);
             incoming.Add(relative, producedHash);
             if (!ExistsRegularFile(destination)) continue;
             var actual = hashes.Read(destination, ct);
@@ -312,7 +325,8 @@ public sealed partial class DeploymentService
             }
             existing.Add(relative, actual);
         }
-        _runner.Report($"[PERF][TRANSFER_PLAN] incoming_files={incoming.Count}; hosted_files_hashed={existing.Count}; collisions={collisions.Count}");
+        sealedPlan?.RequireComplete();
+        _runner.Report($"[PERF][TRANSFER_PLAN] incoming_files={incoming.Count}; hosted_files_hashed={existing.Count}; collisions={collisions.Count}; sealed_expected_hashes_reused={sealedHashesReused}");
         timing.Next("OVERLAY_REVIEW");
         // A saved dedicated IIS application can be updated without an old GWD
         // ownership catalog. Only a genuine, explicitly approved overlap may be
@@ -398,7 +412,7 @@ public sealed partial class DeploymentService
         await WaitForAppPoolStoppedAsync(profile, ct);
         if (_initialProvisionPending is { } initial)
         {
-            RequireInitialStaging(staging, ct);
+            RequireInitialStaging(staging, ct, "PRE_TRANSFER");
             if (!_initialProvisionVerified || _initialProvisionSiteId is not long siteId)
                 throw new IOException("Initial direct transfer requires the verified newly created target.");
             await VerifyOwnedInitialTargetAsync(profile, initial, siteId, autostart: false, requireStopped: true, ct);
@@ -474,10 +488,14 @@ public sealed partial class DeploymentService
             if (entries is not null) entries.Add(PostSuccessArtifactCleanup.Describe(staging, source, false));
             if (hasExisting)
             {
-                if (!ExistsRegularFile(destination) || hashes.Read(destination, ct) != before)
-                    throw new IOException("Hosted file changed after transfer approval: " + pair.Key);
+                if (!ExistsRegularFile(destination))
+                    throw new IOException("Hosted file disappeared after transfer approval: " + pair.Key);
                 if (readOnly)
                 {
+                    // There is no replacement boundary for unchanged or
+                    // preserved files; their fresh hosted proof stays here.
+                    if (hashes.Read(destination, ct) != before)
+                        throw new IOException("Hosted file changed after transfer approval: " + pair.Key);
                     if (hashes.Read(source, ct) != pair.Value)
                         throw new IOException("Publish output changed during transfer: " + pair.Key);
                     if (preserve) preservedCount++; else unchanged++;
@@ -485,11 +503,13 @@ public sealed partial class DeploymentService
                 }
             }
             else if (ExistsRegularFile(destination)) throw new IOException("Unapproved file appeared in hosting: " + pair.Key);
-            // ReplaceMinimalFileAsync verifies the temporary copy against the
-            // planned hash before the live rename, avoiding an extra source read.
+            // Changed files: verify the temporary copy against the plan, then
+            // read the old hosted bytes immediately before live replacement.
+            // Do not read those same old bytes a second time before preparing
+            // the private temporary file. No live overwrite occurs on drift.
             using var input = File.OpenRead(source);
             await ReplaceMinimalFileAsync(profile, input, destination, pair.Value,
-                plan.Existing.TryGetValue(pair.Key, out var previous) ? previous : null, ct, recordWrite: true);
+                plan.Existing.TryGetValue(pair.Key, out var previous) ? previous : null, ct, recordWrite: true, hashReader: hashes);
             written++;
         }
         _runner.Report($"[PERF][FILE_TRANSFER] incoming_batch_checks={batchChecks}; incoming_write_checks={writeChecks}; read_only_entries={unchanged + preservedCount}; full_hash_reads={hashes.FilesRead}; logical_hash_bytes={hashes.BytesRead}");
@@ -523,8 +543,14 @@ public sealed partial class DeploymentService
     }
 
     private async Task ReplaceMinimalFileAsync(DeploymentProfile profile, Stream input, string destination,
-        string expected, string? previous, CancellationToken ct, bool recordWrite = false)
+        string expected, string? previous, CancellationToken ct, bool recordWrite = false,
+        WorkspaceSynchronizer.SequentialHashReader? hashReader = null)
     {
+        // Reuse scratch resources and include these mandatory reads in the
+        // incoming transfer counters. Rollback callers still get an independent
+        // reader, with the same byte checks and no digest cache.
+        using var ownedHashes = hashReader is null ? new WorkspaceSynchronizer.SequentialHashReader() : null;
+        var hashes = hashReader ?? ownedHashes!;
         RequireMinimalParents(profile, destination);
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         // Same-directory temporary file; never truncate the live file in place.
@@ -541,7 +567,7 @@ public sealed partial class DeploymentService
                 await input.CopyToAsync(output, ct);
                 output.Flush(flushToDisk: true);
             }
-            if (WorkspaceSynchronizer.Hash(temporary) != expected)
+            if (hashes.Read(temporary, ct) != expected)
                 throw new IOException("Temporary file differs from approved publish bytes: " + destination);
             for (var retry = 0; ; retry++)
             {
@@ -557,7 +583,7 @@ public sealed partial class DeploymentService
                     }
                     else
                     {
-                        if (!ExistsRegularFile(destination) || WorkspaceSynchronizer.Hash(destination) != previous)
+                        if (!ExistsRegularFile(destination) || hashes.Read(destination, ct) != previous)
                             throw new IOException("Hosted file changed before replacement: " + destination);
                         // Preserve the original security metadata, without a second backup.
                         File.Replace(temporary, destination, null, ignoreMetadataErrors: false);
@@ -573,7 +599,9 @@ public sealed partial class DeploymentService
             }
             created = false;
             if (recordWrite) RecordMinimalWrite(destination, expected);
-            if (WorkspaceSynchronizer.Hash(destination) != expected)
+            // After a live rename, finish its readback even if cancellation
+            // arrived meanwhile, as in the original replacement contract.
+            if (hashes.Read(destination, CancellationToken.None) != expected)
                 throw new IOException("Activated application file differs from publish: " + destination);
         }
         finally
@@ -592,6 +620,7 @@ public sealed partial class DeploymentService
             throw new IOException("Minimal transfer is not owned by the active attempt.");
         RequireMinimalIdentity(profile, plan);
         _iisAttempt.AssertTarget(profile.SiteName, profile.AppPoolName, profile.HostingRoot);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         using var hashes = new WorkspaceSynchronizer.SequentialHashReader();
         foreach (var pair in plan.Incoming)
         {
@@ -611,6 +640,7 @@ public sealed partial class DeploymentService
             RequireCurrentBrowserRelease(profile, profile.HostingRoot, staging: false, CancellationToken.None);
         if (_classicActivation is not null)
             RequireCurrentClassicRelease(profile, profile.HostingRoot, staging: false, CancellationToken.None);
+        _runner.Report($"[PERF][TRANSFER_VERIFY] mandatory_ownership=true; full_hash_reads={hashes.FilesRead}; logical_hash_bytes={hashes.BytesRead}; elapsed_ms={watch.ElapsedMilliseconds}");
     }
 
     private string MinimalFrontendHash(DeploymentProfile profile)

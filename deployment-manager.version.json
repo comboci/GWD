@@ -1,6 +1,6 @@
 {
-  "version": "407.0.0",
+  "version": "408.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V407 GWD-PERF-02: consolidate fresh AppCmd identity/state/ownership observations and remove duplicate authorized first-install inventory."
+  "commitNote": "V408 GWD-PERF-03: reuse current initial staging expected hashes in transfer planning; retain fresh byte verification; consolidate replacement reads and report mandatory hash costs."
 }

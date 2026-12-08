@@ -4453,7 +4453,8 @@ public sealed partial class DeploymentService
         return manifest with { Inventory = bound.Inventory };
     }
 
-    private static Dictionary<string, string> CaptureRecoveryInventory(string root, CancellationToken ct)
+    private static Dictionary<string, string> CaptureRecoveryInventory(string root, CancellationToken ct,
+        WorkspaceSynchronizer.SequentialHashReader? stagingHashes = null)
     {
         DeploymentPathSafety.Normalize(root);
         var inventory = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -4468,8 +4469,15 @@ public sealed partial class DeploymentService
                 ct.ThrowIfCancellationRequested();
                 if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
                     throw new IOException("Recovery payload contains a reparse point: " + file);
-                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
-                inventory.Add("F:" + Path.GetRelativePath(root, file), Convert.ToHexString(SHA256.HashData(stream)));
+                string digest;
+                if (stagingHashes is not null)
+                    digest = stagingHashes.Read(file, ct);
+                else
+                {
+                    using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    digest = Convert.ToHexString(SHA256.HashData(stream));
+                }
+                inventory.Add("F:" + Path.GetRelativePath(root, file), digest);
             }
             foreach (var child in Directory.EnumerateDirectories(directory)) Visit(child);
         }
@@ -4477,9 +4485,10 @@ public sealed partial class DeploymentService
         return inventory;
     }
 
-    private static void VerifyRecoveryInventory(string root, Dictionary<string, string> expected, CancellationToken ct)
+    private static void VerifyRecoveryInventory(string root, Dictionary<string, string> expected, CancellationToken ct,
+        WorkspaceSynchronizer.SequentialHashReader? stagingHashes = null)
     {
-        var actual = CaptureRecoveryInventory(root, ct);
+        var actual = CaptureRecoveryInventory(root, ct, stagingHashes);
         if (actual.Count != expected.Count || expected.Any(pair => !actual.TryGetValue(pair.Key, out var hash) || hash != pair.Value))
             throw new IOException("Recovery payload SHA256/directory inventory mismatch: " + root);
     }

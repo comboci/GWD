@@ -494,4 +494,5 @@ foreach (var kind in new[] { "site", "apppool" })
 passed += await UrlReservationInventoryTests.RunAsync();
 passed += InitialIisCommandEvidenceTests.Run();
 passed += await InitialIisFeatureEvidenceTests.RunAsync();
+passed += InitialStagingPlanEvidenceTests.Run();
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

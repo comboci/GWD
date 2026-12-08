@@ -22,9 +22,12 @@ public sealed partial class DeploymentService
     private bool _sqliteStartupAuthorizationIssued;
     private sealed record InitialStagingProof(string Attempt,string Path,Dictionary<string,string> Inventory);
     private InitialStagingProof? _initialStagingProof;
+    // Never carry feature evidence across owned deployment attempts or previews.
+    private InitialIisFeatureEvidence _initialFeatureEvidence = new();
 
     private void ResetInitialIisProvision()
     {
+        _initialFeatureEvidence = new();
         _emptyInitialRecovery=false;
         _failedInitialStartupRecovery=null;_failedInitialStartupPlan=null;_initialStartupHealthRequired=false;
         _sqliteStartupAuthorizationIssued=false;
@@ -32,21 +35,23 @@ public sealed partial class DeploymentService
         _initialProvisionSiteId=null;_initialProvisionVerified=false;_initialAutostartVerified=false;_initialStagingProof=null;
     }
 
-    private async Task<PrerequisiteState> CheckInitialRuntimeFeaturesAsync(IisHostingContract runtime,CancellationToken ct)
+    private async Task<PrerequisiteState> CheckInitialRuntimeFeaturesAsync(IisHostingContract runtime,CancellationToken ct,
+        InitialIisFeatureEvidence? evidence = null, bool reuseFeatures = false)
     {
-        foreach(var feature in runtime.RequiredFeatures)
-        {
-            ct.ThrowIfCancellationRequested();
-            var result=await _runner.RunAsync("dism.exe","/Online /Get-FeatureInfo /FeatureName:"+feature+" /English",ct:ct,timeout:TimeSpan.FromSeconds(60));
-            if(result.ExitCode!=0||!result.Output.Contains("State : Enabled",StringComparison.OrdinalIgnoreCase))
-                return new(false,"Required IIS Windows feature not verified: "+feature);
-        }
+        var missing = await (evidence ?? new InitialIisFeatureEvidence()).CheckAsync(runtime.RequiredFeatures,
+            (feature, token) => _runner.RunAsync("dism.exe","/Online /Get-FeatureInfo /FeatureName:"+feature+" /English",
+                ct:token,timeout:TimeSpan.FromSeconds(60)), reuseFeatures, _runner.Report, ct);
+        if(missing is not null) return new(false,"Required IIS Windows feature not verified: "+missing);
         return new(true,runtime.ManagedRuntimeVersion=="v4.0"?"ASP.NET v4 IIS features enabled.":"Required IIS features enabled.");
     }
 
     internal async Task EnableClassicIisFeaturesAsync(CancellationToken ct=default)
     {
         // Explicit action only; never invoked by discovery or background checks.
+        // Do not change Windows feature state during an owned IIS deployment.
+        if (_iisAttempt is { IsDisposed: false })
+            throw new IOException("Windows IIS feature setup cannot run during an active IIS attempt.");
+        _initialFeatureEvidence = new();
         var runtime=IisHostingContract.For(TechnologyBuildStrategy.ClassicMsBuild);
         var args="/Online /Enable-Feature "+string.Join(" ",runtime.RequiredFeatures.Select(x=>"/FeatureName:"+x))+" /All /NoRestart /English";
         await _runner.RunCheckedAsync("dism.exe",args,ct:ct,timeout:TimeSpan.FromMinutes(15));
@@ -211,7 +216,11 @@ public sealed partial class DeploymentService
 
     // Read-only planning for source-based first installation; the explicit classic
     // empty-target action remains available to pre-provision an identity.
-    internal async Task<InitialIisTargetPlan> PlanInitialIisTargetAsync(DeploymentProfile profile,CancellationToken ct=default,bool prepareClassicOnly=false,bool allowCachedReservations=false)
+    internal Task<InitialIisTargetPlan> PlanInitialIisTargetAsync(DeploymentProfile profile,CancellationToken ct=default,bool prepareClassicOnly=false,bool allowCachedReservations=false)
+        => PlanInitialIisTargetCoreAsync(profile,ct,prepareClassicOnly,allowCachedReservations,null,false);
+
+    private async Task<InitialIisTargetPlan> PlanInitialIisTargetCoreAsync(DeploymentProfile profile,CancellationToken ct,
+        bool prepareClassicOnly,bool allowCachedReservations,InitialIisFeatureEvidence? featureEvidence,bool reuseFeatures)
     {
         if(profile.BuildMode!="Full IIS Deploy"||profile.TargetMode!="Local Server"||
             !new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost)||profile.UseDefaultIisWebsite||
@@ -269,7 +278,7 @@ public sealed partial class DeploymentService
         var port=await new IisPortSafety(_runner).InspectBindingsAsync(profile,IisPortSafety.ParseBindings(sites),ct,allowCachedReservations);
         if(port.BlocksDeployment||(port.Potential&&!port.ReservationOnly)||IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x=>x.Port==profile.HttpPort))
             throw new IOException("Initial IIS port ownership is not unambiguously free: "+port.Detail);
-        var features=await CheckInitialRuntimeFeaturesAsync(runtime,ct);
+        var features=await CheckInitialRuntimeFeaturesAsync(runtime,ct,featureEvidence,reuseFeatures);
         if(!features.Installed)throw new IOException(features.Detail);
         if(strategy==TechnologyBuildStrategy.DotNetPublish)
         {
@@ -284,7 +293,8 @@ public sealed partial class DeploymentService
         if(_iisAttempt is not {IsDisposed:false,Resolved:false,MutationStarted:false}||_iisAttempt.RequiresFullRedeploy)
             throw new IOException("Initial provisioning requires a fresh locked deployment attempt.");
         _iisAttempt.AssertOwnership();
-        var current=await PlanInitialIisTargetAsync(profile,ct);
+        // Fresh feature evidence at authorization, inside this attempt's exclusive lease.
+        var current=await PlanInitialIisTargetCoreAsync(profile,ct,false,false,_initialFeatureEvidence,false);
         if(current!=approved)throw new IOException("First-install target changed since operator confirmation.");
         _authorizedInitialTarget=current;
         _iisAttempt.Observe("INITIAL_TARGET_AUTHORIZED: "+current.Site+" / "+current.Pool+" / "+current.Root+" / "+current.Port);
@@ -295,7 +305,9 @@ public sealed partial class DeploymentService
         if(_authorizedInitialTarget is not { } approved||_iisAttempt is not {IsDisposed:false,Resolved:false,MutationStarted:false})
             throw new IOException("Initial target is absent; operator confirmation and exclusive first-install lease are required.");
         _iisAttempt.AssertOwnership();
-        if(await PlanInitialIisTargetAsync(profile,ct,allowCachedReservations:allowCachedReservations)!=approved)
+        // Only intermediate, non-mutating plans may reuse positive feature evidence.
+        // Site/pool, path, port and hosting bundle checks still follow their original policy.
+        if(await PlanInitialIisTargetCoreAsync(profile,ct,false,allowCachedReservations,_initialFeatureEvidence,true)!=approved)
             throw new IOException("Confirmed first-install target changed.");
     }
 
@@ -368,7 +380,10 @@ public sealed partial class DeploymentService
         var lockRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"GenericWeb.DeploymentManager","TargetLocks");
         var portLock=DeploymentPathSafety.Normalize(Path.Combine(lockRoot,"initial-http-"+plan.Port+".lock"));
         using var portLease=new FileStream(portLock,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
-        if(await PlanInitialIisTargetAsync(profile,ct,prepareClassicOnly:plan.Runtime=="v4.0")!=plan)
+        // Always query DISM afresh at the final mutation boundary, even after a
+        // long Publish or a successful intermediate check. External servicing
+        // may have changed Windows features; cached evidence never authorizes creation.
+        if(await PlanInitialIisTargetCoreAsync(profile,ct,plan.Runtime=="v4.0",false,_initialFeatureEvidence,false)!=plan)
             throw new IOException("New IIS target changed before creation.");
         _iisAttempt.Observe("INITIAL_TARGET_CREATE_INTENT site="+plan.Site+"; pool="+plan.Pool+"; root="+plan.Root+"; binding=*:"+plan.Port+":"+plan.Host+"; CLR="+plan.Runtime);
         _iisAttempt.BeginMutation();

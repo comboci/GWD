@@ -1,6 +1,6 @@
 {
-  "version": "404.0.0",
+  "version": "405.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V404 IIS configuration backup/restore completion, independent backup catalog and partial port-evidence isolation."
+  "commitNote": "V405 GWD-PERF-01: reuse exact enabled IIS features within the owned initial-install attempt, with fresh final DISM verification."
 }

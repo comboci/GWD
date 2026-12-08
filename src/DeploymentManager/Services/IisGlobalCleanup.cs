@@ -8,8 +8,15 @@ namespace GenericWeb.DeploymentManager.Services;
 // operations, outside-path deletion, automatic rollback or IIS uninstallation.
 internal sealed class IisGlobalCleanup(CommandRunner runner, string appRoot)
 {
-    internal sealed record Site(string Name, long Id, string[] Bindings, string[] Applications);
-    internal sealed record Inventory(string Fingerprint, Site[] Sites, string[] Pools);
+    internal sealed record Site(string Name, long Id, string[] Bindings, string[] Applications)
+    {
+        public bool HasSingleRoot { get; init; }
+    }
+    internal sealed record Inventory(string Fingerprint, Site[] Sites, string[] Pools)
+    {
+        public Dictionary<string, string?>? PoolRuntimes { get; init; }
+        public string[]? ReferencedPools { get; init; }
+    }
 
     private static string IisRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "inetsrv");
     private static string ConfigPath => Path.Combine(IisRoot, "config", "applicationHost.config");
@@ -180,18 +187,37 @@ Add-Type -Path (Join-Path $root 'Microsoft.Web.Administration.dll')
 $hash = (Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash
 $manager = New-Object Microsoft.Web.Administration.ServerManager
 try {
+    $inspecting = $env:GWD_CLEAN_MODE -eq 'inventory'
+    if ($inspecting) { $referencedPools = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
     $sites = @(foreach ($site in $manager.Sites) {
         $bindings = @(foreach ($binding in $site.Bindings) { [string]($binding.Protocol + '/' + $binding.BindingInformation) })
         $applications = @(foreach ($app in $site.Applications) {
+            if ($inspecting) { [void]$referencedPools.Add([string]$app.ApplicationPoolName) }
             $dirs = @(foreach ($dir in $app.VirtualDirectories) { [string]($dir.Path + ' => ' + $dir.PhysicalPath) })
             [string]($app.Path + ' | Pool: ' + $app.ApplicationPoolName + ' | ' + ($dirs -join '; '))
         })
-        [ordered]@{ Name = [string]$site.Name; Id = [long]$site.Id; Bindings = $bindings; Applications = $applications }
+        $record = [ordered]@{ Name = [string]$site.Name; Id = [long]$site.Id; Bindings = $bindings; Applications = $applications }
+        if ($inspecting) {
+            $rootApp = $site.Applications['/']
+            $record['HasSingleRoot'] = $site.Applications.Count -eq 1 -and $null -ne $rootApp -and
+                $rootApp.VirtualDirectories.Count -eq 1 -and $null -ne $rootApp.VirtualDirectories['/']
+        }
+        $record
     })
-    $pools = @(foreach ($pool in $manager.ApplicationPools) { [string]$pool.Name })
+    $poolRuntimes = @{}
+    $pools = @(foreach ($pool in $manager.ApplicationPools) {
+        $name = [string]$pool.Name
+        if ($env:GWD_CLEAN_MODE -eq 'inventory') {
+            # MWA resolves inherited defaults. Preserve explicit "" (unmanaged) versus an unreadable property.
+            try { $poolRuntimes[$name] = $pool.ManagedRuntimeVersion } catch { $poolRuntimes[$name] = $null }
+        }
+        $name
+    })
     if ((Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash -cne $hash) { throw 'IIS configuration changed during inventory.' }
     if ($env:GWD_CLEAN_MODE -eq 'inventory') {
         $snapshot = [ordered]@{ Fingerprint = $hash; Sites = $sites; Pools = $pools }
+        $snapshot['ReferencedPools'] = @($referencedPools | Sort-Object)
+        $snapshot['PoolRuntimes'] = $poolRuntimes
         ConvertTo-Json -InputObject $snapshot -Depth 8 -Compress
     }
     elseif ($env:GWD_CLEAN_MODE -eq 'clear') {

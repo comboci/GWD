@@ -92,6 +92,11 @@ assert(sqlSecurity.includes('commitAttempted && created is not null')&&sqlSecuri
 
 // UTIL-01E: integration evidence, log preview and shutdown coordination.
 const wizardMain=read('WizardForm.cs'), utilityUi=read('UI/Utilities/UtilityWindowUi.cs'), logPreview=read('Services/LogUtilityPreview.cs'), logReader=read('Services/LogPreviewReader.cs');
+for (const area of ['IIS', 'SQL']) {
+    assert(owner.includes('window.SessionLogRequested += (_, _) => OpenIndependentLogUtility("' + area + '")'));
+}
+assert(owner.includes('new IndependentLogUtilityForm(_appData.Logs, () => _logService.LogFile)'));
+assert(log.includes('LogPreviewReader.ReadSnapshotTextAsync(source, request.Token)'));
 assert(owner.includes('HasActiveUtilityWork')&&owner.includes('!_utilityShutdownPending')&&wizardMain.includes('_utilityMutationRunning || HasActiveUtilityWork')&&utilityUi.includes('HasPendingWork => Busy'));
 assert(owner.includes('_v345CleanupCancellation?.Cancel()')&&wizardMain.includes('_utilityMutationRunning || _utilityShutdownPending || _cleanupWorker'));
 const cleanIis = iis.slice(iis.indexOf('private async Task CleanAsync()'));

@@ -26,11 +26,14 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
     private readonly NumericUpDown _port = new() { Minimum = 1, Maximum = 65535, Value = 80, Width = 90, Margin = new Padding(4, 8, 4, 4) };
     private readonly DataGridView _sites = UtilityWindowUi.Grid("Website", "State", "Bindings", "Physical path", "Application pool");
     private readonly DataGridView _bindings = UtilityWindowUi.Grid("Website", "State", "Protocol", "IP", "Port", "Host header");
-    private readonly DataGridView _pools = UtilityWindowUi.Grid("Application pool", "State");
+    private readonly DataGridView _pools = UtilityWindowUi.Grid("Application pool", "State", "Managed runtime");
     private readonly DataGridView _ports = UtilityWindowUi.Grid("IP address", "TCP port", "IIS bindings on port");
     private readonly TextBox _detail = new() { ReadOnly = true, Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical,
         WordWrap = true, Font = GwdUi.MonoReading, AccessibleName = "Port inspection details" };
     private readonly Label _summary = new() { AutoSize = true, Padding = new Padding(8, 8, 0, 0) };
+    private readonly TextBox _siteActionHint = ActionHint("Website command availability");
+    private readonly TextBox _poolActionHint = ActionHint("Application pool command availability");
+    private IisRuntimeActionPolicy.Availability _siteActions, _poolActions;
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
     private bool _inventoryValid;
     private long _portInspectionRevision;
@@ -52,11 +55,11 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         AddManagementTab("Websites", _sites,
             _siteBindings,
             Command("New website + pool", "add", NewSiteAsync, () => true),
-            Command("Start", "run", () => SiteActionAsync("start-site"), OneSite),
-            Command("Stop", "stop", () => SiteActionAsync("stop-site"), OneSite),
-            Command("Restart", "refresh", () => SiteActionAsync("restart-site"), OneSite),
-            Command("Physical path...", "folder", EditRootAsync, OneSite),
-            Command("Delete selected", "trash", DeleteSitesAsync, () => _sites.SelectedRows.Count > 0, true));
+            Command("Start", "run", () => SiteActionAsync("start-site"), () => _siteActions.Start),
+            Command("Stop", "stop", () => SiteActionAsync("stop-site"), () => _siteActions.Stop),
+            Command("Restart", "refresh", () => SiteActionAsync("restart-site"), () => _siteActions.Stop),
+            Command("Physical path...", "folder", EditRootAsync, () => _siteActions.Edit),
+            Command("Delete selected", "trash", DeleteSitesAsync, () => _siteActions.Delete, true));
         AddManagementTab("Bindings", _bindings,
             Command("Add HTTP...", "add", () => EditBindingAsync(null), () => _snapshot?.Inventory.Sites.Length > 0),
             Command("Edit HTTP...", "edit", () => EditBindingAsync(SelectedBindings().Single()), () => SelectedBindings() is [{ Protocol: "http" }]),
@@ -65,11 +68,11 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             Command("Delete selected", "trash", () => DeleteBindingsAsync(false), () => _bindings.SelectedRows.Count > 0, true));
         AddManagementTab("Application pools", _pools,
             Command("New pool", "add", () => PoolSettingsAsync(false), () => true),
-            Command("Edit runtime", "edit", () => PoolSettingsAsync(true), OnePool),
-            Command("Start", "run", () => PoolActionAsync("start-pool"), OnePool),
-            Command("Stop", "stop", () => PoolActionAsync("stop-pool"), OnePool),
-            Command("Recycle", "refresh", () => PoolActionAsync("recycle-pool"), OnePool),
-            Command("Delete selected", "trash", DeletePoolsAsync, () => _pools.SelectedRows.Count > 0, true));
+            Command("Edit runtime", "edit", () => PoolSettingsAsync(true), () => _poolActions.Edit),
+            Command("Start", "run", () => PoolActionAsync("start-pool"), () => _poolActions.Start),
+            Command("Stop", "stop", () => PoolActionAsync("stop-pool"), () => _poolActions.Stop),
+            Command("Recycle", "refresh", () => PoolActionAsync("recycle-pool"), () => _poolActions.Stop),
+            Command("Delete selected", "trash", DeletePoolsAsync, () => _poolActions.Delete, true));
         AddManagementTab("Configuration backups", _backups,
             Command("Create verified backup", "save", () => ExecuteAsync(new("backup"), "Create a configuration-only IIS backup?"), () => true),
             _inspectBackup,
@@ -106,6 +109,10 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
 
     protected override void RefreshCommands()
     {
+        _siteActions = SelectionActions(_sites);
+        _poolActions = SelectionActions(_pools);
+        if (_siteActionHint.Text != _siteActions.Hint) _siteActionHint.Text = _siteActions.Hint;
+        if (_poolActionHint.Text != _poolActions.Hint) _poolActionHint.Text = _poolActions.Hint;
         _siteBindings.Enabled = !Busy && _inventoryValid && _snapshot is not null && OneSite();
         _scan.Enabled = !Busy; _inspectPort.Enabled = !Busy && _inventoryValid && TryGetPortInput(out _);
         _clean.Enabled = MayMutate && _inventoryValid;
@@ -173,9 +180,12 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             }
             foreach (var pool in inventory.pools)
             {
-                var row = _pools.Rows.Add(pool.Name, pool.State);
+                var runtime = inventory.snapshot.PoolRuntimes.GetValueOrDefault(pool.Name);
+                var row = _pools.Rows.Add(pool.Name, pool.State, IisPoolRuntimeOptions.Display(runtime));
                 _pools.Rows[row].Tag = pool.Name;
             }
+            _pools.CurrentCell = null;
+            _pools.ClearSelection();
             foreach (var (target, binding) in inventory.bindings)
             {
                 var row = _bindings.Rows.Add(binding.Site, binding.State, binding.Protocol, binding.Ip, binding.Port, binding.Host);
@@ -212,6 +222,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         _actions.Add((button, eligible));
         button.Click += async (_, _) =>
         {
+            RefreshState();
             if (!MayMutate || !_inventoryValid || _snapshot is null || !eligible()) return;
             try { await command(); }
             catch (Exception ex) { SetStatus(SecretRedactor.Redact(ex.Message), GwdUi.Feedback.Error); }
@@ -219,15 +230,28 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         return button;
     }
 
+    private static TextBox ActionHint(string name) => new()
+    {
+        AccessibleName = name, ReadOnly = true, Multiline = true, WordWrap = true, TabStop = true,
+        Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, ScrollBars = ScrollBars.Vertical,
+        Margin = new Padding(10, 2, 8, 2), BackColor = SystemColors.Window
+    };
+
     private void AddManagementTab(string name, DataGridView grid, params Button[] buttons)
     {
-        var panel = UtilityWindowUi.Stack(2);
+        var hint = grid == _sites ? _siteActionHint : grid == _pools ? _poolActionHint : null;
+        var panel = UtilityWindowUi.Stack(hint is null ? 2 : 3);
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        if (hint is not null)
+        {
+            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, hint.Font.Height * 2 + 6));
+            panel.Controls.Add(hint, 0, 1);
+        }
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var tools = UtilityWindowUi.Toolbar();
         tools.Controls.AddRange(buttons);
         panel.Controls.Add(tools, 0, 0);
-        panel.Controls.Add(grid, 0, 1);
+        panel.Controls.Add(grid, 0, hint is null ? 1 : 2);
         UtilityWindowUi.Tab(_tabs, name, panel);
         grid.SelectionChanged += (_, _) => { if (!ClosingOrDisposed) RefreshState(); };
     }
@@ -268,7 +292,27 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
     private IisUtilityManagementEngine.BindingTarget[] SelectedBindings()
         => _bindings.SelectedRows.Cast<DataGridViewRow>().Select(x => x.Tag).OfType<IisUtilityManagementEngine.BindingTarget>().ToArray();
     private bool OneSite() => SelectedSites().Length == 1;
-    private bool OnePool() => SelectedPools().Length == 1;
+    private IisRuntimeActionPolicy.Availability SelectionActions(DataGridView grid)
+    {
+        if (!_inventoryValid || _snapshot is null) return new("Scan to load current IIS state.");
+        var pools = grid == _pools;
+        var rows = grid.SelectedRows;
+        if (rows.Count == 0) return new(pools ? "Select an application pool." : "Select a website.");
+        var allDeletable = true;
+        foreach (DataGridViewRow row in rows)
+        {
+            var state = row.Cells[1].Value as string;
+            var actions = row.Tag switch
+            {
+                IisUtilityManagementEngine.SiteTarget site when !pools => _snapshot.RuntimeActions.Site(site.Name, site.Id, state),
+                string pool when pools => _snapshot.RuntimeActions.Pool(pool, state, _snapshot.PoolRuntimes.GetValueOrDefault(pool) is not null),
+                _ => new IisRuntimeActionPolicy.Availability("Selection unavailable. Scan again.")
+            };
+            if (rows.Count == 1) return actions;
+            allDeletable &= actions.Delete;
+        }
+        return IisRuntimeActionPolicy.Multiple(pools, rows.Count, allDeletable);
+    }
 
     private static IisPortSafety.Binding ReadBinding(IisUtilityManagementEngine.BindingTarget target, string state = "")
         => IisPortSafety.ParseBinding(target.Site, state, target.Protocol + "/" + target.Information)
@@ -412,7 +456,7 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoScroll = true, Padding = new Padding(12) };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 155));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        var label = new Label { Text = description, AutoSize = true, MaximumSize = new Size(650, 0), Margin = new Padding(4, 8, 4, 12) };
+        var label = new Label { Text = description, AutoSize = true, UseMnemonic = false, MaximumSize = new Size(650, 0), Margin = new Padding(4, 8, 4, 12) };
         panel.Controls.Add(label, 0, 0); panel.SetColumnSpan(label, 2);
         var controls = new List<Control>();
         for (var i = 0; i < fields.Length; i++)
@@ -461,32 +505,45 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
         var normalized = IisEndpoint.BindingIp(new DeploymentProfile { IisBindingIp = ip });
         return (normalized, value);
     }
-    private static readonly string[] Runtimes = ["No Managed Code", "CLR v4.0"];
-    private static string Runtime(string value) => value == Runtimes[1] ? "v4.0" : "";
-
     private async Task NewSiteAsync()
     {
         var values = EditFields("Create dedicated website and pool", "Creates an empty stopped website and new pool; no deployment or automatic activation.",
             input => { _ = Endpoint(input[3], input[4]); },
             ("Site name", "NewSite", null), ("Pool name", "NewSitePool", null),
             ("Physical directory", IisHostingPathPolicy.Suggest("NewSite"), null), ("IP address", "*", null),
-            ("HTTP port", "8080", null), ("Host header", "", null), ("Managed runtime", Runtimes[0], Runtimes));
+            ("HTTP port", "8080", null), ("Host header", "", null), ("Managed runtime", IisPoolRuntimeOptions.Supported[0], IisPoolRuntimeOptions.Supported));
         if (values is null) return;
         var endpoint = Endpoint(values[3], values[4]);
         var change = new IisUtilityManagementEngine.Change("new-site", Site: values[0], Pool: values[1],
-            Root: values[2], Ip: endpoint.Ip, Port: endpoint.Port, Host: values[5], Runtime: Runtime(values[6]));
+            Root: values[2], Ip: endpoint.Ip, Port: endpoint.Port, Host: values[5], Runtime: IisPoolRuntimeOptions.ProposedValue(values[6]));
         await ExecuteAsync(change, $"Create stopped website '{change.Site}' and pool '{change.Pool}'?\r\nPhysical path: {change.Root}\r\nHTTP {change.Ip}:{change.Port}:{change.Host}\r\nRuntime: {values[6]}");
     }
 
     private async Task PoolSettingsAsync(bool edit)
     {
-        var pool = edit ? SelectedPools().Single() : "NewPool";
-        var values = edit
-            ? EditFields("Edit stopped unused pool", "Runtime-only edit; referenced pools cannot be changed.", ("Managed runtime", Runtimes[0], Runtimes))
-            : EditFields("Create application pool", "Creates a stopped dedicated ApplicationPoolIdentity pool.", ("Pool name", pool, null), ("Managed runtime", Runtimes[0], Runtimes));
+        if (edit)
+        {
+            var snapshot = _snapshot;
+            if (SelectedPools() is not [var pool] || snapshot?.PoolRuntimes.GetValueOrDefault(pool) is not { } current) return;
+            var before = IisPoolRuntimeOptions.Display(current);
+            var proposed = EditFields("Edit application pool runtime", $"Pool: {pool}\r\nCurrent managed runtime: {before}",
+                ("Proposed runtime", before, IisPoolRuntimeOptions.ForExisting(current)));
+            if (proposed is null || !ReferenceEquals(snapshot, _snapshot)) return;
+            if (proposed[0] == before)
+            {
+                SetStatus($"The proposed runtime matches the observed {before} setting for '{pool}'.");
+                return;
+            }
+            var change = new IisUtilityManagementEngine.Change("edit-pool", Pool: pool,
+                Runtime: IisPoolRuntimeOptions.ProposedValue(proposed[0]), ExpectedRuntime: current);
+            await ExecuteAsync(change, $"Pool: {pool}\r\nCurrent managed runtime: {before}\r\nProposed managed runtime: {proposed[0]}");
+            return;
+        }
+        var values = EditFields("Create application pool", "Creates a stopped dedicated ApplicationPoolIdentity pool.",
+            ("Pool name", "NewPool", null), ("Managed runtime", IisPoolRuntimeOptions.Supported[0], IisPoolRuntimeOptions.Supported));
         if (values is null) return;
-        var name = edit ? pool : values[0]; var runtime = values[^1];
-        await ExecuteAsync(new(edit ? "edit-pool" : "new-pool", Pool: name, Runtime: Runtime(runtime)), $"Pool: {name}\r\nRuntime: {runtime}");
+        await ExecuteAsync(new("new-pool", Pool: values[0], Runtime: IisPoolRuntimeOptions.ProposedValue(values[1])),
+            $"Pool: {values[0]}\r\nRuntime: {values[1]}");
     }
     private async Task EditRootAsync()
     {

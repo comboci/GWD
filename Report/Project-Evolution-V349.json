@@ -1333,6 +1333,18 @@
       "runtime": "Native Windows WinForms acceptance is pending. No operational IIS configuration, server cleanup, deployment or SQL action was performed.",
       "notes": "Websites opens HTTP(S) bindings for the selected site name and ID. Editing requires a chosen HTTP row and reviews the original and proposed endpoints. The port scanner clears its evidence when an input, listener selection or inventory changes and displays a local timestamp on completed checks. Server maintenance contains Clean IIS and removal of all HTTP(S) bindings. Bulk removal previews the machine, count and bindings from all sites and defaults to Cancel.",
       "outstanding": "Run dotnet run --project tests/SqlUtility.WindowsTests/SqlUtility.WindowsTests.csproj -c Release -- --iis on native Windows, then verify keyboard and mouse interaction, 100/150/200% DPI and High Contrast."
+    },
+    {
+      "id": "GWD-UTILITY-UI-RUNTIME-STATE-LOG",
+      "title": "Show observed application pool runtimes, eligible IIS actions and the active session log",
+      "release": "V398",
+      "status": "IMPLEMENTED_PENDING_WINDOWS_UI_ACCEPTANCE",
+      "baseline": "059a8cc28097db0bde6557d2829f27771c1cd5d3",
+      "build": "Release cross-build on Linux with .NET SDK 10.0.401 and EnableWindowsTargeting passed for DeploymentManager and SqlUtility.WindowsTests, with zero warnings and zero errors.",
+      "test": "Portable compiled tests passed for observed runtime values, unchanged and stale edits, command eligibility for stable and transitional states, site identity and pool references, exact HTTP(S) binding identities, and mixed SQL/IIS filtered preview versus full log snapshot. Source checks verify-v349-iis-utility.cjs, verify-v360-clean-iis.cjs, verify-v361-utilities.cjs and verify-v294-diagnostic-reset.cjs passed. The older verify-v349-sql-utility.cjs Full Deploy source assertion also fails on the unchanged V397 baseline.",
+      "runtime": "Native WinForms keyboard, High Contrast and DPI acceptance remains pending. No operational IIS or SQL changes or deployment were performed.",
+      "notes": "The Application pools grid shows the observed managed runtime. A read failure is distinguishable from No Managed Code. The editor preselects the observed value and shows the current and proposed runtime before approval. Website and pool commands reflect the selected objects and their observed state. Path edits require a stopped site with a single root. Pool edit and delete require a stopped pool without application references. Mixed selections enable deletion only when every row qualifies. Session log in either workspace opens the current GWD session in the existing Log Utility with the SQL or IIS display filter. Copy full log reads the original unfiltered session.",
+      "outstanding": "Run the native Windows test executable with no arguments, --iis and --session-log. Check keyboard access and readability at 100/150/200% DPI and in High Contrast."
     }
   ],
   "validation": {

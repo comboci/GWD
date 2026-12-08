@@ -150,6 +150,21 @@ internal sealed class IndependentLogUtilityForm : Form
     private bool ClosingOrDisposed => IsDisposed || Disposing;
     private string SelectedPath() => (_sessions.SelectedItem as Choice)?.Path ?? _activePath();
 
+    internal void ShowCurrentSession(string area)
+    {
+        if (_sessions.Items.Count == 0) LoadSessions();
+        if (_sessions.Items.Count == 0) return;
+        // The first choice follows the active log even after the writer rotates.
+        _sessions.SelectedIndex = 0;
+        if (_path.Length > 0 && !string.Equals(_path, SelectedPath(), StringComparison.OrdinalIgnoreCase))
+            Reset();
+        _filter.SelectedItem = area;
+        _filterText.Checked = false;
+        _search.Clear();
+        if (_live.Checked) _ = ReadAsync(manual: true);
+        else _live.Checked = true;
+    }
+
     private void LoadSessions()
     {
         try

@@ -31,6 +31,7 @@ public sealed partial class WizardForm
         }
         var runner = NewUtilityRunner("IIS");
         var window = new IndependentIisUtilityForm(runner, _appData.Root, CanStartUtilityMutation, RunUtilityMutationAsync);
+        window.SessionLogRequested += (_, _) => OpenIndependentLogUtility("IIS");
         _iisUtilityWindow = window;
         window.FormClosed += (_, _) => { if (ReferenceEquals(_iisUtilityWindow, window)) _iisUtilityWindow = null; };
         window.Show(this);
@@ -46,19 +47,28 @@ public sealed partial class WizardForm
         // independent session. An already open utility retains its own target.
         var defaults = SqlUtilityProjectDefaults.TryCreate(_profile.SnapshotForHealth());
         var window = new IndependentSqlUtilityForm(runner, CanStartUtilityMutation, RunUtilityMutationAsync, defaults);
+        window.SessionLogRequested += (_, _) => OpenIndependentLogUtility("SQL");
         _sqlUtilityWindow = window;
         window.FormClosed += (_, _) => { if (ReferenceEquals(_sqlUtilityWindow, window)) _sqlUtilityWindow = null; };
         window.Show(this);
     }
 
-    private void OpenIndependentLogUtility()
+    private void OpenIndependentLogUtility() => OpenIndependentLogUtility(null);
+
+    private void OpenIndependentLogUtility(string? area)
     {
         if (_ownedResourcesReleased || _utilityShutdownPending || IsDisposed || Disposing) return;
-        if (_logUtilityWindow is { IsDisposed: false } existing) { ActivateUtility(existing); return; }
+        if (_logUtilityWindow is { IsDisposed: false } existing)
+        {
+            if (area is not null) existing.ShowCurrentSession(area);
+            ActivateUtility(existing);
+            return;
+        }
         var window = new IndependentLogUtilityForm(_appData.Logs, () => _logService.LogFile);
         _logUtilityWindow = window;
         window.FormClosed += (_, _) => { if (ReferenceEquals(_logUtilityWindow, window)) _logUtilityWindow = null; };
         window.Show(this);
+        if (area is not null) window.ShowCurrentSession(area);
     }
 
     private static void ActivateUtility(Form window)

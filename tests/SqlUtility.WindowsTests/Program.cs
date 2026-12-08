@@ -14,9 +14,23 @@ internal static class UtilityTestRunner
         switch (args)
         {
             case []: SqlUtilityWorkspaceTests.Run(); break;
-            case ["--iis"]: IisBindingFixture.CheckProjection(); IisWorkspaceTests.Run(); break;
+            case ["--iis"]:
+                IisBindingFixture.CheckProjection();
+                IisPoolRuntimeTests.Run();
+                IisActionStateFixture.Check();
+                IisWorkspaceTests.Run();
+                break;
             case ["--iis-bindings-only"]: IisBindingFixture.CheckProjection(); break;
-            default: throw new ArgumentException("Expected no arguments, --iis, or --iis-bindings-only.");
+            case ["--iis-runtime-only"]: IisPoolRuntimeTests.Run(); break;
+            case ["--iis-state-only"]: IisActionStateFixture.Check(); break;
+            case ["--session-log"]: SessionLogTests.RunViewer(); break;
+            case ["--portable"]:
+                IisBindingFixture.CheckProjection();
+                IisPoolRuntimeTests.Run();
+                IisActionStateFixture.Check();
+                SessionLogTests.CheckSnapshot();
+                break;
+            default: throw new ArgumentException("Unknown utility test selection.");
         }
     }
 }
@@ -30,7 +44,10 @@ internal static class SqlUtilityWorkspaceTests
 
     internal static void Run()
     {
-        using var form = OpenUnshown();
+        var canMutate = false;
+        using var form = OpenUnshown(() => canMutate);
+        SessionLogTests.CheckShortcut(form);
+        canMutate = true;
         var grid = Field<DataGridView>(form, "_databases");
         var tree = Field<TreeView>(form, "_tree");
         var combo = Field<ComboBox>(form, "_database");
@@ -149,12 +166,12 @@ internal static class SqlUtilityWorkspaceTests
         new[] { "FixtureServer", database, started.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture), scope, outcome }
             .All(part => text.Contains(part, StringComparison.OrdinalIgnoreCase));
 
-    private static Form OpenUnshown()
+    private static Form OpenUnshown(Func<bool> canMutate)
     {
         var ctor = SqlForm.GetConstructors(Instance).Single();
         var mutate = typeof(SqlUtilityWorkspaceTests).GetMethod(nameof(RejectMutation), BindingFlags.Static | BindingFlags.NonPublic)!
             .CreateDelegate(ctor.GetParameters()[2].ParameterType);
-        return (Form)ctor.Invoke([new CommandRunner(), (Func<bool>)(() => true), mutate, null]);
+        return (Form)ctor.Invoke([new CommandRunner(), canMutate, mutate, null]);
     }
 
     private static Task RejectMutation(Func<CancellationToken, Task> action, CancellationToken token, bool ownsLease) =>

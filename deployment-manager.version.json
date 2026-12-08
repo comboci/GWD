@@ -1,6 +1,6 @@
 {
-  "version": "397.0.0",
+  "version": "398.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V397 IIS Utility: edit HTTP bindings from the selected website, clear stale port inspection results, and place server-wide cleanup in Server maintenance."
+  "commitNote": "V398 utility workspaces: show the current IIS application pool runtime, enable IIS commands for eligible selections, and open the current GWD session log from SQL or IIS."
 }

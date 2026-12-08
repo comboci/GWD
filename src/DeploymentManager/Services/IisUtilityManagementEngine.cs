@@ -21,6 +21,9 @@ internal sealed partial class IisUtilityManagementEngine
     internal sealed record Snapshot(IisGlobalCleanup.Inventory Inventory, string RedirectionHash)
     {
         internal BindingTarget[] HttpBindings { get; } = HttpBindingTargets(Inventory);
+        internal IisRuntimeActionPolicy RuntimeActions { get; } = new(Inventory);
+        internal IReadOnlyDictionary<string, string?> PoolRuntimes { get; } =
+            new Dictionary<string, string?>(Inventory.PoolRuntimes ?? [], StringComparer.OrdinalIgnoreCase);
     }
     internal sealed record SiteTarget(string Name, long Id);
     internal sealed record BindingTarget(string Site, long SiteId, string Protocol, string Information);
@@ -45,7 +48,16 @@ internal sealed partial class IisUtilityManagementEngine
 
     internal sealed record Change(string Action, string Site = "", long SiteId = 0, string Pool = "",
         string Root = "", string Ip = "*", int Port = 0, string Host = "", string Runtime = "",
-        SiteTarget[]? Sites = null, string[]? Pools = null, BindingTarget[]? Bindings = null);
+        SiteTarget[]? Sites = null, string[]? Pools = null, BindingTarget[]? Bindings = null, string? ExpectedRuntime = null);
+
+    internal static void RequireApprovedPoolRuntime(Snapshot snapshot, Change change)
+    {
+        if (change.ExpectedRuntime is null || !snapshot.Inventory.Pools.Contains(change.Pool, StringComparer.OrdinalIgnoreCase) ||
+            !snapshot.PoolRuntimes.TryGetValue(change.Pool, out var observed) ||
+            !string.Equals(observed, change.ExpectedRuntime, StringComparison.Ordinal))
+            throw new IOException("The current application pool runtime is unverified. Refresh the inventory and review the change.");
+        if (change.Runtime == observed) throw new IOException("The selected runtime is already configured.");
+    }
     internal sealed record Backup(string Name, string Created, string Fingerprint);
     private static string IisRoot => Path.Combine(Environment.SystemDirectory, "inetsrv");
     private static string Config => Path.Combine(IisRoot, "config", "applicationHost.config");
@@ -183,6 +195,7 @@ internal sealed partial class IisUtilityManagementEngine
             else if (change.Action is "new-pool" or "edit-pool")
             {
                 if (change.Action == "new-pool") IisHostingContract.ValidateNewIdentity("GwdNewSite", change.Pool, 80, "");
+                else RequireApprovedPoolRuntime(approved, change);
                 if (change.Runtime is not ("" or "v4.0")) throw new IOException("Unsupported managed runtime.");
             }
             else if (change.Action is "add-binding" or "edit-binding")
@@ -346,6 +359,10 @@ try {
             $p = RequirePool $m $r.Pool
             RequireUnusedPool $m $r.Pool
             if ([string]$p.State -ne 'Stopped') { throw 'Stop unused pool before editing runtime.' }
+            $currentRuntime = $p.ManagedRuntimeVersion
+            if ($null -eq $currentRuntime -or $null -eq $r.ExpectedRuntime -or $currentRuntime -cne $r.ExpectedRuntime) {
+                throw 'Application pool runtime changed since review. Refresh the inventory.'
+            }
             $p.ManagedRuntimeVersion = [string]$r.Runtime
         }
         'delete-sites' {
@@ -430,7 +447,8 @@ if ($configChange) {
         switch ($r.Action) {
             { $_ -in @('new-pool','edit-pool') } {
                 $p = RequirePool $v $r.Pool
-                if ([string]$p.ManagedRuntimeVersion -cne [string]$r.Runtime) { throw 'Pool runtime verification failed.' }
+                $verifiedRuntime = $p.ManagedRuntimeVersion
+                if ($null -eq $verifiedRuntime -or $verifiedRuntime -cne [string]$r.Runtime) { throw 'Pool runtime verification failed.' }
                 if ($r.Action -eq 'new-pool' -and ($p.AutoStart -or [string]$p.State -ne 'Stopped' -or [string]$p.ProcessModel.IdentityType -ne 'ApplicationPoolIdentity')) { throw 'New pool verification failed.' }
             }
             'delete-sites' { foreach ($target in $r.Sites) { if ($null -ne $v.Sites[$target.Name]) { throw 'Site deletion not verified.' } } }

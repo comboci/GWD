@@ -67,14 +67,15 @@ public sealed class CommandRunner
         Stopwatch? processWatch = null;
         string? launchedExecutable = null;
         var processStarted = false;
+        var diagnosticArguments = CommandArgumentEvidence.ForDiagnostics(fileName, arguments);
         var quality = CodeQuality;
-        var qualityStage = quality?.Begin(fileName, arguments);
+        var qualityStage = quality?.Begin(fileName, diagnosticArguments);
         int? qualityExitCode = null;
         var qualityStatus = "Interrupted";
         try
         {
         var cwd = workingDirectory ?? Environment.CurrentDirectory;
-        Report($">>> {fileName} {arguments}");
+        Report($">>> {fileName} {diagnosticArguments}");
         Report($"Working directory: {cwd}");
 
         var psi = new ProcessStartInfo(fileName, arguments)
@@ -213,7 +214,7 @@ public sealed class CommandRunner
                 qualityExitCode = StopAndObserveRootExit(process, "Timeout");
                 Report(InterruptionEvidence("TIMEOUT", fileName, qualityExitCode));
                 var configuredTimeout = timeout ?? TimeSpan.Zero;
-                var message = $"Process timed out after {configuredTimeout.TotalMinutes:0.#} minute(s): {fileName} {arguments}";
+                var message = $"Process timed out after {configuredTimeout.TotalMinutes:0.#} minute(s): {fileName} {diagnosticArguments}";
                 Report("TIMEOUT: " + message);
                 throw new TimeoutException(message);
             }
@@ -267,7 +268,7 @@ public sealed class CommandRunner
             var processMs = processStarted ? processWatch?.Elapsed.TotalMilliseconds : null;
             if (performance is not null)
                 performance.RecordCommand(new BuildCommandInvocation(stage, SecretRedactor.Redact(fileName),
-                    SecretRedactor.Redact(arguments), SecretRedactor.Redact(workingDirectory ?? Environment.CurrentDirectory),
+                    SecretRedactor.Redact(diagnosticArguments), SecretRedactor.Redact(workingDirectory ?? Environment.CurrentDirectory),
                     startedAtUtc, DateTimeOffset.UtcNow, performanceWatch.Elapsed.TotalMilliseconds, qualityExitCode, qualityStatus)
                 {
                     ProcessStarted = processStarted,
@@ -278,7 +279,7 @@ public sealed class CommandRunner
             {
                 try
                 {
-                    baseline.RecordCommand(baselinePhase, stage, fileName, launchedExecutable, arguments,
+                    baseline.RecordCommand(baselinePhase, stage, fileName, launchedExecutable, diagnosticArguments,
                         invocationTimestamp, performanceWatch.Elapsed.TotalMilliseconds, processStarted, processMs, qualityExitCode, qualityStatus);
                 }
                 catch (Exception ex)

@@ -488,6 +488,33 @@ internal static class FullRedeployRecoveryTests
             Refuses(() => ReadHash(hashB), "failed reader cannot hash another file");
         }
 
+        var backupFormat = typeof(DeploymentService).GetMethod("FormatBackupCompletionEvidence", BindingFlags.Static | BindingFlags.NonPublic)!;
+        string BackupStatus(params object[] values) => (string)backupFormat.Invoke(null, values)!;
+        var offBackup = BackupStatus(false,false,false,false,false,false,false,false,false);
+        Check(offBackup.Contains("APPLICATION_BACKUP_RECEIPT=OFF") && offBackup.Contains("RECOVERY_POINT_RECEIPT=OFF") &&
+            offBackup.Contains("ROLLBACK_POLICY=OFF") && offBackup.Contains("RESTORE_DRILL=NOT_PERFORMED"),
+            "disabled backup cannot claim retained recovery point");
+        var partialBackup = BackupStatus(true,false,true,true,true,false,true,true,false);
+        Check(partialBackup.Contains("APPLICATION_BACKUP_RECEIPT=REQUESTED_NOT_RECORDED") &&
+            partialBackup.Contains("RECOVERY_POINT_RECEIPT=RECORDED") && partialBackup.Contains("DISPLACED_TREE=RECORDED"),
+            "requested backup and distinct actual receipts remain distinguishable");
+        const string privateReply = "synthetic SMTP password or recipient must never appear";
+        var dns = new System.Net.Mail.SmtpException(privateReply,
+            new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.HostNotFound));
+        var tls = new System.Net.Mail.SmtpException(privateReply, new System.Security.Authentication.AuthenticationException(privateReply));
+        var refused = new System.Net.Mail.SmtpException(privateReply,
+            new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused));
+        Check(EmailNotificationService.FailureCategory(dns) == "SMTP_DNS_ERROR" &&
+            EmailNotificationService.FailureCategory(tls) == "TLS_ERROR" &&
+            EmailNotificationService.FailureCategory(refused) == "SMTP_CONNECTION_REFUSED", "nested SMTP transport errors retain typed category");
+        var authentication = new System.Net.Mail.SmtpException((System.Net.Mail.SmtpStatusCode)535, privateReply);
+        Check(EmailNotificationService.FailureCategory(authentication) == "SMTP_AUTH_OR_SECURITY_535" &&
+            EmailNotificationService.FailureCategory(new System.Net.Mail.SmtpException(privateReply)) == "SMTP_TRANSPORT_UNCLASSIFIED",
+            "SMTP auth reply is specific and unknown transport is not guessed");
+        Check(EmailNotificationService.FailureCategory(new TimeoutException(privateReply)) == "SMTP_TIMEOUT" &&
+            !EmailNotificationService.FailureAdvice(EmailNotificationService.FailureCategory(tls)).Contains(privateReply),
+            "SMTP timeout and safe actionable advice contain no raw reply");
+
         using(var noMutation=new IisDeploymentAttempt(locks,journals,["site:completion-only"],"completion-only",_=>{}))
         {
             var requireCompletion=typeof(IisDeploymentAttempt).GetMethod("RequireCompletionEvidence",BindingFlags.Instance|BindingFlags.NonPublic)!;

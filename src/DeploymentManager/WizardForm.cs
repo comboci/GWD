@@ -199,7 +199,7 @@ public sealed partial class WizardForm : Form
             "Cancelled" when _persistentState.LastAttemptRejectedBeforeMutation => "PREVIOUS DEPLOYMENT CANCELLED — NO IIS OR HOSTED FILE MUTATION",
             "Failed" => "PREVIOUS DEPLOYMENT UNSUCCESSFUL",
             "Cancelled" => "PREVIOUS DEPLOYMENT CANCELLED",
-            "Successful" => "PREVIOUS DEPLOYMENT SUCCESSFUL — Runtime: " + _persistentState.LastRuntimeVerification,
+            "Successful" => "PREVIOUS DEPLOYMENT SUCCESSFUL — Runtime: " + (_persistentState.LastRuntimeVerification == "VERIFIED" ? "LEGACY_VERIFIED (scope unknown)" : _persistentState.LastRuntimeVerification),
             _ => "Not started"
         };
         _environment = new EnvironmentService(_runner);
@@ -937,7 +937,7 @@ public sealed partial class WizardForm : Form
             "Cancelled" when _persistentState.LastAttemptRejectedBeforeMutation => "PREVIOUS DEPLOYMENT CANCELLED — NO IIS OR HOSTED FILE MUTATION",
             "Failed" => "PREVIOUS DEPLOYMENT UNSUCCESSFUL",
             "Cancelled" => "PREVIOUS DEPLOYMENT CANCELLED",
-            "Successful" => "PREVIOUS DEPLOYMENT SUCCESSFUL — Runtime: " + _persistentState.LastRuntimeVerification,
+            "Successful" => "PREVIOUS DEPLOYMENT SUCCESSFUL — Runtime: " + (_persistentState.LastRuntimeVerification == "VERIFIED" ? "LEGACY_VERIFIED (scope unknown)" : _persistentState.LastRuntimeVerification),
             _ => "Not started"
         };
         _deploymentElapsedText = "Elapsed: 00:00:00";
@@ -2676,7 +2676,7 @@ public sealed partial class WizardForm : Form
                 _deployment.IisStage("START", "PASS");
                 SetDeploymentWork("Deployment completion / runtime policy");
                 var health = await Task.Run(() => _deployment.CompleteDeploymentRuntimeAsync(_profile, publish, ct), ct);
-                runtimeStatus = health is null ? "NOT_VERIFIED" : "VERIFIED";
+                runtimeStatus = _deployment.RuntimeVerificationSummary;
             }
 
             if (!isFastLocalTest)
@@ -2986,7 +2986,12 @@ public sealed partial class WizardForm : Form
         {
             // Only allow-listed categories or numeric SMTP status codes enter diagnostics.
             // Never log raw replies, exception messages or credential material.
-            try { AppendLog("[EMAIL] Result notification failed (" + EmailNotificationService.FailureCategory(ex) + "). Check Email Notifications settings and Test Email. Deployment result is unchanged."); }
+            try
+            {
+                var category = EmailNotificationService.FailureCategory(ex);
+                AppendLog("[EMAIL] Result notification failed (" + category + "). " +
+                    EmailNotificationService.FailureAdvice(category) + " Deployment result is unchanged.");
+            }
             catch { /* Never fail deployment due to notification or notification logging. */ }
         }
     }

@@ -1,6 +1,6 @@
 {
-  "version": "394.0.0",
+  "version": "395.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V394 AUD-07–09: monotonic repeated IIS stage timing, distinct build/publish runner metrics, sequential full-byte transfer proof and grouped read-only lease checks. NSPOffice V897 nullable query fix 13b7b72. Windows acceptance NOT_RUN."
+  "commitNote": "V395 AUD-10–12 and integrated source review: explicit backup/runtime evidence, bounded encoded-command diagnostics, nested SMTP categories and advice; portable IIS parser dependency repaired. Windows build/runtime and real SMTP acceptance NOT_RUN."
 }

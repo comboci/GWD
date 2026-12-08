@@ -17,6 +17,8 @@ public sealed class DeploymentHistoryRecord
     // Old history rows remain readable; a source label is not a disk identity.
     public string ApplicationVersionEvidence { get; set; } = "LEGACY_OR_UNKNOWN";
     public ArtifactReleaseEvidence? ArtifactEvidence { get; set; }
+    public string? RuntimeVerificationDetail { get; set; }
+    public string? BackupVerificationDetail { get; set; }
     public string BuildMode { get; set; } = string.Empty;
     public bool OfflineBuild { get; set; }
     public string Result { get; set; } = "InProgress";

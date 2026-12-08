@@ -1261,6 +1261,54 @@
       "runtime": "PENDING_USER",
       "notes": "NSPOffice V897 main 13b7b72b72b22c199092ad20090f2a5d0af6da4b retains explicit non-null IssueDate predicate and reuses a single guarded actual date projection for event and outcome identity. No date substitution, no schema, transaction or finance behavior change. Project Evolution updated there.",
       "outstanding": "Native C# build must confirm CS8629 warnings gone and SQL Server ToQueryString regression passes. No production SQL or deployment executed."
+    },
+    {
+      "id": "GWD-AUD-10-COMPLETION-EVIDENCE",
+      "title": "Separate actual backup receipts, HTTP health, and live release evidence",
+      "release": "V395",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "d3777e03d4d4ef17c04c1308bb36f1c2f5d90c81",
+      "build": "NOT_RUN",
+      "test": "Source anchors and synthetic history/backup fixtures added NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "V387 log claimed previous payload/backup retained and Runtime VERIFIED with optional live checks OFF. Explicit current-attempt application/recovery receipt, previous/displaced payload, rollback policy/material and restore-drill fields replace blanket assertion. HTTP outcome, API version label, frontend operation/semantic label evidence and hosted managed assembly disk status are reported independently; no live assembly revision claim. Optional full asset hash OFF is explicitly NOT_PERFORMED. Compatible/unavailable/not-applicable are not verified; no safety, health requirement, recovery or backup policy changed. History and performance report record details; legacy VERIFIED display marked scope unknown.",
+      "outstanding": "Windows full deploy with backup/rollback and HTTP/extended identity ON/OFF combinations, actual receipt and history comparison; no backup created by this source-only change."
+    },
+    {
+      "id": "GWD-AUD-11-ENCODED-COMMAND-EVIDENCE",
+      "title": "Replace verbose encoded PowerShell arguments with bounded diagnostic identity",
+      "release": "V395",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "baseline": "d3777e03d4d4ef17c04c1308bb36f1c2f5d90c81",
+      "build": "NOT_RUN",
+      "test": "Portable deterministic/redaction fixtures added NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "Owner V387 log contains 7 launch lines totaling 130445 UTF-8 bytes out of 280841 bytes. Diagnostic projection replaces the encoded-command argument tail with length and SHA-256 in live/session logs, timeout diagnostics, CodeQuality and build performance. Actual ProcessStartInfo arguments, cancellation, stdout/stderr, exit codes, command execution and non-PowerShell command lines unchanged. Does not decode or store raw encoded scripts or truncate evidence from command output. Historical logs retained; no measured new-run reduction claimed.",
+      "outstanding": "Windows log export/clipboard/performance and timeout test with real controlled PowerShell; confirm compact receipts and equivalent process result."
+    },
+    {
+      "id": "GWD-AUD-12-SMTP-ERROR-DIAGNOSTICS",
+      "title": "Disambiguate wrapped SMTP general failures and show safe corrective advice",
+      "release": "V395",
+      "status": "IMPLEMENTED_PENDING_EXTERNAL_ACCEPTANCE",
+      "baseline": "d3777e03d4d4ef17c04c1308bb36f1c2f5d90c81",
+      "build": "NOT_RUN",
+      "test": "Synthetic DNS/socket/TLS/auth/general/timeout fixtures added NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "V387 only reported SMTP_STATUS_-1. Follow typed nested SmtpException causes and numeric replies, distinguish DNS/connection/network/TLS/auth/recipient/timeout, use safe fixed advice in Test Email and deployment notification logs. No raw SMTP replies, passwords or recipients logged. Existing STARTTLS validation, DPAPI, 15s cancellation, single attempt and no insecure fallback retained. Timeout outcome is uncertain; never automatically resend. Notification failures remain independent of deployment result. Actual endpoint, credentials and provider failure cause unavailable here, so delivery not proven fixed.",
+      "outstanding": "Owner runs Test Email on ALIS with saved intended provider/account. Real SMTP network/auth/TLS success NOT_RUN; investigate returned category rather than changing security policy."
+    },
+    {
+      "id": "GWD-AUD-01-12-INTEGRATED-SOURCE-REVIEW",
+      "title": "Integrated source review and portable IIS test dependency repair",
+      "release": "V395",
+      "status": "SOURCE_IMPLEMENTED_RUNTIME_ACCEPTANCE_PENDING",
+      "baseline": "d3777e03d4d4ef17c04c1308bb36f1c2f5d90c81",
+      "build": "NOT_RUN",
+      "test": "Repository/source contract review; Windows C# tests added but NOT_RUN",
+      "runtime": "PENDING_USER",
+      "notes": "Reviewed cumulative AUD-01–09 commits V392 487c781, V393 2b66dad, V394 d3777e0 and NSPOffice V897 b8b70c2/13b7b72. Integrated finding: portable IisSafety.Tests links IisSafety.cs but lacked new observation parser introduced by AUD-02. Extract shared parser core into partial class, link same production file (no mock parser), add grouped observation fixture. Preserve native compiler, full byte hashes, fresh IIS lease, write-ahead journals, actual artifact observations and timing semantics. All 12 source work items recorded; AUD-01 measures cause on next run, AUD-12 delivery external validation remains open. No operational IIS/SQL/data changes or full source/runtime performance claim.",
+      "outstanding": "Windows Release build, portable IIS regression, FullRedeploy/DiagnosticHistory fixtures, NSPOffice provider translation and nullable warning check, same-HEAD warm/repeat deployment with identical protection flags, changed project and frontend tests, actual SMTP test. Final acceptance requires fresh logs."
     }
   ],
   "validation": {

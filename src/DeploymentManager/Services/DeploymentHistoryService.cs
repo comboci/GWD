@@ -115,6 +115,8 @@ public sealed class DeploymentHistoryService
             ApplicationVersionEvidence = artifact is not null ? "ARTIFACT_ASSEMBLY" :
                 string.IsNullOrWhiteSpace(advisoryVersion) ? "LEGACY_OR_UNKNOWN" : "SOURCE_ADVISORY",
             ArtifactEvidence = artifact,
+            RuntimeVerificationDetail = performance?.RuntimeVerificationDetail,
+            BackupVerificationDetail = performance?.BackupVerificationDetail,
             BuildMode = profile.BuildMode,
             OfflineBuild = profile.OfflineBuild,
             Result = NormalizeResult(result),
@@ -531,6 +533,8 @@ public sealed class DeploymentHistoryService
             record.ApplicationVersionEvidence == "SOURCE_ADVISORY" ? "SOURCE_ADVISORY" : "LEGACY_OR_UNKNOWN";
         record.ApplicationVersion = record.ArtifactEvidence?.VersionForHistory() ?? SecretRedactor.Redact(record.ApplicationVersion);
         record.SessionLog = SecretRedactor.Redact(record.SessionLog);
+        if (record.RuntimeVerificationDetail is not null) record.RuntimeVerificationDetail = SecretRedactor.Redact(record.RuntimeVerificationDetail);
+        if (record.BackupVerificationDetail is not null) record.BackupVerificationDetail = SecretRedactor.Redact(record.BackupVerificationDetail);
         if (record.BuildPerformance is { } build)
         {
             build.BuildMode = PreserveBuildMode(build.BuildMode);
@@ -569,7 +573,7 @@ public sealed class DeploymentHistoryService
         root["BuildMode"] = PreserveBuildMode(record.BuildMode);
         root["Result"] = PreserveResult(record.Result);
         Clean(root, "ApplicationName", "SiteName", "DatabaseName", "SourceFolder",
-            "DeploymentTargetPath", "ApplicationVersion", "SessionLog");
+            "DeploymentTargetPath", "ApplicationVersion", "SessionLog", "RuntimeVerificationDetail", "BackupVerificationDetail");
         // Validated hexadecimal/GUID/numeric evidence is structured metadata,
         // not arbitrary text. Do not corrupt it with substring redaction.
         var artifact = ArtifactReleaseEvidence.Normalize(record.ArtifactEvidence);

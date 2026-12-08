@@ -7,6 +7,28 @@ public sealed partial class DeploymentService
     // One immutable settings snapshot per IIS attempt.
     private bool _advancedHealthCheckForAttempt;
     private bool _automaticRecoveryBackupForAttempt;
+    public string RuntimeVerificationSummary { get; private set; } = "NOT_VERIFIED";
+
+    private void RecordRuntimeCompletionEvidence(string http, string api, string frontend)
+    {
+        var disk = LastPerformanceSnapshot?.ArtifactEvidence?.DiskVerification ?? "UNAVAILABLE";
+        RuntimeVerificationSummary = $"HTTP={http}; API={api}; FRONTEND={frontend}; ASSEMBLY_DISK={disk}; LIVE_ASSEMBLY_REVISION=NOT_ASSERTED";
+        if (LastPerformanceSnapshot is { } trace) trace.RuntimeVerificationDetail = RuntimeVerificationSummary;
+        _runner.Report("[RUNTIME][COMPLETION] " + RuntimeVerificationSummary);
+    }
+
+    // Fixed policy/receipt vocabulary; no path or secret is written here.
+    // A recorded receipt is not a guarantee of continued existence/restorability.
+    internal static string FormatBackupCompletionEvidence(bool appRequested, bool appReceipt,
+        bool recoveryRequested, bool recoveryReceipt, bool previousRequested, bool previousRecorded,
+        bool displacedRecorded, bool rollbackEnabled, bool rollbackMaterial)
+    {
+        static string Status(bool requested, bool recorded) => recorded ? "RECORDED" :
+            requested ? "REQUESTED_NOT_RECORDED" : "OFF";
+        return $"APPLICATION_BACKUP_RECEIPT={Status(appRequested, appReceipt)}; RECOVERY_POINT_RECEIPT={Status(recoveryRequested, recoveryReceipt)}; " +
+            $"PREVIOUS_PAYLOAD={Status(previousRequested, previousRecorded)}; DISPLACED_TREE={(displacedRecorded ? "RECORDED" : "NOT_RECORDED")}; " +
+            $"ROLLBACK_POLICY={(rollbackEnabled ? "ON" : "OFF")}; ROLLBACK_MATERIAL={(rollbackMaterial ? "RECORDED" : "NOT_RECORDED")}; RESTORE_DRILL=NOT_PERFORMED";
+    }
 
     internal static bool ShouldVerifyRuntime(bool configured, bool recovery,
         bool firstInstall, bool specializedContract, bool strictVersion, bool databaseInitialization)
@@ -48,13 +70,15 @@ public sealed partial class DeploymentService
         var disk = VerifyActivatedDeployment(profile, target);
         if (!disk.Ok) throw new IOException(disk.Detail);
         VerifyHostedAssemblyEvidence(target);
-        var api = await VerifyRunningApiReleaseAsync(profile, target, ct, recoveryProbe: IsFullRedeployRecovery);
+        var api = await VerifyRunningApiReleaseEvidenceAsync(profile, target, ct, recoveryProbe: IsFullRedeployRecovery);
         if (!api.Ok) throw new IOException(api.Detail);
-        var frontend = await VerifyRunningFrontendReleaseAsync(profile, target, ct, recoveryProbe: IsFullRedeployRecovery);
+        var frontend = await VerifyRunningFrontendReleaseEvidenceAsync(profile, target, ct, recoveryProbe: IsFullRedeployRecovery);
         if (!frontend.Ok) throw new IOException(frontend.Detail);
         _runner.Report($"[VERIFY] {disk.Detail} {api.Detail} {frontend.Detail}");
         await CompleteInitialIisTargetAsync(profile, ct);
         IisStage("HEALTH", "PASS");
+        RecordRuntimeCompletionEvidence(health.HttpStatus is int status ? "PASS_" + status.ToString(System.Globalization.CultureInfo.InvariantCulture) : "PASS_STATUS_UNRECORDED",
+            api.Evidence, frontend.Evidence);
         return health;
     }
 
@@ -138,6 +162,7 @@ public sealed partial class DeploymentService
         }
         else _iisAttempt.AuthorizeUnverifiedRuntimeCompletion();
         IisStage("HEALTH", "NOT_VERIFIED");
+        RecordRuntimeCompletionEvidence("NOT_VERIFIED", "NOT_VERIFIED", "NOT_VERIFIED");
         RecordDeploymentHealth("NOT_VERIFIED; activated disk release and selected IIS Started states checked; application HTTP/live release probes were not run.");
     }
 }

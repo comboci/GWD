@@ -37,6 +37,8 @@ internal static class DiagnosticHistoryTests
         var artifact = new ArtifactReleaseEvidence("897.0.0.0", "11111111-2222-3333-4444-555555555555",
             new string('1', 64), new string('a', 40), "897.0.0", "HOSTED_MATCH");
         record.ArtifactEvidence = artifact;
+        record.RuntimeVerificationDetail = "HTTP=PASS_200; API=NOT_VERIFIED; FRONTEND=NOT_VERIFIED";
+        record.BackupVerificationDetail = "APPLICATION_BACKUP_RECEIPT=OFF; RESTORE_DRILL=NOT_PERFORMED";
         var json = DeploymentHistoryService.SerializeRedactedRecord(record);
         var read = DeploymentHistoryService.ReadHistoryRecord(json);
         if (read.StartedAtUtc != record.StartedAtUtc || read.AttemptId != record.AttemptId ||
@@ -45,6 +47,8 @@ internal static class DiagnosticHistoryTests
             read.BuildPerformance.BuildCommandMilliseconds != 9 || read.BuildPerformance.CompileMilliseconds is not null ||
             read.BuildPerformance.IisStageTimings.Count != 2 || read.BuildPerformance.IisStageMilliseconds["PREFLIGHT"] != 5 ||
             read.ArtifactEvidence != artifact || read.ApplicationVersion != "897.0.0" ||
+            read.RuntimeVerificationDetail is null || !read.RuntimeVerificationDetail.Contains("API=NOT_VERIFIED") ||
+            read.BackupVerificationDetail is null || !read.BackupVerificationDetail.Contains("APPLICATION_BACKUP_RECEIPT=OFF") ||
             read.ApplicationVersionEvidence != "ARTIFACT_ASSEMBLY" ||
             json.Contains("SyntheticDiagnosticSecret", StringComparison.Ordinal))
             throw new InvalidOperationException("History structured redaction regression.");

@@ -95,6 +95,7 @@ public sealed partial class DeploymentService
         _classicActivation=null;_classicLiveVerified=false;
         ResetInitialIisProvision();
         ResetRecoveryPoint();
+        RuntimeVerificationSummary = "NOT_VERIFIED";
         _iisAttempt = new IisDeploymentAttempt(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GenericWeb.DeploymentManager", "TargetLocks"),
             Path.Combine(_appData.Root, "IisAttempts"),
@@ -369,6 +370,7 @@ public sealed partial class DeploymentService
     public void ResetPerformanceSnapshot()
     {
         LastPerformanceSnapshot = null;
+        RuntimeVerificationSummary = "NOT_VERIFIED";
         _lastPreparedState = null;
     }
 
@@ -3194,28 +3196,37 @@ public sealed partial class DeploymentService
     public async Task<(bool Ok, string Detail)> VerifyRunningApiReleaseAsync(
         DeploymentProfile profile, string publishFolder, CancellationToken ct = default, bool recoveryProbe = false)
     {
+        var result = await VerifyRunningApiReleaseEvidenceAsync(profile, publishFolder, ct, recoveryProbe);
+        return (result.Ok, result.Detail);
+    }
+
+    private async Task<(bool Ok, string Detail, string Evidence)> VerifyRunningApiReleaseEvidenceAsync(
+        DeploymentProfile profile, string publishFolder, CancellationToken ct, bool recoveryProbe)
+    {
+        static (bool Ok, string Detail, string Evidence) Result(bool ok, string detail, string evidence = "NOT_VERIFIED") =>
+            (ok, detail, ok ? evidence : "FAILED");
         if (!ExtendedReleaseEnabled || (!_advancedHealthCheckForAttempt && !recoveryProbe))
-            return (true, "Live API release verification NOT_VERIFIED: optional verification is OFF.");
+            return Result(true, "Live API release verification NOT_VERIFIED: optional verification is OFF.");
         try
         {
             if(File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
             {
-                if(profile.DatabaseMode!=DatabaseContract.None)return(false,"Browser hosting cannot provision an application database.");
+                if(profile.DatabaseMode!=DatabaseContract.None)return Result(false,"Browser hosting cannot provision an application database.");
                 _=ReadBrowserRelease(publishFolder,ct);
-                return(true,"API release identity NOT_APPLICABLE for an immutable browser-only release.");
+                return Result(true,"API release identity NOT_APPLICABLE for an immutable browser-only release.", "NOT_APPLICABLE");
             }
             if(File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
             {
                 var classic=ReadClassicRelease(publishFolder,ct);
                 var result=await VerifyClassicHttpAsync(profile,publishFolder,classic,ct);
-                return(result.Ok,result.Detail+" Application-owned semantic API version remains unverified (Compatible).");
+                return Result(result.Ok,result.Detail+" Application-owned semantic API version remains unverified (Compatible).", "SEMANTIC_VERSION_NOT_VERIFIED");
             }
             // Prepared packages must carry the same release identity contract as source builds.
             // Never turn missing identity evidence into a successful deployment.
 
             var manifestPath = Path.Combine(publishFolder, "gwd-release-integrity.json");
             if (!File.Exists(manifestPath))
-                return (false, "RELEASE_VERSION: Release integrity manifest missing.");
+                return Result(false, "RELEASE_VERSION: Release integrity manifest missing.");
             using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(manifestPath, ct));
             var strictApiVersion = string.Equals(profile.ApiVersionContractMode, "Strict", StringComparison.OrdinalIgnoreCase);
             var hasExpectedVersion = doc.RootElement.TryGetProperty("sourceVersion", out var expectedValue) &&
@@ -3223,7 +3234,7 @@ public sealed partial class DeploymentService
                 !string.IsNullOrWhiteSpace(expectedValue.GetString()) &&
                 !string.Equals(expectedValue.GetString(), "unknown", StringComparison.OrdinalIgnoreCase);
             if (!hasExpectedVersion && strictApiVersion)
-                return (false, "RELEASE_VERSION: Strict mode requires a valid expected API version.");
+                return Result(false, "RELEASE_VERSION: Strict mode requires a valid expected API version.");
             var expected = hasExpectedVersion ? expectedValue.GetString()!.Trim() : "";
             var host = IisEndpoint.LocalHost(profile);
             var path=string.IsNullOrWhiteSpace(profile.HealthPath)?"/":profile.HealthPath;
@@ -3232,27 +3243,27 @@ public sealed partial class DeploymentService
             using var client = IisEndpoint.LocalClient(profile, TimeSpan.FromSeconds(12));
             using var response = await client.GetAsync(url, ct);
             if (!response.IsSuccessStatusCode)
-                return (false, $"RELEASE_VERSION: API version probe returned HTTP {(int)response.StatusCode}.");
+                return Result(false, $"RELEASE_VERSION: API version probe returned HTTP {(int)response.StatusCode}.");
             using var actual = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
             var hasObservedVersion = actual.RootElement.TryGetProperty("version", out var version) &&
                 version.ValueKind == JsonValueKind.String &&
                 !string.IsNullOrWhiteSpace(version.GetString()) &&
                 !string.Equals(version.GetString(), "unknown", StringComparison.OrdinalIgnoreCase);
             if (!hasObservedVersion && strictApiVersion)
-                return (false, "RELEASE_VERSION: Strict mode requires a valid version in API health response.");
+                return Result(false, "RELEASE_VERSION: Strict mode requires a valid version in API health response.");
             if (!hasExpectedVersion || !hasObservedVersion)
             {
                 _runner.Report("[API-VERSION] UNVERIFIED (Compatible): expected or observed API version is missing; HTTP health passed, release identity not asserted.");
-                return (true, "RELEASE_VERSION: API HTTP health PASS; API version UNVERIFIED (Compatible).");
+                return Result(true, "RELEASE_VERSION: API HTTP health PASS; API version UNVERIFIED (Compatible).", "UNVERIFIED_COMPATIBLE");
             }
             var observed = version.GetString()!.Trim();
             if (!ReleaseVersionContract.Matches(expected, observed))
-                return (false, $"RELEASE_VERSION: Expected API {expected}, running API reports {observed}.");
-            return (true, $"RELEASE_VERSION: Running API version verified: {observed}.");
+                return Result(false, $"RELEASE_VERSION: Expected API {expected}, running API reports {observed}.");
+            return Result(true, $"RELEASE_VERSION: Running API version label matches: {observed}. Live assembly revision is not asserted.", "VERSION_LABEL_MATCH");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return (false, "RELEASE_VERSION: API verification failed: " + ex.Message);
+            return Result(false, "RELEASE_VERSION: API verification failed: " + ex.Message);
         }
     }
 
@@ -3264,8 +3275,17 @@ public sealed partial class DeploymentService
     public async Task<(bool Ok, string Detail)> VerifyRunningFrontendReleaseAsync(
         DeploymentProfile profile, string publishFolder, CancellationToken ct = default, bool recoveryProbe = false)
     {
+        var result = await VerifyRunningFrontendReleaseEvidenceAsync(profile, publishFolder, ct, recoveryProbe);
+        return (result.Ok, result.Detail);
+    }
+
+    private async Task<(bool Ok, string Detail, string Evidence)> VerifyRunningFrontendReleaseEvidenceAsync(
+        DeploymentProfile profile, string publishFolder, CancellationToken ct, bool recoveryProbe)
+    {
+        static (bool Ok, string Detail, string Evidence) Result(bool ok, string detail, string evidence = "NOT_VERIFIED") =>
+            (ok, detail, ok ? evidence : "FAILED");
         if (!ExtendedReleaseEnabled || (!_advancedHealthCheckForAttempt && !recoveryProbe))
-            return (true, "Live frontend release verification NOT_VERIFIED: optional verification is OFF.");
+            return Result(true, "Live frontend release verification NOT_VERIFIED: optional verification is OFF.");
         try
         {
             if(File.Exists(Path.Combine(publishFolder,BrowserReleaseManifest)))
@@ -3275,7 +3295,7 @@ public sealed partial class DeploymentService
                 if(result.Ok&&_browserActivation is { } proof&&release.OperationId==proof.OperationId&&
                     PathsEqual(publishFolder,proof.Target)&&WorkspaceSynchronizer.Hash(Path.Combine(publishFolder,BrowserReleaseManifest))==proof.ManifestSha)
                     _browserLiveVerified=true;
-                return(result.Ok,result.Detail);
+                return Result(result.Ok,result.Detail, FullSha256Enabled ? "BROWSER_MARKER_AND_ENTRY_BYTES_MATCH" : "BROWSER_OPERATION_MARKER_MATCH");
             }
             if(File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
             {
@@ -3284,71 +3304,74 @@ public sealed partial class DeploymentService
                 if(result.Ok&&_classicActivation is { } proof&&classic.OperationId==proof.OperationId&&
                     PathsEqual(publishFolder,proof.Target)&&WorkspaceSynchronizer.Hash(Path.Combine(publishFolder,ClassicReleaseManifest))==proof.ManifestSha)
                     _classicLiveVerified=true;
-                return(result.Ok,result.Detail+" Server-rendered frontend; independent semantic UI version is not asserted.");
+                return Result(result.Ok,result.Detail+" Server-rendered frontend; independent semantic UI version is not asserted.", "CLASSIC_MARKER_MATCH");
             }
             // Prepared publish is not exempt from live frontend release verification.
 
             var manifestPath = Path.Combine(publishFolder, "gwd-release-integrity.json");
             if (!File.Exists(manifestPath))
-                return (false, "FRONTEND_RELEASE: Integrity manifest missing.");
+                return Result(false, "FRONTEND_RELEASE: Integrity manifest missing.");
             using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(manifestPath, ct));
             var root = manifest.RootElement;
             if(IsServerHostedRelease(root))
             {
                 if(profile.RequiresNode||IsStrictUiVersionMode(profile))
-                    return(false,"FRONTEND_RELEASE: Independent frontend identity is required but the package declares server-hosted rendering.");
+                    return Result(false,"FRONTEND_RELEASE: Independent frontend identity is required but the package declares server-hosted rendering.");
                 if (_minimalTransfer is not null) VerifyMinimalTransfer(profile);
                 else RequireServerHostedIntegrity(publishFolder,root);
                 _runner.Report("[FRONTEND_RELEASE] NOT_APPLICABLE: no separately built frontend; immutable server resources verified. Live API identity is checked independently.");
-                return(true,"No independent frontend release marker applies; server content integrity verified. Live API identity remains a separate check.");
+                return Result(true,"No independent frontend release marker applies; configured server disk checks passed. Live API identity remains a separate check.", "NOT_APPLICABLE");
             }
             var operationId = ReadOperationId(root);
             var hash = root.TryGetProperty("frontendSha256", out var recordedHash) ? recordedHash : default;
             if (FullSha256Enabled && hash.ValueKind != JsonValueKind.String)
-                return (false, "FRONTEND_RELEASE: Frontend hash missing.");
+                return Result(false, "FRONTEND_RELEASE: Frontend hash missing.");
             var host = IisEndpoint.LocalHost(profile);
             var url = $"http://{host}:{profile.HttpPort}/gwd-frontend-release.json";
             using var client = IisEndpoint.LocalClient(profile, TimeSpan.FromSeconds(12));
             using var response = await client.GetAsync(url, ct);
             if (!response.IsSuccessStatusCode)
-                return (false, $"FRONTEND_RELEASE: HTTP {(int)response.StatusCode} retrieving frontend marker.");
+                return Result(false, $"FRONTEND_RELEASE: HTTP {(int)response.StatusCode} retrieving frontend marker.");
             using var observed = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
             if (ReadOperationId(observed.RootElement) != operationId)
-                return (false, "FRONTEND_RELEASE: IIS is serving another deployment operation.");
+                return Result(false, "FRONTEND_RELEASE: IIS is serving another deployment operation.");
             // V101: use the *recorded build evidence*, not a runtime guess.
             // Strict mode rejects missing evidence; Compatible mode logs UNVERIFIED.
             var strictUiVersion = IsStrictUiVersionMode(profile);
             var hasEvidence = root.TryGetProperty("uiVersionVerified", out var evidence) &&
                 evidence.ValueKind == JsonValueKind.True;
             if (!hasEvidence && strictUiVersion)
-                return (false, "UI_VERSION_CONTRACT: Strict mode requires verified frontend version evidence.");
+                return Result(false, "UI_VERSION_CONTRACT: Strict mode requires verified frontend version evidence.");
             if (hasEvidence)
             {
                 using var uiResponse = await client.GetAsync(
                     $"http://{host}:{profile.HttpPort}/gwd-ui-version.json", ct);
                 if (!uiResponse.IsSuccessStatusCode)
-                    return (false, $"UI_VERSION_CONTRACT: Live UI endpoint returned HTTP {(int)uiResponse.StatusCode}.");
+                    return Result(false, $"UI_VERSION_CONTRACT: Live UI endpoint returned HTTP {(int)uiResponse.StatusCode}.");
                 using var liveUi = JsonDocument.Parse(await uiResponse.Content.ReadAsStringAsync(ct));
                 if (!liveUi.RootElement.TryGetProperty("version", out var liveVersion) ||
                     liveVersion.ValueKind != JsonValueKind.String ||
                     string.IsNullOrWhiteSpace(liveVersion.GetString()))
-                    return (false, "UI_VERSION_CONTRACT: Live UI version is missing.");
+                    return Result(false, "UI_VERSION_CONTRACT: Live UI version is missing.");
                 if (!root.TryGetProperty("sourceVersion", out var expectedVersion) ||
                     expectedVersion.ValueKind != JsonValueKind.String ||
                     !ReleaseVersionContract.Matches(expectedVersion.GetString(), liveVersion.GetString()))
-                    return (false, $"UI_VERSION_CONTRACT: Live UI {liveVersion.GetString()} differs from source release.");
+                    return Result(false, $"UI_VERSION_CONTRACT: Live UI {liveVersion.GetString()} differs from source release.");
             }
             else
-                _runner.Report("[UI-VERSION] UNVERIFIED (Compatible): live UI version not asserted; HTTP release ID and activated asset hash are still checked.");
+                _runner.Report("[UI-VERSION] UNVERIFIED (Compatible): semantic UI version not asserted; HTTP operation marker checked, full asset hash follows selected policy.");
             var deployedHash = FullSha256Enabled ? (_minimalTransfer is not null
                 ? MinimalFrontendHash(profile) : HashDirectory(Path.Combine(publishFolder, "wwwroot"))) : "";
             if (FullSha256Enabled && !string.Equals(hash.GetString(), deployedHash, StringComparison.Ordinal))
-                return (false, "FRONTEND_RELEASE: Activated frontend differs from staged release.");
-            return (true, "FRONTEND_RELEASE: HTTP frontend release ID and activated asset hash verified.");
+                return Result(false, "FRONTEND_RELEASE: Activated frontend differs from staged release.");
+            return Result(true, "FRONTEND_RELEASE: HTTP operation marker matches; " +
+                (FullSha256Enabled ? "configured disk SHA-256 verification passed; " : "optional full asset SHA-256 NOT_PERFORMED; ") +
+                (hasEvidence ? "semantic UI version label matches." : "semantic UI version NOT_VERIFIED (Compatible)."),
+                hasEvidence ? "OPERATION_AND_UI_LABEL_MATCH" : "OPERATION_MARKER_MATCH");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return (false, "FRONTEND_RELEASE: Verification failed: " + ex.Message);
+            return Result(false, "FRONTEND_RELEASE: Verification failed: " + ex.Message);
         }
     }
 
@@ -3393,7 +3416,17 @@ public sealed partial class DeploymentService
         // V345: backups and previous payloads are not automatic retention targets.
         // An unknown application may own unique data outside the declared paths.
         // Even when Keep Previous is OFF, retain an unqualified displaced tree.
-        _runner.Report($"[DATA] Previous payload and backup retained; explicit reviewed cleanup only. FastArtifactReused={_fastArtifactReused}; FullPublishFallback={_fastFullFallback}");
+        // Report receipts from this attempt, never assume a new backup exists.
+        // This is not a restore drill or an inventory of historical backups.
+        var appReceipt = _activeRollbackFolder is not null && _activeRollbackManifestSha is not null;
+        var recoveryReceipt = _currentRecoveryPoint is not null && _currentRecoveryPointManifestSha is not null;
+        var backup = FormatBackupCompletionEvidence(profile.CreateBackupBeforeDeployment, appReceipt,
+            _automaticRecoveryBackupForAttempt, recoveryReceipt, KeepPreviousDeploymentEnabled,
+            _previousPayload is not null, _activeDisplacedFolder is not null, AutomaticRollbackEnabled,
+            _canUndoMinimal || appReceipt || recoveryReceipt);
+        if (LastPerformanceSnapshot is { } trace) trace.BackupVerificationDetail = backup;
+        _runner.Report("[BACKUP][COMPLETION] " + backup);
+        _runner.Report($"[DATA] Unqualified historical files/backups are not authorized for automatic removal. FastArtifactReused={_fastArtifactReused}; FullPublishFallback={_fastFullFallback}");
         if (_iisAttempt is null || !_iisAttempt.RecoveryMarkersClearedForCleanup()) return;
         var displaced = _activeDisplacedFolder;
         var target = _activeDisplacedTarget;

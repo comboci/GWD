@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net9.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup>
 <Compile Include="../../src/DeploymentManager/Services/IisSafety.cs" Link="IisSafety.cs" />
+<Compile Include="../../src/DeploymentManager/Services/IisInventoryParser.Core.cs" Link="IisInventoryParser.Core.cs" />
+<Compile Include="../../src/DeploymentManager/Services/CommandArgumentEvidence.cs" Link="CommandArgumentEvidence.cs" />
 <Compile Include="../../src/DeploymentManager/Services/IisHttpSslInventory.cs" Link="IisHttpSslInventory.cs" />
 <Compile Include="../../src/DeploymentManager/Services/SqlUtilityScriptBatches.cs" Link="SqlUtilityScriptBatches.cs" />
 <Compile Include="../../src/DeploymentManager/Services/SqlUtilityBackupArchive.cs" Link="SqlUtilityBackupArchive.cs" />

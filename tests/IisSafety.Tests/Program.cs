@@ -407,6 +407,33 @@ foreach (var kind in new[] { "site", "apppool" })
     Check(preview.Snapshot().Single().Text == "fresh complete" && preview.OlderLinesHidden,
         "initial partial log tail is not misrepresented as a complete line");
 }
+{
+    const string xml = "<appcmd><SITE SITE.NAME=\"site\" SITE.ID=\"42\" state=\"Stopped\" bindings=\"http/*:8080:\" /></appcmd>";
+    var calls = new List<string>();
+    var observed = await Fake(command => command switch
+    {
+        "list site /xml" => State(xml),
+        "list app /apppool.name:\"pool\" /text:app.name" => State("site/"),
+        "list apppool /name:\"pool\" /text:state" => State("Stopped"),
+        _ => throw new InvalidOperationException(command)
+    }, calls).ObserveExclusiveAsync("site", "pool", default);
+    Check(observed.SiteId == 42 && observed.Site == "Stopped" && observed.Pool == "Stopped" &&
+        observed.Bindings == "http/*:8080:" && calls.Count == 3, "portable grouped IIS observation");
+    await Fails(() => Fake(_ => State(xml.Replace("SITE.ID=\"42\"", "SITE.ID=\"0\"")), new())
+        .ObserveExclusiveAsync("site", "pool", default), "portable grouped observation refuses invalid ID");
+    var payload = new string('A', 18000);
+    var commandArgs = "-NoProfile -EncodedCommand " + payload;
+    var display = CommandArgumentEvidence.ForDiagnostics("powershell.exe", commandArgs);
+    Check(display.Length < 240 && !display.Contains(payload) && display.Contains("sha256=") &&
+        display.Contains("chars=18000") && display.Contains("-NoProfile"), "encoded script is summarized, not logged");
+    Check(display == CommandArgumentEvidence.ForDiagnostics("powershell.exe", commandArgs), "same payload has same evidence");
+    Check(display != CommandArgumentEvidence.ForDiagnostics("powershell.exe", commandArgs + "B"), "different payload changes evidence");
+    Check(CommandArgumentEvidence.ForDiagnostics("pwsh.exe", "-enc:\"synthetic-private-data\"").Contains("sha256=") &&
+        !CommandArgumentEvidence.ForDiagnostics("pwsh.exe", "-enc:\"synthetic-private-data\"").Contains("synthetic-private-data"),
+        "quoted abbreviated encoded command is hidden");
+    Check(CommandArgumentEvidence.ForDiagnostics("dotnet.exe", "publish project -c Release") == "publish project -c Release",
+        "ordinary SDK command evidence unchanged");
+}
 passed += await UrlReservationInventoryTests.RunAsync();
 passed += InitialIisCommandEvidenceTests.Run();
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

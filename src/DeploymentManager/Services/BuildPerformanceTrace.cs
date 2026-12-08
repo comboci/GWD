@@ -36,6 +36,8 @@ public sealed class BuildPerformanceTrace
     internal void RecordMsBuildSummary(string summary) { lock (_gate) _msBuildTimingSummaries.Add(SecretRedactor.Redact(summary)); }
     public IReadOnlyList<BuildCommandInvocation> Commands { get { lock (_gate) return _commands.ToArray(); } }
     public ArtifactReleaseEvidence? ArtifactEvidence { get; internal set; }
+    public string? RuntimeVerificationDetail { get; internal set; }
+    public string? BackupVerificationDetail { get; internal set; }
     public double? OperationToSuccessMilliseconds { get; private set; }
     public IReadOnlyDictionary<string, double> IisStageMilliseconds { get; private set; } = new Dictionary<string, double>();
     public IReadOnlyList<IisStageTiming> IisStageTimings { get; private set; } = Array.Empty<IisStageTiming>();
@@ -230,6 +232,8 @@ public sealed class BuildPerformanceTrace
         lines.Add("IIS stage occurrence history (monotonic elapsed; unknown is not zero):");
         foreach (var item in IisStageTimings)
             lines.Add($"{item.Name} | {item.Status} | start={item.StartedAtUtc?.ToString("O") ?? "unknown"} | end={item.EndedAtUtc?.ToString("O") ?? "unknown"} | elapsed={item.ElapsedMilliseconds?.ToString("F3") ?? "unknown"} ms");
+        lines.Add("Runtime completion evidence: " + (RuntimeVerificationDetail ?? "NOT_RECORDED"));
+        lines.Add("Backup completion evidence: " + (BackupVerificationDetail ?? "NOT_RECORDED"));
         lines.Add("Command invocations (logical process timings; physical disk I/O not measured):");
         foreach (var command in commands)
         {

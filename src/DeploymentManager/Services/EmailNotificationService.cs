@@ -72,16 +72,69 @@ public static class EmailNotificationService
 
     public static string SingleLine(string value) => value.Replace('\r', ' ').Replace('\n', ' ');
 
-    public static string FailureCategory(Exception error) => error switch
+    // SmtpClient wraps transport/TLS failures in SmtpException(GeneralFailure).
+    // Only typed exceptions and numeric SMTP replies are considered; raw
+    // exception/reply strings can contain credentials and recipient addresses.
+    public static string FailureCategory(Exception error)
     {
-        OperationCanceledException or TimeoutException => "TIMEOUT_OR_CANCELLED",
-        CryptographicException or FormatException or JsonException => "PROTECTED_SETTINGS_UNREADABLE",
-        ArgumentException => "INVALID_SETTINGS",
-        SmtpException smtp => "SMTP_STATUS_" + ((int)smtp.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture),
-        System.Net.Sockets.SocketException => "NETWORK_ERROR",
-        System.Security.Authentication.AuthenticationException => "TLS_ERROR",
-        UnauthorizedAccessException => "SETTINGS_ACCESS_DENIED",
-        _ => "UNCLASSIFIED_ERROR"
+        var generalSmtp = false;
+        var io = false;
+        for (Exception? current = error; current is not null; current = current.InnerException)
+        {
+            switch (current)
+            {
+                case TimeoutException: return "SMTP_TIMEOUT";
+                case OperationCanceledException: return "TIMEOUT_OR_CANCELLED";
+                case System.Security.Authentication.AuthenticationException: return "TLS_ERROR";
+                case System.Net.Sockets.SocketException socket:
+                    return socket.SocketErrorCode switch
+                    {
+                        System.Net.Sockets.SocketError.HostNotFound or System.Net.Sockets.SocketError.NoData or
+                        System.Net.Sockets.SocketError.TryAgain or System.Net.Sockets.SocketError.NoRecovery => "SMTP_DNS_ERROR",
+                        System.Net.Sockets.SocketError.ConnectionRefused => "SMTP_CONNECTION_REFUSED",
+                        System.Net.Sockets.SocketError.TimedOut => "SMTP_TIMEOUT",
+                        System.Net.Sockets.SocketError.NetworkUnreachable or System.Net.Sockets.SocketError.HostUnreachable => "SMTP_NETWORK_UNREACHABLE",
+                        _ => "SMTP_NETWORK_ERROR"
+                    };
+                case SmtpException smtp:
+                    var status = (int)smtp.StatusCode;
+                    if (status is 530 or 534 or 535 or 538) return "SMTP_AUTH_OR_SECURITY_" + status.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (status == 454) return "SMTP_TEMPORARY_SECURITY_UNAVAILABLE";
+                    if (smtp is SmtpFailedRecipientException && status >= 400) return "SMTP_RECIPIENT_REJECTED";
+                    if (smtp.StatusCode != SmtpStatusCode.GeneralFailure)
+                        return "SMTP_STATUS_" + status.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    generalSmtp = true;
+                    break;
+                case CryptographicException or FormatException or JsonException:
+                    if (!generalSmtp) return "PROTECTED_SETTINGS_UNREADABLE";
+                    break;
+                case ArgumentException:
+                    if (!generalSmtp) return "INVALID_SETTINGS";
+                    break;
+                case UnauthorizedAccessException:
+                    if (!generalSmtp) return "SETTINGS_ACCESS_DENIED";
+                    break;
+                case IOException: io = true; break;
+            }
+        }
+        return generalSmtp ? (io ? "SMTP_TRANSPORT_IO_ERROR" : "SMTP_TRANSPORT_UNCLASSIFIED") :
+            io ? "IO_ERROR" : "UNCLASSIFIED_ERROR";
+    }
+
+    public static string FailureAdvice(string category) => category switch
+    {
+        "SMTP_DNS_ERROR" => "Check SMTP hostname and DNS on this computer.",
+        "SMTP_CONNECTION_REFUSED" or "SMTP_NETWORK_UNREACHABLE" or "SMTP_NETWORK_ERROR" =>
+            "Check outbound network/firewall access and the configured STARTTLS port.",
+        "SMTP_TIMEOUT" or "TIMEOUT_OR_CANCELLED" => "Check SMTP reachability and server response time; delivery is uncertain. No automatic resend.",
+        "TLS_ERROR" => "Check STARTTLS support, certificate trust and the Windows clock. TLS validation remains required.",
+        "SMTP_AUTH_OR_SECURITY_530" or "SMTP_AUTH_OR_SECURITY_534" or "SMTP_AUTH_OR_SECURITY_535" or "SMTP_AUTH_OR_SECURITY_538" =>
+            "Check SMTP login, app password and provider security/SMTP AUTH requirements.",
+        "SMTP_TEMPORARY_SECURITY_UNAVAILABLE" => "SMTP server reported a temporary security failure; check STARTTLS/authentication availability.",
+        "SMTP_RECIPIENT_REJECTED" => "The SMTP server rejected a recipient. Check recipient address and relay policy.",
+        "PROTECTED_SETTINGS_UNREADABLE" or "SETTINGS_ACCESS_DENIED" => "Review and re-save protected email settings under the current Windows user.",
+        "INVALID_SETTINGS" => "Review the SMTP hostname, STARTTLS port and sender/recipient credentials.",
+        _ => "Run Test Email in Email Notifications. Review provider SMTP policy and network; exact cause is not established."
     };
 
     public static async Task SendAsync(EmailNotificationSettings settings, string subject, string body)
@@ -98,6 +151,8 @@ public static class EmailNotificationService
                 settings.Password)
         };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        await client.SendMailAsync(mail, timeout.Token).ConfigureAwait(false);
+        try { await client.SendMailAsync(mail, timeout.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested)
+        { throw new TimeoutException("SMTP delivery acknowledgement timed out; delivery is uncertain.", ex); }
     }
 }

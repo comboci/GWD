@@ -168,9 +168,11 @@ public sealed class EmailNotificationSettingsForm : Form
                 "This is a test from GWD. SMTP accepted this message if delivery succeeds. No deployment was started.");
             SetStatus("Test email accepted by SMTP server. Check the recipient inbox and spam folder.", true);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            SetStatus("Test failed. Check SMTP host, STARTTLS port, login, app password and network access. Settings were not saved by this test.", false);
+            var category = EmailNotificationService.FailureCategory(ex);
+            SetStatus("Test failed (" + category + "). " + EmailNotificationService.FailureAdvice(category) +
+                " Settings were not saved by this test.", false);
         }
         finally
         {

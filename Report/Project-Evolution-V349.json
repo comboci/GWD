@@ -125,6 +125,54 @@
       ],
       "status": "IMPLEMENTED_PENDING_VALIDATION",
       "notes": "UTIL-01E source integration and log workspace candidate: audited current main including already implemented D. Corrected stale IIS evidence before attempted Clean; exact-session SQL catalog refresh after arbitrary SQL and previous explicit selection retained only on matching ID/creation identity, clear inaccessible selection and stale service/security metadata; owner shutdown guard for utility work/export and no new mutation during nested close confirmation, background cleanup cancellation/yield and shared operation lease retained. Log workspace now virtual native grid, severity colors and search highlighting (heuristic), text/category filter, selected-line detail/copy, current-preview session bookmarks and navigation, 6000-line/~500k-character bounded completed-line buffer plus bounded partial line, generation-safe Pause and rotation, cancellable original snapshot export to new local path outside managed logs (alias check/no overwrite). Added in-memory log preview fixtures. Executed committed JS source assertions against fetched exact source at f728abe250a2ba0441679802db4f988545613b84 in three disjoint groups A+B=21, C+D=33, E=7, total 61 PASS. No compiler, C# fixture runtime, Windows GUI/IIS/SQL service/installer, deployment or operating database action performed by source agent. User-side isolated acceptance matrix in docs/V361-UTILITY-WINDOWS-ACCEPTANCE.md. Source implementation for documented supported scope is complete; full feature scope and practical acceptance are not complete."
+    },
+    {
+      "id": "V400-RR-01",
+      "title": "SQL workspace fills the remaining window; responsive header height instead of nested auto-size growth.",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "notes": "Owner Runtime Review V399 2026-12-08. Source-only candidate V400; build and Windows runtime NOT_RUN at owner instruction. No operational SQL/IIS mutation.",
+      "baseline": "b61981bf77013e814b2b58aa7e016cb9ce28e62e",
+      "sourceCommit": "Containing V400 source commit"
+    },
+    {
+      "id": "V400-RR-02",
+      "title": "Project SQL defaults: prefill masked credentials and inherit exact source transport only for the unchanged identity; retain explicit active utility session.",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "notes": "Owner Runtime Review V399 2026-12-08. Source-only candidate V400; build and Windows runtime NOT_RUN at owner instruction. No operational SQL/IIS mutation.",
+      "baseline": "b61981bf77013e814b2b58aa7e016cb9ce28e62e",
+      "sourceCommit": "Containing V400 source commit"
+    },
+    {
+      "id": "V400-RR-03",
+      "title": "Manifest-aware wrapped source detection and declared SQLite filename display; no implied absolute deployment file.",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "notes": "Owner Runtime Review V399 2026-12-08. Source-only candidate V400; build and Windows runtime NOT_RUN at owner instruction. No operational SQL/IIS mutation.",
+      "baseline": "b61981bf77013e814b2b58aa7e016cb9ce28e62e",
+      "sourceCommit": "Containing V400 source commit"
+    },
+    {
+      "id": "V400-RR-04",
+      "title": "Clear stale application identity and database/credential evidence on explicit source or startup change; infer new identity.",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "notes": "Owner Runtime Review V399 2026-12-08. Source-only candidate V400; build and Windows runtime NOT_RUN at owner instruction. No operational SQL/IIS mutation.",
+      "baseline": "b61981bf77013e814b2b58aa7e016cb9ce28e62e",
+      "sourceCommit": "Containing V400 source commit"
+    },
+    {
+      "id": "V400-RR-05",
+      "title": "Embedded ASP.NET Core, SQL Server and SQLite graphics; ASP.NET Core uses attributed community artwork.",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "notes": "Owner Runtime Review V399 2026-12-08. Source-only candidate V400; build and Windows runtime NOT_RUN at owner instruction. No operational SQL/IIS mutation.",
+      "baseline": "b61981bf77013e814b2b58aa7e016cb9ce28e62e",
+      "sourceCommit": "Containing V400 source commit"
+    },
+    {
+      "id": "V400-RR-06",
+      "title": "Nonblocking source SQL advisory in Compile Only, server/catalog diagnostics, retry failed checks, preserve compile independence.",
+      "status": "IMPLEMENTED_PENDING_VALIDATION",
+      "notes": "Owner Runtime Review V399 2026-12-08. Source-only candidate V400; build and Windows runtime NOT_RUN at owner instruction. No operational SQL/IIS mutation.",
+      "baseline": "b61981bf77013e814b2b58aa7e016cb9ce28e62e",
+      "sourceCommit": "Containing V400 source commit"
     }
   ],
   "tasks": [

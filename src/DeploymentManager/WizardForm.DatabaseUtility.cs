@@ -80,7 +80,7 @@ public sealed partial class WizardForm
         // A second Test/Next must join an in-flight check of the same selection.
         if (_sqlAdvisoryKey == key && _sqlAdvisoryTask is not null &&
             (_sqlAdvisoryRequest is not null ||
-                (!force && (!FullDeploySqlStage || Environment.TickCount64 - _sqlAdvisoryCheckedAt < 120000))))
+                (!force && _sqlAdvisoryResult?.State == SqlDatabaseAdvisoryState.Reachable && Environment.TickCount64 - _sqlAdvisoryCheckedAt < 120000)))
             return _sqlAdvisoryTask;
         InvalidateSqlAdvisory();
         var request = new CancellationTokenSource();
@@ -196,7 +196,8 @@ public sealed partial class WizardForm
         void Render()
         {
             detail.Text = DatabaseContract.NeedsSql(owner)
-                ? "Server: " + owner.SqlInstance + "\r\nDatabase: " + owner.DatabaseName + "\r\nConnection key: " + owner.ConnectionStringName
+                ? "Server: " + owner.SqlInstance + "\r\nDatabase: " + owner.DatabaseName + "\r\nConnection key: " + owner.ConnectionStringName +
+                    "\r\nAuthentication: " + (owner.UseWindowsAuthentication ? "Windows Authentication" : "SQL Authentication — " + owner.SqlUserName)
                 : "Database selection: " + owner.DatabaseMode;
             test.Enabled = create.Enabled = move.Enabled = !busy && DatabaseContract.NeedsSql(owner);
             edit.Enabled = close.Enabled = !busy;
@@ -215,7 +216,8 @@ public sealed partial class WizardForm
             status.Text = "Checking selected database...";
             status.ForeColor = Color.DimGray;
             var result = await RequestSqlAdvisoryAsync(force);
-            if (form.IsDisposed || result is null) return;
+            if (form.IsDisposed) return;
+            if (result is null) { status.Text = "Check cancelled or selection changed; test the current connection."; return; }
             status.Text = SqlAdvisoryCaption(result) + "\r\n" + result.Detail;
             status.ForeColor = SqlAdvisoryColor(result);
         }

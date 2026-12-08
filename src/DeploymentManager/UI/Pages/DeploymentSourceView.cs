@@ -11,6 +11,8 @@ internal sealed class DeploymentSourceView : UserControl
     internal Button ImportZip { get; }
     internal CheckBox LockSource { get; }
     private readonly Label _technologyMark;
+    private readonly PictureBox _technologyLogo;
+    private readonly PictureBox _databaseLogo;
     private readonly Label _technologyName;
     private readonly ToolTip _databaseDetail = new();
     internal ComboBox StartupProject { get; }
@@ -56,12 +58,14 @@ internal sealed class DeploymentSourceView : UserControl
         App = new TextBox { Text = applicationName, Width = 260 };
         _technologyMark = new Label { AutoSize = true, Text = "?", TextAlign = ContentAlignment.MiddleCenter,
             ForeColor = Color.White, BackColor = Color.DimGray, Padding = new Padding(6, 3, 6, 3), AccessibleName = "Technology icon" };
+        _technologyLogo = new PictureBox { Size = new Size(40, 32), SizeMode = PictureBoxSizeMode.Zoom, Visible = false, Margin = new Padding(4, 1, 4, 1), AccessibleName = "Technology logo" };
+        _databaseLogo = new PictureBox { Size = new Size(36, 32), SizeMode = PictureBoxSizeMode.Zoom, Visible = false, Margin = new Padding(4, 1, 4, 1), AccessibleName = "Database technology logo" };
         _technologyName = new Label { AutoSize = true, Text = "Technology not detected", MaximumSize = new Size(460, 0),
             Margin = new Padding(5, 5, 3, 3), AccessibleName = "Detected technology" };
         Database = new TextBox { Text = databaseName, Width = 190, ReadOnly = true, TabStop = false, AccessibleName = "Database name or file" };
         DatabaseSettings = new Button { Text = "Database Utility...", AutoSize = true, Visible = false };
         DatabaseStatus = new Label { Text = databaseMode, AutoSize = true, MaximumSize = new Size(800, 0), Margin = new Padding(3, 7, 3, 3) };
-        Disposed += (_, _) => _databaseDetail.Dispose();
+        Disposed += (_, _) => { _databaseDetail.Dispose(); _technologyLogo.Image?.Dispose(); _databaseLogo.Image?.Dispose(); };
         BuildMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300, FormattingEnabled = true };
         BuildMode.Format += (_, e) => { if (e.ListItem is string mode) e.Value = BuildDependencyModes.DisplayMode(mode); };
         BuildMode.Items.AddRange(new object[] { "Fast Local Test", "Direct IIS Publish", "Fast IIS Update", "Full IIS Deploy", "Prepared IIS Publish", "Publish Only" });
@@ -92,8 +96,8 @@ internal sealed class DeploymentSourceView : UserControl
         startupRow.Controls.Add(StartupProject, 0, 0);
         startupRow.Controls.Add(CompileEntry, 1, 0);
         AddRow(form, "Project or solution", startupRow);
-        AddRow(form, "Application name", Wrap(App, _technologyMark, _technologyName));
-        AddRow(form, "Database (name / type / status)", Wrap(Database, DatabaseStatus, DatabaseSettings));
+        AddRow(form, "Application name", Wrap(App, _technologyLogo, _technologyMark, _technologyName));
+        AddRow(form, "Database (name / type / status)", Wrap(Database, _databaseLogo, DatabaseStatus, DatabaseSettings));
         AddRow(form, "Deployment target", TargetMode);
         var modeRow = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 };
         modeRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -137,6 +141,46 @@ internal sealed class DeploymentSourceView : UserControl
             evidence is not null ? evidence.Name + (evidence.Frameworks.Length == 0 ? "" : " — " + string.Join(", ", evidence.Frameworks)) :
             (prepared ? "ASP.NET Core (prepared publish)" : "Technology not detected");
         _technologyMark.AccessibleName = _technologyName.Text;
+        var logo = kind == WebTechnologyKind.AspNetCore ? "aspnetcore" : kind == WebTechnologyKind.BlazorWebAssembly ? "blazor" :
+            kind == WebTechnologyKind.StaticWeb ? "html" : kind is WebTechnologyKind.JavaScriptFrontend or WebTechnologyKind.JavaScriptServer ? "javascript" : kind == WebTechnologyKind.PhpExcluded ? "php" : null;
+        SetLogo(_technologyLogo, checking ? null : logo, _technologyName.Text);
+        _technologyMark.Visible = _technologyLogo.Image is null;
+    }
+
+    internal void SetDatabaseTechnology(string technology)
+    {
+        var logo = technology switch
+        {
+            "SQL Server" => "sqlserver",
+            "SQLite" => "sqlite",
+            "Access" => "access",
+            "Npgsql" or "PostgreSQL" => "postgresql",
+            "MySqlConnector" or "MySql.Data.MySqlClient" => "mysql",
+            _ => null
+        };
+        SetLogo(_databaseLogo, logo, technology);
+    }
+
+    private static void SetLogo(PictureBox box, string? key, string name)
+    {
+        if (!Equals(box.Tag, key) || box.Image is null)
+        {
+            var old = box.Image;
+            box.Image = null;
+            old?.Dispose();
+            if (key is not null)
+            {
+                using var stream = typeof(DeploymentSourceView).Assembly.GetManifestResourceStream("Gwd.TechnologyLogos." + key + ".png");
+                if (stream is not null)
+                {
+                    using var image = Image.FromStream(stream);
+                    box.Image = new Bitmap(image);
+                }
+            }
+            box.Tag = key;
+        }
+        box.Visible = box.Image is not null;
+        box.AccessibleName = name + " logo";
     }
 
     internal void SetSourceIssue(string detail)

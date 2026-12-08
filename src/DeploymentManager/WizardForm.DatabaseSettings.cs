@@ -22,6 +22,14 @@ public sealed partial class WizardForm
         Row("External target (no secrets)",external);
         var target=new TextBox{Dock=DockStyle.Fill, UseSystemPasswordChar=true, PlaceholderText="Optional SQL Server or file connection"};
         Row("Import connection target",target);
+        var defaults = SqlUtilityProjectDefaults.TryCreate(owner);
+        var auth = new ComboBox { Dock=DockStyle.Fill, DropDownStyle=ComboBoxStyle.DropDownList };
+        auth.Items.AddRange(["Windows Authentication", "SQL Authentication"]);
+        auth.SelectedIndex = (defaults?.Integrated ?? owner.UseWindowsAuthentication) ? 0 : 1;
+        Row("SQL authentication", auth);
+        var user = new TextBox { Dock=DockStyle.Fill, Text=defaults?.User ?? owner.SqlUserName };
+        var password = new TextBox { Dock=DockStyle.Fill, UseSystemPasswordChar=true, Text=defaults?.Password ?? owner.SqlPassword, PlaceholderText="Password (session only)" };
+        Row("SQL login", user); Row("SQL password", password);
         var db=new TextBox{Text=owner.DatabaseName,Dock=DockStyle.Fill};Row("SQL database name",db);
         var instance=new TextBox{Text=owner.SqlInstance,Dock=DockStyle.Fill};Row("SQL instance",instance);
         var file=new TextBox{Text=owner.DatabaseFilePath,Dock=DockStyle.Fill};Row("SQLite / MDB / ACCDB file",file);
@@ -32,7 +40,12 @@ public sealed partial class WizardForm
         var buttons=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Bottom,FlowDirection=FlowDirection.RightToLeft};
         var save=new Button{Text="Apply to project",DialogResult=DialogResult.OK,AutoSize=true};var cancel=new Button{Text="Cancel",DialogResult=DialogResult.Cancel,AutoSize=true};
         buttons.Controls.AddRange([cancel,save]);form.Controls.Add(grid);form.Controls.Add(buttons);form.CancelButton=cancel;
-        void Enable(){var local=mode.Text==DatabaseContract.Local;var sql=mode.Text==DatabaseContract.SqlServer;provider.Enabled=local||mode.Text==DatabaseContract.External;file.Enabled=browse.Enabled=local;target.Enabled=sql||local;external.Enabled=mode.Text==DatabaseContract.External;create.Enabled=local&&provider.Text=="SQLite";key.Enabled=mode.Text!=DatabaseContract.None;db.Enabled=instance.Enabled=sql;}
+        void Enable(){var local=mode.Text==DatabaseContract.Local;var sql=mode.Text==DatabaseContract.SqlServer;provider.Enabled=local||mode.Text==DatabaseContract.External;file.Enabled=browse.Enabled=local;target.Enabled=sql||local;external.Enabled=mode.Text==DatabaseContract.External;create.Enabled=local&&provider.Text=="SQLite";key.Enabled=mode.Text!=DatabaseContract.None;db.Enabled=instance.Enabled=auth.Enabled=sql;user.Enabled=password.Enabled=sql&&auth.SelectedIndex==1;}
+        // Clearing a target identity clears the previously loaded credential, not the declaration on disk.
+        void ClearCredential(){password.Clear();}
+        instance.TextChanged+=(_,_)=>ClearCredential(); db.TextChanged+=(_,_)=>ClearCredential(); user.TextChanged+=(_,_)=>ClearCredential();
+        key.TextChanged+=(_,_)=>ClearCredential(); auth.SelectedIndexChanged+=(_,_)=>{ClearCredential();Enable();};
+        mode.SelectedIndexChanged+=(_,_)=>ClearCredential();
         key.SelectionChangeCommitted+=(_,_)=>{
             var prepared=owner.BuildMode=="Prepared IIS Publish";
             var found=DatabaseContract.Detect(prepared?owner.ReadyPublishFolder:owner.SourceFolder,prepared?null:owner.ApiProjectPath,key.Text);
@@ -40,6 +53,9 @@ public sealed partial class WizardForm
             if(found.Mode==DatabaseContract.Unknown)return;
             mode.SelectedItem=found.Mode;provider.Text=found.Provider;
             instance.Text=found.SqlInstance;db.Text=found.Name;
+            if(found.Mode==DatabaseContract.SqlServer){auth.SelectedIndex=found.IntegratedSecurity==false?1:0;user.Text=found.SqlUser;
+                var candidate=owner.SnapshotForHealth();DatabaseContract.AdoptDetection(candidate,found,prepared?owner.ReadyPublishFolder:owner.SourceFolder,false);
+                password.Text=SqlUtilityProjectDefaults.TryCreate(candidate)?.Password??"";}
             file.Text=!string.IsNullOrEmpty(found.SuggestedFile)&&Path.IsPathFullyQualified(found.SuggestedFile)?found.SuggestedFile:"";
             create.Checked=false;target.Clear();Enable();
         };
@@ -59,7 +75,14 @@ public sealed partial class WizardForm
                 if(mode.Text==DatabaseContract.Local){staged.DatabaseCreationPolicy=create.Checked&&provider.Text=="SQLite"?"Application initializes":"";staged.DatabaseCreationDirectory="";}
                 else if(mode.Text!=owner.DatabaseMode||staged.DatabaseName!=owner.DatabaseName||staged.SqlInstance!=owner.SqlInstance)
                 {staged.DatabaseCreationPolicy="";staged.DatabaseCreationDirectory="";staged.DatabaseCreationInstance="";staged.DatabaseCreationName="";}
-                if(mode.Text!=DatabaseContract.SqlServer||staged.SqlInstance!=owner.SqlInstance)
+                if(mode.Text==DatabaseContract.SqlServer)
+                {
+                    staged.UseWindowsAuthentication=auth.SelectedIndex==0;
+                    staged.SqlUserName=staged.UseWindowsAuthentication?"":user.Text.Trim();
+                    staged.SqlPassword=staged.UseWindowsAuthentication?"":password.Text;
+                    staged.SqlCredentialConfigured=!staged.UseWindowsAuthentication&&(!string.IsNullOrEmpty(password.Text)||password.Modified);
+                }
+                else
                 {
                     staged.UseWindowsAuthentication=true;
                     staged.SqlUserName=staged.SqlPassword="";

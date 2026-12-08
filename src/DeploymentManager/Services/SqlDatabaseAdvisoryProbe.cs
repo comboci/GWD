@@ -38,7 +38,7 @@ internal static class SqlDatabaseAdvisoryProbe
         builder.Password = profile.UseWindowsAuthentication ? "" : password;
         if (forProbe)
         {
-            builder.ConnectTimeout = 5;
+            builder.ConnectTimeout = Math.Max(8, Math.Min(builder.ConnectTimeout, 30));
             builder.ConnectRetryCount = 0;
             builder.Pooling = false;
             builder.PersistSecurityInfo = false;
@@ -57,16 +57,16 @@ internal static class SqlDatabaseAdvisoryProbe
         try { builder = BuildConnection(profile); }
         catch (OperationCanceledException) { throw; }
         catch (Exception)
-        { return new(SqlDatabaseAdvisoryState.NotConfigured, "Check the selected connection and credentials in SQL Database Utility."); }
+        { return new(SqlDatabaseAdvisoryState.NotConfigured, "Selected connection or credentials are incomplete. Check the declared connection key and exact target."); }
 
         try
         {
             await using var target = new SqlConnection(builder.ConnectionString);
             await target.OpenAsync(ct);
-            return new(SqlDatabaseAdvisoryState.Reachable, "Selected database opened under the current connection; schema and IIS identity are not verified.");
+            return new(SqlDatabaseAdvisoryState.Reachable, "Server reachable; selected database opened using the effective application connection. Schema and IIS identity are not verified.");
         }
         catch (OperationCanceledException) { throw; }
-        catch (SqlException ex) when (ex.Number is 4060 or 911 or 916)
+        catch (SqlException ex)
         {
             // A login/catalog error does not prove a missing database.
             // Only a privileged metadata read may distinguish absence.
@@ -85,16 +85,14 @@ SELECT CASE WHEN DB_ID(@db) IS NOT NULL THEN 1
 """;
                 query.Parameters.AddWithValue("@db", catalog);
                 var state = Convert.ToInt32(await query.ExecuteScalarAsync(ct));
-                return state == 0
+                return state == 0 && (ex.Number is 4060 or 911 or 916)
                     ? new(SqlDatabaseAdvisoryState.Absent, "Server reached; selected database does not exist. Create it explicitly in SQL Database Utility.")
-                    : new(SqlDatabaseAdvisoryState.ServerReachableDatabaseUnverified, "Server reached; selected database access or existence is not verified.");
+                    : new(SqlDatabaseAdvisoryState.ServerReachableDatabaseUnverified, "Server reachable; selected database connection failed (SQL error " + ex.Number + "): " + SecretRedactor.Redact(ex.Message));
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception)
-            { return new(SqlDatabaseAdvisoryState.ConnectionFailed, "Selected database could not be opened; server/catalog evidence is incomplete."); }
+            { return new(SqlDatabaseAdvisoryState.ConnectionFailed, "Server access not verified; selected database connection failed (SQL error " + ex.Number + "): " + SecretRedactor.Redact(ex.Message)); }
         }
-        catch (SqlException ex)
-        { return new(SqlDatabaseAdvisoryState.ConnectionFailed, "Selected database connection failed (SQL error " + ex.Number + ")."); }
         catch (Exception)
         { return new(SqlDatabaseAdvisoryState.ConnectionFailed, "Selected database connection failed. Check SQL Database Utility."); }
     }

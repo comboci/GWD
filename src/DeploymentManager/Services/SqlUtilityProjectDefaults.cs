@@ -13,12 +13,13 @@ internal sealed class SqlUtilityProjectDefaults
     internal string Password { get; }
     internal bool TrustCertificate { get; }
     internal string Database { get; }
+    internal string ConnectionString { get; }
 
     private SqlUtilityProjectDefaults(string project, string server, bool integrated, string user,
-        string password, bool trustCertificate, string database)
+        string password, bool trustCertificate, string database, string connectionString)
     {
         Project = project; Server = server; Integrated = integrated; User = user;
-        Password = password; TrustCertificate = trustCertificate; Database = database;
+        Password = password; TrustCertificate = trustCertificate; Database = database; ConnectionString = connectionString;
     }
 
     internal static SqlUtilityProjectDefaults? TryCreate(DeploymentProfile profile)
@@ -50,6 +51,6 @@ internal sealed class SqlUtilityProjectDefaults
             effective.DataSource, effective.IntegratedSecurity,
             effective.IntegratedSecurity ? "" : effective.UserID,
             effective.IntegratedSecurity ? "" : effective.Password,
-            effective.TrustServerCertificate, effective.InitialCatalog);
+            effective.TrustServerCertificate, effective.InitialCatalog, effective.ConnectionString);
     }
 }

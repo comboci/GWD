@@ -249,7 +249,7 @@ public static class DatabaseContract
                 if(!DeploymentPathSafety.Contains(root,project)||!SourceMetadata.OptionalFile(project))
                     return unknown with{Detail="Selected startup project is unavailable or outside the selected source."};
             }
-            string declared="",declaredKey="";
+            string declared="",declaredKey="",declaredFile="";
             var manifest=Path.Combine(root,"deployment.manifest.json");
             if(SourceMetadata.OptionalFile(manifest))
             {
@@ -263,6 +263,11 @@ public static class DatabaseContract
                     if(database.ValueKind!=JsonValueKind.Object)return unknown with{Detail="Invalid database manifest."};
                     declared=Provider(Read(database,"provider"));declaredKey=Read(database,"connectionStringName");
                     if(declared.Length==0)return unknown with{Detail="Unrecognized database provider in manifest."};
+                    if(declared=="SQLite" && Has(database,"initialization",out var initialization) && initialization.ValueKind==JsonValueKind.Object)
+                    {
+                        var relative=Read(initialization,"relativeFile");
+                        if(!Path.IsPathRooted(relative) && !relative.Contains(':') && FileExtensionMatches(relative,"SQLite")) declaredFile=Path.GetFileName(relative);
+                    }
                 }
             }
             var directory=string.IsNullOrWhiteSpace(project)?root:Path.GetDirectoryName(Path.GetFullPath(project))??root;
@@ -361,7 +366,7 @@ public static class DatabaseContract
             if(configuredCount>0)return unknown with{Detail="The configured connection could not be matched to a supported database provider; review its declaration."};
             if(declared=="SqlServer"&&declaredKey.Length>0)return new(SqlServer,"SqlServer",declaredKey,"","","SQL Server declared by manifest; connection details must be supplied.");
             if((declared is "SQLite" or "Access")&&declaredKey.Length>0)
-                return new(Local,declared,declaredKey,"","","Local database declared by manifest; select the real database file.");
+                return new(Local,declared,declaredKey,"",declaredFile,"Local database declared by manifest; select the real database file.");
             // A single provider dependency can guide first installation, but
             // an empty configuration is never proof of an existing database.
             var suggestedKey=settings.Count==1?settings.Keys.Single():"";

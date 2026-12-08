@@ -1,6 +1,6 @@
 {
-  "version": "399.0.0",
+  "version": "400.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V399 SQL and IIS utility review: keep the last IIS management result, distinguish readiness from the GWD mutation gate and organize SQL service and security commands."
+  "commitNote": "V400 Runtime Review: source identity, SQLite detection, project connection defaults, advisory SQL health, utility layout and technology logos. Code-only; Windows build/runtime by owner."
 }

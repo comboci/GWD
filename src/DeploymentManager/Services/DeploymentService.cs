@@ -1818,6 +1818,13 @@ public sealed partial class DeploymentService
             .FirstOrDefault(p => File.ReadAllText(p).Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase));
         if (api is not null)
         {
+            var manifestCursor = Directory.GetParent(api)?.FullName;
+            while (!string.IsNullOrWhiteSpace(manifestCursor) && DeploymentPathSafety.Contains(selected, manifestCursor))
+            {
+                if (File.Exists(Path.Combine(manifestCursor, "deployment.manifest.json"))) return manifestCursor;
+                if (PathsEqual(manifestCursor, selected)) break;
+                manifestCursor = Directory.GetParent(manifestCursor)?.FullName;
+            }
             var cursor = Directory.GetParent(api)?.FullName;
             while (!string.IsNullOrWhiteSpace(cursor) && cursor.StartsWith(selected, StringComparison.OrdinalIgnoreCase))
             {

@@ -49,6 +49,8 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
     private bool _updatingSelection;
     private bool _navigatingCatalogGrid;
     private bool _projectDefaultsActive;
+    private string? _projectConnectionTemplate;
+    private bool _connectionEdited;
     private string? _initialProjectDatabase;
     private sealed record ObjectTarget(string Database, SqlUtilityObject Object);
 
@@ -58,14 +60,41 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
     {
         _runner = runner; _sql = new SqlServerService(runner, new PrerequisiteService(runner)); _mutate = mutate;
         _auth.Items.AddRange(["Windows Authentication", "SQL Authentication"]); _auth.SelectedIndex = 0;
-        var top = UtilityWindowUi.Stack(3); top.AutoSize = true;
-        top.RowStyles.Add(new RowStyle(SizeType.AutoSize)); top.RowStyles.Add(new RowStyle(SizeType.AutoSize)); top.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        var top = UtilityWindowUi.Stack(3);
+        top.AutoSize = false;
+        top.RowStyles.Add(new RowStyle(SizeType.Absolute, 48)); top.RowStyles.Add(new RowStyle(SizeType.Absolute, 48)); top.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         var connectionTools = UtilityWindowUi.Toolbar();
         connectionTools.Controls.AddRange([_serverSummary, _connectionSettings, _instanceCaption, _instance, _discover, _auth, _user, _password, _trust, _connect, CancelWork]);
         var databaseTools = UtilityWindowUi.Toolbar();
         databaseTools.Controls.AddRange([UtilityWindowUi.Caption("Active database"), _database, _inspect, _backup]);
         top.Controls.Add(connectionTools, 0, 0); top.Controls.Add(databaseTools, 0, 1); top.Controls.Add(Mode, 0, 2);
+        LayoutRoot.RowStyles[1].SizeType = SizeType.Absolute;
+        LayoutRoot.RowStyles[1].Height = 124;
         LayoutRoot.Controls.Add(top, 0, 1);
+        // Do not let a nested AutoSize/Dock.Fill panel claim the workspace's percent row.
+        connectionTools.AutoSizeMode = databaseTools.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        bool fittingHeader = false;
+        void FitHeader()
+        {
+            if (fittingHeader || IsDisposed || LayoutRoot.ClientSize.Width <= 0) return;
+            fittingHeader = true;
+            try
+            {
+                var width = Math.Max(100, LayoutRoot.ClientSize.Width - LayoutRoot.Padding.Horizontal - top.Margin.Horizontal);
+                var h0 = Math.Max(44, connectionTools.GetPreferredSize(new Size(width, 0)).Height);
+                var h1 = Math.Max(44, databaseTools.GetPreferredSize(new Size(width, 0)).Height);
+                var h2 = Math.Max(28, Mode.Font.Height + Mode.Padding.Vertical + 4);
+                if (top.RowStyles[0].Height != h0) top.RowStyles[0].Height = h0;
+                if (top.RowStyles[1].Height != h1) top.RowStyles[1].Height = h1;
+                if (top.RowStyles[2].Height != h2) top.RowStyles[2].Height = h2;
+                if (LayoutRoot.RowStyles[1].Height != h0 + h1 + h2) LayoutRoot.RowStyles[1].Height = h0 + h1 + h2;
+            }
+            finally { fittingHeader = false; }
+        }
+        LayoutRoot.SizeChanged += (_, _) => FitHeader();
+        connectionTools.Layout += (_, _) => FitHeader();
+        databaseTools.Layout += (_, _) => FitHeader();
+        Shown += (_, _) => FitHeader();
         var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, Size = new Size(1100, 600), SplitterDistance = 270, Panel1MinSize = 180, Panel2MinSize = 320 };
         var explorer = UtilityWindowUi.Stack(2);
         explorer.RowStyles.Add(new RowStyle(SizeType.AutoSize)); explorer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -110,22 +139,11 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         _editor.Text = "-- Choose an instance and database explicitly.\r\nSELECT DB_NAME() AS CurrentDatabase, @@SERVERNAME AS ServerName;\r\n";
         // Seed before wiring change events; the utility owns only a transient
         // copy. No deployment setting or source file is changed.
-        if (defaults is not null)
-        {
-            _instance.Text = defaults.Server;
-            _auth.SelectedIndex = defaults.Integrated ? 0 : 1;
-            _user.Text = defaults.User;
-            _password.Text = defaults.Password;
-            _trust.Checked = defaults.TrustCertificate;
-            _initialProjectDatabase = defaults.Database;
-            _projectDefaultsActive = true;
-            Text += " — defaults: " + SecretRedactor.Redact(defaults.Project);
-            _queryTarget.Text = "Project database: " + defaults.Database + " (connect to verify)";
-        }
+        if (defaults is not null) LoadProjectDefaults(defaults);
         foreach (var control in new Control[] { _instance, _user }) control.TextChanged += (_, _) => ConnectionIdentityChanged();
-        _password.TextChanged += (_, _) => InvalidateConnection();
+        _password.TextChanged += (_, _) => { if (!_updatingSelection) _connectionEdited = true; InvalidateConnection(); };
         _auth.SelectedIndexChanged += (_, _) => { ConnectionIdentityChanged(); RefreshState(); };
-        _trust.CheckedChanged += (_, _) => InvalidateConnection();
+        _trust.CheckedChanged += (_, _) => { if (!_updatingSelection) _connectionEdited = true; InvalidateConnection(); };
         _discover.Click += async (_, _) => await DiscoverAsync();
         _connect.Click += async (_, _) => await ConnectAsync();
         _connectionSettings.Click += (_, _) =>
@@ -241,14 +259,44 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         _editor.ReadOnly = Busy; _openScript.Enabled = _saveScript.Enabled = !Busy;
     }
 
+    private void LoadProjectDefaults(SqlUtilityProjectDefaults defaults)
+    {
+        _updatingSelection = true;
+        try
+        {
+            _instance.Text = defaults.Server;
+            _auth.SelectedIndex = defaults.Integrated ? 0 : 1;
+            _user.Text = defaults.User;
+            _password.Text = defaults.Password;
+            _trust.Checked = defaults.TrustCertificate;
+            _initialProjectDatabase = defaults.Database;
+            _projectDefaultsActive = true;
+            _projectConnectionTemplate = defaults.ConnectionString;
+            _connectionEdited = false;
+            Text = "GWD | SQL Server Utility — defaults: " + SecretRedactor.Redact(defaults.Project);
+            _queryTarget.Text = "Project database: " + defaults.Database + " (connect to verify)";
+        }
+        finally { _updatingSelection = false; }
+    }
+
+    internal void RefreshProjectDefaults(SqlUtilityProjectDefaults? defaults)
+    {
+        // An existing authenticated session or manual settings must not silently switch targets.
+        if (defaults is null || Busy || _session is not null || _connectionEdited) return;
+        LoadProjectDefaults(defaults);
+        RefreshState();
+    }
+
     private void ConnectionIdentityChanged()
     {
         if (_updatingSelection) return;
+        _connectionEdited = true;
         if (_projectDefaultsActive)
         {
             // Do not send inherited credentials to another server or login.
             // Discard the pending catalog as well; the new target is manual.
             _projectDefaultsActive = false;
+            _projectConnectionTemplate = null;
             _initialProjectDatabase = null;
             _updatingSelection = true;
             try { _password.Clear(); }
@@ -289,7 +337,7 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
                 _instance.Text = typed.Length > 0 ? typed : list.Count == 1 ? list[0].ServerName : "";
             }
             finally { _updatingSelection = false; }
-            if (!string.Equals(typed, _instance.Text, StringComparison.Ordinal)) ConnectionIdentityChanged();
+            if (!string.Equals(typed, _instance.Text, StringComparison.Ordinal)) InvalidateConnection();
             SetStatus($"{list.Count} local SQL instances detected. Select or type an instance, then Connect.");
         });
     }
@@ -299,7 +347,8 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         if (Busy) return;
         var previousServer = _inventory?.Server;
         var previousDatabase = ActiveDatabase;
-        var spec = new SqlUtilityConnectionSpec(_instance.Text, _auth.SelectedIndex == 0, _user.Text, _password.Text, _trust.Checked);
+        var spec = new SqlUtilityConnectionSpec(_instance.Text, _auth.SelectedIndex == 0, _user.Text, _password.Text, _trust.Checked)
+        { DeclaredConnection = _projectDefaultsActive ? _projectConnectionTemplate : null };
         InvalidateConnection();
         await WorkAsync(previousServer is null ? "Connecting to SQL" : "Refreshing SQL catalog", async ct =>
         {

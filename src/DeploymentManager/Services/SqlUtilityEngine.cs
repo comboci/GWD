@@ -10,6 +10,8 @@ namespace GenericWeb.DeploymentManager.Services;
 internal sealed class SqlUtilityConnectionSpec(string server, bool integrated, string user, string password, bool trustCertificate)
 {
     internal string Server { get; } = server.Trim();
+    // Session-only transport template, supplied only for the unchanged project identity.
+    internal string? DeclaredConnection { get; init; }
     internal SqlUtilityConnectionSpec ForSqlLogin(string login, string candidatePassword) =>
         new(Server, false, login, candidatePassword, trustCertificate);
     internal async Task<SqlConnection> OpenAsync(string database, CancellationToken ct)
@@ -17,14 +19,19 @@ internal sealed class SqlUtilityConnectionSpec(string server, bool integrated, s
         if (string.IsNullOrWhiteSpace(Server) || (!integrated && (string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(password))))
             throw new InvalidOperationException("Select an instance and enter the required credentials.");
         SecretRedactor.Register(password);
-        var builder = new SqlConnectionStringBuilder
-        {
-            DataSource = Server, InitialCatalog = database, IntegratedSecurity = integrated,
-            TrustServerCertificate = trustCertificate, ConnectTimeout = 8, ConnectRetryCount = 0,
-            Pooling = false, PersistSecurityInfo = false, ApplicationName = "GWD SQL Utility"
-        };
-        builder["Encrypt"] = "True";
-        if (!integrated) { builder.UserID = user.Trim(); builder.Password = password; }
+        var builder = DeclaredConnection is null ? new SqlConnectionStringBuilder() : new SqlConnectionStringBuilder(DeclaredConnection);
+        if (DeclaredConnection is null) builder["Encrypt"] = "True";
+        builder.DataSource = Server;
+        builder.InitialCatalog = database;
+        builder.IntegratedSecurity = integrated;
+        builder.TrustServerCertificate = trustCertificate;
+        builder.ConnectTimeout = Math.Max(8, Math.Min(builder.ConnectTimeout, 30));
+        builder.ConnectRetryCount = 0;
+        builder.Pooling = false;
+        builder.PersistSecurityInfo = false;
+        builder.ApplicationName = "GWD SQL Utility";
+        builder.UserID = integrated ? "" : user.Trim();
+        builder.Password = integrated ? "" : password;
         var connection = new SqlConnection(builder.ConnectionString);
         try { await connection.OpenAsync(ct); return connection; }
         catch { await connection.DisposeAsync(); throw; }

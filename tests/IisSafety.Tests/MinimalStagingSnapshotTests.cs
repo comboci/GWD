@@ -55,10 +55,15 @@ internal static class MinimalStagingSnapshotTests
                     "PERF-09 source content cannot be modified while its read lease is held");
                 Check(Rejected(() => File.Delete(source)),
                     "PERF-09 source file cannot be deleted while its read lease is held");
-                Check(Rejected(() => File.WriteAllText(Path.Combine(root, "new.txt"), "extra")),
-                    "PERF-09 new root entries cannot be added while directory lease is held");
-                Check(Rejected(() => Directory.CreateDirectory(Path.Combine(root, "nested", "newdir"))),
-                    "PERF-09 new nested directories cannot be added while directory lease is held");
+                var expectedFiles = new[] { Path.Combine("nested", "app.dll") };
+                bool SkipMarker(string relative) => relative.Equals(".deployment-incomplete", StringComparison.OrdinalIgnoreCase);
+                snapshot.RequireCurrentInventory(root, expectedFiles, SkipMarker, CancellationToken.None);
+                var extra = Path.Combine(root, "new.txt");
+                if (Rejected(() => File.WriteAllText(extra, "extra")))
+                    Check(true, "PERF-13 native directory sharing rejected new entry");
+                else
+                    Check(Rejected(() => snapshot.RequireCurrentInventory(root, expectedFiles, SkipMarker, CancellationToken.None)),
+                        "PERF-13 explicit inventory rejected newly added entry despite directory sharing");
                 using var copy = snapshot.OpenReadForCopy(Path.Combine("nested", "app.dll"));
                 Check(Hash(copy) == expected, "PERF-09 changed-file copy reuses the exact hashed source stream");
                 Check(Rejected(() => snapshot.OpenReadForCopy(Path.Combine("nested", "app.dll")).Dispose()),

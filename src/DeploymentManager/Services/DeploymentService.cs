@@ -2736,6 +2736,8 @@ public sealed partial class DeploymentService
         DeploymentCapacityGuard.Check(target, targetBytes, backupBytes > 0 ? rollback : null, backupBytes);
         _runner.Report("[CAPACITY] Estimated activation and recovery space available; recheck before copying. Concurrent disk use remains possible.");
         preparation.Next("STOP_PREPARATION");
+        if (minimalPlan is not null)
+            RequireMinimalStagingInventory(stagingFolder, minimalPlan, ct);
         // Stop and verify before taking the deployable snapshot. A backup taken while
         // the application is writing files cannot establish a coherent rollback version.
         if (_emptyInitialRecovery)

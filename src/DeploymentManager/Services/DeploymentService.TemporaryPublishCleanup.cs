@@ -14,7 +14,7 @@ public sealed partial class DeploymentService
             throw new InvalidOperationException("A temporary Publish operation is already active.");
         var folders = new List<string>();
         _temporaryPublishFolders = folders;
-        return new TemporaryPublishCleanup(this, profile.SnapshotForHealth(), folders);
+        return new TemporaryPublishCleanup(this, profile.SnapshotForHealth(), folders, _iisAttempt);
     }
 
     private void TrackTemporaryPublishFolder(string folder)
@@ -23,13 +23,19 @@ public sealed partial class DeploymentService
             folders.Add(DeploymentPathSafety.Normalize(folder));
     }
 
-    private sealed class TemporaryPublishCleanup(DeploymentService owner, DeploymentProfile profile, List<string> folders) : IDisposable
+    private sealed class TemporaryPublishCleanup(DeploymentService owner, DeploymentProfile profile, List<string> folders,
+        IisDeploymentAttempt? attempt) : IDisposable
     {
         public void Dispose()
         {
             if (!ReferenceEquals(owner._temporaryPublishFolders, folders)) return;
             try
             {
+                // Both callers dispose temporary work before the attempt
+                // lease. Release only this operation's source handles first.
+                // Recovery journal and undo material are not touched here.
+                if (attempt is not null && ReferenceEquals(owner._iisAttempt, attempt))
+                    owner.ReleaseMinimalStagingSnapshot();
                 foreach (var folder in folders.AsEnumerable().Reverse().Distinct(StringComparer.OrdinalIgnoreCase))
                 {
                     try

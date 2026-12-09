@@ -1,6 +1,6 @@
 {
-  "version": "416.0.0",
+  "version": "417.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V416 GWD-PERF-12: consolidate fresh publish tree and receipt observations; preserve SDK-owned publish and independent verification."
+  "commitNote": "V417 GWD-PERF-13: verify current staging namespace at transfer boundaries; close staging handles before cleanup and on attempt disposal."
 }

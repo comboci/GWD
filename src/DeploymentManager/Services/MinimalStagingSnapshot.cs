@@ -16,6 +16,8 @@ internal sealed class MinimalStagingSnapshot : IDisposable
     private readonly Dictionary<string,HeldFile> _files = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<FileEntry> _entries = [];
     private readonly List<SafeFileHandle> _directories = [];
+    private readonly List<string> _relativeDirectories = [];
+    private string? _root;
     private bool _disposed;
     private int _hashedFileCount;
     private long _hashedBytes;
@@ -53,6 +55,7 @@ internal sealed class MinimalStagingSnapshot : IDisposable
         try
         {
             root = DeploymentPathSafety.Normalize(root);
+            snapshot._root = root;
             var files = new List<FileEntry>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -66,6 +69,7 @@ internal sealed class MinimalStagingSnapshot : IDisposable
                 var directoryHandle = MinimalFileHandleApi.TryOpenDirectory(directory);
                 if (directoryHandle is null) throw new SnapshotUnavailableException();
                 snapshot._directories.Add(directoryHandle);
+                if (relativeDirectory.Length != 0) snapshot._relativeDirectories.Add(relativeDirectory);
                 if (!MinimalFileHandleApi.IsPlainDirectory(directoryHandle))
                     throw new IOException("Staging snapshot directory identity is unsafe: " + directory);
 
@@ -135,6 +139,57 @@ internal sealed class MinimalStagingSnapshot : IDisposable
             snapshot.Dispose();
             throw;
         }
+    }
+
+    // Read-sharing protects held file objects. It is not a proof that a
+    // directory namespace cannot gain a new child. Observe the current set at
+    // each transfer boundary without rereading content or accepting aliases.
+    internal void RequireCurrentInventory(string root, IEnumerable<string> expectedFiles,
+        Func<string,bool> skipMetadata, CancellationToken ct)
+    {
+        ThrowIfDisposed();
+        if (!string.Equals(DeploymentPathSafety.Normalize(root), _root, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Staging snapshot belongs to another directory.");
+        RequireInventory(root, expectedFiles, _relativeDirectories, skipMetadata, ct);
+    }
+
+    internal static void RequireInventory(string root, IEnumerable<string> expectedFiles,
+        IEnumerable<string>? expectedDirectories, Func<string,bool> skipMetadata, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        root = DeploymentPathSafety.Normalize(root);
+        var files = new HashSet<string>(expectedFiles, StringComparer.Ordinal);
+        var directories = expectedDirectories is null ? null : new HashSet<string>(expectedDirectories, StringComparer.Ordinal);
+        var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Visit(string directory, string relativeDirectory)
+        {
+            ct.ThrowIfCancellationRequested();
+            var directoryAttributes = File.GetAttributes(directory);
+            if ((directoryAttributes & FileAttributes.Directory) == 0 ||
+                (directoryAttributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Staging inventory directory changed: " + directory);
+            foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+            {
+                ct.ThrowIfCancellationRequested();
+                var relative = relativeDirectory.Length == 0 ? Path.GetFileName(entry) :
+                    Path.Combine(relativeDirectory, Path.GetFileName(entry));
+                var attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0 || !aliases.Add(relative))
+                    throw new IOException("Unsafe or ambiguous staging inventory entry: " + relative);
+                if ((attributes & FileAttributes.Directory) != 0)
+                {
+                    if (directories is not null && !directories.Remove(relative))
+                        throw new IOException("Unplanned staging directory: " + relative);
+                    Visit(entry, relative);
+                }
+                else if (!skipMetadata(relative) && !files.Remove(relative))
+                    throw new IOException("Unplanned staging file: " + relative);
+            }
+        }
+        Visit(root, "");
+        if (files.Count != 0 || directories is { Count: > 0 })
+            throw new IOException("Staging inventory no longer contains the complete planned tree.");
+        ct.ThrowIfCancellationRequested();
     }
 
     private void ThrowIfDisposed()

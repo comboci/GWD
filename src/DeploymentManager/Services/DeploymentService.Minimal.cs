@@ -446,6 +446,17 @@ public sealed partial class DeploymentService
     private static bool MinimalTransferIsReadOnly(bool hasExisting, string? before, string expected, bool preserved) =>
         hasExisting && (preserved || string.Equals(before, expected, StringComparison.Ordinal));
 
+    private void RequireMinimalStagingInventory(string staging, MinimalTransfer plan, CancellationToken ct)
+    {
+        // Snapshot and fallback share the same exact planned file set. The
+        // snapshot additionally knows every original directory. This is a
+        // namespace check, not a substitute for the mandatory byte proofs.
+        if (_minimalStagingSnapshot is { } snapshot)
+            snapshot.RequireCurrentInventory(staging, plan.Incoming.Keys, MinimalMetadata, ct);
+        else
+            MinimalStagingSnapshot.RequireInventory(staging, plan.Incoming.Keys, null, MinimalMetadata, ct);
+    }
+
     private async Task TransferMinimalAsync(DeploymentProfile profile, string staging, MinimalTransfer plan, CancellationToken ct)
     {
         using var timing = new ActivationPreparationTrace(_runner.Report, "FILE_TRANSFER", "PRE_TRANSFER_SAFETY");
@@ -465,6 +476,8 @@ public sealed partial class DeploymentService
         // protection roots; do not carry the planning snapshot across it.
         // Incoming destinations below still receive fresh path/byte checks.
         var transferProtection = new MinimalPlanningPaths(profile.HostingRoot, MinimalProtectedDirectoryNames(profile));
+        timing.Next("CURRENT_STAGING_INVENTORY");
+        RequireMinimalStagingInventory(staging, plan, ct);
         timing.Next("DURABLE_TRANSFER_JOURNAL");
         var journal = MinimalTransferPath(profile, "pending.json");
         SaveMinimalTransfer(journal, plan); // durable ownership before any hosted write
@@ -593,6 +606,8 @@ public sealed partial class DeploymentService
         if (_browserActivation is null && _classicActivation is null)
             PreparePersistentKeyringConfiguration(profile, profile.HostingRoot);
         _minimalTransfer = plan;
+        timing.Next("FINAL_STAGING_INVENTORY");
+        RequireMinimalStagingInventory(staging, plan, ct);
         timing.Next("FINAL_BYTE_VERIFICATION");
         VerifyMinimalTransfer(profile);
         timing.Next("CLEANUP_INVENTORY");

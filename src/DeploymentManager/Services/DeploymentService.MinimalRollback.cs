@@ -21,7 +21,14 @@ public sealed partial class DeploymentService
     {
         public void Dispose()
         {
-            try { if (ReferenceEquals(service._iisAttempt, attempt)) service.CloseMinimalUndo(); }
+            try
+            {
+                if (ReferenceEquals(service._iisAttempt, attempt))
+                {
+                    try { service.ReleaseMinimalStagingSnapshot(); }
+                    finally { service.CloseMinimalUndo(); }
+                }
+            }
             finally { attempt.Dispose(); }
         }
     }

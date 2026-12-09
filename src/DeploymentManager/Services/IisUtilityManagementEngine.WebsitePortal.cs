@@ -42,13 +42,13 @@ internal sealed partial class IisUtilityManagementEngine
     internal async Task<PortalCreation> CreateWebsitePortalAsync(Snapshot approved,
         WebsitePortalService.Move? move, PortalOperation operation, Action<long, string> prepareContent, CancellationToken ct)
     {
-        operation.Require(this, approved, move is not null);
+        operation.RequireMutation(this, approved, move);
         string? backup = null;
         var prepared = false;
         try
         {
             await CheckWebsitePortalNamespaceAsync(approved, null, ct);
-            operation.Require(this, approved, move is not null);
+            operation.RequireMutation(this, approved, move);
             if (approved.Inventory.Sites.Any(s => s.Name.Equals(WebsitePortalService.SiteName, StringComparison.OrdinalIgnoreCase)) ||
                 approved.Inventory.Pools.Any(p => p.Equals(WebsitePortalService.PoolName, StringComparison.OrdinalIgnoreCase)))
                 throw new IOException("Portal site or pool is already present.");
@@ -87,17 +87,17 @@ internal sealed partial class IisUtilityManagementEngine
                     move.Port.ToString(CultureInfo.InvariantCulture) + ":" + move.Host,
                 NewPort = move?.Port ?? 0
             };
-            operation.Require(this, approved, move is not null);
+            operation.RequireMutation(this, approved, move);
             if (await RunPortalScriptAsync(approved, JsonSerializer.Serialize(request), PortalCreateScript) != "GWD_PORTAL_PREFLIGHT_VERIFIED")
                 throw new IOException("Native portal preflight did not verify; no content prepared.");
             backup = await CreateBackupAsync(approved, ct);
-            operation.Require(this, approved, move is not null);
+            operation.RequireMutation(this, approved, move);
             ct.ThrowIfCancellationRequested();
 
             // Only here may the service create its owned directories/receipt/assets.
             prepared = true;
             prepareContent(siteId, backup);
-            operation.Require(this, approved, move is not null);
+            operation.RequireMutation(this, approved, move);
             DeploymentPathSafety.RequirePlainTree(root);
             if (!File.Exists(Path.Combine(root, "index.html")) || !File.Exists(Path.Combine(root, "websites.json")) ||
                 !File.Exists(Path.Combine(root, "web.config")))
@@ -107,7 +107,7 @@ internal sealed partial class IisUtilityManagementEngine
             // preserve the original post-backup fresh URLACL/TCP gate.
             await CheckWebsitePortalNamespaceAsync(approved, null, ct);
             await RequireFreshPortalPortEvidenceAsync(move, ct);
-            operation.Require(this, approved, move is not null);
+            operation.RequireMutation(this, approved, move);
             // The native transaction repeats the exact approved port/config checks.
             var output = await RunPortalScriptAsync(approved, JsonSerializer.Serialize(request with { PreflightOnly = false }), PortalCreateScript);
             var match = Regex.Match(output, @"\AGWD_PORTAL_SITE_ID=(?<id>[1-9][0-9]*)\z");
@@ -151,7 +151,7 @@ internal sealed partial class IisUtilityManagementEngine
                 }
                 if (!stable) throw new IOException("The relocated website did not return to its prior observed IIS state.");
             }
-            operation.Require(this, current, move is not null);
+            operation.RequireMutation(this, current, move);
             runner.Report("[PORTAL] Verified configuration transaction and existing website binding preservation. Backup: " + backup);
             return new(id, backup);
         }
@@ -187,12 +187,12 @@ internal sealed partial class IisUtilityManagementEngine
 
     private async Task ControlWebsitePortalAsync(Snapshot approved, long id, string action, PortalOperation operation, CancellationToken ct)
     {
-        operation.Require(this, approved, operation.Relocation);
+        operation.RequireControl(this, approved);
         ct.ThrowIfCancellationRequested();
         var root = DeploymentPathSafety.RequireExclusiveLocalTarget(WebsitePortalService.ContentRoot);
         if (action is "enable" or "disable")
             await CreateBackupAsync(approved, ct);
-        operation.Require(this, approved, operation.Relocation);
+        operation.RequireControl(this, approved);
         ct.ThrowIfCancellationRequested();
         var request = JsonSerializer.Serialize(new
         {

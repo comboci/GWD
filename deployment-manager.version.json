@@ -1,6 +1,6 @@
 {
-  "version": "419.0.0",
+  "version": "420.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V419 Portal recovery isolation: exact unrelated recovery scope, preflight-before-content and durable prepared portal identity."
+  "commitNote": "V420 Website Portal: direct target safety only; remove global recovery-journal and orphan marker attribution from portal workflow."
 }

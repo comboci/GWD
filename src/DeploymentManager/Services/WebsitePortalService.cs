@@ -39,8 +39,7 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
     internal sealed record Move(IisUtilityManagementEngine.BindingTarget Original, string Ip, int Port,
         string Host, string State);
     internal sealed record Plan(IisLiveInventory.Observation Observation, Owner? Existing, Owner? ReusableContent,
-        Move? Relocation, string Description, IisUtilityManagementEngine.PortalRecoveryReview Recovery,
-        bool EmptyPrivateState = false);
+        Move? Relocation, string Description, bool EmptyPrivateState = false);
     internal sealed record StartResult(string Detail, IisUtilityManagementEngine.Change? MovedBinding);
     private sealed record PublicBinding(string Scheme, string Ip, int Port, string Host);
     private sealed record PublicSite(string Name, string State, PublicBinding[] Bindings);
@@ -296,12 +295,6 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
             throw new IOException("Portal pool is no longer dedicated.");
     }
 
-    internal string InspectRecoveryEvidence(IisLiveInventory.Observation observation)
-    {
-        if (!observation.Fresh) throw new IOException("Refresh IIS before inspecting recovery evidence.");
-        return _management.DescribePortalRecoveryEvidence(observation.Configuration);
-    }
-
     internal Plan Prepare(IisLiveInventory.Observation observation)
     {
         if (!observation.Fresh) throw new IOException("IIS inventory is stale; refresh before reviewing a portal plan.");
@@ -312,11 +305,11 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
         if (owner is not null && (sitePresent || poolPresent))
         {
             _ = ExistingOwner(owner, observation.Configuration, observation.Sites);
-            var recovery = _management.ReviewPortalRecovery(observation.Configuration, relocation: false);
+            _management.ReviewPortalScope(observation.Configuration, move: null);
             var existingDescription = (owner.SiteId == 0 ? "Resume the verified prepared independent portal identity at " :
                 "Start / refresh the existing owned Website Portal at ") + Address +
-                "\r\nNo other website binding is changed.\r\n\r\n" + recovery.Detail;
-            return new(observation, owner, null, null, existingDescription, recovery);
+                "\r\nNo other website binding is changed.";
+            return new(observation, owner, null, null, existingDescription);
         }
 
         // A pre-commit interrupted installation can be resumed with a
@@ -361,7 +354,7 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
         else if (listening)
             throw new IOException("Port 80 has an active listener without an identified IIS binding. GWD will not stop or move another service.");
 
-        var recoveryReview = _management.ReviewPortalRecovery(observation.Configuration, move is not null);
+        _management.ReviewPortalScope(observation.Configuration, move);
         var description = (owner is null ? (emptyPrivate ? "Resume empty protected preparation for" : "Create") :
             owner.SiteId == 0 ? "Resume the incomplete owned" : "Recreate the owned") +
             " dedicated static Website Portal at " + Address + "\r\nContent: " + ContentRoot +
@@ -375,8 +368,7 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
         else description += "\r\n\r\nNo IIS binding occupies port 80.";
         if (observation.HasReservation(Port))
             description += "\r\nHTTP.sys URL reservation detected (not proof of a conflict). Final listener/configuration verification is required.";
-        description += "\r\n\r\n" + recoveryReview.Detail;
-        return new(observation, null, owner, move, description, recoveryReview, emptyPrivate);
+        return new(observation, null, owner, move, description, emptyPrivate);
     }
 
     private async Task RequireStaticFeaturesAsync(CancellationToken ct)
@@ -403,11 +395,9 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
     // service/port changes take place before the reviewed plan is accepted.
     internal async Task<StartResult> StartAsync(Plan plan, byte[]? logo, CancellationToken ct)
     {
-        // The global operation gate is already owned by the UI. Hold the
-        // portal namespace and all reviewed recovery locks until all content,
-        // configuration, runtime and ownership writes have finished.
-        using var operation = _management.AcquirePortalOperation(plan.Observation.Configuration,
-            plan.Relocation is not null, plan.Recovery, ct);
+        // The UI owns the active operation gate. Hold the direct portal scope
+        // and shared IIS configuration locks until all writes have completed.
+        using var operation = _management.AcquirePortalOperation(plan.Observation.Configuration, plan.Relocation, ct);
         await RequireStaticFeaturesAsync(ct);
         operation.Require(_management, plan.Observation.Configuration, plan.Relocation is not null);
         FileStream? writer = null;
@@ -515,7 +505,7 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
     internal async Task StopAsync(CancellationToken ct)
     {
         var current = await ReadCurrentAsync(ct);
-        using var operation = _management.AcquirePortalOperation(current.Config, relocation: false, reviewed: null, ct);
+        using var operation = _management.AcquirePortalOperation(current.Config, move: null, ct);
         using var writer = OpenWriter(appRoot);
         var owner = ReadOwner(appRoot) ?? throw new IOException("No owned Website Portal exists.");
         RequireOwned(owner, current.Config, current.Sites);
@@ -620,15 +610,14 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
             if (observation.Sites.Single(s => Same(s.Name, SiteName)).State != "Started") return;
             var checkedAt = observation.CheckedAt.ToUniversalTime();
             var previous = RequireOwnedContent(owner);
-            // No lock acquisition or additional recovery scan for an unchanged
-            // catalog within the existing heartbeat interval.
+            // No lock acquisition for unchanged content within the heartbeat interval.
             if (!CatalogNeedsWrite(previous, BuildCatalog(owner, observation.Sites, checkedAt))) return;
 
             var engine = new IisUtilityManagementEngine(new CommandRunner(), appRoot);
-            // Non-waiting file leases; concurrent deployment/portal work causes
-            // this advisory refresh to yield. Do not write to a recovering scope.
-            using var operation = engine.AcquirePortalOperation(observation.Configuration, relocation: false,
-                reviewed: null, CancellationToken.None);
+            // Only portal-owned files are refreshed. Non-waiting direct
+            // leases prevent interference with active physical operations.
+            using var operation = engine.AcquirePortalOperation(observation.Configuration, move: null,
+                CancellationToken.None, catalogOnly: true);
             using var writer = OpenWriter(appRoot);
             var current = ReadOwner(appRoot);
             if (current != owner) return;

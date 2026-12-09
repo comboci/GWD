@@ -11,6 +11,39 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v413Review": {
+    "release": "413.0.0",
+    "baseline": "a605f8e73c1c35217a196afdd9dff5ffdb4faa0c",
+    "items": [
+      {
+        "id": "GWD-PERF-09-LEASE-01",
+        "title": "Release held staging handles on conclusively rejected pre-mutation activation",
+        "status": "OPEN",
+        "source": "DeploymentService.cs: TryFinalizeRejectedIisPreflight",
+        "notes": "V412 holds staging handles after planning. GUI/CLI can close a no-mutation rejection and skip CleanupFailedDeploymentAsync. Release the snapshot immediately once the journal proves rejection and closes, retaining existing recovery policy. No reduction of hosted-byte checks.",
+        "acceptance": "Reject overlay/capacity/keyring/activation preflight after snapshot assignment; verify stage cleanup can remove owned files, no IIS/hosted mutation, no handle leak, next attempt starts clean. Successful and mutating-failure paths remain unchanged.",
+        "verification": "STATIC_FINDING; WINDOWS_VALIDATION_PENDING"
+      }
+    ]
+  },
+  "v412Review": {
+    "release": "412.0.0",
+    "baseline": "d6cd53181c88d2c21eb87450998c8fc5677304c6",
+    "sourceCommit": "a605f8e73c1c35217a196afdd9dff5ffdb4faa0c",
+    "status": "IMPLEMENTED_PENDING_WINDOWS_VALIDATION",
+    "items": [
+      {
+        "id": "GWD-PERF-09",
+        "title": "Reuse current-attempt staging hashes without removing independent hosted-byte proofs",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "DeploymentService.Minimal.cs; MinimalStagingSnapshot.cs; WorkspaceSynchronizer.cs; DeploymentService.cs; IisSafety.Tests",
+        "notes": "Prior analysis of GWD-Diagnostic-Bundle-20261209-104918 (V410 second NSPOffice deployment, one replaced file) reported 2,559 complete SHA256 reads, 2.39 GiB logical hash I/O: transfer plan 854 reads/25.87 s; incoming transfer 855/13.30 s; final transfer verification 425/4.94 s; post-START verification 425/5.01 s. These recorded historical values were recovered from the prior analysis; raw ZIP unavailable in this independent recheck. V412 keeps actual staged bytes under per-attempt read handles, reuses source digests only if capture succeeds, copies changed content from the held stream; no persistent digest cache. Independent destination proofs, protected paths, ownership, old-to-new replacement checks, temporary file/readback, final and post-START checks remain. Expected normal-path reduction 426 source rehashes: 2,559 -> 2,133 reads (16.65%); about 0.4 GiB lower logical reads per historical model, not a measured V412 result. No speedup claimed.",
+        "acceptance": "Windows/NTFS: compare identical repeat deploy inputs; confirm locked_current_attempt, source_rehashes=0, exact source_snapshot_reused count, 425/425 final and post-START proofs, unchanged files/protected data and one intended replacement. Test sharing failure fallback, same-size source/host drift, source reparse/case aliases, new staging entries and directories, cancellation/rejection and handle disposal; confirm initial install/recovery and optional extended validation unchanged. Native directory sharing behavior must be demonstrated, not inferred.",
+        "verification": "EXISTING_SOURCE_COMMIT_VERIFIED_ON_MAIN; PRIOR_BUNDLE_SUMMARY_ONLY; BUILD_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED",
+        "sourceCommit": "a605f8e73c1c35217a196afdd9dff5ffdb4faa0c"
+      }
+    ]
+  },
   "v411Review": {
     "release": "411.0.0",
     "baseline": "2590666966c9b3c664f3cd2a8f98ff441a23c4d9",

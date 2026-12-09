@@ -1,6 +1,6 @@
 {
-  "version": "409.0.0",
+  "version": "410.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V409 PB-PERF-07: normalize fixed protection roots once per planning/stopped-transfer phase; retain fresh destination and byte evidence."
+  "commitNote": "V410 GWD-PERF-08: single-pass validated capacity estimate; explicit post-publish stages; integrated three-repository acceptance."
 }

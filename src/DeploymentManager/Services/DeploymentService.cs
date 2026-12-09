@@ -1560,12 +1560,15 @@ public sealed partial class DeploymentService
         // Diagnostic identity is read from the exact published managed entry,
         // not inferred from a folder name or the current repository branch.
         trace.Measure("Published assembly evidence", () => CapturePublishedAssemblyEvidence(trace, output, profile));
-        if (profile.RequiresNode) WriteSelectedPublishEvidence(profile, output, builtFrontendOutputFolder, projectOwnsFrontend);
-
-        WriteConnectionString(output, profile);
-        if(!profile.RequiresNode)WriteServerHostedReleaseManifest(profile,output);
-        _operationManifestDigest = DirectReleaseManifestDigest(ReadDirectReleaseManifest(output));
-        VerifyExtendedSourceInputs(profile.SourceFolder, extendedSourceInputs, ct);
+        if (profile.RequiresNode)
+            trace.Measure("Frontend release evidence", () => WriteSelectedPublishEvidence(profile, output, builtFrontendOutputFolder, projectOwnsFrontend));
+        trace.Measure("Staged connection configuration", () => WriteConnectionString(output, profile),
+            "Existing staging-only connection configuration; no database operation added.");
+        if (!profile.RequiresNode)
+            trace.Measure("Server-hosted release receipt", () => WriteServerHostedReleaseManifest(profile, output));
+        _operationManifestDigest = trace.Measure("Operation receipt identity", () => DirectReleaseManifestDigest(ReadDirectReleaseManifest(output)));
+        if (extendedSourceInputs is not null)
+            trace.Measure("Extended source verification after publish", () => VerifyExtendedSourceInputs(profile.SourceFolder, extendedSourceInputs, ct));
         if (extendedSourceInputs is not null)
             _runner.CodeQuality?.BindVerifiedSourceFingerprint(extendedSourceInputs);
         if (!protection.ExtendedSourceVerification)
@@ -1590,7 +1593,9 @@ public sealed partial class DeploymentService
                 throw new IOException("Standalone publish staging ownership is missing.");
             File.Delete(DeploymentPathSafety.RelativeFile(output, PackageIncompleteMarker));
         }
-        else SealInitialStaging(output,ct);
+        else if (_authorizedInitialTarget is not null)
+            trace.Measure("Initial staging seal", () => SealInitialStaging(output, ct),
+                "Mandatory current-attempt byte inventory; independent pre-provision and pre-transfer verification retained.");
         return output;
         }
         finally

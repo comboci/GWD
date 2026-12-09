@@ -15,15 +15,27 @@ public static class DeploymentCapacityGuard
 
     public static long EstimateCopyBytes(string path, CancellationToken ct)
     {
-        DeploymentPathSafety.RequirePlainTree(path);
-        if (!Directory.Exists(path)) return 0;
+        ct.ThrowIfCancellationRequested();
+        // This estimate already validates every enumerated entry. Do not
+        // first walk the entire tree again solely to check reparse points.
+        // Normalize the root (including its ancestors) at this boundary;
+        // retain the absolute root spelling when it ends in a separator.
+        _ = DeploymentPathSafety.Normalize(path);
+        var full = Path.GetFullPath(path);
+        if (!Directory.Exists(full)) return 0;
         long total = EntryOverheadBytes;
         var directories = new Stack<string>();
-        directories.Push(path);
+        directories.Push(full);
         while (directories.Count > 0)
         {
             ct.ThrowIfCancellationRequested();
-            foreach (var entry in Directory.EnumerateFileSystemEntries(directories.Pop()))
+            var directory = directories.Pop();
+            // A directory might have changed since it was queued. Recheck
+            // before enumerating it. The estimate cannot authorize a copy.
+            var directoryAttributes = File.GetAttributes(directory);
+            if ((directoryAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                throw new IOException("Expected a plain directory for capacity check: " + directory);
+            foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
             {
                 ct.ThrowIfCancellationRequested();
                 var attributes = File.GetAttributes(entry);
@@ -34,6 +46,7 @@ public static class DeploymentCapacityGuard
                 else total = checked(total + new FileInfo(entry).Length);
             }
         }
+        ct.ThrowIfCancellationRequested();
         return total;
     }
 

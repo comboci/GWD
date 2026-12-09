@@ -11,6 +11,43 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v420Review": {
+    "mission": "GWD-V420-WEBSITE-PORTAL-DIRECT-SCOPE",
+    "release": "420.0.0",
+    "baseline": "b4348fde65cd2b37b81db45bf792c56927e43e8a",
+    "status": "OPEN",
+    "items": [
+      {
+        "id": "PORTAL-SIMPLE-01",
+        "title": "Remove global historical recovery dependency from Website Portal",
+        "status": "OPEN",
+        "source": "PortalRecoveryIsolation.cs; IisUtilityManagementEngine.PortalRecovery.cs; WebsitePortalService.cs",
+        "notes": "No global marker enumeration, journal lookup, owner attribution, saved profile scanning for recovery, or drive-wide historical marker gate. Check only hashes of portal site/pool/content/private roots and ancestors, plus direct sibling/nested physical evidence. Unknown unrelated marker groups are neither opened nor modified."
+      },
+      {
+        "id": "PORTAL-SIMPLE-02",
+        "title": "Keep only affected-site safeguards and live coordination",
+        "status": "OPEN",
+        "source": "IisUtilityManagementEngine.PortalRecovery.cs; IisUtilityManagementEngine.WebsitePortal.cs",
+        "notes": "Independent creation on free port 80 does not check other websites' historical markers. A confirmed single ordinary HTTP binding relocation adds the affected site's pool/path/site identities to the direct scope. Active shared IIS configuration and physical volume locks are retained, separate from historical marker checks. Native namespace, port, listener, backup and readback protections unchanged. Other deployment, SQL and recovery engines untouched."
+      },
+      {
+        "id": "PORTAL-SIMPLE-03",
+        "title": "Simple Start/Stop and resumable owned portal",
+        "status": "OPEN",
+        "source": "WebsitePortalService.cs; WebsitePortalForm.cs",
+        "notes": "Remove recovery investigation button and prerequisite from Portal. Retain the existing owned/prepared content and durable receipt checks, preflight-before-content sequence, explicit binding confirmation, static HTML/catalog/logo, local HTTP verification and autostart. Catalog refresh takes direct leases only; no extra native scanner."
+      },
+      {
+        "id": "PORTAL-SIMPLE-04",
+        "title": "Record reported orphan-group regression and supersede V419 policy tests",
+        "status": "OPEN",
+        "source": "tests/IisSafety.Tests/PortalRecoveryIsolationTests.cs; tests/verify-v420-portal-direct-scope.cjs; tests/verify-v419-portal-recovery-isolation.cjs",
+        "notes": "Use the three reported marker hashes as fixture inputs. Independent portal direct-key set has no intersection with the reported hashes for the reported Windows paths. Verify direct keys only, relocation scope, no global history reads, preserved active locks and preflight/ownership sequence. Keep V419 historical assertions for V419; its later-version entrypoint delegates to V420 contract."
+      }
+    ],
+    "acceptance": "SOURCE_REVIEW_ONLY; regression fixtures added, NOT_RUN. No Build, Tests, Publish, Runtime, GitHub Actions or operational IIS/database changes."
+  },
   "v419Review": {
     "mission": "GWD-V419-PORTAL-RECOVERY-ISOLATION",
     "release": "419.0.0",

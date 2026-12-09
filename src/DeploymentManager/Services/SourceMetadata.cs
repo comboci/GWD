@@ -27,6 +27,17 @@ internal static class SourceMetadata
         return (DecodeText(bytes),Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
     }
 
+    // Preserve the stream JSON parser's UTF-8 contract and hash exactly
+    // the bytes it sees, not a re-encoded text or a second disk observation.
+    // Caller owns the returned document.
+    internal static (System.Text.Json.JsonDocument Document, string Sha256) ReadJsonWithSha256(string path,int maximum)
+    {
+        var bytes=ReadBytes(path,maximum);
+        var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        using var data=new MemoryStream(bytes,writable:false);
+        return (System.Text.Json.JsonDocument.Parse(data),hash);
+    }
+
     private static byte[] ReadBytes(string path,int maximum)
     {
         path=DeploymentPathSafety.Normalize(path);

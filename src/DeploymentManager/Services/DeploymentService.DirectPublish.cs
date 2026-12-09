@@ -50,7 +50,7 @@ public sealed partial class DeploymentService
             throw new IOException("Current extended source state is missing from the produced release.");
     }
 
-    private void SealDirectSourcePublish(DeploymentProfile selection, DeploymentProfile compiled, string stage)
+    private string SealDirectSourcePublish(DeploymentProfile selection, DeploymentProfile compiled, string stage)
     {
         if (_iisAttempt is not { IsDisposed: false, Resolved: false, MutationStarted: false, RequiresFullRedeploy: false } ||
             _v345CreatedStage is null || !PathsEqual(_v345CreatedStage, stage) || !HasIncompletePayload(stage))
@@ -65,15 +65,23 @@ public sealed partial class DeploymentService
             !PathsEqual(ManifestString(manifest, "sourceRoot"), compiled.SourceFolder) ||
             ManifestString(manifest, "apiProject") != Path.GetRelativePath(compiled.SourceFolder, compiled.ApiProjectPath))
             throw new IOException("Direct publish release metadata does not identify the actual compiled project.");
+        // Both attempt receipts must identify the same freshly read and
+        // validated manifest; do not independently hash an earlier read.
+        var digest = DirectReleaseManifestDigest(json);
         _directSourcePublishProof = new(_iisAttempt.Id, DeploymentPathSafety.Normalize(stage),
             DeploymentPathSafety.Normalize(selection.HostingRoot), DeploymentPathSafety.Normalize(selection.SourceFolder),
-            DeploymentPathSafety.Normalize(selection.ApiProjectPath), selection.RequiresNode, DirectReleaseManifestDigest(json));
+            DeploymentPathSafety.Normalize(selection.ApiProjectPath), selection.RequiresNode, digest);
         _iisAttempt.Observe("DIRECT_PUBLISH_SUCCEEDED / EXTENDED_SOURCE_VERIFICATION_NOT_PERFORMED / FAST_ARTIFACT_REUSE_DISABLED");
         _runner.Report("[SOURCE] Extended source fingerprint OFF. Fresh publish receipt recorded; full source provenance is not asserted.");
+        return digest;
     }
 
     private void ValidateDirectPublishDisk(string folder, bool requiresNode, string expectedManifestDigest,
         bool allowCurrentSmartState = false)
+        => ValidateDirectPublishDiskCore(folder, requiresNode, expectedManifestDigest, allowCurrentSmartState, null);
+
+    private void ValidateDirectPublishDiskCore(string folder, bool requiresNode, string expectedManifestDigest,
+        bool allowCurrentSmartState, string? expectedOperationId)
     {
         RejectForeignDirectState(folder, allowCurrentSmartState);
         var json = ReadDirectReleaseManifest(folder);
@@ -81,12 +89,20 @@ public sealed partial class DeploymentService
             throw new IOException("Direct publish release manifest differs from the current attempt.");
         using var doc = JsonDocument.Parse(json);
         var manifest = doc.RootElement;
-        _ = PublishedWebApplication.Inspect(folder);
+        // The operation and digest checks refer to exactly the same disk
+        // observation. Each new validation boundary still reads it afresh.
+        if (expectedOperationId is not null &&
+            (ManifestString(manifest, "identityKind") != "GwdOperation" ||
+             ManifestString(manifest, "operationId") != expectedOperationId))
+            throw new IOException("Release receipt does not identify the current publish operation.");
         if (!requiresNode)
         {
+            // RequireServerHostedIntegrity performs its own complete startup
+            // and plain-tree inspection; a second inspection adds no evidence.
             RequireServerHostedIntegrity(folder, manifest);
             return;
         }
+        _ = PublishedWebApplication.Inspect(folder);
         var wwwroot = Path.Combine(folder, "wwwroot");
         if (IsServerHostedRelease(manifest) || !Directory.Exists(wwwroot) ||
             !Directory.EnumerateFiles(wwwroot, "*", SearchOption.AllDirectories).Any() ||
@@ -103,12 +119,8 @@ public sealed partial class DeploymentService
         if (_operationManifestDigest is not { } digest)
             throw new IOException("Current publish operation receipt is missing.");
         var operation = RequirePublishOperationId();
-        using var doc = JsonDocument.Parse(ReadDirectReleaseManifest(folder));
-        if (ManifestString(doc.RootElement, "identityKind") != "GwdOperation" ||
-            ManifestString(doc.RootElement, "operationId") != operation)
-            throw new IOException("Release receipt does not identify the current publish operation.");
-        ValidateDirectPublishDisk(folder, profile.RequiresNode, digest,
-            allowCurrentSmartState: Protection.ExtendedSourceVerification);
+        ValidateDirectPublishDiskCore(folder, profile.RequiresNode, digest,
+            allowCurrentSmartState: Protection.ExtendedSourceVerification, expectedOperationId: operation);
     }
 
     private void VerifyDirectSourcePublishedPayload(DeploymentProfile profile, string folder, bool intermediate = false)

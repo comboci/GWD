@@ -92,10 +92,11 @@ public sealed partial class DeploymentService
             var original = DeploymentPathSafety.Normalize(Path.Combine(projectDir, include));
             if (!DeploymentPathSafety.Contains(source, original) || !File.Exists(original))
                 throw new IOException("Declared release metadata is not a readable source file.");
-            using var published = OpenPublishJson(folder, releaseMetadata);
-            using var observed = File.OpenRead(Path.Combine(folder, releaseMetadata));
+            var observed = SourceMetadata.ReadJsonWithSha256(
+                DeploymentPathSafety.RelativeFile(folder, releaseMetadata), 64 * 1024 * 1024);
+            using var published = observed.Document;
             using var expected = File.OpenRead(original);
-            if (!SHA256.HashData(observed).SequenceEqual(SHA256.HashData(expected)))
+            if (!string.Equals(observed.Sha256, Convert.ToHexString(SHA256.HashData(expected)), StringComparison.Ordinal))
                 throw new IOException("Published release metadata does not match its current project source.");
         }
         _runner.Report("[PUBLISH] Output verification passed for startup, runtime/dependencies and declared web/release files. Runtime NOT_VERIFIED.");

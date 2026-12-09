@@ -1,6 +1,6 @@
 {
-  "version": "415.0.0",
+  "version": "416.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V415 GWD-PERF-11: consolidate same-boundary IIS site/port and saved-path observations; preserve independent STOP, START and recovery gates."
+  "commitNote": "V416 GWD-PERF-12: consolidate fresh publish tree and receipt observations; preserve SDK-owned publish and independent verification."
 }

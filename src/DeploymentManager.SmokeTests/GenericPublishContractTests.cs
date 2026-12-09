@@ -29,6 +29,13 @@ internal static class GenericPublishContractTests
         Write(published,"appsettings.json","{}");
         var entry=DeploymentService.ValidatePreparedPublish(published);
         Check(entry.Ok&&entry.ApplicationBinary=="Actual.Web.dll"&&entry.FrameworkMajor==10&&!Directory.Exists(Path.Combine(published,"wwwroot")),"ANCM entry detected; decoy dependency DLL ignored; no wwwroot required");
+        Write(published,"InternalViews/nested/blocked.php","synthetic unsupported payload");
+        Check(!DeploymentService.ValidatePreparedPublish(published).Ok,"PERF-12 nested PHP is rejected in the combined tree scan");
+        File.Delete(Path.Combine(published,"InternalViews","nested","blocked.php"));
+        Write(published,"InternalViews/nested/composer.json","{}");
+        Check(!DeploymentService.ValidatePreparedPublish(published).Ok,"PERF-12 nested Composer evidence is rejected");
+        File.Delete(Path.Combine(published,"InternalViews","nested","composer.json"));
+        Check(DeploymentService.ValidatePreparedPublish(published).Ok,"PERF-12 fresh tree inspection after removal");
         Write(published,"web.config",WebConfig("..\\escape.dll"));
         Check(!DeploymentService.ValidatePreparedPublish(published).Ok,"Traversal hosting entry rejected");
         Write(published,"web.config",WebConfig(".\\Missing.dll"));

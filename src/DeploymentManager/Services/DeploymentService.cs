@@ -1577,7 +1577,11 @@ public sealed partial class DeploymentService
             "Existing staging-only connection configuration; no database operation added.");
         if (!profile.RequiresNode)
             trace.Measure("Server-hosted release receipt", () => WriteServerHostedReleaseManifest(profile, output));
-        _operationManifestDigest = trace.Measure("Operation receipt identity", () => DirectReleaseManifestDigest(ReadDirectReleaseManifest(output)));
+        var sealDirectReceipt = CanUseDirectSourcePublish(profile, directCheckout, protection);
+        if (sealDirectReceipt)
+            trace.AddSkipped("Operation receipt identity", "Included in the same fresh, owned Direct publish receipt observation.");
+        else
+            _operationManifestDigest = trace.Measure("Operation receipt identity", () => DirectReleaseManifestDigest(ReadDirectReleaseManifest(output)));
         if (extendedSourceInputs is not null)
             trace.Measure("Extended source verification after publish", () => VerifyExtendedSourceInputs(profile.SourceFolder, extendedSourceInputs, ct));
         if (extendedSourceInputs is not null)
@@ -1586,9 +1590,9 @@ public sealed partial class DeploymentService
         {
             trace.AddSkipped("Final fingerprint scan", "Extended Source Verification OFF: standard successful publish does not create a full source fingerprint.");
             trace.AddSkipped("Frontend output hash (duplicate)", "The fresh release manifest already contains the output hash.");
-            if (CanUseDirectSourcePublish(profile, directCheckout, protection))
-                trace.Measure("Direct publish receipt", () => SealDirectSourcePublish(incomingProfile, profile, output),
-                    "Current attempt and exact release manifest; no source digest or Fast Reuse evidence fabricated.");
+            if (sealDirectReceipt)
+                _operationManifestDigest = trace.Measure<string>("Direct publish receipt", () => SealDirectSourcePublish(incomingProfile, profile, output),
+                    "Current attempt, operation identity and exact release manifest from one read; no source digest or Fast Reuse evidence fabricated.");
         }
         else
         {

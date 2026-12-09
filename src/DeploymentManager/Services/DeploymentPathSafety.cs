@@ -114,7 +114,11 @@ public static class DeploymentPathSafety
         return full;
     }
 
-    public static void RequirePlainTree(string path)
+    public static void RequirePlainTree(string path) => RequirePlainTree(path, null);
+
+    // Inspect regular entries during the same reparse-checked traversal.
+    // A visitor must be read-only and may reject, but never authorize a skip.
+    internal static void RequirePlainTree(string path, Action<string>? inspectFile)
     {
         var full = Normalize(path);
         if (!Directory.Exists(full)) return;
@@ -126,6 +130,7 @@ public static class DeploymentPathSafety
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                     throw new IOException("Deployment tree contains a reparse point: " + item);
                 if ((attributes & FileAttributes.Directory) != 0) Visit(item);
+                else inspectFile?.Invoke(item);
             }
         }
         Visit(full);

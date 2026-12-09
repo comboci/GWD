@@ -11,6 +11,42 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v411Review": {
+    "release": "411.0.0",
+    "baseline": "2590666966c9b3c664f3cd2a8f98ff441a23c4d9",
+    "approvedCandidateTree": "d2765dcab05b817922384345e6b6c78bb1803985",
+    "candidateBaseline": "5f70f89ca726943c438c42a12bf50ddd152ae986",
+    "approvedBy": "Owner 2026-12-09",
+    "items": [
+      {
+        "id": "GWD-V409-WEB-PORTAL-01",
+        "title": "Independent Website Portal utility, static HTML and optional company PNG logo",
+        "status": "OPEN",
+        "source": "UI/Utilities/WebsitePortalForm.cs; Services/WebsitePortalPage.cs; Services/WebsitePortalService.cs; WizardForm.IndependentUtilities.cs; WizardForm.cs",
+        "notes": "Menu Utilities / Website Portal; Start reviews current local IIS inventory, optional PNG logo, Stop and Open Portal. Fixed dedicated content root on Windows system drive, separate private ownership receipt. Page is static HTML/CSS/JS plus websites.json; no application/database/reverse proxy. Logo defaults to NSP text, real company PNG not available in repository. Site list uses text-only DOM rendering and literal HTTP(S) endpoints, current request host for wildcard bindings. Public LAN catalog includes only site names, binding endpoints and observed IIS state; no firewall or application authentication changes. Stopped portal retains port 80 and files. Source approved for integration into V411; existing V409/V410 performance work must remain.",
+        "acceptance": "On isolated Windows IIS: open utility, cancel Start with no mutations, select PNG and confirm creation, verify localhost and LAN IP show correct names/links, unsupported binding displays no link, and portal does not list itself. Verify no private fields, application files, databases or firewall changes.",
+        "verification": "OWNER_APPROVED_SOURCE_INTEGRATION; BUILD_NOT_RUN; TESTS_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; GITHUB_ACTIONS_NOT_DISPATCHED; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V409-WEB-PORTAL-02",
+        "title": "Explicit, guarded port 80 ownership and relocation before portal startup",
+        "status": "OPEN",
+        "source": "Services/IisUtilityManagementEngine.WebsitePortal.cs; Services/WebsitePortalService.cs; UI/Utilities/WebsitePortalForm.cs",
+        "notes": "When port 80 is unbound and has no unidentified listener, create dedicated HTTP portal. If exactly one ordinary HTTP binding occupies 80, suggest a verified unused replacement in 8080–8999 and show old/new binding and profile impact; require explicit confirmation. Acquire existing utility operation/target locks and verified configuration backup; recheck configuration fingerprints, TCP/URLACL evidence and replacement ownership. Old binding relocation and new portal site/pool are committed together in one native IIS configuration transaction. Verify prior bindings/application layout, old site's observed state, new identity, local HTTP page and catalog before enabling autostart. Multiple/HTTPS/ambiguous port 80 bindings and non-IIS listeners are blocked; PID 4 is consistent with HTTP.sys but not proof of every URL route. No service is forcibly displaced. Existing owned portal is reused, and recreation after cleanup requires both site/pool absent and matching owned content. Uncertain native changes retain backup and receipt for manual review; no automatic global rollback. Only active matching non-default profile may be separately synchronized using V406; inactive/default profiles require review.",
+        "acceptance": "Test unused 80; one started or stopped ordinary site on 80; replacement occupied after confirmation; cancel; multiple/HTTPS/foreign port owner; unresolved recovery gate; actual local page not returned; configuration backup and ownership receipt retained. Confirm no old site file/pool/path/DB changes, no automatic profile overwrite, no blind recovery.",
+        "verification": "OWNER_APPROVED_SOURCE_INTEGRATION; BUILD_NOT_RUN; TESTS_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; GITHUB_ACTIONS_NOT_DISPATCHED; DATABASE_NOT_TOUCHED"
+      },
+      {
+        "id": "GWD-V409-WEB-PORTAL-03",
+        "title": "Refresh static catalog from existing IIS monitor without another scanner",
+        "status": "OPEN",
+        "source": "Services/IisLiveInventory.cs; Services/WebsitePortalService.cs; Services/WebsitePortalPage.cs",
+        "notes": "Only explicitly owned and started portal receives verified configuration observations from the process-wide monitor. Atomic catalog writes under an exclusive file lease; unchanged data throttled with freshness heartbeat. Browser polls JSON every 5 seconds and shows last known/stale inventory rather than application health. No new background service; static page remains served after GWD exits, but data stops updating. Reopening GWD resumes publishing if ownership and active state still match.",
+        "acceptance": "Change a nonportal binding and site state while GWD runs; verify link/state refresh without recompilation, duplicate scans or unsaved profile writes. Close GWD and verify page remains available with stale timestamp. Stop portal and verify no publishing; reopen and restart.",
+        "verification": "OWNER_APPROVED_SOURCE_INTEGRATION; BUILD_NOT_RUN; TESTS_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; GITHUB_ACTIONS_NOT_DISPATCHED; DATABASE_NOT_TOUCHED"
+      }
+    ]
+  },
   "v410Review": {
     "release": "410.0.0",
     "baseline": "6c6be3b38fc8b4f660d6fa87a63b6afae8021e47",

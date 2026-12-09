@@ -1,6 +1,6 @@
 {
-  "version": "412.0.0",
+  "version": "413.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V412 GWD-PERF-09: lock current staging tree and reuse exact per-attempt source hashes during incoming transfer."
+  "commitNote": "V413 GWD-PERF-09: retain V412 exact source hash reuse and release staging leases on conclusively rejected pre-mutation activation."
 }

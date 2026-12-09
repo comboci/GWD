@@ -38,6 +38,9 @@ public sealed partial class DeploymentService
         try
         {
             if (_filesChanged || _iisAttempt?.TryCloseRejectedPreflight() != true) return false;
+            // A proven read-only rejection bypasses failure cleanup in both UI and CLI.
+            // Release the operation-owned source handles before temporary staging cleanup.
+            ReleaseMinimalStagingSnapshot();
             _runner.Report("[RECOVERY] No IIS or hosted-file mutation occurred in this attempt. No rollback required.");
             return true;
         }

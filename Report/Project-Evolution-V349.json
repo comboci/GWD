@@ -15,19 +15,23 @@
     "release": "414.0.0",
     "baseline": "8c7c44ec7027ca2a6fac0387b4493228d2fb7726",
     "companionReadOnlyCommit": "2c5c528c68cd7455b111fa2f7159b776ed907efe",
-    "status": "OPEN",
+    "status": "IMPLEMENTED_PENDING_WINDOWS_VALIDATION",
     "items": [
       {
         "id": "GWD-PERF-10",
         "title": "Audit 24.96 s project-owned dependency full proof; consolidate genuinely repeated installed-lock reads in GWD-owned npm routes",
-        "status": "OPEN",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
         "source": "DeploymentService.cs; DeploymentService.V345.cs; DeploymentService.V346.cs; SourceMetadata.cs; DeploymentService.StandardDotNet.cs; DeploymentService.StandardFastFrontend.cs; NSPOffice project and frontend proof scripts (read only)",
         "notes": "Prior analysis of GWD-Diagnostic-Bundle-20261209-104918 V410 repeat NSPOffice: 24.96 s dependency proof, 23,178 files, about 219 MiB, npm ci/TypeScript/Vite/Csc zero. Raw ZIP not recovered in this session; historical values not independently remeasured. GWD direct incremental Publish delegates to NSPOffice MSBuild BuildClientApp and project script; no separate GWD npm receipt or full node_modules scan on that route. NSPOffice full ordered proof reads each regular file once, preserves graph/config/toolchain/admission and full-content evidence; native USN is explicit experimental opt-in with fallback and cleanup guard, not a safe default. No bypass, no forced native flags, no MSBuild or NSPOffice modifications. Independent GWD-owned path has two same-boundary redundancies: installed lock SHA then read/parse, and prepared installed lock parsed twice. Consolidate hash and parse from one bounded raw-byte snapshot; reuse actual parsed packages within prepared-install check. Retain fresh reads across npm execution, receipt publication and independent Fast proof boundaries.",
         "acceptance": "Synthetic metadata test exact uppercase SHA256 over raw bytes incl BOM, decoded JSON compatibility, same-size changed content, size bound, missing/invalid metadata; receipt mismatch/missing package/link rejects, prepared lock mismatches, optional package handling unchanged; Windows direct repeat NSPOffice still project-owned with full proof, no GWD npm or forced USN. Reassess 24.96 s only in separately authorized companion work with identical tree A/B and adversarial mutation proof. No production DB/IIS.",
-        "verification": "OPEN; SOURCE_AUDIT_IDENTIFIED_ALTERNATE_PATH_REDUNDANCY; PRIMARY_BOTTLENECK_PROJECT_OWNED; DATABASE_NOT_TOUCHED"
+        "verification": "EXACT_SOURCE_DIFF_AND_MAIN_PUSH_VERIFIED; BOUNDED_SAME_OBSERVATION_HASH_AND_PARSE; PRIMARY_24_96_S_REMAINS_PROJECT_OWNED; RAW_ZIP_UNAVAILABLE; FIXTURES_AUTHORED_NOT_EXECUTED; BUILD_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED",
+        "sourceCommit": "5e07a291d8dc0845010ccea6a703fcaf9a182016"
       }
     ],
-    "report": "Report/V414-GWD-PERF-10-FA.md"
+    "report": "Report/V414-GWD-PERF-10-FA.md",
+    "sourceCommit": "5e07a291d8dc0845010ccea6a703fcaf9a182016",
+    "trackingCommit": "cfb54852ca844f2b97306527fd83c300899ea03c",
+    "primaryBottleneckStatus": "OPEN_PROJECT_OWNED_FULL_PROOF_NO_GWD_BYPASS"
   },
   "v413Review": {
     "release": "413.0.0",

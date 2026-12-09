@@ -13,7 +13,10 @@ internal sealed class MinimalPlanningPaths
     {
         _root = DeploymentPathSafety.Normalize(root);
         _protectedDirectories = relativeDirectories.Where(x => !string.IsNullOrWhiteSpace(x))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            // Different case spellings must each receive path validation;
+            // Windows can host case-sensitive directories. Deduplicate only
+            // identical configured strings.
+            .Distinct(StringComparer.Ordinal)
             .Select(x => DeploymentPathSafety.RelativeFile(_root, x)).ToArray();
     }
 

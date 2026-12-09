@@ -23,9 +23,9 @@ internal static class MinimalPlanningPathsTests
         string? link = null;
         try
         {
-            var names = new[] { "Data", "data", " ", Path.Combine("wwwroot", "Uploads"), "Custom" };
+            var names = new[] { "Data", "Data", "data", " ", Path.Combine("wwwroot", "Uploads"), "Custom" };
             var policy = new MinimalPlanningPaths(root, names);
-            Check(policy.DirectoryCount == 3, "PERF-07 fixed protection roots deduplicated");
+            Check(policy.DirectoryCount == 4, "PERF-07 identical protection roots deduplicated; case aliases checked");
             Check(policy.Resolve(Path.Combine("DATA", "record.bin")).ProtectedDirectory, "PERF-07 protected case-insensitive child");
             Check(policy.Resolve("Custom").ProtectedDirectory, "PERF-07 protected directory identity");
             Check(policy.Resolve(Path.Combine("wwwroot", "Uploads", "image.bin")).ProtectedDirectory, "PERF-07 nested protected directory");

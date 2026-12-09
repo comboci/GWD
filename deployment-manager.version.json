@@ -1,6 +1,6 @@
 {
-  "version": "410.0.0",
+  "version": "411.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V410 GWD-PERF-08: single-pass validated capacity estimate; explicit post-publish stages; integrated three-repository acceptance."
+  "commitNote": "V411: integrate owner-approved V409 Website Portal on V410; preserve all performance and safety changes."
 }

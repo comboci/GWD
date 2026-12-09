@@ -6,6 +6,7 @@ namespace GenericWeb.DeploymentManager;
 public sealed partial class WizardForm
 {
     private IndependentIisUtilityForm? _iisUtilityWindow;
+    private WebsitePortalForm? _websitePortalWindow;
     private IndependentSqlUtilityForm? _sqlUtilityWindow;
     private IndependentLogUtilityForm? _logUtilityWindow;
     private bool _utilityMutationRunning;
@@ -13,6 +14,7 @@ public sealed partial class WizardForm
 
     private bool HasActiveUtilityWork =>
         _iisUtilityWindow is { IsDisposed: false, HasPendingWork: true } ||
+        _websitePortalWindow is { IsDisposed: false, HasPendingWork: true } ||
         _sqlUtilityWindow is { IsDisposed: false, HasPendingWork: true } ||
         _logUtilityWindow is { IsDisposed: false, HasPendingExport: true };
 
@@ -39,6 +41,44 @@ public sealed partial class WizardForm
         window.FormClosed += (_, _) => { if (ReferenceEquals(_iisUtilityWindow, window)) _iisUtilityWindow = null; };
         window.Show(this);
         if (serverMaintenance) window.ShowServerMaintenance();
+    }
+
+    private void OpenWebsitePortal()
+    {
+        if (_ownedResourcesReleased || _utilityShutdownPending || IsDisposed || Disposing) return;
+        if (_websitePortalWindow is { IsDisposed: false } existing)
+        {
+            ActivateUtility(existing);
+            return;
+        }
+        if (_liveIisInventory is null)
+        {
+            MessageBox.Show(this, "Website Portal requires the local administrative IIS workspace.",
+                "Website Portal", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        var window = new WebsitePortalForm(NewUtilityRunner("PORTAL"), _appData.Root, _liveIisInventory,
+            CanStartUtilityMutation, RunUtilityMutationAsync, DescribePortalRelocationProfiles);
+        window.VerifiedHttpBindingEdited += OnVerifiedUtilityBindingEditAsync;
+        window.SessionLogRequested += (_, _) => OpenIndependentLogUtility("PORTAL");
+        _websitePortalWindow = window;
+        window.FormClosed += (_, _) => { if (ReferenceEquals(_websitePortalWindow, window)) _websitePortalWindow = null; };
+        window.Show(this);
+    }
+
+    private string DescribePortalRelocationProfiles(WebsitePortalService.Move move)
+    {
+        var old = IisPortSafety.ParseBinding(move.Original.Site, "", move.Original.Protocol + "/" + move.Original.Information);
+        if (old is null) return "";
+        var entries = new RecentProjectStore(_appData).ListCurrent()
+            .Where(x => x.Valid && x.Profile is { TargetMode: "Local Server" } p &&
+                _environment.IsLocalTarget(p.TargetHost) && IisProfileBinding.From(p).MatchesEndpoint(old))
+            .ToArray();
+        if (entries.Length == 0) return "\r\n\r\nNo matching managed project profile found for the old binding.";
+        return "\r\n\r\nSaved profiles that still refer to the old binding:\r\n" +
+            string.Join("\r\n", entries.Select(x => "• " + x.Profile!.ApplicationName + " / " + x.Name +
+                (x.Profile!.UseDefaultIisWebsite ? " — default-site profile requires explicit target migration" : ""))) +
+            "\r\nThe active matching non-default profile can be synchronized separately after verified relocation. Other profiles are not rewritten; review them before deployment.";
     }
 
     private void OpenSqlDatabaseUtility()
@@ -133,7 +173,7 @@ public sealed partial class WizardForm
 
     private void CloseIndependentUtilities()
     {
-        foreach (var window in new Form?[] { _iisUtilityWindow, _sqlUtilityWindow, _logUtilityWindow })
+        foreach (var window in new Form?[] { _iisUtilityWindow, _websitePortalWindow, _sqlUtilityWindow, _logUtilityWindow })
             if (window is { IsDisposed: false }) window.Dispose();
     }
 }

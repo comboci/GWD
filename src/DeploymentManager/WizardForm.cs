@@ -665,6 +665,7 @@ public sealed partial class WizardForm : GwdForm
         menu.Items.Add(actionsMenu);
         var utilitiesMenu = new ToolStripMenuItem("&Utilities");
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("IIS Utility...", null, (_, _) => OpenIisUtility()));
+        utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("Website Portal...", null, (_, _) => OpenWebsitePortal()));
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("Project IIS Target Settings...", null, (_, _) => OpenProjectIisTargetSettings()));
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("Prerequisite Utility...", null, (_, _) => OpenPrerequisiteUtility()));
         utilitiesMenu.DropDownItems.Add(new ToolStripMenuItem("SQL Database Utility...", null, (_, _) => OpenSqlDatabaseUtility()));

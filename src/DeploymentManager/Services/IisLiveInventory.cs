@@ -65,6 +65,7 @@ internal sealed class IisLiveInventory : IDisposable
     private readonly CommandRunner _runner = new();
     private readonly EnvironmentService _environment;
     private readonly IisUtilityManagementEngine _management;
+    private readonly string _appRoot;
     private readonly UrlReservationInventory _reservations = new();
     private Task<Observation>? _inFlight;
     private Task? _loop;
@@ -73,6 +74,7 @@ internal sealed class IisLiveInventory : IDisposable
 
     internal IisLiveInventory(string appRoot)
     {
+        _appRoot = appRoot;
         _environment = new(_runner);
         _management = new(_runner, appRoot);
     }
@@ -191,6 +193,9 @@ internal sealed class IisLiveInventory : IDisposable
                 PortError = portErrors.Count == 0 ? null : string.Join(" | ", portErrors)
             };
             Volatile.Write(ref _state, new(observation, null));
+            // An explicitly installed/started portal consumes this same
+            // observation; no additional IIS scanner or service is launched.
+            WebsitePortalService.TryPublishObservation(_appRoot, observation);
             return observation;
         }
         catch (Exception ex)

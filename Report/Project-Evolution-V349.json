@@ -15,19 +15,22 @@
     "release": "416.0.0",
     "baseline": "c4894bf4f68fd06c252204a26c875d95db024d0d",
     "companionReadOnlyCommit": "c05e967f87d9b66b4fb2500a1cf716671379d5a9",
-    "status": "OPEN",
+    "status": "IMPLEMENTED_PENDING_WINDOWS_VALIDATION",
     "items": [
       {
         "id": "GWD-PERF-12",
         "title": "Audit native Publish residual overhead and consolidate same-boundary output-tree and release receipt observations",
-        "status": "OPEN",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
         "source": "DeploymentService.cs; DeploymentService.DirectPublish.cs; DeploymentService.PublishVerification.cs; PublishedWebApplication.cs; DeploymentPathSafety.cs; SourceMetadata.cs; NativePublishCachePolicy.cs; StandardDotNet and NSPOffice project read-only review",
         "notes": "Owner analysis of GWD-Diagnostic-Bundle-20261209-104918: second NSPOffice deployment residual Publish cost 30.10 s. Raw ZIP and matching binlog not recovered; no precise task attribution or new timing measurement. Earlier Dec 7 15:33 and 16:17 logs show respectively RestoreTask 366/346 ms, ResolveAssemblyReference 720/185 ms, DefineStaticWebAssets 5070/436 ms, BrotliCompress 9292/239 ms, Copy 2355/2111 ms, not the requested run and not additive exclusive timings. One ordinary native dotnet publish, project-owned npm, normal restore, existing explicit native static-assets opt-in and bounded real missing-asset retry. Preserve SDK targets/registration, compression, copy, staging ownership, independent checks across mutations and all configured SHA/release checks. Combine plain-tree validation and PHP rejection in one traversal; same-boundary direct publish receipt digest/read and identity validation; avoid duplicate server-hosted inspection in direct disk verification. Also inspect owned folder Publish metadata hash and parse on one raw observation. No binlog capture by default, no compiler suppression, no NSPOffice or DB changes.",
         "acceptance": "Static exact diff and prior path retention; fixtures for full traversal, nested PHP, reparse refusal, fresh repeated invocation, receipt drift and raw JSON digest equality. Native Windows Build/Publish, matching actual binlog and controlled A/B remain owner acceptance. No claim that 30.10 s reduced until measured. Preserve PERF-01..11 and PERF-10B.",
-        "verification": "OPEN; RAW_BUNDLE_AND_BINLOG_UNAVAILABLE; NATIVE_SDK_BEHAVIOR_PRESERVED; DATABASE_NOT_TOUCHED"
+        "verification": "EXACT_SOURCE_DIFF_TREE_SCOPE_AND_MAIN_PUSH_VERIFIED; NATIVE_PUBLISH_ARGS_SDK_CACHE_RETRY_AND_STOP_START_RECOVERY_SOURCE_REGIONS_BYTE_IDENTICAL; SINGLE_REPARSE_CHECKED_TREE_VISIT_AND_PHP_PREDICATE; SAME_FRESH_DIRECT_RECEIPT_DIGEST_AND_OPERATION_VALIDATION; SINGLE_SERVER_HOSTED_INSPECTION; RAW_JSON_HASH_AND_PARSE_ONE_OBSERVATION; 883_OTHER_BLOBS_UNCHANGED_AT_SOURCE_COMMIT; RAW_DEC9_ZIP_AND_BINLOG_UNAVAILABLE; FIXTURES_AUTHORED_NOT_RUN; NO_DOTNET_SDK; WINDOWS_BUILD_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED; MEASURED_SAVINGS_NOT_ESTABLISHED",
+        "sourceCommit": "9ae10b5ba2f0d942cdfc5c273291c27c6258bd98"
       }
     ],
-    "report": "Report/V416-GWD-PERF-12-FA.md"
+    "report": "Report/V416-GWD-PERF-12-FA.md",
+    "sourceCommit": "9ae10b5ba2f0d942cdfc5c273291c27c6258bd98",
+    "trackingCommit": "e36a6bf764771155e0eb09af26ca472e6a516c3d"
   },
   "v415Review": {
     "release": "415.0.0",

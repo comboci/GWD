@@ -13,6 +13,7 @@ internal sealed class WebsitePortalForm : UtilityWorkspaceForm
     private readonly UtilityMutation _mutate;
     private readonly Func<WebsitePortalService.Move, string> _profileImpact;
     private readonly Button _refresh = UtilityWindowUi.Action("Scan / Refresh", "refresh");
+    private readonly Button _recovery = UtilityWindowUi.Action("Recovery evidence", "log");
     private readonly Button _start = UtilityWindowUi.Action("Start", "run", primary: true);
     private readonly Button _stop = UtilityWindowUi.Action("Stop portal", "stop");
     private readonly Button _logo = UtilityWindowUi.Action("Choose logo PNG...", "folder");
@@ -27,6 +28,7 @@ internal sealed class WebsitePortalForm : UtilityWorkspaceForm
     private readonly IDisposable _fastConsumer;
     private IisLiveInventory.Observation? _observed;
     private byte[]? _logoBytes;
+    private bool _canStart;
     private bool _canStop;
     private bool _canOpen;
     internal event Func<IisUtilityManagementEngine.Change, Task>? VerifiedHttpBindingEdited;
@@ -44,7 +46,7 @@ internal sealed class WebsitePortalForm : UtilityWorkspaceForm
 
         var toolbar = UtilityWindowUi.Toolbar();
         _logoStatus.Text = "NSP wordmark (or existing logo)";
-        toolbar.Controls.AddRange([_refresh, _start, _stop, _logo, _open, CancelWork, _logoStatus]);
+        toolbar.Controls.AddRange([_refresh, _start, _stop, _recovery, _logo, _open, CancelWork, _logoStatus]);
         var top = UtilityWindowUi.Stack(2);
         top.AutoSize = true;
         top.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -67,6 +69,7 @@ internal sealed class WebsitePortalForm : UtilityWorkspaceForm
         body.Controls.Add(_review, 0, 2);
         LayoutRoot.Controls.Add(body, 0, 2);
         _refresh.Click += async (_, _) => await RefreshAsync();
+        _recovery.Click += async (_, _) => await InspectRecoveryAsync();
         _start.Click += async (_, _) => await StartAsync();
         _stop.Click += async (_, _) => await StopAsync();
         _logo.Click += (_, _) => ChooseLogo();
@@ -86,7 +89,8 @@ internal sealed class WebsitePortalForm : UtilityWorkspaceForm
     protected override void RefreshCommands()
     {
         _refresh.Enabled = !Busy;
-        _start.Enabled = MayMutate;
+        _start.Enabled = MayMutate && _canStart;
+        _recovery.Enabled = !Busy;
         _stop.Enabled = MayMutate && _canStop;
         _logo.Enabled = !Busy;
         _open.Enabled = !Busy && _canOpen;
@@ -146,7 +150,8 @@ internal sealed class WebsitePortalForm : UtilityWorkspaceForm
             try
             {
                 var plan = await Task.Run(() => _portal.Prepare(observation), ct);
-                _canStop = plan.Existing is not null;
+                _canStart = true;
+                _canStop = plan.Existing is { SiteId: > 0 };
                 _canOpen = _canStop && observation.Sites.Any(x =>
                     x.Name.Equals(WebsitePortalService.SiteName, StringComparison.OrdinalIgnoreCase) && x.State == "Started");
                 if (!preserveOperationDetail)
@@ -155,25 +160,40 @@ internal sealed class WebsitePortalForm : UtilityWorkspaceForm
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                _canStart = false;
                 _canStop = false;
                 _canOpen = false;
-                if (!preserveOperationDetail) _review.Text = SecretRedactor.Redact(ex.Message);
+                _review.Text = SecretRedactor.Redact(ex.Message);
                 if (!preserveOperationDetail) SetStatus("Portal plan is blocked; review details.", GwdUi.Feedback.Warning);
             }
         });
         if (!complete && !ClosingOrDisposed)
         {
             _observed = null;
+            _canStart = false;
             _canStop = false;
-                _canOpen = false;
+            _canOpen = false;
             if (!preserveOperationDetail) _review.Text = "Current IIS inventory unavailable.";
         }
         RefreshState();
     }
 
+    private async Task InspectRecoveryAsync()
+    {
+        if (Busy || ClosingOrDisposed) return;
+        await WorkAsync("Reading recovery evidence (read-only)", async ct =>
+        {
+            var observation = await _inventory.ReadAsync(ct, force: true);
+            var detail = await Task.Run(() => _portal.InspectRecoveryEvidence(observation), ct);
+            if (ClosingOrDisposed) return;
+            _review.Text = detail;
+            SetStatus("Recovery evidence read only. Select Scan / Refresh to review a Start plan.");
+        });
+    }
+
     private async Task StartAsync()
     {
-        if (!MayMutate || ClosingOrDisposed) return;
+        if (!MayMutate || !_canStart || ClosingOrDisposed) return;
         WebsitePortalService.Plan? plan = null;
         string? description = null;
         var ready = await WorkAsync("Reviewing port 80 and website ownership", async ct =>
@@ -228,7 +248,7 @@ internal sealed class WebsitePortalForm : UtilityWorkspaceForm
         }
         else
         {
-            _review.Text = "Portal Start did not verify. Read the operation error and session log. If a configuration transaction began, the old binding may already have moved; inspect IIS and the retained safety backup before retrying.";
+            _review.Text = "Portal Start did not verify. Read the exact operation error and session log. Use Recovery evidence for missing journals. If the native configuration transaction began, inspect the retained receipt and backup before retrying.";
         }
         if (!ClosingOrDisposed) await RefreshAsync(preserveOperationDetail: true);
     }

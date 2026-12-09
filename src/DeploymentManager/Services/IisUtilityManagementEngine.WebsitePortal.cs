@@ -10,17 +10,29 @@ internal sealed partial class IisUtilityManagementEngine
 {
     internal sealed record PortalCreation(long SiteId, string Backup);
 
-    internal async Task CheckWebsitePortalCreationPathAsync(Snapshot approved, CancellationToken ct)
+    internal async Task CheckWebsitePortalNamespaceAsync(Snapshot approved, long? existingId, CancellationToken ct)
     {
         RequireCurrent(approved);
         ct.ThrowIfCancellationRequested();
+        var root = DeploymentPathSafety.RequireExclusiveLocalTarget(WebsitePortalService.ContentRoot);
+        var stateRoot = DeploymentPathSafety.RequireExclusiveLocalTarget(PortalPrivateRoot());
+        IisHostingPathPolicy.RequireDedicatedRoot(root);
+        DeploymentPathSafety.RequireSeparateLocalVolumePaths(root, stateRoot);
         var output = await RunPortalScriptAsync(approved, JsonSerializer.Serialize(new
         {
             Site = WebsitePortalService.SiteName, Pool = WebsitePortalService.PoolName,
-            Root = WebsitePortalService.ContentRoot
+            Root = root, Id = existingId ?? 0
         }), PortalPathCheckScript);
-        if (output != "GWD_PORTAL_PATH_VERIFIED")
-            throw new IOException("Portal directory independence did not verify.");
+        var paths = JsonSerializer.Deserialize<string[]>(output)
+            ?? throw new IOException("Portal namespace inventory was incomplete.");
+        foreach (var path in paths)
+        {
+            // Do not infer independence from different drive letters or lexical
+            // path strings alone. Every existing virtual directory is checked.
+            DeploymentPathSafety.RequireSeparateLocalVolumePaths(root, path);
+            DeploymentPathSafety.RequireSeparateLocalVolumePaths(stateRoot, path);
+        }
+        RequireCurrent(approved);
         ct.ThrowIfCancellationRequested();
     }
 
@@ -28,24 +40,21 @@ internal sealed partial class IisUtilityManagementEngine
     // relocation and the new portal site/pool are committed together through
     // a single ServerManager configuration transaction; no site file is moved.
     internal async Task<PortalCreation> CreateWebsitePortalAsync(Snapshot approved,
-        WebsitePortalService.Move? move, CancellationToken ct)
+        WebsitePortalService.Move? move, PortalOperation operation, Action<long, string> prepareContent, CancellationToken ct)
     {
-        RequireCurrent(approved);
-        var locks = AcquireTargetLocks(approved, new Change("portal-create",
-            Site: WebsitePortalService.SiteName, Pool: WebsitePortalService.PoolName));
+        operation.Require(this, approved, move is not null);
         string? backup = null;
+        var prepared = false;
         try
         {
-            RequireCurrent(approved);
+            await CheckWebsitePortalNamespaceAsync(approved, null, ct);
+            operation.Require(this, approved, move is not null);
             if (approved.Inventory.Sites.Any(s => s.Name.Equals(WebsitePortalService.SiteName, StringComparison.OrdinalIgnoreCase)) ||
                 approved.Inventory.Pools.Any(p => p.Equals(WebsitePortalService.PoolName, StringComparison.OrdinalIgnoreCase)))
                 throw new IOException("Portal site or pool is already present.");
             var root = DeploymentPathSafety.RequireExclusiveLocalTarget(WebsitePortalService.ContentRoot);
             IisHostingPathPolicy.RequireDedicatedRoot(root);
             DeploymentPathSafety.RequirePlainTree(root);
-            if (!File.Exists(Path.Combine(root, "index.html")) || !File.Exists(Path.Combine(root, "websites.json")) ||
-                !File.Exists(Path.Combine(root, "web.config")))
-                throw new IOException("Prepared static portal content is incomplete.");
 
             var ports = approved.HttpBindings.Select(b => (Target: b, Endpoint: IisPortSafety.ParseBinding(
                 b.Site, "", b.Protocol + "/" + b.Information) ?? throw new IOException("Invalid IIS binding."))).ToArray();
@@ -60,37 +69,51 @@ internal sealed partial class IisUtilityManagementEngine
                 if (move.State is not ("Started" or "Stopped"))
                     throw new IOException("Relocation requires a stable IIS website state.");
             }
-            backup = await CreateBackupAsync(approved, ct);
-            RequireCurrent(approved);
-            // Fresh URLACL and TCP evidence after the safety backup, not
-            // merely the monitor snapshot used in the confirmation dialog.
-            var reservations = await new UrlReservationInventory().ReadAsync(runner.RunUrlAclInventoryAsync, false, ct);
-            if (move is not null && Regex.IsMatch(reservations.Output,
-                    $@"https?://[^\s/]+:{move.Port}/", RegexOptions.IgnoreCase))
-                throw new IOException("Replacement port is reserved in HTTP.sys. Review a new plan.");
-            var listeners = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
-            if (move is not null && listeners.Any(l => l.Port == move.Port))
-                throw new IOException("Replacement TCP port became occupied.");
-            if ((move is null || move.State != "Started") && listeners.Any(l => l.Port == 80))
-                throw new IOException("Port 80 has a listener without an approved running IIS binding.");
-            ct.ThrowIfCancellationRequested();
+            await RequireFreshPortalPortEvidenceAsync(move, ct);
 
+            var usedIds = approved.Inventory.Sites.Select(s => s.Id).ToHashSet();
+            var siteId = Enumerable.Range(1, checked(usedIds.Count + 1)).Select(n => (long)n)
+                .First(n => !usedIds.Contains(n));
             var request = new
             {
                 Site = WebsitePortalService.SiteName,
                 Pool = WebsitePortalService.PoolName,
                 Root = root,
+                SiteId = siteId,
+                PreflightOnly = true,
                 Old = move?.Original,
                 OldState = move?.State,
                 NewInformation = move is null ? null : move.Ip + ":" +
                     move.Port.ToString(CultureInfo.InvariantCulture) + ":" + move.Host,
                 NewPort = move?.Port ?? 0
             };
-            var output = await RunPortalScriptAsync(approved, JsonSerializer.Serialize(request), PortalCreateScript);
+            operation.Require(this, approved, move is not null);
+            if (await RunPortalScriptAsync(approved, JsonSerializer.Serialize(request), PortalCreateScript) != "GWD_PORTAL_PREFLIGHT_VERIFIED")
+                throw new IOException("Native portal preflight did not verify; no content prepared.");
+            backup = await CreateBackupAsync(approved, ct);
+            operation.Require(this, approved, move is not null);
+            ct.ThrowIfCancellationRequested();
+
+            // Only here may the service create its owned directories/receipt/assets.
+            prepared = true;
+            prepareContent(siteId, backup);
+            operation.Require(this, approved, move is not null);
+            DeploymentPathSafety.RequirePlainTree(root);
+            if (!File.Exists(Path.Combine(root, "index.html")) || !File.Exists(Path.Combine(root, "websites.json")) ||
+                !File.Exists(Path.Combine(root, "web.config")))
+                throw new IOException("Prepared static portal content is incomplete.");
+            // Namespace and reservations can change while backup/content
+            // preparation runs. Verify device/path independence again and
+            // preserve the original post-backup fresh URLACL/TCP gate.
+            await CheckWebsitePortalNamespaceAsync(approved, null, ct);
+            await RequireFreshPortalPortEvidenceAsync(move, ct);
+            operation.Require(this, approved, move is not null);
+            // The native transaction repeats the exact approved port/config checks.
+            var output = await RunPortalScriptAsync(approved, JsonSerializer.Serialize(request with { PreflightOnly = false }), PortalCreateScript);
             var match = Regex.Match(output, @"\AGWD_PORTAL_SITE_ID=(?<id>[1-9][0-9]*)\z");
             if (!match.Success || !long.TryParse(match.Groups["id"].Value, NumberStyles.None,
-                CultureInfo.InvariantCulture, out var id))
-                throw new IOException("Portal configuration transaction did not return a verified site ID.");
+                CultureInfo.InvariantCulture, out var id) || id != siteId)
+                throw new IOException("Portal configuration transaction did not return the prepared site ID.");
             var current = await CaptureAsync(CancellationToken.None);
             var portal = current.Inventory.Sites.SingleOrDefault(s =>
                 s.Name.Equals(WebsitePortalService.SiteName, StringComparison.OrdinalIgnoreCase));
@@ -128,47 +151,57 @@ internal sealed partial class IisUtilityManagementEngine
                 }
                 if (!stable) throw new IOException("The relocated website did not return to its prior observed IIS state.");
             }
+            operation.Require(this, current, move is not null);
             runner.Report("[PORTAL] Verified configuration transaction and existing website binding preservation. Backup: " + backup);
             return new(id, backup);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            throw new IOException("Portal creation did not verify. Do not retry blindly; inspect IIS and the portal ownership receipt. " +
+            throw new IOException((prepared
+                ? "Portal creation did not verify. Retained owned preparation/backup must be reviewed before retry. "
+                : "Portal preflight blocked before content preparation; no portal files were created by this attempt. ") +
                 (backup is null ? "" : "Configuration safety backup: " + backup + ". ") + SecretRedactor.Redact(ex.Message), ex);
         }
-        finally { foreach (var lease in locks) lease.Dispose(); }
     }
 
-    internal Task SetWebsitePortalRuntimeAsync(Snapshot approved, long id, bool start, CancellationToken ct)
-        => ControlWebsitePortalAsync(approved, id, start ? "start" : "stop", ct);
-
-    internal Task SetWebsitePortalAutostartAsync(Snapshot approved, long id, bool enabled, CancellationToken ct)
-        => ControlWebsitePortalAsync(approved, id, enabled ? "enable" : "disable", ct);
-
-    private async Task ControlWebsitePortalAsync(Snapshot approved, long id, string operation, CancellationToken ct)
+    private async Task RequireFreshPortalPortEvidenceAsync(WebsitePortalService.Move? move, CancellationToken ct)
     {
-        RequireCurrent(approved);
-        var leases = AcquireTargetLocks(approved, new Change("portal-" + operation,
-            Site: WebsitePortalService.SiteName, SiteId: id, Pool: WebsitePortalService.PoolName));
-        try
+        ct.ThrowIfCancellationRequested();
+        var reservations = await new UrlReservationInventory().ReadAsync(runner.RunUrlAclInventoryAsync, false, ct);
+        if (move is not null && Regex.IsMatch(reservations.Output,
+                $@"https?://[^\s/]+:{move.Port}/", RegexOptions.IgnoreCase))
+            throw new IOException("Replacement port is reserved in HTTP.sys. Review a new plan.");
+        var listeners = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
+        if (move is not null && listeners.Any(l => l.Port == move.Port))
+            throw new IOException("Replacement TCP port became occupied.");
+        if ((move is null || move.State != "Started") && listeners.Any(l => l.Port == 80))
+            throw new IOException("Port 80 has a listener without an approved running IIS binding.");
+        ct.ThrowIfCancellationRequested();
+    }
+
+    internal Task SetWebsitePortalRuntimeAsync(Snapshot approved, long id, bool start, PortalOperation operation, CancellationToken ct)
+        => ControlWebsitePortalAsync(approved, id, start ? "start" : "stop", operation, ct);
+
+    internal Task SetWebsitePortalAutostartAsync(Snapshot approved, long id, bool enabled, PortalOperation operation, CancellationToken ct)
+        => ControlWebsitePortalAsync(approved, id, enabled ? "enable" : "disable", operation, ct);
+
+    private async Task ControlWebsitePortalAsync(Snapshot approved, long id, string action, PortalOperation operation, CancellationToken ct)
+    {
+        operation.Require(this, approved, operation.Relocation);
+        ct.ThrowIfCancellationRequested();
+        var root = DeploymentPathSafety.RequireExclusiveLocalTarget(WebsitePortalService.ContentRoot);
+        if (action is "enable" or "disable")
+            await CreateBackupAsync(approved, ct);
+        operation.Require(this, approved, operation.Relocation);
+        ct.ThrowIfCancellationRequested();
+        var request = JsonSerializer.Serialize(new
         {
-            RequireCurrent(approved);
-            ct.ThrowIfCancellationRequested();
-            var root = DeploymentPathSafety.RequireExclusiveLocalTarget(WebsitePortalService.ContentRoot);
-            if (operation is "enable" or "disable")
-                await CreateBackupAsync(approved, ct);
-            RequireCurrent(approved);
-            ct.ThrowIfCancellationRequested();
-            var request = JsonSerializer.Serialize(new
-            {
-                Site = WebsitePortalService.SiteName, Pool = WebsitePortalService.PoolName,
-                Root = root, Id = id, Operation = operation
-            });
-            var output = await RunPortalScriptAsync(approved, request, PortalControlScript);
-            if (output != "GWD_PORTAL_CONTROL_VERIFIED")
-                throw new IOException("Portal runtime/autostart action did not verify.");
-        }
-        finally { foreach (var lease in leases) lease.Dispose(); }
+            Site = WebsitePortalService.SiteName, Pool = WebsitePortalService.PoolName,
+            Root = root, Id = id, Operation = action
+        });
+        var output = await RunPortalScriptAsync(approved, request, PortalControlScript);
+        if (output != "GWD_PORTAL_CONTROL_VERIFIED")
+            throw new IOException("Portal runtime/autostart action did not verify.");
     }
 
     private async Task<string> RunPortalScriptAsync(Snapshot approved, string request, string script)
@@ -220,8 +253,10 @@ function RequireOwned($manager,[long]$id) {
         [string]$p.ProcessModel.IdentityType -ne 'ApplicationPoolIdentity' -or $p.Enable32BitAppOnWin64) {
         throw 'Portal identity, root, binding or pool changed.'
     }
-    $anon = $manager.GetApplicationHostConfiguration().GetSection('system.webServer/security/authentication/anonymousAuthentication',[string]$r.Site)
-    if (-not [bool]$anon.GetAttributeValue('enabled') -or [string]$anon.GetAttributeValue('userName') -ne '') {
+    $authConfig = $manager.GetApplicationHostConfiguration()
+    $anon = $authConfig.GetSection('system.webServer/security/authentication/anonymousAuthentication',[string]$r.Site)
+    $win = $authConfig.GetSection('system.webServer/security/authentication/windowsAuthentication',[string]$r.Site)
+    if (-not [bool]$anon.GetAttributeValue('enabled') -or [string]$anon.GetAttributeValue('userName') -ne '' -or [bool]$win.GetAttributeValue('enabled')) {
         throw 'Portal anonymous identity changed.'
     }
     foreach ($other in $manager.Sites) {
@@ -239,14 +274,17 @@ function RequireOwned($manager,[long]$id) {
 AssertSnapshot
 $m = New-Object Microsoft.Web.Administration.ServerManager
 try {
-    if ($null -ne $m.Sites[[string]$r.Site] -or $null -ne $m.ApplicationPools[[string]$r.Pool]) { throw 'Portal identities already exist.' }
-    foreach ($s in $m.Sites) {
+    if ([long]$r.Id -gt 0) { RequireOwned $m ([long]$r.Id) }
+    elseif ($null -ne $m.Sites[[string]$r.Site] -or $null -ne $m.ApplicationPools[[string]$r.Pool]) { throw 'Portal identities already exist.' }
+    $paths = @(foreach ($s in $m.Sites) {
+        if ([long]$r.Id -gt 0 -and $s.Id -eq [long]$r.Id) { continue }
         foreach ($a in $s.Applications) { foreach ($v in $a.VirtualDirectories) {
             if (Overlaps (Full $r.Root) (Full $v.PhysicalPath)) { throw 'Portal directory overlaps an existing website.' }
+            [Environment]::ExpandEnvironmentVariables([string]$v.PhysicalPath)
         }}
-    }
+    })
     AssertSnapshot
-    'GWD_PORTAL_PATH_VERIFIED'
+    ConvertTo-Json -InputObject @($paths) -Compress
 } finally { $m.Dispose() }
 """;
 
@@ -255,7 +293,8 @@ AssertSnapshot
 $m = New-Object Microsoft.Web.Administration.ServerManager
 try {
     if ($null -ne $m.Sites[[string]$r.Site] -or $null -ne $m.ApplicationPools[[string]$r.Pool]) { throw 'Portal identities already exist.' }
-    if (-not [IO.Directory]::Exists([string]$r.Root)) { throw 'Prepared portal folder is missing.' }
+    if ([long]$r.SiteId -lt 1 -or @($m.Sites | Where-Object Id -eq ([long]$r.SiteId)).Count -ne 0) { throw 'Prepared IIS site ID is no longer available.' }
+    if (-not $r.PreflightOnly -and -not [IO.Directory]::Exists([string]$r.Root)) { throw 'Prepared portal folder is missing.' }
     $on80 = @()
     foreach ($s in $m.Sites) {
         foreach ($b in $s.Bindings) {
@@ -288,7 +327,9 @@ try {
             if ($owners.Count -eq 0 -or @($owners | Where-Object OwningProcess -ne 4).Count -gt 0) { throw 'Port 80 listener ownership is not consistent with HTTP.sys.' }
         }
     }
+    AssertSnapshot
     AssertListeners
+    if ($r.PreflightOnly) { 'GWD_PORTAL_PREFLIGHT_VERIFIED'; return }
     if ($null -ne $old) { $old.BindingInformation = [string]$r.NewInformation }
     $p = $m.ApplicationPools.Add([string]$r.Pool)
     $p.ManagedRuntimeVersion = ''
@@ -297,6 +338,7 @@ try {
     $p.ProcessModel.IdentityType = [Microsoft.Web.Administration.ProcessModelIdentityType]::ApplicationPoolIdentity
     $p.AutoStart = $false
     $s = $m.Sites.Add([string]$r.Site,'http','*:80:',[string]$r.Root)
+    $s.Id = [long]$r.SiteId
     $s.Applications['/'].ApplicationPoolName = [string]$r.Pool
     $s.ServerAutoStart = $false
     $anon = $m.GetApplicationHostConfiguration().GetSection('system.webServer/security/authentication/anonymousAuthentication',[string]$r.Site)
@@ -304,6 +346,7 @@ try {
     $win = $m.GetApplicationHostConfiguration().GetSection('system.webServer/security/authentication/windowsAuthentication',[string]$r.Site)
     $win.SetAttributeValue('enabled',$false)
     $id = [long]$s.Id
+    if ($id -ne [long]$r.SiteId) { throw 'Prepared portal site ID could not be assigned.' }
     AssertSnapshot
     AssertListeners
     $m.CommitChanges()

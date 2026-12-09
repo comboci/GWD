@@ -1,6 +1,6 @@
 {
-  "version": "418.0.0",
+  "version": "419.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V418 GWD-V412-PROJECT-SESSION-ISOLATION on V417: unified reset, session-owned services, late callback and profile identity guards."
+  "commitNote": "V419 Portal recovery isolation: exact unrelated recovery scope, preflight-before-content and durable prepared portal identity."
 }

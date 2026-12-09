@@ -549,4 +549,5 @@ passed += MinimalStagingSnapshotTests.Run();
 passed += StagingInventoryDriftTests.Run();
 passed += SourceMetadataSnapshotTests.Run();
 passed += PublishObservationTests.Run();
+passed += PortalRecoveryIsolationTests.Run();
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

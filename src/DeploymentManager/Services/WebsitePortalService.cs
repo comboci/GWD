@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Net.NetworkInformation;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using GenericWeb.DeploymentManager.Models;
@@ -26,11 +27,20 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
     private readonly IisUtilityManagementEngine _management = new(runner, appRoot);
     private readonly EnvironmentService _environment = new(runner);
 
-    internal sealed record Owner(string Token, long SiteId, bool Enabled);
+    internal sealed record Owner(string Token, long SiteId, bool Enabled)
+    {
+        // V418 receipts have no pending identity. Never adopt a live IIS site
+        // from such a receipt with SiteId=0. New transactions durably record
+        // the intended site ID before the native configuration commit.
+        public long PendingSiteId { get; init; }
+        public string? PendingTopology { get; init; }
+        public string? PendingBackup { get; init; }
+    }
     internal sealed record Move(IisUtilityManagementEngine.BindingTarget Original, string Ip, int Port,
         string Host, string State);
     internal sealed record Plan(IisLiveInventory.Observation Observation, Owner? Existing, Owner? ReusableContent,
-        Move? Relocation, string Description);
+        Move? Relocation, string Description, IisUtilityManagementEngine.PortalRecoveryReview Recovery,
+        bool EmptyPrivateState = false);
     internal sealed record StartResult(string Detail, IisUtilityManagementEngine.Change? MovedBinding);
     private sealed record PublicBinding(string Scheme, string Ip, int Port, string Host);
     private sealed record PublicSite(string Name, string State, PublicBinding[] Bindings);
@@ -66,10 +76,17 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
     {
         var path = OwnerPath(appRoot);
         if (!ExistsPlain(path, directory: false)) return null;
+        RequirePortalAcl(PrivateRoot(appRoot), webReadable: false);
+        RequirePrivateEntries(appRoot);
         if (new FileInfo(path).Length is <= 0 or > 4096) throw new IOException("Portal ownership receipt is invalid.");
         var owner = JsonSerializer.Deserialize<Owner>(File.ReadAllText(path), JsonOptions)
             ?? throw new IOException("Portal ownership receipt is unreadable.");
-        if (!Guid.TryParseExact(owner.Token, "N", out _) || owner.SiteId < 0)
+        if (!Guid.TryParseExact(owner.Token, "N", out _) || owner.SiteId < 0 || owner.PendingSiteId < 0 ||
+            (owner.SiteId == 0 && owner.Enabled) ||
+            (owner.SiteId > 0 && owner.PendingSiteId != 0) ||
+            (owner.PendingSiteId == 0 && (owner.PendingTopology is not null || owner.PendingBackup is not null)) ||
+            (owner.PendingSiteId > 0 && (owner.SiteId != 0 || string.IsNullOrWhiteSpace(owner.PendingBackup))) ||
+            (owner.PendingTopology is not null && !PortalRecoveryIsolation.ValidKey(owner.PendingTopology)))
             throw new IOException("Portal ownership receipt is invalid.");
         return owner;
     }
@@ -87,6 +104,53 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
         if (webReadable) Allow("S-1-5-32-568", FileSystemRights.ReadAndExecute); // IIS_IUSRS
         new DirectoryInfo(path).Create(acl);
         DeploymentPathSafety.Normalize(path);
+        RequirePortalAcl(path, webReadable);
+    }
+
+    private static void RequirePortalAcl(string path, bool webReadable)
+    {
+        if (!ExistsPlain(path, true)) throw new IOException("Portal directory is missing: " + path);
+        var acl = new DirectoryInfo(path).GetAccessControl(AccessControlSections.Access);
+        if (!acl.AreAccessRulesProtected) throw new IOException("Portal ACL is not independently protected: " + path);
+        var expected = new Dictionary<string, FileSystemRights>(StringComparer.Ordinal)
+        {
+            ["S-1-5-18"] = FileSystemRights.FullControl,
+            ["S-1-5-32-544"] = FileSystemRights.FullControl
+        };
+        if (webReadable) expected["S-1-5-32-568"] = FileSystemRights.ReadAndExecute;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (FileSystemAccessRule rule in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+        {
+            var sid = rule.IdentityReference.Value;
+            if (!expected.TryGetValue(sid, out var rights) || !seen.Add(sid) || rule.IsInherited ||
+                rule.AccessControlType != AccessControlType.Allow ||
+                rule.InheritanceFlags != (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit) ||
+                rule.PropagationFlags != PropagationFlags.None ||
+                (rule.FileSystemRights & ~FileSystemRights.Synchronize) != (rights & ~FileSystemRights.Synchronize))
+                throw new IOException("Portal directory ACL differs from the dedicated ownership contract: " + path);
+        }
+        if (seen.Count != expected.Count) throw new IOException("Portal directory ACL is incomplete: " + path);
+    }
+
+    private static void RequirePrivateEntries(string appRoot)
+    {
+        foreach (var path in Directory.EnumerateFileSystemEntries(PrivateRoot(appRoot)))
+        {
+            var name = Path.GetFileName(path);
+            if ((!Same(name, "owner.json") && !Same(name, "writer.lock")) || !ExistsPlain(path, false))
+                throw new IOException("Unexpected private portal entry; no files were adopted: " + path);
+        }
+    }
+
+    private static void RequireEmptyPrivateState(string appRoot)
+    {
+        RequirePortalAcl(PrivateRoot(appRoot), webReadable: false);
+        RequirePrivateEntries(appRoot);
+        if (ExistsPlain(OwnerPath(appRoot), false) || ExistsPlain(ContentRoot, true))
+            throw new IOException("Incomplete portal state has unexpected ownership/content.");
+        var writer = Path.Combine(PrivateRoot(appRoot), "writer.lock");
+        if (ExistsPlain(writer, false) && new FileInfo(writer).Length != 0)
+            throw new IOException("Unowned portal writer evidence is not empty.");
     }
 
     private static void WriteAtomic(string path, byte[] bytes)
@@ -108,26 +172,108 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
     private static void SaveOwner(string appRoot, Owner owner) =>
         WriteAtomic(OwnerPath(appRoot), JsonSerializer.SerializeToUtf8Bytes(owner, JsonOptions));
 
-    private static Catalog RequireOwnedContent(Owner owner)
+    private static Catalog ReadOwnedCatalog(Owner owner, string root)
     {
-        var root = DeploymentPathSafety.RequireExclusiveLocalTarget(ContentRoot);
-        if (!ExistsPlain(root, directory: true)) throw new IOException("Owned portal content folder is missing.");
-        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            { "index.html", "web.config", "websites.json", "logo.png" };
-        foreach (var entry in Directory.EnumerateFileSystemEntries(root))
-        {
-            if (!allowed.Contains(Path.GetFileName(entry)) || !ExistsPlain(entry, directory: false))
-                throw new IOException("Unexpected entry in portal content folder; no existing files will be overwritten.");
-        }
-        foreach (var name in new[] { "index.html", "web.config", "websites.json" })
-            if (!ExistsPlain(Path.Combine(root, name), directory: false)) throw new IOException("Portal content is incomplete: " + name);
-        var catalogPath = Path.Combine(root, "websites.json");
-        if (new FileInfo(catalogPath).Length is <= 0 or > 1024 * 1024)
-            throw new IOException("Portal catalog size is invalid.");
-        var catalog = JsonSerializer.Deserialize<Catalog>(File.ReadAllText(catalogPath), JsonOptions);
+        var path = Path.Combine(root, "websites.json");
+        if (!ExistsPlain(path, false) || new FileInfo(path).Length is <= 0 or > 1024 * 1024)
+            throw new IOException("Portal catalog is missing or its size is invalid.");
+        var catalog = JsonSerializer.Deserialize<Catalog>(File.ReadAllText(path), JsonOptions);
         if (catalog is null || catalog.Schema != 1 || catalog.PortalId != owner.Token || catalog.Sites is null)
             throw new IOException("Portal content does not match the private ownership receipt.");
         return catalog;
+    }
+
+    private static string RequireOwnedDirectory()
+    {
+        var root = DeploymentPathSafety.RequireExclusiveLocalTarget(ContentRoot);
+        RequirePortalAcl(root, webReadable: true);
+        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { "index.html", "web.config", "websites.json", "logo.png" };
+        foreach (var entry in Directory.EnumerateFileSystemEntries(root))
+            if (!allowed.Contains(Path.GetFileName(entry)) || !ExistsPlain(entry, directory: false))
+                throw new IOException("Unexpected entry in portal content folder; no existing files will be overwritten.");
+        return root;
+    }
+
+    private static Catalog RequireOwnedContent(Owner owner)
+    {
+        var root = RequireOwnedDirectory();
+        foreach (var name in new[] { "index.html", "web.config", "websites.json" })
+            if (!ExistsPlain(Path.Combine(root, name), directory: false))
+                throw new IOException("Portal content is incomplete: " + name);
+        return ReadOwnedCatalog(owner, root);
+    }
+
+    // Only while BOTH IIS identities are absent. An incomplete receipt is not
+    // permission to overwrite arbitrary files or adopt a directory of unknown
+    // origin. Legacy receipts require their token-bearing catalog; the V419
+    // durable preparation receipt permits a partially written known asset set.
+    private static void RequirePreparedContent(Owner owner)
+    {
+        if (owner.SiteId > 0) { _ = RequireOwnedContent(owner); return; }
+        if (owner.Enabled) throw new IOException("Incomplete portal receipt cannot be enabled.");
+        if (!ExistsPlain(ContentRoot, true))
+        {
+            if (owner.PendingSiteId <= 0) throw new IOException("Legacy incomplete receipt has no owned content.");
+            return;
+        }
+        var root = RequireOwnedDirectory();
+        void KnownAsset(string name, string expected)
+        {
+            var path = Path.Combine(root, name);
+            if (!ExistsPlain(path, false)) return;
+            var bytes = Encoding.UTF8.GetBytes(expected);
+            if (new FileInfo(path).Length != bytes.Length || !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+                throw new IOException("Incomplete portal contains an unexpected asset: " + name);
+        }
+        KnownAsset("index.html", WebsitePortalPage.Html);
+        KnownAsset("web.config", WebsitePortalPage.Config);
+        if (ExistsPlain(Path.Combine(root, "websites.json"), false)) _ = ReadOwnedCatalog(owner, root);
+        else if (owner.PendingSiteId <= 0)
+            throw new IOException("Legacy portal receipt has no matching public catalog; manual ownership review required.");
+        var logo = Path.Combine(root, "logo.png");
+        if (ExistsPlain(logo, false))
+        {
+            using var stream = File.OpenRead(logo);
+            if (stream.Length is < 8 or > 4 * 1024 * 1024) throw new IOException("Incomplete portal has an invalid logo.");
+            Span<byte> signature = stackalloc byte[8];
+            stream.ReadExactly(signature);
+            if (!signature.SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+                throw new IOException("Incomplete portal contains an unexpected logo.");
+        }
+    }
+
+    private static string TopologyFingerprint(IisUtilityManagementEngine.Snapshot config)
+    {
+        // Exclude the intended portal only. Independent interrupted commits
+        // can be resumed only if every other site's identity/bindings/apps and
+        // pool runtime still match the approved pre-commit topology.
+        var sites = config.Inventory.Sites.Where(s => !Same(s.Name, SiteName))
+            .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(s => new { s.Name, s.Id, Bindings = s.Bindings.Order(StringComparer.Ordinal).ToArray(),
+                Applications = s.Applications.Order(StringComparer.Ordinal).ToArray(), s.HasSingleRoot }).ToArray();
+        var pools = config.Inventory.Pools.Where(p => !Same(p, PoolName)).Order(StringComparer.OrdinalIgnoreCase)
+            .Select(p => new { Name = p, Runtime = config.PoolRuntimes.GetValueOrDefault(p) }).ToArray();
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { sites, pools })));
+    }
+
+    private static Owner CompleteOwner(Owner owner, long id) =>
+        owner with { SiteId = id, PendingSiteId = 0, PendingTopology = null, PendingBackup = null };
+
+    private static Owner ExistingOwner(Owner owner, IisUtilityManagementEngine.Snapshot config,
+        IReadOnlyList<IisSiteInfo> sites)
+    {
+        if (owner.SiteId > 0)
+        {
+            RequireOwned(owner, config, sites);
+            return owner;
+        }
+        if (owner.PendingSiteId <= 0 || owner.PendingTopology is null || owner.Enabled ||
+            TopologyFingerprint(config) != owner.PendingTopology)
+            throw new IOException("Incomplete live portal identity is not proven. A legacy or relocated-port commit cannot be adopted automatically. Inspect the retained receipt and IIS backup.");
+        var completed = CompleteOwner(owner, owner.PendingSiteId);
+        RequireOwned(completed, config, sites);
+        return completed;
     }
 
     private static void RequireOwned(Owner owner, IisUtilityManagementEngine.Snapshot config,
@@ -150,6 +296,12 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
             throw new IOException("Portal pool is no longer dedicated.");
     }
 
+    internal string InspectRecoveryEvidence(IisLiveInventory.Observation observation)
+    {
+        if (!observation.Fresh) throw new IOException("Refresh IIS before inspecting recovery evidence.");
+        return _management.DescribePortalRecoveryEvidence(observation.Configuration);
+    }
+
     internal Plan Prepare(IisLiveInventory.Observation observation)
     {
         if (!observation.Fresh) throw new IOException("IIS inventory is stale; refresh before reviewing a portal plan.");
@@ -159,18 +311,28 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
         var poolPresent = observation.Configuration.Inventory.Pools.Any(p => Same(p, PoolName));
         if (owner is not null && (sitePresent || poolPresent))
         {
-            RequireOwned(owner, observation.Configuration, observation.Sites);
-            return new(observation, owner, null, null,
-                "Start / refresh the existing owned Website Portal at " + Address +
-                "\r\nNo other website binding is changed.");
+            _ = ExistingOwner(owner, observation.Configuration, observation.Sites);
+            var recovery = _management.ReviewPortalRecovery(observation.Configuration, relocation: false);
+            var existingDescription = (owner.SiteId == 0 ? "Resume the verified prepared independent portal identity at " :
+                "Start / refresh the existing owned Website Portal at ") + Address +
+                "\r\nNo other website binding is changed.\r\n\r\n" + recovery.Detail;
+            return new(observation, owner, null, null, existingDescription, recovery);
         }
 
-        // After explicit server cleanup, both IIS objects can be absent while
-        // the private receipt and exact owned static files remain. Recreate
-        // only after a new review. A partial/unknown identity is never adopted.
-        if (owner is not null) _ = RequireOwnedContent(owner);
-        else if (sitePresent || poolPresent || ExistsPlain(ContentRoot, directory: true) || ExistsPlain(PrivateRoot(appRoot), directory: true))
-            throw new IOException("Portal name, pool, content folder or state directory is already present without a verified owner. Review manually; nothing is adopted or overwritten.");
+        // A pre-commit interrupted installation can be resumed with a
+        // verified receipt and absent IIS identities, without deleting evidence.
+        var emptyPrivate = false;
+        if (owner is not null) RequirePreparedContent(owner);
+        else
+        {
+            if (sitePresent || poolPresent || ExistsPlain(ContentRoot, directory: true))
+                throw new IOException("Portal name, pool or content exists without a verified owner. Review manually; nothing is adopted or overwritten.");
+            if (ExistsPlain(PrivateRoot(appRoot), directory: true))
+            {
+                RequireEmptyPrivateState(appRoot);
+                emptyPrivate = true;
+            }
+        }
         if (observation.PortError is not null || !observation.ListenersKnown || observation.Reservations is null)
             throw new IOException("TCP / HTTP.sys ownership is unverified. Portal port 80 cannot be allocated.");
 
@@ -199,7 +361,9 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
         else if (listening)
             throw new IOException("Port 80 has an active listener without an identified IIS binding. GWD will not stop or move another service.");
 
-        var description = (owner is null ? "Create" : "Recreate the owned") +
+        var recoveryReview = _management.ReviewPortalRecovery(observation.Configuration, move is not null);
+        var description = (owner is null ? (emptyPrivate ? "Resume empty protected preparation for" : "Create") :
+            owner.SiteId == 0 ? "Resume the incomplete owned" : "Recreate the owned") +
             " dedicated static Website Portal at " + Address + "\r\nContent: " + ContentRoot +
             "\r\nIIS site: " + SiteName + "\r\nApplication pool: " + PoolName +
             "\r\nPublic catalog: IIS website names, configured HTTP(S) bindings and observed IIS state. No credentials or file paths.";
@@ -211,7 +375,8 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
         else description += "\r\n\r\nNo IIS binding occupies port 80.";
         if (observation.HasReservation(Port))
             description += "\r\nHTTP.sys URL reservation detected (not proof of a conflict). Final listener/configuration verification is required.";
-        return new(observation, null, owner, move, description);
+        description += "\r\n\r\n" + recoveryReview.Detail;
+        return new(observation, null, owner, move, description, recoveryReview, emptyPrivate);
     }
 
     private async Task RequireStaticFeaturesAsync(CancellationToken ct)
@@ -238,109 +403,130 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
     // service/port changes take place before the reviewed plan is accepted.
     internal async Task<StartResult> StartAsync(Plan plan, byte[]? logo, CancellationToken ct)
     {
+        // The global operation gate is already owned by the UI. Hold the
+        // portal namespace and all reviewed recovery locks until all content,
+        // configuration, runtime and ownership writes have finished.
+        using var operation = _management.AcquirePortalOperation(plan.Observation.Configuration,
+            plan.Relocation is not null, plan.Recovery, ct);
         await RequireStaticFeaturesAsync(ct);
-        IisUtilityManagementEngine.RequireCurrent(plan.Observation.Configuration);
-        if (plan.Existing is null)
-        {
-            DeploymentPathSafety.RequireExclusiveLocalTarget(ContentRoot);
-            IisHostingPathPolicy.RequireDedicatedRoot(ContentRoot);
-            await _management.CheckWebsitePortalCreationPathAsync(plan.Observation.Configuration, ct);
-            if (plan.ReusableContent is null)
-            {
-                if (ReadOwner(appRoot) is not null || ExistsPlain(ContentRoot, true) || ExistsPlain(PrivateRoot(appRoot), true))
-                    throw new IOException("Portal state changed after review. Refresh before starting.");
-                SecureNewDirectory(PrivateRoot(appRoot), webReadable: false);
-            }
-            else
-            {
-                var reusable = ReadOwner(appRoot);
-                if (reusable != plan.ReusableContent) throw new IOException("Portal ownership changed after review.");
-                _ = RequireOwnedContent(reusable!);
-            }
-        }
-        using var writer = OpenWriter(appRoot);
-        Owner owner;
+        operation.Require(_management, plan.Observation.Configuration, plan.Relocation is not null);
+        FileStream? writer = null;
+        Owner? owner = null;
         IisUtilityManagementEngine.Change? relocated = null;
-        if (plan.Existing is null)
-        {
-            var existing = ReadOwner(appRoot);
-            if (existing != plan.ReusableContent) throw new IOException("Another portal installation owns this state.");
-            if (existing is null)
-            {
-                owner = new(Guid.NewGuid().ToString("N"), 0, false);
-                SecureNewDirectory(ContentRoot, webReadable: true);
-            }
-            else
-            {
-                _ = RequireOwnedContent(existing);
-                owner = existing with { SiteId = 0, Enabled = false };
-            }
-            SaveOwner(appRoot, owner); // retain incomplete evidence on uncertain creation
-            InstallAssets(logo);
-            // Initial catalog already reflects the exact approved replacement.
-            var sites = plan.Observation.Sites.Select(s =>
-                plan.Relocation is { } move && Same(s.Name, move.Original.Site)
-                    ? s with { Bindings = string.Join(",", s.Bindings.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                        .Select(b => Same(b, move.Original.Protocol + "/" + move.Original.Information)
-                            ? "http/" + BindingText(move.Ip, move.Port, move.Host) : b)) }
-                    : s).ToArray();
-            WriteCatalog(owner, sites, DateTimeOffset.UtcNow);
-            var created = await _management.CreateWebsitePortalAsync(plan.Observation.Configuration, plan.Relocation, ct);
-            owner = owner with { SiteId = created.SiteId };
-            SaveOwner(appRoot, owner);
-            if (plan.Relocation is { } changed)
-                relocated = new("edit-binding", Site: changed.Original.Site, SiteId: changed.Original.SiteId,
-                    Ip: changed.Ip, Port: changed.Port, Host: changed.Host, Bindings: [changed.Original]);
-            runner.Report("[PORTAL] Portal configuration committed; safety backup: " + created.Backup);
-        }
-        else
-        {
-            owner = ReadOwner(appRoot) ?? throw new IOException("Portal ownership disappeared.");
-            if (owner != plan.Existing) throw new IOException("Portal ownership changed after review.");
-            RequireOwned(owner, plan.Observation.Configuration, plan.Observation.Sites);
-            InstallAssets(logo);
-        }
-
         try
         {
+            if (plan.Existing is null)
+            {
+                // Engine performs native namespace/port preflight and verified
+                // configuration backup BEFORE invoking this content callback.
+                var created = await _management.CreateWebsitePortalAsync(plan.Observation.Configuration, plan.Relocation,
+                    operation, (id, backup) =>
+                    {
+                        if (plan.ReusableContent is null)
+                        {
+                            if (ReadOwner(appRoot) is not null || ExistsPlain(ContentRoot, true) ||
+                                ExistsPlain(PrivateRoot(appRoot), true) != plan.EmptyPrivateState)
+                                throw new IOException("Portal preparation state changed after review.");
+                            if (plan.EmptyPrivateState) RequireEmptyPrivateState(appRoot);
+                            else SecureNewDirectory(PrivateRoot(appRoot), webReadable: false);
+                        }
+                        writer = OpenWriter(appRoot);
+                        var existing = ReadOwner(appRoot);
+                        if (existing != plan.ReusableContent)
+                            throw new IOException("Portal ownership changed after review.");
+                        if (existing is not null) RequirePreparedContent(existing);
+                        else if (ExistsPlain(ContentRoot, true))
+                            throw new IOException("Unowned portal directory appeared after review.");
+                        var preparedOwner = (existing ?? new Owner(Guid.NewGuid().ToString("N"), 0, false)) with
+                        {
+                            SiteId = 0, Enabled = false, PendingSiteId = id, PendingBackup = backup,
+                            PendingTopology = plan.Relocation is null ? TopologyFingerprint(plan.Observation.Configuration) : null
+                        };
+                        // Durable receipt before creating public files, including
+                        // the site ID selected before the native transaction.
+                        owner = preparedOwner;
+                        SaveOwner(appRoot, preparedOwner);
+                        if (!ExistsPlain(ContentRoot, true)) SecureNewDirectory(ContentRoot, webReadable: true);
+                        RequirePreparedContent(preparedOwner);
+                        InstallAssets(logo);
+                        var sites = plan.Observation.Sites.Select(s =>
+                            plan.Relocation is { } move && Same(s.Name, move.Original.Site)
+                                ? s with { Bindings = string.Join(",", s.Bindings.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                                    .Select(b => Same(b, move.Original.Protocol + "/" + move.Original.Information)
+                                        ? "http/" + BindingText(move.Ip, move.Port, move.Host) : b)) }
+                                : s).ToArray();
+                        WriteCatalog(preparedOwner, sites, DateTimeOffset.UtcNow);
+                        _ = RequireOwnedContent(preparedOwner);
+                    }, ct);
+                var committedOwner = CompleteOwner(owner ?? throw new IOException("Portal preparation receipt was not created."), created.SiteId);
+                SaveOwner(appRoot, committedOwner);
+                owner = committedOwner;
+                if (plan.Relocation is { } changed)
+                    relocated = new("edit-binding", Site: changed.Original.Site, SiteId: changed.Original.SiteId,
+                        Ip: changed.Ip, Port: changed.Port, Host: changed.Host, Bindings: [changed.Original]);
+                runner.Report("[PORTAL] Portal configuration committed; safety backup: " + created.Backup);
+            }
+            else
+            {
+                writer = OpenWriter(appRoot);
+                var existing = ReadOwner(appRoot) ?? throw new IOException("Portal ownership disappeared.");
+                if (existing != plan.Existing) throw new IOException("Portal ownership changed after review.");
+                var verifiedOwner = ExistingOwner(existing, plan.Observation.Configuration, plan.Observation.Sites);
+                await _management.CheckWebsitePortalNamespaceAsync(plan.Observation.Configuration, verifiedOwner.SiteId, ct);
+                operation.Require(_management, plan.Observation.Configuration, false);
+                if (existing.SiteId == 0)
+                {
+                    SaveOwner(appRoot, verifiedOwner);
+                    runner.Report("[PORTAL] Resumed a prepared independent IIS identity after exact topology verification.");
+                }
+                owner = verifiedOwner;
+                InstallAssets(logo);
+            }
+
+            var activeOwner = owner ?? throw new IOException("Portal ownership receipt was not established.");
             var current = await ReadCurrentAsync(ct);
-            RequireOwned(owner, current.Config, current.Sites);
-            WriteCatalog(owner, current.Sites, DateTimeOffset.UtcNow);
-            await _management.SetWebsitePortalRuntimeAsync(current.Config, owner.SiteId, start: true, ct);
+            operation.Require(_management, current.Config, operation.Relocation);
+            RequireOwned(activeOwner, current.Config, current.Sites);
+            WriteCatalog(activeOwner, current.Sites, DateTimeOffset.UtcNow);
+            await _management.SetWebsitePortalRuntimeAsync(current.Config, activeOwner.SiteId, start: true, operation, ct);
             var running = await ReadCurrentAsync(ct);
-            RequireOwned(owner, running.Config, running.Sites);
+            operation.Require(_management, running.Config, operation.Relocation);
+            RequireOwned(activeOwner, running.Config, running.Sites);
             if (running.Sites.Single(s => Same(s.Name, SiteName)).State != "Started" ||
                 running.Pools.Single(p => Same(p.Name, PoolName)).State != "Started")
                 throw new IOException("Portal site/pool startup is not verified.");
-            WriteCatalog(owner, running.Sites, DateTimeOffset.UtcNow);
-            await VerifyHttpAsync(owner, ct);
-            await _management.SetWebsitePortalAutostartAsync(running.Config, owner.SiteId, enabled: true, ct);
-            owner = owner with { Enabled = true };
-            SaveOwner(appRoot, owner);
+            WriteCatalog(activeOwner, running.Sites, DateTimeOffset.UtcNow);
+            await VerifyHttpAsync(activeOwner, ct);
+            await _management.SetWebsitePortalAutostartAsync(running.Config, activeOwner.SiteId, enabled: true, operation, ct);
+            SaveOwner(appRoot, activeOwner with { Enabled = true });
             runner.Report("[PORTAL] Verified local HTTP catalog and startup. IIS state is not application health.");
             return new("Website Portal is available at " + Address, relocated);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Do not automatically restore global IIS configuration or undo a
-            // confirmed old-site port change after an uncertain native outcome.
-            runner.Report("[PORTAL] Configuration/content retained; inspect site state and safety backup.");
-            throw new IOException("Portal startup did not verify. IIS configuration may already have changed; inspect the retained ownership receipt and IIS utility. " +
-                SecretRedactor.Redact(ex.Message), ex);
+            // No global restore, no orphan marker removal, no adoption of
+            // an uncertain relocated-site transaction. Retain the receipt.
+            runner.Report("[PORTAL] Operation blocked or incomplete; see retained evidence and exact error.");
+            throw new IOException(SecretRedactor.Redact(ex.Message), ex);
         }
+        finally { writer?.Dispose(); }
     }
 
     internal async Task StopAsync(CancellationToken ct)
     {
+        var current = await ReadCurrentAsync(ct);
+        using var operation = _management.AcquirePortalOperation(current.Config, relocation: false, reviewed: null, ct);
         using var writer = OpenWriter(appRoot);
         var owner = ReadOwner(appRoot) ?? throw new IOException("No owned Website Portal exists.");
-        var current = await ReadCurrentAsync(ct);
         RequireOwned(owner, current.Config, current.Sites);
-        await _management.SetWebsitePortalAutostartAsync(current.Config, owner.SiteId, enabled: false, ct);
+        await _management.CheckWebsitePortalNamespaceAsync(current.Config, owner.SiteId, ct);
+        operation.Require(_management, current.Config, false);
+        await _management.SetWebsitePortalAutostartAsync(current.Config, owner.SiteId, enabled: false, operation, ct);
         SaveOwner(appRoot, owner with { Enabled = false });
         var next = await ReadCurrentAsync(ct);
+        operation.Require(_management, next.Config, false);
         RequireOwned(owner, next.Config, next.Sites);
-        await _management.SetWebsitePortalRuntimeAsync(next.Config, owner.SiteId, start: false, ct);
+        await _management.SetWebsitePortalRuntimeAsync(next.Config, owner.SiteId, start: false, operation, ct);
         runner.Report("[PORTAL] Portal stopped; its configuration, files and port 80 reservation remain. Other sites were not changed.");
     }
 
@@ -363,7 +549,7 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
         return new(endpoint.Protocol, ip, endpoint.Port, host);
     }
 
-    private static void WriteCatalog(Owner owner, IEnumerable<IisSiteInfo> sites, DateTimeOffset observed, Catalog? previous = null)
+    private static Catalog BuildCatalog(Owner owner, IEnumerable<IisSiteInfo> sites, DateTimeOffset observed)
     {
         var publicSites = sites.Where(s => !Same(s.Name, SiteName))
             .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).Select(s =>
@@ -373,17 +559,22 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
         var logoPath = Path.Combine(ContentRoot, "logo.png");
         var hasLogo = ExistsPlain(logoPath, false);
         var logoVersion = hasLogo ? File.GetLastWriteTimeUtc(logoPath).Ticks.ToString("X", CultureInfo.InvariantCulture) : "";
-        var catalog = new Catalog(1, owner.Token, observed, hasLogo, logoVersion, publicSites);
-        if (previous is not null)
-        {
-            var age = observed - previous.ObservedUtc;
-            // Do not publish an older observation or rewrite identical content
-            // more often than needed for a visible freshness heartbeat.
-            if (age < TimeSpan.Zero) return;
-            if (age < TimeSpan.FromSeconds(25) && previous.Logo == catalog.Logo &&
-                previous.LogoVersion == catalog.LogoVersion &&
-                JsonSerializer.Serialize(previous.Sites, JsonOptions) == JsonSerializer.Serialize(publicSites, JsonOptions)) return;
-        }
+        return new Catalog(1, owner.Token, observed, hasLogo, logoVersion, publicSites);
+    }
+
+    private static bool CatalogNeedsWrite(Catalog previous, Catalog next)
+    {
+        var age = next.ObservedUtc - previous.ObservedUtc;
+        if (age < TimeSpan.Zero) return false;
+        return age >= TimeSpan.FromSeconds(25) || previous.Logo != next.Logo ||
+            previous.LogoVersion != next.LogoVersion ||
+            JsonSerializer.Serialize(previous.Sites, JsonOptions) != JsonSerializer.Serialize(next.Sites, JsonOptions);
+    }
+
+    private static void WriteCatalog(Owner owner, IEnumerable<IisSiteInfo> sites, DateTimeOffset observed, Catalog? previous = null)
+    {
+        var catalog = BuildCatalog(owner, sites, observed);
+        if (previous is not null && !CatalogNeedsWrite(previous, catalog)) return;
         var bytes = JsonSerializer.SerializeToUtf8Bytes(catalog, JsonOptions);
         if (bytes.Length > 1024 * 1024) throw new IOException("Portal catalog exceeds the supported size.");
         WriteAtomic(Path.Combine(ContentRoot, "websites.json"), bytes);
@@ -423,16 +614,29 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
         if (!observation.Fresh || !File.Exists(OwnerPath(appRoot))) return;
         try
         {
-            using var writer = OpenWriter(appRoot);
             var owner = ReadOwner(appRoot);
             if (owner is not { Enabled: true, SiteId: > 0 }) return;
             RequireOwned(owner, observation.Configuration, observation.Sites);
             if (observation.Sites.Single(s => Same(s.Name, SiteName)).State != "Started") return;
-            IisUtilityManagementEngine.RequireCurrent(observation.Configuration);
-            // A short heartbeat lets the browser distinguish stale IIS
-            // observations after GWD exits. Never advertise live health.
+            var checkedAt = observation.CheckedAt.ToUniversalTime();
             var previous = RequireOwnedContent(owner);
-            WriteCatalog(owner, observation.Sites, observation.CheckedAt.ToUniversalTime(), previous);
+            // No lock acquisition or additional recovery scan for an unchanged
+            // catalog within the existing heartbeat interval.
+            if (!CatalogNeedsWrite(previous, BuildCatalog(owner, observation.Sites, checkedAt))) return;
+
+            var engine = new IisUtilityManagementEngine(new CommandRunner(), appRoot);
+            // Non-waiting file leases; concurrent deployment/portal work causes
+            // this advisory refresh to yield. Do not write to a recovering scope.
+            using var operation = engine.AcquirePortalOperation(observation.Configuration, relocation: false,
+                reviewed: null, CancellationToken.None);
+            using var writer = OpenWriter(appRoot);
+            var current = ReadOwner(appRoot);
+            if (current != owner) return;
+            RequireOwned(owner, observation.Configuration, observation.Sites);
+            engine.RequireCatalogNamespace(observation.Configuration, owner.SiteId);
+            operation.Require(engine, observation.Configuration, false);
+            previous = RequireOwnedContent(owner);
+            WriteCatalog(owner, observation.Sites, checkedAt, previous);
         }
         catch (Exception) { /* Retain the previous catalog, whose timestamp exposes staleness. */ }
     }

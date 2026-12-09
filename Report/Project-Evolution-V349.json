@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v409Review": {
+    "release": "409.0.0",
+    "baseline": "5f70f89ca726943c438c42a12bf50ddd152ae986",
+    "items": [
+      {
+        "id": "PB-PERF-07",
+        "title": "Reduce repeated protection-path resolution in minimal transfer planning; preserve fresh mutation checks",
+        "status": "OPEN",
+        "source": "DeploymentService.Minimal.cs; MinimalPlanningPaths.cs; tests/IisSafety.Tests",
+        "notes": "Portfolio owner V402 archive: 43.6896 vs 97.7041 s, second preflight-to-STOP gap 7.209 vs 24.275 s; both one native publish with differing versions, 0.4.6 and 0.4.7. Exact delay components unavailable in historical attempt logs; V408 existing timing instrumentation retained. Current per-file MinimalProtected repeatedly resolves fixed conventional/custom directory paths and destination. Use one read-only protection scope for current planning pass; fresh target/protected-path validation before transfer and per destination, retain protected extension/SQLite path checks, original ownership hashes, backup/rollback/IIS safety. No SQL or SQLite operation.",
+        "acceptance": "Compare fixed-HEAD isolated Windows existing-target minimal deployment, explicit plan phase timings, directory resolution count, equivalent plan hashes, unchanged/changed/protected files and path escapes/reparse points, transfer failures and preserved data. No production DB/IIS.",
+        "verification": "OPEN; NO_SOURCE_CHANGE; DATABASE_NOT_TOUCHED"
+      }
+    ]
+  },
   "v408Review": {
     "release": "408.0.0",
     "baseline": "f9f18ae13683840d768b17219af89258ae9fb7cd",

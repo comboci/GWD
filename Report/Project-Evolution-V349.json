@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v410Review": {
+    "release": "410.0.0",
+    "baseline": "6c6be3b38fc8b4f660d6fa87a63b6afae8021e47",
+    "items": [
+      {
+        "id": "GWD-PERF-08",
+        "title": "Independent integrated performance review of PERF-01..07; eliminate duplicate capacity walk and measure publish completion",
+        "status": "OPEN",
+        "source": "DeploymentCapacityGuard.cs; DeploymentService.cs; IisSafety.Tests; cross-repository final report",
+        "notes": "Preserve original seven open Windows gates. Capacity estimate currently walks tree once for plain-tree proof then again with entry reparse checks. Combine within same estimate; retain boundary checks, cancellation, arithmetic and all mutation guards. Add explicit timings of post-publish receipt/seal work. Review native restore/cache, staging/ownership, IIS feature/state gates and current companion source. No production database or IIS access.",
+        "acceptance": "Exact previous/current source review; run isolated capacity fixtures and Windows all-stage acceptance later. No stale output or speculative compiler skip.",
+        "verification": "OPEN; NO_SOURCE_CHANGE; DATABASE_NOT_TOUCHED"
+      }
+    ]
+  },
   "v409Review": {
     "release": "409.0.0",
     "baseline": "5f70f89ca726943c438c42a12bf50ddd152ae986",

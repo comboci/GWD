@@ -11,6 +11,81 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v418Review": {
+    "mission": "GWD-V412-PROJECT-SESSION-ISOLATION",
+    "release": "418.0.0",
+    "requestedRelease": "412.0.0",
+    "baseline": "57268f8eb57351f340e08755cb2196b765bce33e",
+    "status": "OPEN",
+    "versionDecision": "Latest main is V417 and V412 is already used by a prior performance mission. Publish this requested mission as V418 to preserve monotonically increasing version and all V412–V417 changes.",
+    "items": [
+      {
+        "id": "RESET-01",
+        "title": "Unify New, Load, Recent, Startup and Start Over",
+        "source": "WizardForm.Projects.cs; WizardForm.ProfileLifecycle.cs; WizardForm.cs",
+        "notes": "One ProjectSessionReset boundary; new identity even on same-profile reload. Preserve saved selection only for Start Over.",
+        "status": "OPEN",
+        "verification": "NOT_RUN"
+      },
+      {
+        "id": "RESET-02",
+        "title": "Revoke SQL, SQLite, credential and transient verification state",
+        "source": "WizardForm.Projects.cs; WizardForm.DatabaseUtility.cs; WizardForm.InstallersAndSql.cs; WizardForm.SqlitePlacement.cs",
+        "notes": "Clear exact session connection and passwords, invalidate SQL advisory, revoke SQLite installation consent, clear SQL inventory; results checked against current session before adoption.",
+        "status": "OPEN",
+        "verification": "NOT_RUN"
+      },
+      {
+        "id": "RESET-03",
+        "title": "Reject retired async callbacks and isolate late logs",
+        "source": "WizardForm.ProjectSession.cs; WizardForm.cs; WizardForm.SourceAndTarget.cs; SourcePreviewInspector.cs; WizardForm.Iis.cs; Services/EnvironmentService.cs; Services/LogService.cs",
+        "notes": "Unique identity + lifetime token, per-owner command runner, cancellation and identity checks; old logs go to retired disk session with label, no active UI queue. Native machine probes receive session cancellation.",
+        "status": "OPEN",
+        "verification": "NOT_RUN"
+      },
+      {
+        "id": "RESET-04",
+        "title": "Retire independent utility session context safely",
+        "source": "WizardForm.IndependentUtilities.cs; UI/Utilities/IndependentSqlUtilityForm.cs",
+        "notes": "Block switch during active utility work; close idle windows, explicitly discard SQL credentials and context, ask before losing unsaved SQL editor text. No stop or deletion of installed portal/IIS/SQL.",
+        "status": "OPEN",
+        "verification": "NOT_RUN"
+      },
+      {
+        "id": "RESET-05",
+        "title": "Replace deployment services without abandoning an active attempt",
+        "source": "WizardForm.ProjectSession.cs; Services/DeploymentService.ProjectSession.cs",
+        "notes": "Fresh DeploymentService, runner, SQL/environment/prerequisite/remote and health monitor. Refuse live attempt or mutation; retain journals, backups and all valid on-disk caches.",
+        "status": "OPEN",
+        "verification": "NOT_RUN"
+      },
+      {
+        "id": "RESET-06",
+        "title": "Drain outgoing settings writes",
+        "source": "WizardForm.Projects.cs; WizardForm.ProfileLifecycle.cs",
+        "notes": "Drain settings before and after outgoing presenter disposal; reject switch if saves cannot finish; keep old profile. Preserve global settings policy.",
+        "status": "OPEN",
+        "verification": "NOT_RUN"
+      },
+      {
+        "id": "RESET-07",
+        "title": "Bind loaded profile identity to parsed bytes",
+        "source": "WizardForm.Projects.cs; WizardForm.ProfileLifecycle.cs",
+        "notes": "Hash exact parsed bytes, recheck bounded file under FileShare.Read and hold handle through publication; preserve exact saved fingerprint and reject changed file before switching.",
+        "status": "OPEN",
+        "verification": "NOT_RUN"
+      },
+      {
+        "id": "RESET-08",
+        "title": "Reset UI, health, compile results and navigation continuations",
+        "source": "WizardForm.Projects.cs; WizardForm.ProjectSession.cs; WizardForm.Navigation.cs; WizardForm.cs",
+        "notes": "Clear notices, temporary paths, status, progress, timestamps, readiness, auto policy and health display; scope queued review action. Start Over preserves saved selection, durable recovery warning and requested disk-log policy.",
+        "status": "OPEN",
+        "verification": "NOT_RUN"
+      }
+    ],
+    "acceptance": "Source review only; add an isolated Windows fixture and source-contract test, but do not execute either. No Build, Publish, GitHub Actions, native runtime, IIS or database mutation."
+  },
   "v417Review": {
     "release": "417.0.0",
     "baseline": "8f1080fa703fecf5fc5bcb5bdc86a38c6df99f4b",

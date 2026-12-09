@@ -233,16 +233,21 @@ public sealed partial class DeploymentService
         relative.EndsWith("-wal", StringComparison.OrdinalIgnoreCase) || relative.EndsWith("-shm", StringComparison.OrdinalIgnoreCase) ||
         relative.EndsWith("-journal", StringComparison.OrdinalIgnoreCase);
 
+    private static IEnumerable<string> MinimalProtectedDirectoryNames(DeploymentProfile profile) =>
+        (profile.PreserveProductionDirectories ?? []).Concat(ConventionalPersistentDirectories)
+            .Concat(ConventionalPersistentDirectories.Select(x => Path.Combine("wwwroot", x)));
+
+    private static bool MinimalProtectedFile(DeploymentProfile profile, string relative, string path) =>
+        MinimalPersistentFile(relative) ||
+        (profile.DatabaseMode == DatabaseContract.Local && !string.IsNullOrWhiteSpace(profile.DatabaseFilePath) &&
+            PathsEqual(path, profile.DatabaseFilePath));
+
     private static bool MinimalProtected(DeploymentProfile profile, string relative)
     {
         var path = DeploymentPathSafety.RelativeFile(profile.HostingRoot, relative);
-        var directories = (profile.PreserveProductionDirectories ?? []).Concat(ConventionalPersistentDirectories)
-            .Concat(ConventionalPersistentDirectories.Select(x => Path.Combine("wwwroot", x)));
-        if (directories.Where(x => !string.IsNullOrWhiteSpace(x)).Any(x =>
+        if (MinimalProtectedDirectoryNames(profile).Where(x => !string.IsNullOrWhiteSpace(x)).Any(x =>
             DeploymentPathSafety.Contains(DeploymentPathSafety.RelativeFile(profile.HostingRoot, x), path))) return true;
-        return MinimalPersistentFile(relative) ||
-            (profile.DatabaseMode == DatabaseContract.Local && !string.IsNullOrWhiteSpace(profile.DatabaseFilePath) &&
-                PathsEqual(path, profile.DatabaseFilePath));
+        return MinimalProtectedFile(profile, relative, path);
     }
 
     private static void RequireMinimalParents(DeploymentProfile profile, string destination)
@@ -280,15 +285,19 @@ public sealed partial class DeploymentService
         var collisions = new List<string>();
         var sealedPlan = InitialStagingEvidenceForPlan(profile, staging);
         var sealedHashesReused = 0;
+        timing.Next("PROTECTED_PATH_POLICY");
+        var protectedPaths = new MinimalPlanningPaths(profile.HostingRoot, MinimalProtectedDirectoryNames(profile));
+        var protectedPathChecks = 0;
         timing.Next("INCOMING_AND_HOSTED_HASH_SCAN");
         foreach (var file in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
         {
             ct.ThrowIfCancellationRequested();
             var relative = Path.GetRelativePath(staging, file);
             if (MinimalMetadata(relative)) continue;
-            if (MinimalProtected(profile, relative))
+            var (destination, protectedDirectory) = protectedPaths.Resolve(relative);
+            protectedPathChecks++;
+            if (protectedDirectory || MinimalProtectedFile(profile, relative, destination))
                 throw new IOException("Publish output overlaps protected data: " + relative + ". Existing data was not modified.");
-            var destination = DeploymentPathSafety.RelativeFile(profile.HostingRoot, relative);
             RequireMinimalParents(profile, destination);
             if (Directory.Exists(destination)) throw new IOException("Application file conflicts with an existing directory: " + relative);
             // A sealed expected digest is not a current-byte observation.
@@ -365,9 +374,11 @@ public sealed partial class DeploymentService
         {
             ct.ThrowIfCancellationRequested();
             var relative = candidate.Key;
-            if (incoming.ContainsKey(relative) || MinimalMetadata(relative) || MinimalProtected(profile, relative) ||
+            if (incoming.ContainsKey(relative) || MinimalMetadata(relative)) continue;
+            var (file, protectedDirectory) = protectedPaths.Resolve(relative);
+            protectedPathChecks++;
+            if (protectedDirectory || MinimalProtectedFile(profile, relative, file) ||
                 MinimalMutableConfiguration(profile, relative)) continue;
-            var file = DeploymentPathSafety.RelativeFile(profile.HostingRoot, relative);
             if (!ExistsRegularFile(file)) continue;
             var actual = hashes.Read(file, ct);
             if (candidate.Any(x => x.Value == actual)) retired.Add(relative, actual);
@@ -376,6 +387,7 @@ public sealed partial class DeploymentService
             profile.SiteName, profile.AppPoolName, DeploymentPathSafety.Normalize(profile.HostingRoot), incoming, existing, retired,
             Unowned: unowned.ToArray(), ApprovedOverlay: approvedOverlay.ToArray());
         _runner.Report($"[PERF][TRANSFER_PLAN] retirement_candidates={retired.Count}; protected_unowned={unowned.Count}; full_hash_reads={hashes.FilesRead}; logical_hash_bytes={hashes.BytesRead}");
+        _runner.Report($"[PERF][TRANSFER_PLAN] protected_directory_resolutions={protectedPaths.DirectoryCount}; fresh_destination_path_checks={protectedPathChecks}; policy_scope=planning_only");
         timing.Complete();
         return result;
     }
@@ -418,6 +430,10 @@ public sealed partial class DeploymentService
             await VerifyOwnedInitialTargetAsync(profile, initial, siteId, autostart: false, requireStopped: true, ct);
             RequireEmptyInitialFolder(profile.HostingRoot);
         }
+        // STOP is a distinct mutation boundary. Re-resolve the current
+        // protection roots; do not carry the planning snapshot across it.
+        // Incoming destinations below still receive fresh path/byte checks.
+        var transferProtection = new MinimalPlanningPaths(profile.HostingRoot, MinimalProtectedDirectoryNames(profile));
         timing.Next("DURABLE_TRANSFER_JOURNAL");
         var journal = MinimalTransferPath(profile, "pending.json");
         SaveMinimalTransfer(journal, plan); // durable ownership before any hosted write
@@ -484,7 +500,9 @@ public sealed partial class DeploymentService
                 writeChecks++;
             }
             var source = DeploymentPathSafety.RelativeFile(staging, pair.Key);
-            var destination = DeploymentPathSafety.RelativeFile(profile.HostingRoot, pair.Key);
+            var (destination, protectedDirectory) = transferProtection.Resolve(pair.Key);
+            if (protectedDirectory || MinimalProtectedFile(profile, pair.Key, destination))
+                throw new IOException("Incoming file overlaps protected data during transfer: " + pair.Key);
             if (entries is not null) entries.Add(PostSuccessArtifactCleanup.Describe(staging, source, false));
             if (hasExisting)
             {

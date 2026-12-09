@@ -1,6 +1,6 @@
 {
-  "version": "408.0.0",
+  "version": "409.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V408 GWD-PERF-03: reuse current initial staging expected hashes in transfer planning; retain fresh byte verification; consolidate replacement reads and report mandatory hash costs."
+  "commitNote": "V409 PB-PERF-07: normalize fixed protection roots once per planning/stopped-transfer phase; retain fresh destination and byte evidence."
 }

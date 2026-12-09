@@ -15,6 +15,7 @@
 <Compile Include="../../src/DeploymentManager/Services/InitialIisCommandEvidence.cs" Link="InitialIisCommandEvidence.cs" />
 <Compile Include="../../src/DeploymentManager/Services/InitialIisFeatureEvidence.cs" Link="InitialIisFeatureEvidence.cs" />
 <Compile Include="../../src/DeploymentManager/Services/InitialStagingPlanEvidence.cs" Link="InitialStagingPlanEvidence.cs" />
+<Compile Include="../../src/DeploymentManager/Services/MinimalPlanningPaths.cs" Link="MinimalPlanningPaths.cs" />
 <Compile Include="../../src/DeploymentManager/Services/UrlReservationInventory.cs" Link="UrlReservationInventory.cs" />
 <Compile Include="../../src/DeploymentManager/Services/IisDiagnostics.cs" Link="IisDiagnostics.cs" />
 <Compile Include="../../src/DeploymentManager/Services/DeploymentLogTailReader.cs" Link="DeploymentLogTailReader.cs" />

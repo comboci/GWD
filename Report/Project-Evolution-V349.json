@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v417Review": {
+    "release": "417.0.0",
+    "baseline": "8f1080fa703fecf5fc5bcb5bdc86a38c6df99f4b",
+    "companionBaseline": "c05e967f87d9b66b4fb2500a1cf716671379d5a9",
+    "status": "OPEN",
+    "items": [
+      {
+        "id": "GWD-PERF-13",
+        "title": "Independent integrated performance and safety review PERF-01..12 and companion PERF-10B",
+        "status": "OPEN",
+        "source": "MinimalStagingSnapshot.cs; DeploymentService.Minimal.cs; DeploymentService.MinimalRollback.cs; DeploymentService.TemporaryPublishCleanup.cs; DeploymentService.cs; tests/IisSafety.Tests; integrated review",
+        "notes": "Review current ownership/attempt-local evidence, SDK publish, source/host SHA, initial/ordinary/recovery boundaries, data isolation, STOP/START and cleanup. PERF-09 directory handle sharing is not a complete proof that new child entries cannot appear. Add explicit metadata-only exact staging inventory checks across pre-STOP, post-STOP/pre-journal and independent verification boundaries; retain all byte hashes and locks. Final attempt lease Dispose currently only closes minimal undo, not source snapshot; temporary staging cleanup occurs before attempt Dispose in GUI/CLI. Release operation-owned snapshot before cleanup and again on final owner lease disposal, without changing rollback journals or deleting new paths. Preserve all previous protection and product settings. No Windows proof claimed; test portable inventory drift and native handle fallback on isolated fixtures.",
+        "acceptance": "Exact source scope, prior gates and workflows unchanged; isolated fixtures for new/deleted/renamed/case-aliased/reparse/type-changed entries and repeated verification, Windows handle-sharing, cancellation/preflight/cleanup/rollback fault injection, source SHA reuse without acceptance of changed staging, independent destination hashes and native GWD+Office repeat deployment. No operational DB access.",
+        "verification": "OPEN; STATIC_REVIEW; WINDOWS_ACCEPTANCE_PENDING"
+      }
+    ],
+    "report": "Report/V417-GWD-PERF-13-FA.md"
+  },
   "v416Review": {
     "release": "416.0.0",
     "baseline": "c4894bf4f68fd06c252204a26c875d95db024d0d",

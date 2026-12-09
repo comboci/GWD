@@ -11,6 +11,23 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v415Review": {
+    "release": "415.0.0",
+    "baseline": "9265a62a7a311f9c140abef28317732a24d18cdc",
+    "status": "OPEN",
+    "items": [
+      {
+        "id": "GWD-PERF-11",
+        "title": "Consolidate same-boundary IIS site/port observations and duplicate existing-path lookup; preserve STOP/START and recovery proofs",
+        "status": "OPEN",
+        "source": "IisSafety.cs; IisPortSafety.cs; DeploymentService.cs; WizardForm.cs; IisSafety.Tests",
+        "notes": "Historical owner analysis of GWD-Diagnostic-Bundle-20261209-104918: 19.89 s IIS/AppCmd overhead. Original ZIP unavailable in current session; no exact command histogram or new measured latency claimed. PERF-02 already groups ID/state/bindings and exclusive pool. Ordinary leased local existing Single Folder preflight without initial/recovery state or automatic recovery backup: use one fresh full site XML for selected site identity/state/bindings and all-site port conflicts; read reservation first, observe TCP freshly, retain complete inventory checks, independent pool and physical path, authentication and later mutation gates. Initial/recovery/other routes retain original separate observations. Repeat GUI CONFIGURE: engine owns fresh unchanged-path check; no GUI-only duplicate read, no path change permission. Fast hosted baseline: use same fresh exclusive observation after physical path instead of redundant inverse root lookup and separate state validation. Retain state queries immediately before mutations, independent STOP both states every 64 files, pre/post copy, START polling, post-START, all recovery and persistent data checks.",
+        "acceptance": "Fake-runner fixtures: one site XML per qualified preflight observation, new XML each boundary, full XML conflict/invalid/truncation/cancellation rejects before downstream queries, stable site ID and pool exclusivity remain. Windows owner A/B on identical checkout: count AppCmd commands by phase (including nested runner observations), compare saved existing GUI path mismatch and explicit path changes, initial install/recovery and port collision, stop/start drift and preserved data. No runtime claim, no DB/IIS mutation.",
+        "verification": "OPEN; SOURCE_AUDIT_IDENTIFIED_CANDIDATES; RAW_BUNDLE_UNAVAILABLE; DATABASE_NOT_TOUCHED"
+      }
+    ],
+    "report": "Report/V415-GWD-PERF-11-FA.md"
+  },
   "v414Review": {
     "release": "414.0.0",
     "baseline": "8c7c44ec7027ca2a6fac0387b4493228d2fb7726",

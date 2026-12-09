@@ -16,7 +16,7 @@
     "release": "418.0.0",
     "requestedRelease": "412.0.0",
     "baseline": "57268f8eb57351f340e08755cb2196b765bce33e",
-    "status": "OPEN",
+    "status": "IMPLEMENTED_PENDING_WINDOWS_VALIDATION",
     "versionDecision": "Latest main is V417 and V412 is already used by a prior performance mission. Publish this requested mission as V418 to preserve monotonically increasing version and all V412–V417 changes.",
     "items": [
       {
@@ -24,67 +24,101 @@
         "title": "Unify New, Load, Recent, Startup and Start Over",
         "source": "WizardForm.Projects.cs; WizardForm.ProfileLifecycle.cs; WizardForm.cs",
         "notes": "One ProjectSessionReset boundary; new identity even on same-profile reload. Preserve saved selection only for Start Over.",
-        "status": "OPEN",
-        "verification": "NOT_RUN"
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "verification": "STATIC_SOURCE_REVIEW_AND_WHOLE_TREE_COMPARISON; REGRESSION_FIXTURES_ADDED_NOT_RUN; BUILD_TESTS_PUBLISH_RUNTIME_ACTIONS_NOT_RUN; OPERATIONAL_IIS_DATABASE_NOT_TOUCHED",
+        "sourceCommit": "c67bfb0069ebc4e6254d9a0b01af149623782c0f"
       },
       {
         "id": "RESET-02",
         "title": "Revoke SQL, SQLite, credential and transient verification state",
         "source": "WizardForm.Projects.cs; WizardForm.DatabaseUtility.cs; WizardForm.InstallersAndSql.cs; WizardForm.SqlitePlacement.cs",
         "notes": "Clear exact session connection and passwords, invalidate SQL advisory, revoke SQLite installation consent, clear SQL inventory; results checked against current session before adoption.",
-        "status": "OPEN",
-        "verification": "NOT_RUN"
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "verification": "STATIC_SOURCE_REVIEW_AND_WHOLE_TREE_COMPARISON; REGRESSION_FIXTURES_ADDED_NOT_RUN; BUILD_TESTS_PUBLISH_RUNTIME_ACTIONS_NOT_RUN; OPERATIONAL_IIS_DATABASE_NOT_TOUCHED",
+        "sourceCommit": "c67bfb0069ebc4e6254d9a0b01af149623782c0f"
       },
       {
         "id": "RESET-03",
         "title": "Reject retired async callbacks and isolate late logs",
         "source": "WizardForm.ProjectSession.cs; WizardForm.cs; WizardForm.SourceAndTarget.cs; SourcePreviewInspector.cs; WizardForm.Iis.cs; Services/EnvironmentService.cs; Services/LogService.cs",
         "notes": "Unique identity + lifetime token, per-owner command runner, cancellation and identity checks; old logs go to retired disk session with label, no active UI queue. Native machine probes receive session cancellation.",
-        "status": "OPEN",
-        "verification": "NOT_RUN"
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "verification": "STATIC_SOURCE_REVIEW_AND_WHOLE_TREE_COMPARISON; REGRESSION_FIXTURES_ADDED_NOT_RUN; BUILD_TESTS_PUBLISH_RUNTIME_ACTIONS_NOT_RUN; OPERATIONAL_IIS_DATABASE_NOT_TOUCHED",
+        "sourceCommit": "c67bfb0069ebc4e6254d9a0b01af149623782c0f"
       },
       {
         "id": "RESET-04",
         "title": "Retire independent utility session context safely",
         "source": "WizardForm.IndependentUtilities.cs; UI/Utilities/IndependentSqlUtilityForm.cs",
         "notes": "Block switch during active utility work; close idle windows, explicitly discard SQL credentials and context, ask before losing unsaved SQL editor text. No stop or deletion of installed portal/IIS/SQL.",
-        "status": "OPEN",
-        "verification": "NOT_RUN"
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "verification": "STATIC_SOURCE_REVIEW_AND_WHOLE_TREE_COMPARISON; REGRESSION_FIXTURES_ADDED_NOT_RUN; BUILD_TESTS_PUBLISH_RUNTIME_ACTIONS_NOT_RUN; OPERATIONAL_IIS_DATABASE_NOT_TOUCHED",
+        "sourceCommit": "c67bfb0069ebc4e6254d9a0b01af149623782c0f"
       },
       {
         "id": "RESET-05",
         "title": "Replace deployment services without abandoning an active attempt",
         "source": "WizardForm.ProjectSession.cs; Services/DeploymentService.ProjectSession.cs",
         "notes": "Fresh DeploymentService, runner, SQL/environment/prerequisite/remote and health monitor. Refuse live attempt or mutation; retain journals, backups and all valid on-disk caches.",
-        "status": "OPEN",
-        "verification": "NOT_RUN"
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "verification": "STATIC_SOURCE_REVIEW_AND_WHOLE_TREE_COMPARISON; REGRESSION_FIXTURES_ADDED_NOT_RUN; BUILD_TESTS_PUBLISH_RUNTIME_ACTIONS_NOT_RUN; OPERATIONAL_IIS_DATABASE_NOT_TOUCHED",
+        "sourceCommit": "c67bfb0069ebc4e6254d9a0b01af149623782c0f"
       },
       {
         "id": "RESET-06",
         "title": "Drain outgoing settings writes",
         "source": "WizardForm.Projects.cs; WizardForm.ProfileLifecycle.cs",
         "notes": "Drain settings before and after outgoing presenter disposal; reject switch if saves cannot finish; keep old profile. Preserve global settings policy.",
-        "status": "OPEN",
-        "verification": "NOT_RUN"
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "verification": "STATIC_SOURCE_REVIEW_AND_WHOLE_TREE_COMPARISON; REGRESSION_FIXTURES_ADDED_NOT_RUN; BUILD_TESTS_PUBLISH_RUNTIME_ACTIONS_NOT_RUN; OPERATIONAL_IIS_DATABASE_NOT_TOUCHED",
+        "sourceCommit": "c67bfb0069ebc4e6254d9a0b01af149623782c0f"
       },
       {
         "id": "RESET-07",
         "title": "Bind loaded profile identity to parsed bytes",
         "source": "WizardForm.Projects.cs; WizardForm.ProfileLifecycle.cs",
         "notes": "Hash exact parsed bytes, recheck bounded file under FileShare.Read and hold handle through publication; preserve exact saved fingerprint and reject changed file before switching.",
-        "status": "OPEN",
-        "verification": "NOT_RUN"
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "verification": "STATIC_SOURCE_REVIEW_AND_WHOLE_TREE_COMPARISON; REGRESSION_FIXTURES_ADDED_NOT_RUN; BUILD_TESTS_PUBLISH_RUNTIME_ACTIONS_NOT_RUN; OPERATIONAL_IIS_DATABASE_NOT_TOUCHED",
+        "sourceCommit": "c67bfb0069ebc4e6254d9a0b01af149623782c0f"
       },
       {
         "id": "RESET-08",
         "title": "Reset UI, health, compile results and navigation continuations",
         "source": "WizardForm.Projects.cs; WizardForm.ProjectSession.cs; WizardForm.Navigation.cs; WizardForm.cs",
         "notes": "Clear notices, temporary paths, status, progress, timestamps, readiness, auto policy and health display; scope queued review action. Start Over preserves saved selection, durable recovery warning and requested disk-log policy.",
-        "status": "OPEN",
-        "verification": "NOT_RUN"
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "verification": "STATIC_SOURCE_REVIEW_AND_WHOLE_TREE_COMPARISON; REGRESSION_FIXTURES_ADDED_NOT_RUN; BUILD_TESTS_PUBLISH_RUNTIME_ACTIONS_NOT_RUN; OPERATIONAL_IIS_DATABASE_NOT_TOUCHED",
+        "sourceCommit": "c67bfb0069ebc4e6254d9a0b01af149623782c0f"
       }
     ],
-    "acceptance": "Source review only; add an isolated Windows fixture and source-contract test, but do not execute either. No Build, Publish, GitHub Actions, native runtime, IIS or database mutation."
+    "acceptance": "Source review only; add an isolated Windows fixture and source-contract test, but do not execute either. No Build, Publish, GitHub Actions, native runtime, IIS or database mutation.",
+    "trackingCommit": "161f44df209b1ea5100dc00e8b5683935918a2fe",
+    "sourceCommit": "c67bfb0069ebc4e6254d9a0b01af149623782c0f",
+    "sourceTree": "5f8d90f1f3f1f5f9cbc2667dc23864d0f3db779e",
+    "report": "Report/V418-GWD-PROJECT-SESSION-ISOLATION-FA.md",
+    "preservation": {
+      "baseFiles": 897,
+      "unchanged": 879,
+      "modifiedExisting": 18,
+      "newFilesIncludingReport": 5,
+      "deleted": 0,
+      "priorReviewRecordsUnchanged": true,
+      "protectedPathsCompared": 15,
+      "workflowUnchanged": true
+    },
+    "regressions": {
+      "sourceGuard": "tests/verify-v418-project-session-isolation.cjs",
+      "windowsFixture": "tests/SqlUtility.WindowsTests/ProjectSessionFixture.cs",
+      "selection": "--project-session",
+      "status": "ADDED_NOT_RUN"
+    },
+    "limitations": [
+      "Native Windows compilation, regression fixtures, Build, Publish, Runtime and GitHub Actions were intentionally not executed; no empirical pass or performance improvement is asserted.",
+      "Retired read-only work is cancelled and cannot update new project state or active UI logs. Non-cancellable filesystem/provider reads may finish later; their results remain scoped. Managed strings cannot be guaranteed to be zeroed immediately by .NET.",
+      "Keep Log retains the same disk log by request; retired messages are tagged and do not update the new UI. If log rotation fails, prior evidence is kept and the failure is recorded in diagnostics.",
+      "Valid on-disk caches, owned workspace artifacts and recovery records are not purged. Session-scoped in-memory verification, including machine probe readiness, is deliberately rebuilt. Installed Website Portal continues to run; only idle utility windows are closed."
+    ]
   },
   "v417Review": {
     "release": "417.0.0",

@@ -18,13 +18,17 @@
       {
         "id": "GWD-PERF-09-LEASE-01",
         "title": "Release held staging handles on conclusively rejected pre-mutation activation",
-        "status": "OPEN",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
         "source": "DeploymentService.cs: TryFinalizeRejectedIisPreflight",
         "notes": "V412 holds staging handles after planning. GUI/CLI can close a no-mutation rejection and skip CleanupFailedDeploymentAsync. Release the snapshot immediately once the journal proves rejection and closes, retaining existing recovery policy. No reduction of hosted-byte checks.",
         "acceptance": "Reject overlay/capacity/keyring/activation preflight after snapshot assignment; verify stage cleanup can remove owned files, no IIS/hosted mutation, no handle leak, next attempt starts clean. Successful and mutating-failure paths remain unchanged.",
-        "verification": "STATIC_FINDING; WINDOWS_VALIDATION_PENDING"
+        "verification": "STATIC_SOURCE_DIFF_VERIFIED; MAIN_PUSH_VERIFIED; BUILD_NOT_RUN; TESTS_NOT_RUN; WINDOWS_RUNTIME_NOT_RUN; DATABASE_NOT_TOUCHED",
+        "sourceCommit": "bb542ad742d26125cbd2827c3a9d45be328b8590"
       }
-    ]
+    ],
+    "status": "IMPLEMENTED_PENDING_WINDOWS_VALIDATION",
+    "sourceCommit": "bb542ad742d26125cbd2827c3a9d45be328b8590",
+    "trackingCommit": "26a085c9c4cd3a81c6f4825cd7fb711d688d12da"
   },
   "v412Review": {
     "release": "412.0.0",

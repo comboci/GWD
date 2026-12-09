@@ -15,6 +15,14 @@ public sealed partial class DeploymentService
         string[]? ApprovedOverlay = null);
     private MinimalTransfer? _minimalTransfer;
     private string? _minimalStaging;
+    private MinimalStagingSnapshot? _minimalStagingSnapshot;
+
+    private void ReleaseMinimalStagingSnapshot()
+    {
+        var snapshot = _minimalStagingSnapshot;
+        _minimalStagingSnapshot = null;
+        snapshot?.Dispose();
+    }
     private sealed record MinimalTransferCursor(string AttemptId, string? Writing);
 
     private bool UsesMinimalTransfer(DeploymentProfile profile) =>
@@ -285,14 +293,27 @@ public sealed partial class DeploymentService
         var collisions = new List<string>();
         var sealedPlan = InitialStagingEvidenceForPlan(profile, staging);
         var sealedHashesReused = 0;
+        MinimalStagingSnapshot? stagingSnapshot = null;
+        try
+        {
         timing.Next("PROTECTED_PATH_POLICY");
         var protectedPaths = new MinimalPlanningPaths(profile.HostingRoot, MinimalProtectedDirectoryNames(profile));
         var protectedPathChecks = 0;
+        timing.Next("SOURCE_SNAPSHOT_CAPTURE");
+        // Existing-target source hashes are held for this exact attempt. Initial
+        // installs retain their independent sealed-staging verification path.
+        if (sealedPlan is null)
+            stagingSnapshot = MinimalStagingSnapshot.TryCapture(staging, MinimalMetadata,
+                stream => hashes.Read(stream, ct), ct);
         timing.Next("INCOMING_AND_HOSTED_HASH_SCAN");
-        foreach (var file in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
+        var stagedFiles = stagingSnapshot?.Files ??
+            Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories)
+                .Select(file => new MinimalStagingSnapshot.FileEntry(file, Path.GetRelativePath(staging, file))).ToArray();
+        foreach (var stagedFile in stagedFiles)
         {
             ct.ThrowIfCancellationRequested();
-            var relative = Path.GetRelativePath(staging, file);
+            var file = stagedFile.Path;
+            var relative = stagedFile.RelativePath;
             if (MinimalMetadata(relative)) continue;
             var (destination, protectedDirectory) = protectedPaths.Resolve(relative);
             protectedPathChecks++;
@@ -311,6 +332,8 @@ public sealed partial class DeploymentService
                 producedHash = sealedPlan.TakeHash(relative);
                 sealedHashesReused++;
             }
+            else if (stagingSnapshot is not null)
+                producedHash = stagingSnapshot.Hash(relative);
             else producedHash = hashes.Read(file, ct);
             incoming.Add(relative, producedHash);
             if (!ExistsRegularFile(destination)) continue;
@@ -388,8 +411,16 @@ public sealed partial class DeploymentService
             Unowned: unowned.ToArray(), ApprovedOverlay: approvedOverlay.ToArray());
         _runner.Report($"[PERF][TRANSFER_PLAN] retirement_candidates={retired.Count}; protected_unowned={unowned.Count}; full_hash_reads={hashes.FilesRead}; logical_hash_bytes={hashes.BytesRead}");
         _runner.Report($"[PERF][TRANSFER_PLAN] protected_directory_resolutions={protectedPaths.DirectoryCount}; fresh_destination_path_checks={protectedPathChecks}; policy_scope=planning_only");
+        var snapshotMode = sealedPlan is not null ? "sealed_initial_install_not_required" :
+            stagingSnapshot is null ? "unavailable_full_rehash_fallback" : "locked_current_attempt";
+        _runner.Report($"[PERF][TRANSFER_PLAN] source_snapshot={snapshotMode}; source_snapshot_files={stagingSnapshot?.LockedFileCount ?? 0}; source_snapshot_directories={stagingSnapshot?.DirectoryCount ?? 0}; source_snapshot_hash_files={stagingSnapshot?.HashedFileCount ?? 0}; source_snapshot_hash_bytes={stagingSnapshot?.HashedBytes ?? 0}");
+        ReleaseMinimalStagingSnapshot();
+        _minimalStagingSnapshot = stagingSnapshot;
+        stagingSnapshot = null;
         timing.Complete();
         return result;
+        }
+        finally { stagingSnapshot?.Dispose(); }
     }
 
     private static long EstimateMinimalTransferBytes(DeploymentProfile profile, string staging, MinimalTransfer plan, CancellationToken ct)
@@ -476,6 +507,8 @@ public sealed partial class DeploymentService
         var preservedCount = 0;
         var batchChecks = 0;
         var writeChecks = 0;
+        var sourceSnapshotReuses = 0;
+        var sourceRehashes = 0;
         var preservedFiles = new HashSet<string>(profile.PreserveProductionFiles ?? [], StringComparer.OrdinalIgnoreCase);
         foreach (var pair in plan.Incoming)
         {
@@ -514,8 +547,18 @@ public sealed partial class DeploymentService
                     // preserved files; their fresh hosted proof stays here.
                     if (hashes.Read(destination, ct) != before)
                         throw new IOException("Hosted file changed after transfer approval: " + pair.Key);
-                    if (hashes.Read(source, ct) != pair.Value)
-                        throw new IOException("Publish output changed during transfer: " + pair.Key);
+                    if (_minimalStagingSnapshot is { } snapshot)
+                    {
+                        if (!string.Equals(snapshot.Hash(pair.Key), pair.Value, StringComparison.Ordinal))
+                            throw new IOException("Locked publish snapshot differs from the approved transfer plan: " + pair.Key);
+                        sourceSnapshotReuses++;
+                    }
+                    else
+                    {
+                        if (hashes.Read(source, ct) != pair.Value)
+                            throw new IOException("Publish output changed during transfer: " + pair.Key);
+                        sourceRehashes++;
+                    }
                     if (preserve) preservedCount++; else unchanged++;
                     continue;
                 }
@@ -525,12 +568,22 @@ public sealed partial class DeploymentService
             // read the old hosted bytes immediately before live replacement.
             // Do not read those same old bytes a second time before preparing
             // the private temporary file. No live overwrite occurs on drift.
-            using var input = File.OpenRead(source);
-            await ReplaceMinimalFileAsync(profile, input, destination, pair.Value,
-                plan.Existing.TryGetValue(pair.Key, out var previous) ? previous : null, ct, recordWrite: true, hashReader: hashes);
+            if (_minimalStagingSnapshot is { } sourceSnapshot)
+            {
+                var input = sourceSnapshot.OpenReadForCopy(pair.Key);
+                await ReplaceMinimalFileAsync(profile, input, destination, pair.Value,
+                    plan.Existing.TryGetValue(pair.Key, out var previous) ? previous : null, ct, recordWrite: true, hashReader: hashes);
+                sourceSnapshotReuses++;
+            }
+            else
+            {
+                using var input = File.OpenRead(source);
+                await ReplaceMinimalFileAsync(profile, input, destination, pair.Value,
+                    plan.Existing.TryGetValue(pair.Key, out var previous) ? previous : null, ct, recordWrite: true, hashReader: hashes);
+            }
             written++;
         }
-        _runner.Report($"[PERF][FILE_TRANSFER] incoming_batch_checks={batchChecks}; incoming_write_checks={writeChecks}; read_only_entries={unchanged + preservedCount}; full_hash_reads={hashes.FilesRead}; logical_hash_bytes={hashes.BytesRead}");
+        _runner.Report($"[PERF][FILE_TRANSFER] incoming_batch_checks={batchChecks}; incoming_write_checks={writeChecks}; read_only_entries={unchanged + preservedCount}; source_snapshot_reused={sourceSnapshotReuses}; source_rehashes={sourceRehashes}; full_hash_reads={hashes.FilesRead}; logical_hash_bytes={hashes.BytesRead}");
         timing.Next("FINAL_STOP_AND_KEYRING");
         // Each live file is either its approved old version or the complete
         // new version. The durable pending plan suffices for retry; no

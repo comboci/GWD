@@ -80,12 +80,32 @@ public static class WorkspaceSynchronizer
             if (_faulted) throw new IOException("Hash reader cannot be reused after a failed read.");
             try
             {
-                var value = Hash(file, ct, buffer, _hash, out var bytes);
-                FilesRead++;
-                BytesRead = checked(BytesRead + bytes);
-                return value;
+                using var stream = File.OpenRead(file);
+                return ReadCore(stream, ct, buffer);
             }
             catch { _faulted = true; throw; }
+        }
+
+        // Hash an already-open, operation-leased file object without closing it.
+        internal string Read(Stream stream, CancellationToken ct)
+        {
+            var buffer = _buffer ?? throw new ObjectDisposedException(nameof(SequentialHashReader));
+            if (_faulted) throw new IOException("Hash reader cannot be reused after a failed read.");
+            try
+            {
+                if (!stream.CanRead || !stream.CanSeek) throw new IOException("A readable, seekable file lease is required.");
+                stream.Position = 0;
+                return ReadCore(stream, ct, buffer);
+            }
+            catch { _faulted = true; throw; }
+        }
+
+        private string ReadCore(Stream stream, CancellationToken ct, byte[] buffer)
+        {
+            var value = Hash(stream, ct, buffer, _hash, out var bytes);
+            FilesRead++;
+            BytesRead = checked(BytesRead + bytes);
+            return value;
         }
 
         // Only the replacement loop may retry a sharing/lock violation.
@@ -117,9 +137,15 @@ public static class WorkspaceSynchronizer
     private static string Hash(string file, CancellationToken ct, byte[] buffer,
         IncrementalHash hash, out long bytesRead)
     {
+        using var stream = File.OpenRead(file);
+        return Hash(stream, ct, buffer, hash, out bytesRead);
+    }
+
+    private static string Hash(Stream stream, CancellationToken ct, byte[] buffer,
+        IncrementalHash hash, out long bytesRead)
+    {
         ct.ThrowIfCancellationRequested();
         bytesRead = 0;
-        using var stream = File.OpenRead(file);
         while (true)
         {
             ct.ThrowIfCancellationRequested();

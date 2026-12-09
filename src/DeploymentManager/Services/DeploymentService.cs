@@ -54,6 +54,7 @@ public sealed partial class DeploymentService
     public IDisposable BeginIisAttempt(DeploymentProfile profile, string? attemptId = null, bool allowFullRedeployRecovery = false, bool disableAutomaticRollback = false)
     {
         if (_iisAttempt is { IsDisposed: false }) throw new IOException("Another IIS deployment attempt is active in this engine.");
+        ReleaseMinimalStagingSnapshot();
         if (!string.Equals(profile.TargetMode, "Local Server", StringComparison.OrdinalIgnoreCase)
             || !new EnvironmentService(_runner).IsLocalTarget(profile.TargetHost))
             throw new IOException("LOCAL_TARGET_SAFETY_BLOCK: a remote or unknown target profile cannot be executed by the local IIS engine.");
@@ -3407,6 +3408,7 @@ public sealed partial class DeploymentService
 
     public void FinalizeSuccessfulDeployment(DeploymentProfile profile, string currentPublishFolder)
     {
+        ReleaseMinimalStagingSnapshot();
         try { CommitMinimalTransfer(profile); }
         catch (Exception ex) { _runner.Report("[DEPLOY] Ownership bookkeeping deferred; durable pending transfer retained: " + SecretRedactor.Redact(ex.Message)); }
         if (profile.BackgroundCleanupAfterSuccess)
@@ -3674,6 +3676,7 @@ public sealed partial class DeploymentService
 
     public async Task CleanupFailedDeploymentAsync(DeploymentProfile profile, string? failedPublishFolder, string? previousSitePath, CancellationToken ct = default)
     {
+        ReleaseMinimalStagingSnapshot();
         // Even direct callers must avoid recovery work for a proven read-only rejection.
         if (TryFinalizeRejectedIisPreflight())
         {

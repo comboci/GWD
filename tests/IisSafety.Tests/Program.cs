@@ -497,4 +497,5 @@ passed += await InitialIisFeatureEvidenceTests.RunAsync();
 passed += InitialStagingPlanEvidenceTests.Run();
 passed += MinimalPlanningPathsTests.Run();
 passed += CapacitySingleWalkTests.Run();
+passed += MinimalStagingSnapshotTests.Run();
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

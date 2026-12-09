@@ -1,6 +1,6 @@
 {
-  "version": "411.0.0",
+  "version": "412.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V411: integrate owner-approved V409 Website Portal on V410; preserve all performance and safety changes."
+  "commitNote": "V412 GWD-PERF-09: lock current staging tree and reuse exact per-attempt source hashes during incoming transfer."
 }

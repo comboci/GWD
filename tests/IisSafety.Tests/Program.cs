@@ -498,4 +498,5 @@ passed += InitialStagingPlanEvidenceTests.Run();
 passed += MinimalPlanningPathsTests.Run();
 passed += CapacitySingleWalkTests.Run();
 passed += MinimalStagingSnapshotTests.Run();
+passed += SourceMetadataSnapshotTests.Run();
 Console.WriteLine($"{passed} checks passed; no IIS or production files accessed.");

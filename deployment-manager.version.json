@@ -1,6 +1,6 @@
 {
-  "version": "413.0.0",
+  "version": "414.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V413 GWD-PERF-09: retain V412 exact source hash reuse and release staging leases on conclusively rejected pre-mutation activation."
+  "commitNote": "V414 GWD-PERF-10: consolidate duplicate installed npm lock observations in GWD-owned routes; preserve project-owned full dependency proofs."
 }

@@ -16,7 +16,18 @@ internal static class SourceMetadata
         return true;
     }
 
-    internal static string ReadText(string path,int maximum)
+    internal static string ReadText(string path,int maximum) =>
+        DecodeText(ReadBytes(path,maximum));
+
+    // Compute the digest over the very same bounded raw bytes used for JSON
+    // decoding, including any BOM. Never cache a digest across observations.
+    internal static (string Text, string Sha256) ReadTextWithSha256(string path,int maximum)
+    {
+        var bytes=ReadBytes(path,maximum);
+        return (DecodeText(bytes),Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
+    }
+
+    private static byte[] ReadBytes(string path,int maximum)
     {
         path=DeploymentPathSafety.Normalize(path);
         if(!OptionalFile(path))throw new FileNotFoundException("Required source metadata missing.",path);
@@ -26,6 +37,11 @@ internal static class SourceMetadata
         var bytes=new byte[checked((int)stream.Length)];
         stream.ReadExactly(bytes);
         if(stream.ReadByte()!=-1)throw new IOException("Source metadata changed while reading.");
+        return bytes;
+    }
+
+    private static string DecodeText(byte[] bytes)
+    {
         using var data=new MemoryStream(bytes,writable:false);
         using var reader=new StreamReader(data,new System.Text.UTF8Encoding(false,true),detectEncodingFromByteOrderMarks:true);
         return reader.ReadToEnd();

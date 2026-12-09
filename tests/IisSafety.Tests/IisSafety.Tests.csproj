@@ -9,6 +9,7 @@
 <Compile Include="../../src/DeploymentManager/Services/SqlUtilitySecurityPolicy.cs" Link="SqlUtilitySecurityPolicy.cs" />
 <Compile Include="../../src/DeploymentManager/Services/IisHostingPathPolicy.cs" Link="IisHostingPathPolicy.cs" />
 <Compile Include="../../src/DeploymentManager/Services/DeploymentPathSafety.cs" Link="DeploymentPathSafety.cs" />
+<Compile Include="../../src/DeploymentManager/Services/SourceMetadata.cs" Link="SourceMetadata.cs" />
 <Compile Include="../../src/DeploymentManager/Services/IisInventoryReader.cs" Link="IisInventoryReader.cs" />
 <Compile Include="../../src/DeploymentManager/Services/IisDeploymentAttempt.cs" Link="IisDeploymentAttempt.cs" />
 <Compile Include="../../src/DeploymentManager/Services/CommandResult.cs" Link="CommandResult.cs" />

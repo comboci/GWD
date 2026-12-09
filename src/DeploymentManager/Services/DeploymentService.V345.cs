@@ -90,21 +90,25 @@ public sealed partial class DeploymentService
             var installed = InstalledNpmLock(client);
             if (!File.Exists(receipt) || !File.Exists(installed) || new FileInfo(receipt).Length > 8192) return false;
             var evidence = JsonSerializer.Deserialize<NpmDependencyReceipt>(File.ReadAllText(receipt));
-            return evidence is not null && evidence.Key == NpmDependencyKey(profile, client, toolchain) &&
-                evidence.InstalledLockHash == HashSingleFile(installed) && InstalledNpmPackagesPresent(client, installed);
+            if (evidence is null || evidence.Key != NpmDependencyKey(profile, client, toolchain)) return false;
+            // One fresh byte observation for both the receipt hash and package
+            // presence check. Do not mix the digest of one lock with another JSON.
+            var snapshot = SourceMetadata.ReadTextWithSha256(installed, 32 * 1024 * 1024);
+            if (evidence.InstalledLockHash != snapshot.Sha256) return false;
+            using var doc = JsonDocument.Parse(snapshot.Text);
+            return doc.RootElement.TryGetProperty("packages", out var packages) &&
+                InstalledNpmPackagesPresent(client, packages);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         { return false; }
     }
 
-    private static bool InstalledNpmPackagesPresent(string client, string installed)
+    private static bool InstalledNpmPackagesPresent(string client, JsonElement packages)
     {
         // A hidden lock alone may survive manual deletion of a package. Check
         // all materialized package paths; optional platform packages absent from
         // the installed lock are not invented. Unknown linked layouts revalidate.
-        using var doc = JsonDocument.Parse(SourceMetadata.ReadText(installed, 32 * 1024 * 1024));
-        if (!doc.RootElement.TryGetProperty("packages", out var packages) || packages.ValueKind != JsonValueKind.Object)
-            return false;
+        if (packages.ValueKind != JsonValueKind.Object) return false;
         foreach (var package in packages.EnumerateObject())
         {
             if (package.Name.Length == 0) continue;
@@ -183,7 +187,7 @@ public sealed partial class DeploymentService
                     !new[] { "version", "integrity", "resolved", "link" }.All(key => SameField(found, package.Value, key))) return false;
             }
             return present.EnumerateObject().All(p => declared.TryGetProperty(p.Name, out _)) &&
-                InstalledNpmPackagesPresent(client, installed);
+                InstalledNpmPackagesPresent(client, present);
         }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException)
         { return false; }

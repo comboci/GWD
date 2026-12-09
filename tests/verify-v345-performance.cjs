@@ -19,7 +19,7 @@ const checks=[
  ['optional local verified inventory independent of source control',!local.includes('ReadLocalGitEvidenceAsync')&&local.includes('CaptureLocalInputs')&&local.includes('ComputeSmartStateFromInventory')&&v.includes('RequireUnchangedLocalInputs')],
  ['separate local state',d.includes('"LocalBuildState", profile.LocalBuildConfiguration')&&d.includes('if (profile.BuildMode == "Fast Local Test") return null;')],
  ['owned stable workspace',publish.includes('PrepareStableWorkspaceCore(profile, ct, lockedWorkspace)')&&v.includes('.gwd-workspace-owner.json')],
- ['actual locked dependency proof',v.includes('InstalledNpmPackagesPresent(client, installed)')&&v.includes('NpmDependencyKey(profile, client, toolchain)')&&v.includes('if (installedThisInvocation)')],
+ ['actual locked dependency proof',v.includes('InstalledNpmPackagesPresent(client, packages)')&&v.includes('InstalledNpmPackagesPresent(client, present)')&&v.includes('NpmDependencyKey(profile, client, toolchain)')&&v.includes('if (installedThisInvocation)')],
  ['single frontend owner',local.includes('run build --loglevel=error')&&local.includes('-p:SkipClientBuild=true')],
  ['artifact eligibility independent of backup flags',f.includes('profile.RequiresNode && IsOfflineOnly(profile);')&&!f.includes('backup is disabled')&&!f.includes('rollback retention is disabled')],
  ['persistent protection refusal before deployment',d.includes('PERSISTENT_DATA_BACKUP_REQUIRED')&&d.includes('RECOVERY_BACKUP_REQUIRED')&&c.includes('ValidatePreviousPayloadBackupPolicy')],

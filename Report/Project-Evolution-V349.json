@@ -15,19 +15,23 @@
     "release": "417.0.0",
     "baseline": "8f1080fa703fecf5fc5bcb5bdc86a38c6df99f4b",
     "companionBaseline": "c05e967f87d9b66b4fb2500a1cf716671379d5a9",
-    "status": "OPEN",
+    "status": "IMPLEMENTED_PENDING_WINDOWS_VALIDATION",
     "items": [
       {
         "id": "GWD-PERF-13",
         "title": "Independent integrated performance and safety review PERF-01..12 and companion PERF-10B",
-        "status": "OPEN",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
         "source": "MinimalStagingSnapshot.cs; DeploymentService.Minimal.cs; DeploymentService.MinimalRollback.cs; DeploymentService.TemporaryPublishCleanup.cs; DeploymentService.cs; tests/IisSafety.Tests; integrated review",
         "notes": "Review current ownership/attempt-local evidence, SDK publish, source/host SHA, initial/ordinary/recovery boundaries, data isolation, STOP/START and cleanup. PERF-09 directory handle sharing is not a complete proof that new child entries cannot appear. Add explicit metadata-only exact staging inventory checks across pre-STOP, post-STOP/pre-journal and independent verification boundaries; retain all byte hashes and locks. Final attempt lease Dispose currently only closes minimal undo, not source snapshot; temporary staging cleanup occurs before attempt Dispose in GUI/CLI. Release operation-owned snapshot before cleanup and again on final owner lease disposal, without changing rollback journals or deleting new paths. Preserve all previous protection and product settings. No Windows proof claimed; test portable inventory drift and native handle fallback on isolated fixtures.",
         "acceptance": "Exact source scope, prior gates and workflows unchanged; isolated fixtures for new/deleted/renamed/case-aliased/reparse/type-changed entries and repeated verification, Windows handle-sharing, cancellation/preflight/cleanup/rollback fault injection, source SHA reuse without acceptance of changed staging, independent destination hashes and native GWD+Office repeat deployment. No operational DB access.",
-        "verification": "OPEN; STATIC_REVIEW; WINDOWS_ACCEPTANCE_PENDING"
+        "verification": "SOURCE_COMMIT_AND_EXACT_DIFF_VERIFIED; PRE_STOP_PRE_JOURNAL_AND_FINAL_TRANSFER_NAMESPACE_CHECK_LOCKED_AND_FALLBACK; INDEPENDENT_DESTINATION_BYTE_PROOFS_RETAINED; OWNER_SCOPED_CLEANUP_AND_ATTEMPT_DISPOSE_RELEASE; CSHARP_FIXTURES_AUTHORED_NOT_RUN; NO_DOTNET_SDK; NATIVE_WINDOWS_IIS_ACCEPTANCE_PENDING; NO_DATABASE_ACCESS; PRIOR_PERF_GATES_REMAIN_OPEN",
+        "sourceCommit": "d40c02a4f9fb47fb7a4f42537a2096b4918a39ca"
       }
     ],
-    "report": "Report/V417-GWD-PERF-13-FA.md"
+    "report": "Report/V417-GWD-PERF-13-FA.md",
+    "sourceCommit": "d40c02a4f9fb47fb7a4f42537a2096b4918a39ca",
+    "trackingCommit": "a02cb2047259814ad19849eb398c6df81549126c",
+    "companionSourceCommit": "a2af2821c7822e7ea9b6797dca531fc39f03a0a8"
   },
   "v416Review": {
     "release": "416.0.0",

@@ -134,7 +134,8 @@ public sealed class IisSafety
     // All evidence is freshly read for this one boundary. No observation is
     // stored on the service or accepted as authority at a later boundary.
     internal async Task<ExclusiveObservation> ObserveExclusiveAsync(string site, string pool, CancellationToken ct,
-        long? expectedSiteId, string? requiredState)
+        long? expectedSiteId, string? requiredState,
+        Func<string, CancellationToken, Task>? inspectSiteInventory = null)
     {
         Name(site); Name(pool);
         if (expectedSiteId is <= 0) throw new ArgumentOutOfRangeException(nameof(expectedSiteId));
@@ -154,6 +155,11 @@ public sealed class IisSafety
             throw new IOException($"IIS_PREFLIGHT_FAILED: site={selected.State}; apppool=NotChecked. Resolve IIS site state before deployment.");
         if (requiredState is not null && selected.State != requiredState)
             throw new IOException($"IIS_REQUIRED_STATE_MISMATCH: site={selected.State}; required={requiredState}; apppool=NotChecked.");
+        // A same-boundary consumer may inspect this complete fresh XML (e.g.
+        // all-site port conflicts). Never export it as cached live authority.
+        if (inspectSiteInventory is not null)
+            await inspectSiteInventory(inventory.Output, ct);
+        ct.ThrowIfCancellationRequested();
         await RequireExclusivePoolAsync(site, pool, ct);
         var poolState = await StateAsync("apppool", pool, ct);
         if (poolState is not ("Started" or "Stopped"))

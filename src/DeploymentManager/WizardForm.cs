@@ -2677,15 +2677,16 @@ public sealed partial class WizardForm : GwdForm
                 SetDeploymentWork(reuseIisTarget ? "Verifying existing IIS target" : "Configuring IIS");
                 AppendLog(reuseIisTarget ? "Retaining the existing IIS site, pool and physical path..." : "Configuring IIS site and application pool...");
                 _deployment.IisStage("CONFIGURE", "RUNNING");
-                var currentPath = await _deployment.GetSitePhysicalPathAsync(_profile, ct);
-                if (reuseIisTarget && (string.IsNullOrWhiteSpace(currentPath) ||
-                    !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(currentPath)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(publish)), StringComparison.OrdinalIgnoreCase)))
-                    throw new IOException("Saved IIS path changed. No path rewrite is permitted for repeat deployment. Review Project IIS Target Settings.");
+                // The engine owns the fresh saved-path guard. Only a possible
+                // explicitly approved path change needs an extra GUI observation.
+                var currentPath = reuseIisTarget ? null : await _deployment.GetSitePhysicalPathAsync(_profile, ct);
                 if (!reuseIisTarget && currentPath is not null && !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(currentPath)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(publish)), StringComparison.OrdinalIgnoreCase) &&
                     MessageBox.Show(this, $"Change the physical path of {_profile.SiteName}?\r\n{currentPath} → {publish}", "Confirm IIS path change", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                     throw new OperationCanceledException("IIS physical path change declined.");
                 // No path change authorization for a repeat Single Folder deployment.
-                await Task.Run(() => _deployment.ConfigureIisAsync(_profile, publish, ct, reuseIisTarget ? null : currentPath, reuseIisTarget ? null : publish));
+                await Task.Run(() => _deployment.ConfigureIisAsync(_profile, publish, ct,
+                    reuseIisTarget ? null : currentPath, reuseIisTarget ? null : publish,
+                    requireUnchangedPath: reuseIisTarget));
                 _deployment.IisStage("CONFIGURE", "PASS");
                 SetDeploymentWork("Database preparation");
                 await Task.Run(() => _deployment.PrepareDatabaseForActivationAsync(_profile, publish, ct, requireExistingSqlDatabase: IndependentSqlWorkflow));

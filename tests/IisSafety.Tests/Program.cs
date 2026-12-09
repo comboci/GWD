@@ -491,6 +491,54 @@ foreach (var kind in new[] { "site", "apppool" })
     }
     catch (OperationCanceledException) { Check(calls.Count == before, "PERF-02 cancelled observation runs no command"); }
 }
+{
+    // Same-boundary site XML consumer shares the read, not a cached snapshot.
+    const string firstXml = "<appcmd><SITE SITE.NAME=\"site\" SITE.ID=\"42\" state=\"Stopped\" bindings=\"http/*:8080:\" /></appcmd>";
+    string currentXml = firstXml;
+    var calls = new List<string>();
+    var inspected = new List<string>();
+    var combined = Fake(command => command switch
+    {
+        "list site /xml" => State(currentXml),
+        "list app /apppool.name:\"pool\" /text:app.name" => State("site/"),
+        "list apppool /name:\"pool\" /text:state" => State("Stopped"),
+        _ => throw new InvalidOperationException(command)
+    }, calls);
+    Task Inspect(string xml, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        inspected.Add(xml);
+        if (xml.Contains("other", StringComparison.Ordinal)) throw new IOException("Synthetic port conflict");
+        return Task.CompletedTask;
+    }
+    var first = await combined.ObserveExclusiveAsync("site", "pool", default, 42, "Stopped", Inspect);
+    Check(first.SiteId == 42 && inspected.SequenceEqual(new[] { firstXml }) && calls.Count == 3,
+        "PERF-11 fresh shared inventory with independent root and pool checks");
+    currentXml = firstXml.Replace("8080", "8081");
+    await combined.ObserveExclusiveAsync("site", "pool", default, 42, "Stopped", Inspect);
+    Check(calls.Count == 6 && inspected.Count == 2 && inspected[1] == currentXml,
+        "PERF-11 changed bindings are freshly observed on every boundary");
+    currentXml = firstXml.Replace("</appcmd>", "<SITE SITE.NAME=\"other\" SITE.ID=\"43\" state=\"Started\" bindings=\"http/*:8080:\" /></appcmd>");
+    var before = calls.Count;
+    await Fails(() => combined.ObserveExclusiveAsync("site", "pool", default, 42, "Stopped", Inspect),
+        "PERF-11 full inventory consumer can block other-site conflict", "Synthetic port conflict");
+    Check(calls.Count == before + 1 && inspected[^1] == currentXml, "PERF-11 conflict never authorizes downstream queries");
+    currentXml = "[... earlier process output omitted\n" + firstXml;
+    before = inspected.Count;
+    await Fails(() => combined.ObserveExclusiveAsync("site", "pool", default, 42, "Stopped", Inspect),
+        "PERF-11 truncated inventory fails before consumer", "IIS_INVENTORY_INCOMPLETE");
+    Check(inspected.Count == before, "PERF-11 rejected XML is not consumed");
+    currentXml = firstXml;
+    using var cancellation = new CancellationTokenSource();
+    before = calls.Count;
+    try
+    {
+        await combined.ObserveExclusiveAsync("site", "pool", cancellation.Token, 42, "Stopped",
+            (_, _) => { cancellation.Cancel(); return Task.CompletedTask; });
+        throw new Exception("Expected cancellation.");
+    }
+    catch (OperationCanceledException) { Check(calls.Count == before + 1, "PERF-11 cancellation at consumer stops pool queries"); }
+}
 passed += await UrlReservationInventoryTests.RunAsync();
 passed += InitialIisCommandEvidenceTests.Run();
 passed += await InitialIisFeatureEvidenceTests.RunAsync();

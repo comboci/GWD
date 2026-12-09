@@ -80,12 +80,47 @@ public sealed class IisPortSafety(CommandRunner runner)
     {
         ct.ThrowIfCancellationRequested();
         if(profile.TargetMode!="Local Server")return new(true,false,true,"Remote port ownership is not verified by local inventory.");
+        var hasReservation = await ReadReservationForPortAsync(profile, ct, allowCachedReservations);
+        return await InspectObservedBindingsAsync(profile, bindings, hasReservation, ct);
+    }
+
+    // Only ordinary existing-target preflight uses this operation-local
+    // observation. Obtain advisory reservations first so a slow netsh read
+    // cannot age the fresh site inventory. No state is retained across calls.
+    internal async Task<IisSafety.ExclusiveObservation> ObserveExistingTargetAsync(
+        IisSafety iis, DeploymentProfile profile, CancellationToken ct, bool allowCachedReservations = false)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (profile.TargetMode != "Local Server")
+            throw new IOException("Remote port ownership is not verified by local inventory.");
+        var hasReservation = await ReadReservationForPortAsync(profile, ct, allowCachedReservations);
+        var observed = await iis.ObserveExclusiveAsync(profile.SiteName, profile.AppPoolName, ct,
+            expectedSiteId: null, requiredState: null, inspectSiteInventory: async (xml, token) =>
+            {
+                var decision = await InspectObservedBindingsAsync(profile,
+                    IisInventoryParser.ParseSiteBindings(xml), hasReservation, token);
+                if (decision.BlocksDeployment) throw new IOException(decision.Detail);
+            });
+        runner.Report("[IIS][PERF] Existing-target preflight: shared fresh site inventory for port and identity; site_xml_reads_avoided=1");
+        return observed;
+    }
+
+    private async Task<bool> ReadReservationForPortAsync(DeploymentProfile profile, CancellationToken ct,
+        bool allowCachedReservations)
+    {
+        ct.ThrowIfCancellationRequested();
         var reservation=await Reservations.GetValue(runner,_=>new UrlReservationInventory())
             .ReadAsync(runner.RunUrlAclInventoryAsync,allowCachedReservations,ct);
         runner.Report(reservation.Reused
             ? "[IIS][URLACL] Recent complete reservation inventory reused for preliminary check."
             : "[IIS][URLACL] Fresh complete reservation inventory checked.");
-        var hasReservation=Regex.IsMatch(reservation.Output,$@"https?://[^\s/]+:{profile.HttpPort}/",RegexOptions.IgnoreCase);
+        return Regex.IsMatch(reservation.Output,$@"https?://[^\s/]+:{profile.HttpPort}/",RegexOptions.IgnoreCase);
+    }
+
+    private async Task<Result> InspectObservedBindingsAsync(DeploymentProfile profile, Binding[] bindings,
+        bool hasReservation, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         var ip=IisEndpoint.BindingIp(profile);
         var listening=IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x=>x.Port==profile.HttpPort &&
             (ip=="*" || x.Address.Equals(IPAddress.Any) || x.Address.Equals(IPAddress.IPv6Any) || x.Address.Equals(IPAddress.Parse(ip.Trim('[',']')))));

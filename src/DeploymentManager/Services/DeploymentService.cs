@@ -260,8 +260,16 @@ public sealed partial class DeploymentService
             ReportIis("[PREFLIGHT] Confirmed free first-install target; IIS objects will be created only after verified staging.");
             return;
         }
-        var port=await new IisPortSafety(_runner).InspectAsync(profile,ct,allowCachedReservations);
-        if(port.BlocksDeployment)throw new IOException(port.Detail);
+        // Only ordinary, leased, existing Single Folder preflight may group
+        // the site/port observations. Initial, recovery and backup-sensitive
+        // paths keep their original independent evidence and ordering.
+        var combinePortInspection = PreserveExistingIisConfiguration(profile) &&
+            _iisAttempt is { IsDisposed: false, Resolved: false, MutationStarted: false, RequiresFullRedeploy: false } &&
+            _initialProvisionPending is null && !_emptyInitialRecovery &&
+            _failedInitialStartupRecovery is null && !_initialStartupHealthRequired &&
+            !_automaticRecoveryBackupForAttempt;
+        var port = combinePortInspection ? null : await new IisPortSafety(_runner).InspectAsync(profile, ct, allowCachedReservations);
+        if (port?.BlocksDeployment == true) throw new IOException(port.Detail);
         // Recovery is independent of application backup. Validate its selected
         // destination only when an existing application will be backed up.
         if (_automaticRecoveryBackupForAttempt)
@@ -273,22 +281,23 @@ public sealed partial class DeploymentService
         }
         if (_emptyInitialRecovery)
         {
-            if (port.Potential) throw new IOException("Empty initial recovery requires unambiguous port ownership: " + port.Detail);
+            if (port is null || port.Potential) throw new IOException("Empty initial recovery requires unambiguous port ownership: " + (port?.Detail ?? "No independent port observation."));
             await VerifyEmptyInitialRecoveryAsync(profile, present, ct);
         }
         if (_failedInitialStartupRecovery is not null)
         {
-            if (port.Potential) throw new IOException("Initial startup retry requires unambiguous port ownership: " + port.Detail);
+            if (port is null || port.Potential) throw new IOException("Initial startup retry requires unambiguous port ownership: " + (port?.Detail ?? "No independent port observation."));
             await VerifyFailedInitialStartupRecoveryAsync(profile, present, ct);
         }
         else if (_initialStartupHealthRequired)
         {
-            if (port.Potential) throw new IOException("Initial transfer retry requires unambiguous port ownership: " + port.Detail);
+            if (port is null || port.Potential) throw new IOException("Initial transfer retry requires unambiguous port ownership: " + (port?.Detail ?? "No independent port observation."));
             await VerifyResumedInitialTargetAsync(profile, present, ct);
         }
         if((profile.IisSiteSelection == "New" || _authorizedInitialTarget is not null) && !_initialProvisionVerified)
             throw new IOException("A previously absent IIS target appeared after confirmation; no existing resource will be adopted.");
-        var state = await ValidateExistingIisTargetReadOnlyAsync(profile, present, ct);
+        var state = await ValidateExistingIisTargetReadOnlyAsync(profile, present, ct,
+            combinePortInspection, allowCachedReservations);
         ReportIis($"[PREFLIGHT] IIS observation; initial_site={state.Site}; initial_pool={state.Pool}; stopped_policy=allow_verified_stop_then_start");
         if (_iisAttempt is { IsDisposed: false })
         {
@@ -303,10 +312,13 @@ public sealed partial class DeploymentService
     // Shared read-only identity proof for navigation and the leased deployment preflight.
     // It never adopts or mutates another target, and cannot authorize first installation.
     internal async Task<(string Site, string Pool)> ValidateExistingIisTargetReadOnlyAsync(
-        DeploymentProfile profile, string actualPath, CancellationToken ct)
+        DeploymentProfile profile, string actualPath, CancellationToken ct,
+        bool combinePortInspection = false, bool allowCachedReservations = false)
     {
         var iis = Iis();
-        var observed = await iis.ObserveExclusiveAsync(profile.SiteName, profile.AppPoolName, ct);
+        var observed = combinePortInspection
+            ? await new IisPortSafety(_runner).ObserveExistingTargetAsync(iis, profile, ct, allowCachedReservations)
+            : await iis.ObserveExclusiveAsync(profile.SiteName, profile.AppPoolName, ct);
         if (string.IsNullOrWhiteSpace(actualPath)) throw new IOException("IIS physical path is unknown; deployment blocked.");
         if (string.Equals(profile.DeploymentLayout, "Single Folder", StringComparison.OrdinalIgnoreCase) &&
             !PathsEqual(Environment.ExpandEnvironmentVariables(actualPath), profile.HostingRoot))
@@ -866,19 +878,14 @@ public sealed partial class DeploymentService
         }
         catch (FileNotFoundException) { }
 
-        var iis = Iis();
-        var states = await iis.ValidateAsync(profile.SiteName, profile.AppPoolName, ct);
-        if (states.Site != "Started" || states.Pool != "Started")
-            throw new IOException("FAST_BASELINE_UNVERIFIED: active site and application pool must both be running.");
         var physicalPath = await GetSitePhysicalPathAsync(profile, ct);
         if (string.IsNullOrWhiteSpace(physicalPath)
             || !string.Equals(DeploymentPathSafety.Normalize(physicalPath), hostedRoot, StringComparison.OrdinalIgnoreCase))
             throw new IOException("FAST_BASELINE_UNVERIFIED: IIS root physical path does not equal the locked hosting root.");
-        var poolResult = await iis.CheckedAsync(
-            $"list app /app.name:\"{profile.SiteName}/\" /text:applicationPool", ct);
-        if (!string.Equals(poolResult.Output.Trim().Trim('"'), profile.AppPoolName, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("FAST_BASELINE_UNVERIFIED: active root application uses another app pool.");
-        await iis.RequireExclusivePoolAsync(profile.SiteName, profile.AppPoolName, ct);
+        // The current exclusive root observation proves both assignment and
+        // exclusivity, with fresh stable states after the path read.
+        await Iis().ObserveExclusiveAsync(profile.SiteName, profile.AppPoolName, ct,
+            expectedSiteId: null, requiredState: "Started");
         ct.ThrowIfCancellationRequested();
 
         var hostedStatePath = Path.Combine(hostedRoot, ".smart-deploy-state.json");
@@ -3569,7 +3576,8 @@ public sealed partial class DeploymentService
         return string.IsNullOrWhiteSpace(name) || name is "." or ".." ? "release" : name;
     }
 
-    public async Task ConfigureIisAsync(DeploymentProfile profile, string publishFolder, CancellationToken ct = default, string? approvedPreviousPath = null, string? approvedNextPath = null)
+    public async Task ConfigureIisAsync(DeploymentProfile profile, string publishFolder, CancellationToken ct = default,
+        string? approvedPreviousPath = null, string? approvedNextPath = null, bool requireUnchangedPath = false)
     {
         if(File.Exists(Path.Combine(publishFolder,TechnologyPackageOnlyMarker)))
             throw new IOException("Package-only output cannot be configured on IIS.");
@@ -3579,12 +3587,24 @@ public sealed partial class DeploymentService
             throw new IOException("CONFIGURE target is outside the owned hosting root.");
         var iis = Iis();
         await ObserveOwnedIisTargetAsync(profile, ct, "Stopped");
+        void RequireSavedPath(string? actual)
+        {
+            if (requireUnchangedPath && (string.IsNullOrWhiteSpace(actual) ||
+                !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(actual)),
+                    Path.TrimEndingDirectorySeparator(Path.GetFullPath(publishFolder)), StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("Saved IIS path changed. No path rewrite is permitted for repeat deployment. Review Project IIS Target Settings.");
+        }
+        // Preserve the early saved-path guard in the exceptional initial ACL
+        // route; ordinary repeat deployment has no initial ACL mutation.
+        if (requireUnchangedPath && _initialProvisionPending is not null)
+            RequireSavedPath(await GetSitePhysicalPathAsync(profile, ct));
         await GrantInitialTargetReadAccessAsync(profile,publishFolder,ct);
         if(_classicActivation is not null||File.Exists(Path.Combine(publishFolder,ClassicReleaseManifest)))
         {
             RequireCurrentClassicRelease(profile,publishFolder,staging:false,ct);
             await RequireClassicPoolAsync(profile,ct);
             var active=await GetSitePhysicalPathAsync(profile,ct);
+            RequireSavedPath(active);
             if(string.IsNullOrWhiteSpace(active)||!PathsEqual(active,publishFolder))
                 throw new IOException("Classic IIS path changed; no binding or pool reconfiguration permitted.");
             if (!string.IsNullOrWhiteSpace(profile.PersistentDataRoot)) await GrantPersistentDataAccessAsync(profile, ct);
@@ -3597,6 +3617,7 @@ public sealed partial class DeploymentService
             RequireCurrentBrowserRelease(profile,publishFolder,staging:false,ct);
             await RequireBrowserPoolAsync(profile,ct);
             var active=await GetSitePhysicalPathAsync(profile,ct);
+            RequireSavedPath(active);
             if(string.IsNullOrWhiteSpace(active)||!PathsEqual(active,publishFolder))
                 throw new IOException("Browser IIS path changed; no pool or binding will be reconfigured.");
             _configuredPublishFolder=folder;
@@ -3606,11 +3627,14 @@ public sealed partial class DeploymentService
         // Do not rewrite an unchanged physical path. Versioned layouts may
         // legitimately select a different verified release path.
         var existingPath = await GetSitePhysicalPathAsync(profile, ct);
+        RequireSavedPath(existingPath);
+        if (requireUnchangedPath)
+            _runner.Report("[IIS][PERF] CONFIGURE engine verified saved path; no separate GUI path observation required.");
         if (string.IsNullOrWhiteSpace(existingPath))
             throw new IOException("IIS physical path is unavailable; configuration was not changed.");
         if (!PathsEqual(existingPath, folder))
         {
-            if (PreserveExistingIisConfiguration(profile))
+            if (requireUnchangedPath || PreserveExistingIisConfiguration(profile))
                 throw new IOException("Repeat deployment cannot rewrite an existing IIS path; review Project IIS Target Settings.");
             if (approvedPreviousPath is null || approvedNextPath is null || !PathsEqual(existingPath, approvedPreviousPath) || !PathsEqual(folder, approvedNextPath))
                 throw new IOException("Changing the IIS physical path requires confirmation of both paths.");

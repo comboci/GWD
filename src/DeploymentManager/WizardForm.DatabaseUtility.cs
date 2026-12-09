@@ -84,7 +84,7 @@ public sealed partial class WizardForm
 
     private Task<SqlDatabaseAdvisoryResult?> RequestSqlAdvisoryAsync(bool force = false)
     {
-        if (!DatabaseContract.NeedsSql(_profile)) return Task.FromResult<SqlDatabaseAdvisoryResult?>(null);
+        if (_projectResetting || _ownedResourcesReleased || !DatabaseContract.NeedsSql(_profile)) return Task.FromResult<SqlDatabaseAdvisoryResult?>(null);
         var key = CurrentSqlAdvisoryKey();
         var age = Environment.TickCount64 - _sqlAdvisoryCheckedAt;
         var reuseLast = _sqlAdvisoryResult?.State == SqlDatabaseAdvisoryState.Reachable
@@ -95,7 +95,8 @@ public sealed partial class WizardForm
             (_sqlAdvisoryRequest is not null || (!force && reuseLast)))
             return _sqlAdvisoryTask;
         InvalidateSqlAdvisory();
-        var request = new CancellationTokenSource();
+        var session = _projectSession;
+        var request = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
         _sqlAdvisoryKey = key;
         _sqlAdvisoryRequest = request;
         var snapshot = _profile.SnapshotForHealth();
@@ -112,7 +113,7 @@ public sealed partial class WizardForm
                     ? await Task.Run(() => CheckFullDeploySqlAsync(snapshot, request.Token), request.Token)
                     : (Result: await Task.Run(() => SqlDatabaseAdvisoryProbe.CheckAsync(snapshot, request.Token), request.Token), Exact: (string?)null);
                 var result = checkedFull.Result;
-                if (request.IsCancellationRequested || IsDisposed || Disposing ||
+                if (!IsCurrentProjectSession(session) || request.IsCancellationRequested || IsDisposed || Disposing ||
                     !ReferenceEquals(_sqlAdvisoryRequest, request) || key != CurrentSqlAdvisoryKey()) return null;
                 _sqlAdvisoryResult = result;
                 _sqlAdvisoryExact = checkedFull.Exact;
@@ -141,6 +142,8 @@ public sealed partial class WizardForm
     // read-only contract. The snapshot owns temporary credentials and SQL evidence.
     private async Task<(SqlDatabaseAdvisoryResult Result, string? Exact)> CheckFullDeploySqlAsync(DeploymentProfile snapshot, CancellationToken ct)
     {
+        var sessionSql = _sql;
+        ct.ThrowIfCancellationRequested();
         SqlConnectionStringBuilder declared;
         try
         {
@@ -159,7 +162,7 @@ public sealed partial class WizardForm
             snapshot.SqlPassword = declared.IntegratedSecurity ? "" : declared.Password;
             snapshot.SqlCredentialConfigured = !declared.IntegratedSecurity && !string.IsNullOrEmpty(declared.Password);
             snapshot.SqlFullDeployConnectionString = declared.ConnectionString;
-            var placement = await _sql.InspectDatabasePlacementAsync(snapshot, ct);
+            var placement = await sessionSql.InspectDatabasePlacementAsync(snapshot, ct);
             if (!placement.Exists)
                 return (new(SqlDatabaseAdvisoryState.Absent, "Selected database is missing. Open project database settings or SQL Server Utility to create it explicitly."), null);
             ct.ThrowIfCancellationRequested();

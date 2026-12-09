@@ -15,6 +15,7 @@ public sealed partial class WizardForm
 {
     private void BuildProjectSourcePage()
     {
+        var session = _projectSession;
         _pageTitle.Text = "Select project source";
         _pageDescription.Text = "Choose the incoming source and build mode. Project detection runs automatically. Persistent repository, workspace and offline actions are in the Dependencies menu." ;
         var view = new UI.Pages.DeploymentSourceView(_profile.SourceFolder, _sourceLocked, _profile.ApplicationName,
@@ -211,7 +212,7 @@ public sealed partial class WizardForm
                     return (Child: (FileSystemWatcher?)null, Parent: (FileSystemWatcher?)null);
                 }
             });
-            if (ct.IsCancellationRequested || ticket != Volatile.Read(ref watcherGeneration) ||
+            if (!IsCurrentProjectSession(session) || ct.IsCancellationRequested || ticket != Volatile.Read(ref watcherGeneration) ||
                 IsDisposed || Disposing || view.IsDisposed || view.Disposing || watcher is not null)
             {
                 _ = Task.Run(() => DisposeWatcherPair(pair.Child, pair.Parent));
@@ -229,7 +230,7 @@ public sealed partial class WizardForm
         Activated += OnPreviewActivated;
         watchTimer.Tick += (_, _) =>
         {
-            if (view.IsDisposed || view.Disposing || IsDisposed || Disposing || _pageIndex != 0) return;
+            if (!IsCurrentProjectSession(session) || view.IsDisposed || view.Disposing || IsDisposed || Disposing || _pageIndex != 0) return;
             var now = Environment.TickCount64;
             if (Interlocked.Exchange(ref watcherFault, 0) != 0)
             {
@@ -325,12 +326,12 @@ public sealed partial class WizardForm
                 view.SetTechnology(null);
                 return;
             }
-            var request = new CancellationTokenSource();
+            var request = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
             sourcePreflightCts = request;
             var generation = sourcePreflightGeneration;
             _ = RunSourceTestsAsync();
 
-            bool Current() => !request.IsCancellationRequested && generation == sourcePreflightGeneration &&
+            bool Current() => IsCurrentProjectSession(session) && !request.IsCancellationRequested && generation == sourcePreflightGeneration &&
                 scannedStamp == Interlocked.Read(ref changeStamp) &&
                 !IsDisposed && !Disposing && !view.IsDisposed && !view.Disposing && _pageIndex == 0 &&
                 string.Equals(mode, _profile.BuildMode, StringComparison.Ordinal) &&
@@ -648,7 +649,7 @@ public sealed partial class WizardForm
             void RunInitialSourceTests(object? sender, EventArgs args)
             {
                 Shown -= RunInitialSourceTests;
-                if (!view.IsDisposed && _pageIndex == 0) RunSourcePreflight();
+                if (IsCurrentProjectSession(session) && !view.IsDisposed && _pageIndex == 0) RunSourcePreflight();
             }
             Shown += RunInitialSourceTests;
             view.Disposed += (_, _) => Shown -= RunInitialSourceTests;

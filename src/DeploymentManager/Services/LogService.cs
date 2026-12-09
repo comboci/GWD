@@ -73,6 +73,27 @@ public sealed class LogService
         LineWritten?.Invoke(line);
     }
 
+    // A retired producer can finish after a project switch. Preserve its
+    // evidence on disk, without invoking the active session's UI callbacks.
+    internal void WriteRetiredSession(string path, Guid sessionId, string message)
+    {
+        var clean = SecretRedactor.Redact(message).Trim();
+        lock (_sync)
+        {
+            var line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [RETIRED SESSION {sessionId:N}] {clean}";
+            if (string.Equals(path, LogFile, StringComparison.OrdinalIgnoreCase))
+            {
+                _sessionWriter ??= OpenWriter(LogFile);
+                _sessionWriter.WriteLine(line);
+            }
+            else
+            {
+                using var writer = OpenWriter(path);
+                writer.WriteLine(line);
+            }
+        }
+    }
+
     private static StreamWriter OpenWriter(string path)
     {
         // Readers (LogForm, diagnostics and the operator) remain supported.

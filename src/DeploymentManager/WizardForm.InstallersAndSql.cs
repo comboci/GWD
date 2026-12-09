@@ -148,7 +148,10 @@ public sealed partial class WizardForm
             }));
         }
         else if (_backgroundVerifyTask is null && CanNavigateInteractively() && !_autoDeployRunning)
-            BeginInvoke(new Action(() => StartBackgroundVerificationIfReady()));
+            {
+                var session = _projectSession;
+                BeginInvoke(new Action(() => { if (IsCurrentProjectSession(session)) StartBackgroundVerificationIfReady(); }));
+            }
     }
 
     private GroupBox InstallerCard(InstallerDescriptor package, Func<string> getPath, Action<string> setPath, PrerequisiteState state, bool required, Func<string, Task>? installAction, bool disableInstallerActionsWhenInstalled = false)
@@ -285,6 +288,8 @@ public sealed partial class WizardForm
 
     private void BuildSqlPage()
     {
+        var session = _projectSession;
+        var sessionSql = _sql;
         if (_profile.DatabaseMode is DatabaseContract.Unknown or DatabaseContract.None or DatabaseContract.External)
         {
             BuildUnresolvedDatabasePage();
@@ -756,23 +761,29 @@ public sealed partial class WizardForm
         {
             // Remote SQL uses the explicitly selected endpoint, never local discovery.
             if (_sqlAdminConnectionVerified)
-                BeginInvoke(async () => { if (!body.IsDisposed && _pageIndex == 5 && CanNavigateInteractively()) await BusyAsync(test, inspectPlacement); });
+                BeginInvoke(async () => { if (IsCurrentProjectSession(session) && !body.IsDisposed && _pageIndex == 5 && CanNavigateInteractively()) await BusyAsync(test, inspectPlacement); });
             return;
         }
         BeginInvoke(async () =>
         {
-            if (body.IsDisposed || _pageIndex != 5 || !CanNavigateInteractively()) return;
+            bool Current() => IsCurrentProjectSession(session) && !body.IsDisposed && !body.Disposing &&
+                _pageIndex == 5 && CanNavigateInteractively();
+            if (!Current()) return;
             try
             {
-                await JoinBackgroundVerificationAsync(CancellationToken.None);
-                if (body.IsDisposed || _pageIndex != 5 || !CanNavigateInteractively()) return;
+                await JoinBackgroundVerificationAsync(session.Token);
+                if (!Current()) return;
                 if (FullDeploySqlStage)
-                    _sqlInstances = await _sql.DetectInstancesAsync();
-                else await ScanEnvironmentAsync(); // join the current inventory; no duplicate host scan
+                {
+                    var instances = await sessionSql.DetectInstancesAsync(session.Token);
+                    if (!Current()) return;
+                    _sqlInstances = instances;
+                }
+                else await ScanEnvironmentAsync(session.Token); // join current inventory
             }
             catch (OperationCanceledException) { return; }
-            catch (Exception ex) { AppendLog("[SQL] Inventory unavailable: " + SecretRedactor.Redact(ex.Message)); return; }
-            if (body.IsDisposed || _pageIndex != 5 || !CanNavigateInteractively()) return;
+            catch (Exception ex) { AppendProjectSessionLog(session, "[SQL] Inventory unavailable: " + SecretRedactor.Redact(ex.Message)); return; }
+            if (!Current()) return;
             // The early page may be built before the source preflight inventory finishes.
             var selectedServer = _profile.SqlInstance;
             if (_sqlInstances.Count > 0)
@@ -841,6 +852,9 @@ public sealed partial class WizardForm
 
     private void BuildDatabasePage()
     {
+        var session = _projectSession;
+        var sessionSql = _sql;
+        var owner = _profile;
         _pageTitle.Text = "Database";
         _pageDescription.Text = "Verify the application database selected on the first page. This step verifies SQL Server administrative access; if the database does not yet exist, Deploy will create it automatically and wait until it is ONLINE.";
         
@@ -875,24 +889,30 @@ public sealed partial class WizardForm
 
         BeginInvoke(async () =>
         {
-            if (_pageIndex != 6 || string.IsNullOrWhiteSpace(_profile.SqlInstance) || string.IsNullOrWhiteSpace(_profile.DatabaseName)) return;
-            try
+            bool Current() => IsCurrentProjectSession(session) && ReferenceEquals(owner, _profile) &&
+                !state.IsDisposed && _pageIndex == 6;
+            if (!Current() || !CanNavigateInteractively() || string.IsNullOrWhiteSpace(owner.SqlInstance) ||
+                string.IsNullOrWhiteSpace(owner.DatabaseName)) return;
+            await BusyAsync(test, async () =>
             {
-                state.Text = "Testing automatically...";
-                state.ForeColor = Color.DarkOrange;
-                await _sql.TestConnectionWithSafeFallbackAsync(_profile);
-                
-                state.Text = "SQL Server verified — database will be created automatically if missing";
-                state.ForeColor = Color.ForestGreen;
-            }
-            catch (Exception ex)
-            {
-                
-                state.Text = "Automatic test failed — use Re-test SQL connection";
-                state.ForeColor = Color.Firebrick;
-                AppendLog("[DATABASE] Automatic SQL connection test failed: " + GenericWeb.DeploymentManager.Services.SecretRedactor.Redact(ex.Message));
-            }
-            UpdateNavigationState();
+                try
+                {
+                    state.Text = "Testing automatically...";
+                    state.ForeColor = Color.DarkOrange;
+                    await sessionSql.TestConnectionWithSafeFallbackAsync(owner, session.Token);
+                    if (!Current()) return;
+                    state.Text = "SQL Server verified — database will be created automatically if missing";
+                    state.ForeColor = Color.ForestGreen;
+                }
+                catch (Exception ex)
+                {
+                    if (!Current()) return;
+                    state.Text = "Automatic test failed — use Re-test SQL connection";
+                    state.ForeColor = Color.Firebrick;
+                    AppendProjectSessionLog(session, "[DATABASE] Automatic SQL connection test failed: " + SecretRedactor.Redact(ex.Message));
+                }
+                if (Current()) UpdateNavigationState();
+            });
         });
     }
 

@@ -27,6 +27,8 @@ public sealed partial class WizardForm
 
     private void BuildDeclaredSqlitePage(DeploymentProfile owner, FlowLayoutPanel body, string relative, string? health)
     {
+        var session = _projectSession;
+        var sessionDeployment = _deployment;
         AddDatabaseTypeSelector(body);
         _pageDescription.Text = owner.BuildMode == "Full IIS Deploy"
             ? "Use a database from a previous installation or confirm a first installation on this server."
@@ -50,7 +52,7 @@ public sealed partial class WizardForm
         if (_confirmedSqliteInstall != SqliteInstallSelection.From(owner)) owner.DatabaseCreationPolicy = "";
         var generation = 0;
         var applyingRoot = false;
-        bool Current(int request, SqliteInstallSelection target) => request == generation && !body.IsDisposed &&
+        bool Current(int request, SqliteInstallSelection target) => IsCurrentProjectSession(session) && request == generation && !body.IsDisposed &&
             !body.Disposing && ReferenceEquals(_profile, owner) && target == SqliteInstallSelection.From(owner);
         void Revoke()
         {
@@ -91,7 +93,7 @@ public sealed partial class WizardForm
                     return;
                 }
                 if (RequiresExistingIisTarget || snapshot.UseDefaultIisWebsite ||
-                    await _deployment.GetSitePhysicalPathAsync(snapshot) is not null)
+                    await sessionDeployment.GetSitePhysicalPathAsync(snapshot, session.Token) is not null)
                 {
                     if (!Current(request, target)) return;
                     Revoke();

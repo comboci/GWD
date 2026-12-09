@@ -18,6 +18,9 @@ public sealed partial class WizardForm
 
     private void BuildIisPage()
     {
+        var session = _projectSession;
+        var sessionRunner = _runner;
+        var sessionEnvironment = _environment;
         _pageTitle.Text = IisUtilityOpen ? "Project IIS Target Settings" : "IIS Web Server";
         _pageDescription.Text = BrowserWorkflow
             ?"Browser hosting uses No Managed Code / Integrated. Full IIS Deploy can prepare a new dedicated target after verified build and confirmation; existing pools are never converted."
@@ -36,7 +39,7 @@ public sealed partial class WizardForm
         var view = new IisManagementView(_iisState.Installed, _iisState.Detail, _profile.UseDefaultIisWebsite,
             _profile.HttpPort, _profile.HostHeader, _profile.HealthPath, _profile.HostingRoot, _profile.SiteName, _profile.AppPoolName);
         CancelIisPageReads();
-        var readLifetime = new CancellationTokenSource();
+        var readLifetime = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
         _iisPageReadLifetime = readLifetime;
         view.Disposed += (_, _) =>
         {
@@ -91,8 +94,8 @@ public sealed partial class WizardForm
             view.UseHttp80.Enabled = false;
             try
             {
-                var result = await new IisPortSafety(_runner).InspectAsync(candidate, readLifetime.Token);
-                if (view.IsDisposed || !ReferenceEquals(owner, _profile) || owner.HttpPort != previousPort ||
+                var result = await new IisPortSafety(sessionRunner).InspectAsync(candidate, readLifetime.Token);
+                if (!IsCurrentProjectSession(session) || view.IsDisposed || !ReferenceEquals(owner, _profile) || owner.HttpPort != previousPort ||
                     owner.SiteName != candidate.SiteName || owner.HostHeader != candidate.HostHeader ||
                     owner.IisBindingIp != candidate.IisBindingIp || owner.TargetMode != candidate.TargetMode) return;
                 if (result.BlocksDeployment || (result.Potential && !result.ReservationOnly &&
@@ -301,7 +304,7 @@ public sealed partial class WizardForm
 
         async Task CheckPortCoreAsync(DeploymentProfile profile, CancellationTokenSource request, bool refresh)
         {
-            bool Current() => ReferenceEquals(request, portRequest) && !request.IsCancellationRequested &&
+            bool Current() => IsCurrentProjectSession(session) && ReferenceEquals(request, portRequest) && !request.IsCancellationRequested &&
                 !_ownedResourcesReleased && !view.IsDisposed && !view.Disposing && _pageIndex == 3 && portKey == CurrentPortKey();
             try
             {
@@ -311,7 +314,7 @@ public sealed partial class WizardForm
                 var live = _liveIisInventory is not null && profile.TargetMode == "Local Server"
                     ? await _liveIisInventory.ReadAsync(request.Token, force: refresh) : null;
                 var evidence = live is not null ? live.Evaluate(profile)
-                    : await Task.Run(() => new IisPortSafety(_runner).InspectAsync(profile, request.Token, allowCachedReservations: !refresh), request.Token);
+                    : await Task.Run(() => new IisPortSafety(sessionRunner).InspectAsync(profile, request.Token, allowCachedReservations: !refresh), request.Token);
                 if (!Current()) return;
                 portObservation = live;
                 if (live is { Fresh: true }) bindingObservation = live;
@@ -499,8 +502,8 @@ public sealed partial class WizardForm
 
         async Task RefreshIisStatus()
         {
-            var result = await _environment.CheckIisAsync();
-            if (view.IsDisposed || view.Disposing || status.IsDisposed || _pageIndex != 3) return;
+            var result = await sessionEnvironment.CheckIisAsync();
+            if (!IsCurrentProjectSession(session) || view.IsDisposed || view.Disposing || status.IsDisposed || _pageIndex != 3) return;
             _iisState = result;
             InvalidateIisSelectionEvidence();
             portRequest?.Cancel();
@@ -536,7 +539,7 @@ public sealed partial class WizardForm
                 _profile.IisBindingIp, _profile.IisAuthenticationMode, _profile.TargetMode, _profile.TargetHost);
             refreshSites.Enabled = false;
             lastIisCheck.Text = "Refreshing IIS inventory...";
-            bool Current() => !_ownedResourcesReleased && ReferenceEquals(inventoryRequest, request) && !request.IsCancellationRequested &&
+            bool Current() => IsCurrentProjectSession(session) && ReferenceEquals(requestedProfile, _profile) && !_ownedResourcesReleased && ReferenceEquals(inventoryRequest, request) && !request.IsCancellationRequested &&
                 !grid.IsDisposed && !grid.Disposing && grid.Parent is not null && grid.Columns.Count == 6 &&
                 !poolGrid.IsDisposed && !poolGrid.Disposing && poolGrid.Parent is not null && poolGrid.Columns.Count == 2;
             try
@@ -545,8 +548,8 @@ public sealed partial class WizardForm
                     ? await _liveIisInventory.ReadAsync(request.Token, force: refreshPort) : null;
                 var inventory = live is not null ? (sites: live.Sites, pools: live.Pools) : await Task.Run(async () =>
                 {
-                    var sites = await _environment.ListIisSitesAsync(request.Token);
-                    var pools = await _environment.ListIisAppPoolsAsync(request.Token);
+                    var sites = await sessionEnvironment.ListIisSitesAsync(request.Token);
+                    var pools = await sessionEnvironment.ListIisAppPoolsAsync(request.Token);
                     return (sites, pools);
                 }, request.Token);
                 if (!Current()) return;
@@ -667,7 +670,7 @@ public sealed partial class WizardForm
         refresh.Click += async (_, _) => { await RefreshIisStatus(); if (advanced.Checked) await LoadSites(refreshPort: false); };
         advanced.Checked = _iisState.Installed;
         advanced.CheckedChanged += async (_, _) => { if (_iisState.Installed && advanced.Checked) { management.Visible = true; await LoadSites(); } else management.Visible = false; };
-        view.Disposed += (_, _) => { _iisPageInventoryTask = null; };
+        view.Disposed += (_, _) => { if (ReferenceEquals(session, _projectSession)) _iisPageInventoryTask = null; };
         // Start and retain the task synchronously so Next/Auto Deploy can join it.
         if (_iisState.Installed) _ = LoadSites(refreshPort: false);
         else if (!IsRemoteTarget)
@@ -675,7 +678,7 @@ public sealed partial class WizardForm
             // Opening the utility is explicit permission to read that inventory.
             BeginInvoke(new Action(async () =>
             {
-                if (view.IsDisposed || _pageIndex != 3 || !CanNavigateInteractively()) return;
+                if (!IsCurrentProjectSession(session) || view.IsDisposed || _pageIndex != 3 || !CanNavigateInteractively()) return;
                 await BusyAsync(refresh, async () =>
                 {
                     await RefreshIisStatus();

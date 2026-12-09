@@ -35,7 +35,7 @@ public sealed partial class WizardForm
             if(path is not null)
             {
                 path=new RecentProjectStore(_appData).Import(path);
-                ApplyLoadedProject(path,ReadProjectProfileFile(path));
+                ApplyLoadedProject(path,ReadProjectProfileSnapshot(path));
                 return;
             }
         }
@@ -44,18 +44,25 @@ public sealed partial class WizardForm
         _savedProfileFingerprint=ProfileFingerprint();
         UpdateNavigationState();
     }
-    private void ApplyLoadedProject(string path,(DeploymentProfile Profile,bool SourceLocked) loaded)
+    private void ApplyLoadedProject(string path,(DeploymentProfile Profile,bool SourceLocked,string FileHash) loaded)
     {
         if(string.IsNullOrWhiteSpace(loaded.Profile.ApplicationName))throw new InvalidDataException("Profile identity is incomplete.");
-        var fileHash=WorkspaceSynchronizer.Hash(path);
-        ResetProjectSessionCore(loaded.Profile,loaded.SourceLocked,render:false);
-        _selectedProjectPath=Path.GetFullPath(path);
-        _loadedProjectProfile=true;
-        _savedProfileFingerprint=ProfileFingerprint();_savedProfileFileHash=fileHash;
-        _savedIisBinding=IisProfileBinding.From(loaded.Profile);
-        _autoDeployAllowed=true;
+        // Keep the verified file read-only and non-replaceable through publication
+        // of its identity. The fingerprint always describes the parsed bytes.
+        using (var current = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            if (current.Length is < 2 or > 2097152 || Convert.ToHexString(SHA256.HashData(current)) != loaded.FileHash)
+                throw new IOException("The selected profile changed while loading. Select it again.");
+            ResetProjectSessionCore(loaded.Profile,loaded.SourceLocked,render:false);
+            _selectedProjectPath=Path.GetFullPath(path);
+            _loadedProjectProfile=true;
+            _savedProfileFingerprint=ProfileFingerprint();_savedProfileFileHash=loaded.FileHash;
+            _savedIisBinding=IisProfileBinding.From(loaded.Profile);
+            _autoDeployAllowed=true;
+        }
         ShowPage(0);
-        new RecentProjectStore(_appData).RecordUse(path);
+        try { new RecentProjectStore(_appData).RecordUse(path); }
+        catch (Exception ex) { InternalDiagnostics.Record(ex, "Record loaded project use"); AppendLog("[PROFILE] Loaded; recent-project metadata could not be updated."); }
         UpdateNavigationState();
     }
     private async Task<bool> SaveSelectedProjectAsync(bool choosePath, bool allowDuringSqlPreflight = false)
@@ -103,9 +110,9 @@ public sealed partial class WizardForm
             try
             {
                 await Task.Run(()=>new RecentProjectStore(_appData).Save(path!,captured,locked,expectedFileHash));
-                var verified=await Task.Run(()=>ReadProjectProfileFile(path!));
-                VerifyProjectProfile(captured,locked,verified);
-                _selectedProjectPath=path;_savedProfileFingerprint=fingerprint;_savedProfileFileHash=WorkspaceSynchronizer.Hash(path!);
+                var verified=await Task.Run(()=>ReadProjectProfileSnapshot(path!));
+                VerifyProjectProfile(captured,locked,(verified.Profile,verified.SourceLocked));
+                _selectedProjectPath=path;_savedProfileFingerprint=fingerprint;_savedProfileFileHash=verified.FileHash;
                 _savedIisBinding=IisProfileBinding.From(verified.Profile);
                 new RecentProjectStore(_appData).RecordUse(path!);
                 AppendLog("[PROFILE] Verified saved project: "+path+" (credentials excluded).");
@@ -131,6 +138,12 @@ public sealed partial class WizardForm
 
     private async Task<bool> ConfirmProjectSwitchAsync()
     {
+        // A switch closes modeless tools to retire their connection/plan context.
+        // Do not silently discard an independent SQL editor's unsaved text.
+        if (_sqlUtilityWindow is { IsDisposed: false } && MessageBox.Show(this,
+            "Switching projects closes the SQL Utility and discards its unsaved editor text and session credentials. Save any script first. Continue?",
+            "Close project utility session", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return false;
         if(!ProjectHasUnsavedChanges)return true;
         var result=MessageBox.Show(this,"Save the current project's changes before switching? Yes = Save, No = discard changes, Cancel = keep current project.",
             "Unsaved project",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button3);
@@ -144,7 +157,7 @@ public sealed partial class WizardForm
         catch(Exception ex){menu.DropDownItems.Add(new ToolStripMenuItem("Profile inventory blocked — "+SecretRedactor.Redact(ex.Message)){Enabled=false});return;}
         foreach(var entry in entries)
         {
-            var item=new ToolStripMenuItem(entry.Name+" — "+(entry.LastUseUtc==DateTime.MinValue?"Unknown":entry.LastUseUtc.ToLocalTime().ToString("g"))){Enabled=entry.Valid&&CanNavigateInteractively(),ToolTipText=entry.Path+Environment.NewLine+entry.Detail};
+            var item=new ToolStripMenuItem(entry.Name+" — "+(entry.LastUseUtc==DateTime.MinValue?"Unknown":entry.LastUseUtc.ToLocalTime().ToString("g"))){Enabled=entry.Valid&&CanStartProjectSwitch(),ToolTipText=entry.Path+Environment.NewLine+entry.Detail};
             item.Click+=async(_,_)=>await LoadRecentProjectAsync(entry.Path);
             menu.DropDownItems.Add(item);
         }
@@ -152,12 +165,12 @@ public sealed partial class WizardForm
     }
     private async Task LoadRecentProjectAsync(string path)
     {
-        if(!CanNavigateInteractively()||!await ConfirmProjectSwitchAsync()||!DrainSettingsSaves())return;
+        if(!CanStartProjectSwitch()||!await ConfirmProjectSwitchAsync()||!CanStartProjectSwitch()||!DrainSettingsSaves())return;
         _pageActionRunning=true;
         try
         {
             UpdateNavigationState();
-            var imported=await Task.Run(()=>ReadProjectProfileFile(path));
+            var imported=await Task.Run(()=>ReadProjectProfileSnapshot(path));
             if(!IsDisposed&&!Disposing)ApplyLoadedProject(path,imported);
         }
         catch(Exception ex){MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Profile load failed",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
@@ -166,7 +179,7 @@ public sealed partial class WizardForm
 
     private async Task ManageProjectsAsync()
     {
-        if(!CanNavigateInteractively())return;
+        if(!CanStartProjectSwitch())return;
         using var dialog=new StartWindow(_appData,manageOnly:true,activeProfile:_selectedProjectPath);
         if(dialog.ShowDialog(this)==DialogResult.OK&&dialog.SelectedProfile is { } path)
             await LoadRecentProjectAsync(path);

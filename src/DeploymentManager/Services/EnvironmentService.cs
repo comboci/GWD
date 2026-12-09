@@ -13,9 +13,15 @@ public sealed record IisAppPoolInfo(string Name, string State);
 public sealed class EnvironmentService
 {
     private readonly CommandRunner _runner;
+    private readonly CancellationToken _sessionLifetime;
     private readonly MachineToolchainReadiness _toolchain = new();
     internal void InvalidateToolchainReadiness() => _toolchain.Clear();
-    public EnvironmentService(CommandRunner runner) => _runner = runner;
+    public EnvironmentService(CommandRunner runner) : this(runner, CancellationToken.None) { }
+    internal EnvironmentService(CommandRunner runner, CancellationToken sessionLifetime)
+    {
+        _runner = runner;
+        _sessionLifetime = sessionLifetime;
+    }
 
     public string GetWindowsDescription()
     {
@@ -36,10 +42,11 @@ public sealed class EnvironmentService
 
     public async Task<PrerequisiteState> CheckIisAsync()
     {
+        _sessionLifetime.ThrowIfCancellationRequested();
         var appCmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "inetsrv", "appcmd.exe");
         if (File.Exists(appCmd)) return new(true, "Installed — IIS administration tools (appcmd.exe) detected.");
 
-        var result = await _runner.RunAsync("dism.exe", "/Online /Get-FeatureInfo /FeatureName:IIS-WebServerRole /English");
+        var result = await _runner.RunAsync("dism.exe", "/Online /Get-FeatureInfo /FeatureName:IIS-WebServerRole /English", ct: _sessionLifetime);
         var enabled = result.Output.Contains("State : Enabled", StringComparison.OrdinalIgnoreCase);
         return enabled ? new(true, "Installed — IIS Web Server Windows feature is enabled.") : new(false, "Missing — IIS Web Server role is not enabled.");
     }
@@ -68,6 +75,7 @@ public sealed class EnvironmentService
 
     public Task<PrerequisiteState> CheckDotNetSdkAsync(int major)
     {
+        _sessionLifetime.ThrowIfCancellationRequested();
         var executable = ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
         var key = MachineToolchainReadiness.SdkKey(executable, major);
         return _toolchain.ReadAsync(key, () => ProbeDotNetSdkAsync(executable, major));
@@ -77,7 +85,7 @@ public sealed class EnvironmentService
     {
         try
         {
-            var result = await _runner.RunAsync(executable, "--list-sdks");
+            var result = await _runner.RunAsync(executable, "--list-sdks", ct: _sessionLifetime);
             if (result.ExitCode != 0) return new(false, "Missing/broken — dotnet SDK inventory failed.");
             var line = result.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .FirstOrDefault(x => x.TrimStart().StartsWith(major + ".", StringComparison.OrdinalIgnoreCase));
@@ -85,11 +93,13 @@ public sealed class EnvironmentService
                 ? new(false, $"Missing — .NET {major} SDK was not found.")
                 : new(true, $"Installed — {line.Trim()}");
         }
+        catch (OperationCanceledException) when (_sessionLifetime.IsCancellationRequested) { throw; }
         catch (Exception ex) { InternalDiagnostics.Record(ex, "Check .NET SDK"); return new(false, $"Missing — dotnet.exe / .NET {major} SDK was not found."); }
     }
 
     public Task<PrerequisiteState> CheckNodeAsync(bool required)
     {
+        _sessionLifetime.ThrowIfCancellationRequested();
         if (!required) return Task.FromResult(new PrerequisiteState(true, "Not required — no package.json was detected in this source."));
         var node = ResolveExecutable("node.exe", @"C:\Program Files\nodejs\node.exe");
         var npm = ResolveExecutable("npm.cmd", @"C:\Program Files\nodejs\npm.cmd");
@@ -100,12 +110,13 @@ public sealed class EnvironmentService
     {
         try
         {
-            var node = await _runner.RunAsync(nodeExecutable, "--version");
-            var npm = await _runner.RunAsync(npmExecutable, "--version");
+            var node = await _runner.RunAsync(nodeExecutable, "--version", ct: _sessionLifetime);
+            var npm = await _runner.RunAsync(npmExecutable, "--version", ct: _sessionLifetime);
             if (node.ExitCode == 0 && npm.ExitCode == 0)
                 return new(true, $"Installed — Node {node.Output.Trim()}, npm {npm.Output.Trim()}.");
             return new(false, "Missing/broken — Node.js or npm is not working.");
         }
+        catch (OperationCanceledException) when (_sessionLifetime.IsCancellationRequested) { throw; }
         catch (Exception ex) { InternalDiagnostics.Record(ex, "Check Node.js/npm"); return new(false, "Missing — Node.js/npm was not found."); }
     }
 

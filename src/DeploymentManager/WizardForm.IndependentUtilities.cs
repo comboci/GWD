@@ -128,8 +128,9 @@ public sealed partial class WizardForm
 
     private CommandRunner NewUtilityRunner(string area)
     {
+        var session = _projectSession;
         var runner = new CommandRunner();
-        runner.Output += line => AppendLog("[UTILITY][" + area + "] " + line);
+        runner.Output += line => AppendProjectSessionLog(session, "[UTILITY][" + area + "] " + line);
         return runner;
     }
 
@@ -173,7 +174,16 @@ public sealed partial class WizardForm
 
     private void CloseIndependentUtilities()
     {
-        foreach (var window in new Form?[] { _iisUtilityWindow, _websitePortalWindow, _sqlUtilityWindow, _logUtilityWindow })
+        // Close the operator's windows, not any installed website/service.
+        // Drop references as well as controls so SQL credentials, query text,
+        // old catalogs and reviewed IIS plans cannot be reused by the next project.
+        if (_sqlUtilityWindow is { IsDisposed: false, HasPendingWork: false } sqlWindow) sqlWindow.DiscardProjectSession();
+        var windows = new Form?[] { _iisUtilityWindow, _websitePortalWindow, _sqlUtilityWindow, _logUtilityWindow };
+        _iisUtilityWindow = null;
+        _websitePortalWindow = null;
+        _sqlUtilityWindow = null;
+        _logUtilityWindow = null;
+        foreach (var window in windows)
             if (window is { IsDisposed: false }) window.Dispose();
     }
 }

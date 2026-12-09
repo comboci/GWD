@@ -20,15 +20,15 @@ public sealed partial class WizardForm : GwdForm
     private readonly LogService _logService;
     private DeploymentState _persistentState = new();
     private bool _operationRunning;
-    private readonly CommandRunner _runner = new();
-    private readonly EnvironmentService _environment;
-    private readonly PrerequisiteService _prereq;
-    private readonly SqlServerService _sql;
-    private readonly DeploymentService _deployment;
+    private CommandRunner _runner = new();
+    private EnvironmentService _environment;
+    private PrerequisiteService _prereq;
+    private SqlServerService _sql;
+    private DeploymentService _deployment;
     private readonly DeploymentHistoryService _history;
-    private readonly RemoteDeploymentService _remote;
+    private RemoteDeploymentService _remote;
     private readonly RuntimeMetricsService _runtimeMetrics = new();
-    private readonly BackgroundHealthMonitor _healthMonitor;
+    private BackgroundHealthMonitor _healthMonitor;
     private readonly NotifyIcon _trayIcon = new();
     private readonly System.Windows.Forms.Timer _trayBlinkTimer = new() { Interval = 550 };
     private readonly Icon _traySuccessIcon = CreateTrayStatusIcon(Color.ForestGreen, true);
@@ -190,6 +190,7 @@ public sealed partial class WizardForm : GwdForm
 
     private WizardForm(bool startBackgroundHealth, IisLiveInventory? inventory)
     {
+        _startProjectHealth = startBackgroundHealth;
         _liveIisInventory = inventory ?? (startBackgroundHealth ? new IisLiveInventory(_appData.Root) : null);
         _liveIisInventory?.Start();
         _logService = new LogService(_appData);
@@ -209,7 +210,7 @@ public sealed partial class WizardForm : GwdForm
             "Successful" => "PREVIOUS DEPLOYMENT SUCCESSFUL — Runtime: " + (_persistentState.LastRuntimeVerification == "VERIFIED" ? "LEGACY_VERIFIED (scope unknown)" : _persistentState.LastRuntimeVerification),
             _ => "Not started"
         };
-        _environment = new EnvironmentService(_runner);
+        _environment = new EnvironmentService(_runner, _projectSession.Token);
         _prereq = new PrerequisiteService(_runner);
         _sql = new SqlServerService(_runner, _prereq);
         _deployment = new DeploymentService(_runner, _sql, _appData);
@@ -253,7 +254,7 @@ public sealed partial class WizardForm : GwdForm
             _profile.HttpPort = 80;
             _profile.HostHeader = string.Empty;
         }
-        _runner.Output += AppendLog;
+        BindProjectRunner();
 
         Text = $"Generic Web Deployment Manager {ProductInfo.DisplayVersion} — Unified Diagnostics & Smart Settings";
         Width = 1280;
@@ -308,8 +309,7 @@ public sealed partial class WizardForm : GwdForm
                 MessageBox.Show(this, warning, "Settings read-only", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         };
         Disposed += (_, _) => InvalidateSqlAdvisory();
-        _healthMonitor.Updated += OnHealthUpdated;
-        if (startBackgroundHealth) _healthMonitor.Start();
+        BindProjectHealthMonitor();
         ShowPage(0);
         AppendLog($"Deployment Manager {ProductInfo.DisplayVersion} started. GUI and headless CLI share the deployment services. Persistent state: {_appData.StateFile}");
         AppendLog("Deployment history: " + _history.Root);
@@ -319,15 +319,16 @@ public sealed partial class WizardForm : GwdForm
             AppendLog("[RECOVERY] Previous deployment has no recorded final result. Verify IIS states, recovery markers, owned backups and HTTP health before retrying. No markers or backups were cleared.");
     }
 
-    private void OnHealthUpdated(HealthSnapshot snapshot)
+    private void OnHealthUpdated(HealthSnapshot snapshot, ProjectSessionIdentity session, BackgroundHealthMonitor monitor)
     {
-        if (IsDisposed || Disposing || !IsHandleCreated || _visualResourcesStopped) return;
+        if (!IsCurrentProjectSession(session) || IsDisposed || Disposing || !IsHandleCreated || _visualResourcesStopped) return;
         try
         {
             BeginInvoke((Action)(() =>
             {
                 // A scheduled health callback can arrive after the form closes.
-                if (IsDisposed || Disposing || _visualResourcesStopped || !_healthMonitor.IsCurrent(snapshot)) return;
+                if (!IsCurrentProjectSession(session) || !ReferenceEquals(monitor, _healthMonitor) ||
+                    IsDisposed || Disposing || _visualResourcesStopped || !monitor.IsCurrent(snapshot)) return;
                 if (_profile.BuildMode == "Fast Local Test" || SimpleIisCopyMode)
                 {
                     _iisHealth.Text = SimpleIisCopyMode ? "IIS: checked at copy" : "IIS: not required"; _sqlHealth.Text = "SQL: not required"; _httpHealth.Text = "HTTP: not checked";
@@ -623,7 +624,11 @@ public sealed partial class WizardForm : GwdForm
         fileMenu.DropDownItems.Add(newProjectMenu);
         fileMenu.DropDownItems.Add(saveMenu);
         fileMenu.DropDownItems.Add(loadMenu);
-        fileMenu.DropDownOpening += (_, _) => newProjectMenu.Enabled = saveMenu.Enabled = loadMenu.Enabled = CanNavigateInteractively();
+        fileMenu.DropDownOpening += (_, _) =>
+        {
+            newProjectMenu.Enabled = loadMenu.Enabled = CanStartProjectSwitch();
+            saveMenu.Enabled = CanNavigateInteractively();
+        };
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         var settingsMenu = new ToolStripMenuItem("Settings");
         settingsMenu.Click += (_, _) => OpenGlobalSettingsHub();
@@ -885,105 +890,45 @@ public sealed partial class WizardForm : GwdForm
 
     private void ResetWizard(bool clearLog)
     {
-        if (!CanNavigateInteractively())
+        if (!CanStartProjectSwitch())
         {
-            MessageBox.Show(this, "Cancel the running deployment before starting over.", "Start over", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "Finish or cancel the active operation before starting over.", "Start over", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
-        var modeText = clearLog ? "clear the visible log and begin a new log session" : "keep the current log and continue the same log session";
+        var modeText = clearLog ? "start a new log session" : "retain the current disk log session";
         var answer = MessageBox.Show(this,
-            $"Start over from the beginning and {modeText}? Current wizard selections and scan/test results will be cleared. Saved application defaults will be kept.",
+            $"Start over from the beginning and {modeText}? Current transient selections, credentials and scan/test results will be cleared. The selected project's identity and saved settings, backups and recovery evidence will be kept. Open utility windows will close; save any unsaved SQL script first.",
             "Start over", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
-        if (answer != DialogResult.Yes) return;
+        if (answer != DialogResult.Yes || !CanStartProjectSwitch()) return;
 
-        AppendLog(clearLog ? "[START-OVER] Start Over selected — Clear Log." : "[START-OVER] Start Over selected — Keep Log.");
-
-        _deploymentCts?.Cancel();
-        _deploymentCts?.Dispose();
-        _deploymentCts = null;
-        _autoDeployCts?.Cancel();
-        _autoDeployCts?.Dispose();
-        _autoDeployCts = null;
-        _deployment.ResetPerformanceSnapshot();
-        _deployment.CancelSourceInventoryPrefetch();
-        InvalidateNavigationSourceReadiness();
-        CancelBackgroundVerification();
-        CancelEnvironmentScan();
-        _environmentPrefetchAttempt = null;
-        DisposeContentControls();
-
-        // Keep the selected project so Start Over returns to Project Source ready for confirmation/change.
-        _profile.ReadyPublishFolder = string.Empty;
-        _explicitCompileEntry = null;
-        _profile.BuildMode = "Fast Local Test";
-        _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
-        _sourceLocked = false;
-        _profile.DependencyResolutionMode = _dependencyModes.ForBuild(_profile.BuildMode);
-        _profile.OfflineBuild = string.Equals(_profile.DependencyResolutionMode, "Offline Only", StringComparison.OrdinalIgnoreCase);
-        _profile.SqlInstance = string.Empty;
-        _autoSelectedSqlInstance = false;
-        _profile.HostingBundleInstallerPath = string.Empty;
-        _profile.DotNetSdkInstallerPath = string.Empty;
-        _profile.NodeInstallerPath = string.Empty;
-        _profile.SqlInstallerPath = string.Empty;
-
-        _offlineDependenciesReady = false;
-        _offlineDependenciesDetail = "Not checked";
-        _scanCompleted = false;
-        _iisAutoVerified = _runtimesAutoVerified = _deploymentLocationAutoVerified = false;
-        
-        
-        _iisState = new(false, "Not scanned");
-        _hostingState = new(false, "Not scanned");
-        _sdkState = new(false, "Not scanned");
-        _nodeState = new(false, "Not scanned");
-        _sqlInstances = new();
-        _lastErrorReportPath = null;
-        _lastSuccessfulPublishPath = null;
-        // Start Over must not erase an unresolved prior deployment warning.
-        _deploymentStatus = !_projectOutcomeIsCurrent
-            ? "Not started"
-            : _persistentState.LastResult switch
+        _pageActionRunning = true;
+        try
         {
-            "InProgress" => InterruptedDeploymentStatus,
-            "RecoveryFailed" => "PREVIOUS DEPLOYMENT — RECOVERY FAILED",
-            "Failed" when _persistentState.LastAttemptRejectedBeforeMutation => "PREVIOUS DEPLOYMENT REJECTED — NO IIS OR HOSTED FILE MUTATION",
-            "Cancelled" when _persistentState.LastAttemptRejectedBeforeMutation => "PREVIOUS DEPLOYMENT CANCELLED — NO IIS OR HOSTED FILE MUTATION",
-            "Failed" => "PREVIOUS DEPLOYMENT UNSUCCESSFUL",
-            "Cancelled" => "PREVIOUS DEPLOYMENT CANCELLED",
-            "Successful" => "PREVIOUS DEPLOYMENT SUCCESSFUL — Runtime: " + (_persistentState.LastRuntimeVerification == "VERIFIED" ? "LEGACY_VERIFIED (scope unknown)" : _persistentState.LastRuntimeVerification),
-            _ => "Not started"
-        };
-        _deploymentElapsedText = "Elapsed: 00:00:00";
-        _activity.Text = "Ready";
-        _progress.Value = 0;
-
-        _uiLogLines.Clear();
-        _uiLogChars = 0;
-        // Start Over clears only the on-screen backlog. Every line was already
-        // committed to its session log before being queued for display.
-        lock (_pendingUiLogSync)
-        {
-            _pendingUiLogLines.Clear();
-            _droppedUiLogLines = 0;
+            // A fresh profile object is required even for the same selected project.
+            var next = _profile.SnapshotForHealth();
+            next.ReadyPublishFolder = "";
+            next.BuildMode = "Fast Local Test";
+            next.DependencyResolutionMode = _dependencyModes.ForBuild(next.BuildMode);
+            next.OfflineBuild = next.DependencyResolutionMode == "Offline Only";
+            next.SqlInstance = "";
+            next.HostingBundleInstallerPath = next.DotNetSdkInstallerPath = next.NodeInstallerPath = next.SqlInstallerPath = "";
+            if (next.DatabaseProvider == "SQLite" && next.DatabaseCreationPolicy == "Application initializes")
+                next.DatabaseCreationPolicy = "";
+            AppendLog(clearLog ? "[START-OVER] Start Over selected — Clear Log." : "[START-OVER] Start Over selected — Keep Log.");
+            ResetProjectSessionCore(next, false, render: true, clearLog: clearLog, retainSelection: true);
+            AppendLog(clearLog ? "[START-OVER] New isolated project session; previous logs retained on disk." :
+                "[START-OVER] New isolated project session; previous disk log retained, retired output marked historical.");
         }
-        _log.Clear();
-        if (clearLog)
+        catch (Exception ex)
         {
-            _logService.StartNewSession();
-            AppendLog("New deployment log session started after Start Over — Clear Log. Previous session log was retained on disk.");
+            MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Start over blocked", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        else
+        finally
         {
-            AppendLog("Wizard state and in-memory log buffer reset. Existing deployment log retained on disk and the current disk session continued.");
+            _pageActionRunning = false;
+            if (!IsDisposed && !Disposing) UpdateNavigationState();
         }
-
-        _lastLoggedPageIndex = -1;
-        _historicalRecoveryNoticeLogged = false;
-        _healthMonitor.Start();
-        ShowPage(0);
-        // Allow normal GC scheduling; Start Over need not trigger a full-generation collection.
     }
 
     private void UpdateStepIndicator()
@@ -1073,7 +1018,7 @@ public sealed partial class WizardForm : GwdForm
         // Shown starts the probe if the source page has not already supplied a result.
         if (!IsHandleCreated || IsDisposed || Disposing) return false;
         _navigationSourceKey = key;
-        var request = new CancellationTokenSource();
+        var request = CancellationTokenSource.CreateLinkedTokenSource(_projectSession.Token);
         _navigationProbeCts = request;
         _ = ProbeNavigationSourceAsync(key, request);
         return false;
@@ -1081,10 +1026,12 @@ public sealed partial class WizardForm : GwdForm
 
     private async Task ProbeNavigationSourceAsync((bool Prepared, string Folder) key, CancellationTokenSource request)
     {
+        var session = _projectSession;
         var ready = false;
         try
         {
             await Task.Delay(200, request.Token);
+            if (!IsCurrentProjectSession(session)) return;
             var mode=_profile.BuildMode;
             var preferred=_profile.ApiProjectPath;
             var result = await InspectSourcePreviewAsync(key.Prepared, key.Folder, request.Token,preferred,mode);
@@ -1092,7 +1039,7 @@ public sealed partial class WizardForm : GwdForm
             // A newly recognized contract outside Source is never a generic
             // readiness result. The operator must revisit the source presenter.
             ready = result.Ready;
-            if (ready && !request.IsCancellationRequested && ReferenceEquals(_navigationProbeCts, request) &&
+            if (ready && IsCurrentProjectSession(session) && !request.IsCancellationRequested && ReferenceEquals(_navigationProbeCts, request) &&
                 !IsDisposed && !Disposing && NavigationSourceKey() == key && !_operationRunning && !_autoDeployRunning)
             {
                 ApplyWorkflowTechnology(result);
@@ -1111,7 +1058,7 @@ public sealed partial class WizardForm : GwdForm
             var cancelled = request.IsCancellationRequested;
             if (current) _navigationProbeCts = null;
             request.Dispose();
-            if (current && !cancelled && !IsDisposed && !Disposing &&
+            if (current && !cancelled && IsCurrentProjectSession(session) && !IsDisposed && !Disposing &&
                 _navigationSourceKey == key && NavigationSourceKey() == key)
             {
                 _navigationSourceReady = ready;
@@ -1124,6 +1071,7 @@ public sealed partial class WizardForm : GwdForm
 
     private void UpdateNavigationState()
     {
+        if (_projectResetting || _ownedResourcesReleased || IsDisposed || Disposing) return;
         _liveIisInventory?.SetPaused(_operationRunning || _autoDeployRunning || _utilityMutationRunning || _dependencySyncRunning);
         if (!_standaloneCompileOpen) _healthMonitor.SubmitProfile(_profile, sqlAdvisoryOnly: IndependentSqlWorkflow);
         if (IsDisposed || Disposing || _visualResourcesStopped) return;
@@ -1829,7 +1777,7 @@ public sealed partial class WizardForm : GwdForm
         _activeLaterCheck = key;
         _verifiedLocation = null;
         _deploymentLocationAutoVerified = false;
-        var request = new CancellationTokenSource();
+        var request = CancellationTokenSource.CreateLinkedTokenSource(_projectSession.Token);
         _backgroundVerifyCts = request;
         UpdateDashboard();
         _backgroundVerifyTask = RunBackgroundAutoVerificationAsync(request);
@@ -1846,15 +1794,19 @@ public sealed partial class WizardForm : GwdForm
     private async Task RunBackgroundAutoVerificationAsync(CancellationTokenSource request)
     {
         var ct = request.Token;
+        var session = _projectSession;
+        var sql = _sql;
+        var prereq = _prereq;
         var owner = _profile;
         var captured = CurrentLaterKey();
         var capturedIis = CurrentIisKey();
-        bool Current() => !ct.IsCancellationRequested && !IsDisposed && !Disposing && ReferenceEquals(_backgroundVerifyCts, request) &&
+        bool Current() => IsCurrentProjectSession(session) && !ct.IsCancellationRequested && !IsDisposed && !Disposing && ReferenceEquals(_backgroundVerifyCts, request) &&
             ReferenceEquals(owner, _profile) && !_operationRunning && !_dependencySyncRunning && !_pageActionRunning;
         try
         {
             await Task.Yield();
             ct.ThrowIfCancellationRequested();
+            if (!Current()) return;
             AppendLog("[AUTO-VERIFY] Independent read-only checks started; Next and Auto Deploy share the same results.");
             var snapshot = owner.SnapshotForHealth();
             var environmentTask = ScanEnvironmentAsync(ct);
@@ -1871,7 +1823,7 @@ public sealed partial class WizardForm : GwdForm
             UpdateNavigationState();
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { AppendLog("[AUTO-VERIFY] Background verification stopped: " + SecretRedactor.Redact(ex.Message)); }
+        catch (Exception ex) { AppendProjectSessionLog(session, "[AUTO-VERIFY] Background verification stopped: " + SecretRedactor.Redact(ex.Message)); }
         finally
         {
             if (ReferenceEquals(_backgroundVerifyCts, request))
@@ -1882,7 +1834,7 @@ public sealed partial class WizardForm : GwdForm
                 _activeLaterCheck = null;
             }
             request.Dispose();
-            if (!IsDisposed && !Disposing) { UpdateStepIndicator(); UpdateDashboard(); }
+            if (IsCurrentProjectSession(session) && !IsDisposed && !Disposing) { UpdateStepIndicator(); UpdateDashboard(); }
         }
 
         async Task ProbeSqlWhenReadyAsync(Task inventory)
@@ -1906,12 +1858,12 @@ public sealed partial class WizardForm : GwdForm
             if (!Current() || IndependentSqlWorkflow || owner.BuildMode == "Fast Local Test" || !DatabaseContract.NeedsSql(owner) || string.IsNullOrWhiteSpace(owner.SqlInstance) ||
                 string.IsNullOrWhiteSpace(owner.DatabaseName) || FreshSql) return;
             var probe = owner.SnapshotForHealth();
-            var fingerprint = _sql.Connections.Fingerprint(owner);
-            var previousEvidence = _sql.Connections.State(owner);
+            var fingerprint = sql.Connections.Fingerprint(owner);
+            var previousEvidence = sql.Connections.State(owner);
             try
             {
-                await Task.Run(() => _sql.TestConnectionWithSafeFallbackAsync(probe, ct), ct);
-                if (Current() && _sql.Connections.TryAdoptSuccessfulVerification(owner, probe, fingerprint, previousEvidence))
+                await Task.Run(() => sql.TestConnectionWithSafeFallbackAsync(probe, ct), ct);
+                if (Current() && sql.Connections.TryAdoptSuccessfulVerification(owner, probe, fingerprint, previousEvidence))
                 {
                     _healthMonitor.ReportSqlSuccess("Background SQL administrative connection verified", owner);
                     AppendLog("[AUTO-VERIFY] SQL administrative authentication verified; no database was modified.");
@@ -1976,13 +1928,13 @@ public sealed partial class WizardForm : GwdForm
                 {
                     ct.ThrowIfCancellationRequested();
                     string Locate(string current, InstallerDescriptor package) => File.Exists(current) ? current :
-                        _prereq.FindCached(probe.InstallerCacheFolder, package) ?? "";
+                        prereq.FindCached(probe.InstallerCacheFolder, package) ?? "";
                     var modern=captured.Environment.Strategy==TechnologyBuildStrategy.DotNetPublish;
-                    return (Hosting: modern?Locate(probe.HostingBundleInstallerPath, _prereq.HostingBundle(probe.TargetFrameworkMajor)):probe.HostingBundleInstallerPath,
-                        Sdk: modern?Locate(probe.DotNetSdkInstallerPath, _prereq.DotNetSdk(probe.TargetFrameworkMajor)):probe.DotNetSdkInstallerPath,
-                        Node: Locate(probe.NodeInstallerPath, _prereq.Node()),
+                    return (Hosting: modern?Locate(probe.HostingBundleInstallerPath, prereq.HostingBundle(probe.TargetFrameworkMajor)):probe.HostingBundleInstallerPath,
+                        Sdk: modern?Locate(probe.DotNetSdkInstallerPath, prereq.DotNetSdk(probe.TargetFrameworkMajor)):probe.DotNetSdkInstallerPath,
+                        Node: Locate(probe.NodeInstallerPath, prereq.Node()),
                         Sql: modern && probe.TargetMode == "Local Server" && DatabaseContract.NeedsSql(probe)
-                            ? probe.SqlInstallerPath : Locate(probe.SqlInstallerPath, _prereq.Sql(probe.SqlExpressVersion)));
+                            ? probe.SqlInstallerPath : Locate(probe.SqlInstallerPath, prereq.Sql(probe.SqlExpressVersion)));
                 }, ct);
                 if (!Current() || captured.InstallerRoot != owner.InstallerCacheFolder ||
                     captured.SqlVersion != owner.SqlExpressVersion || captured.Environment != CurrentEnvironmentKey()) return;
@@ -2057,7 +2009,7 @@ public sealed partial class WizardForm : GwdForm
         _iisAutoVerified = _runtimesAutoVerified = _deploymentLocationAutoVerified = false;
         _verifiedLocation = null;
         UpdateStepIndicator();
-        var request = new CancellationTokenSource();
+        var request = CancellationTokenSource.CreateLinkedTokenSource(_projectSession.Token);
         _environmentScanCts = request;
         _environmentScanKey = key;
         var scan = ScanEnvironmentCoreAsync(key, request);
@@ -2071,6 +2023,10 @@ public sealed partial class WizardForm : GwdForm
     private async Task ScanEnvironmentCoreAsync(EnvironmentCheckKey key, CancellationTokenSource request)
     {
         var ct = request.Token;
+        var session = _projectSession;
+        var environment = _environment;
+        var deployment = _deployment;
+        var sql = _sql;
         var acquired = false;
         try
         {
@@ -2079,26 +2035,28 @@ public sealed partial class WizardForm : GwdForm
             // if the selected source changes rapidly.
             await _environmentScanSlots.WaitAsync(ct);
             acquired = true;
+            ct.ThrowIfCancellationRequested();
+            if (!IsCurrentProjectSession(session)) throw new OperationCanceledException("Project session changed.");
             var major = key.Major;
             var readyPublish = key.Mode == "Prepared IIS Publish";
             var requiresNode = key.Node;
             // Independent, read-only checks run concurrently off the UI thread.
             var localBuildOnly = key.Mode == "Fast Local Test";
             var iisTask = localBuildOnly ? Task.FromResult(new PrerequisiteState(true, "Not required — local build only."))
-                : Task.Run(() => _environment.CheckIisAsync(), ct);
+                : Task.Run(() => environment.CheckIisAsync(), ct);
             var browser=key.Strategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild;
             var classic=key.Strategy is TechnologyBuildStrategy.ClassicMsBuild or TechnologyBuildStrategy.ClassicWebSiteCompiler;
             var hostingTask = localBuildOnly ? Task.FromResult(new PrerequisiteState(true, "Not required — local build only."))
-                : browser ? Task.Run(()=>_deployment.CheckBrowserIisFeaturesAsync(ct),ct)
-                : classic ? Task.Run(()=>_deployment.CheckClassicRuntimeFeaturesAsync(ct),ct)
-                : Task.Run(() => _environment.CheckHostingBundleAsync(major, ct), ct);
+                : browser ? Task.Run(()=>deployment.CheckBrowserIisFeaturesAsync(ct),ct)
+                : classic ? Task.Run(()=>deployment.CheckClassicRuntimeFeaturesAsync(ct),ct)
+                : Task.Run(() => environment.CheckHostingBundleAsync(major, ct), ct);
             var sdkTask = readyPublish||browser ? Task.FromResult(new PrerequisiteState(true, browser?"Not required — browser-only build.":"Not required — prepared publish.")) :
-                classic?Task.Run(()=>_deployment.CheckClassicBuildToolchainAsync(key.Strategy,key.Source,ct),ct):Task.Run(() => _environment.CheckDotNetSdkAsync(major), ct);
+                classic?Task.Run(()=>deployment.CheckClassicBuildToolchainAsync(key.Strategy,key.Source,ct),ct):Task.Run(() => environment.CheckDotNetSdkAsync(major), ct);
             var nodeTask = readyPublish ? Task.FromResult(new PrerequisiteState(true, "Not required — prepared publish.")) :
-                key.Strategy==TechnologyBuildStrategy.NpmBrowserBuild?Task.Run(()=>_deployment.CheckBrowserNodeToolchainAsync(key.Source,ct),ct):Task.Run(() => _environment.CheckNodeAsync(requiresNode), ct);
+                key.Strategy==TechnologyBuildStrategy.NpmBrowserBuild?Task.Run(()=>deployment.CheckBrowserNodeToolchainAsync(key.Source,ct),ct):Task.Run(() => environment.CheckNodeAsync(requiresNode), ct);
             var sqlTask = !localBuildOnly && key.DatabaseMode == DatabaseContract.SqlServer &&
                 (key.Strategy != TechnologyBuildStrategy.DotNetPublish || key.TargetMode != "Local Server")
-                ? Task.Run(() => _sql.DetectInstancesAsync(ct), ct) : Task.FromResult(new List<SqlInstanceInfo>());
+                ? Task.Run(() => sql.DetectInstancesAsync(ct), ct) : Task.FromResult(new List<SqlInstanceInfo>());
             await Task.WhenAll(iisTask, hostingTask, sdkTask, nodeTask, sqlTask);
             var iisState = await iisTask;
             var hostingState = await hostingTask;
@@ -2106,7 +2064,7 @@ public sealed partial class WizardForm : GwdForm
             var nodeState = await nodeTask;
             var sqlInstances = await sqlTask;
             ct.ThrowIfCancellationRequested();
-            if (IsDisposed || Disposing || !ReferenceEquals(_environmentScanCts, request) ||
+            if (!IsCurrentProjectSession(session) || IsDisposed || Disposing || !ReferenceEquals(_environmentScanCts, request) ||
                 key != CurrentEnvironmentKey())
                 throw new OperationCanceledException("Environment selection changed during scan.");
 
@@ -2278,12 +2236,15 @@ public sealed partial class WizardForm : GwdForm
     private async Task<bool> ValidateIisNavigationSnapshotAsync(DeploymentProfile profile,
         TechnologyBuildStrategy strategy, bool allowInitialPlan, CancellationToken ct)
     {
+        var deployment = _deployment;
+        var runner = _runner;
+        ct.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(profile.SiteName)) throw new IOException("IIS site name is required.");
         if (string.IsNullOrWhiteSpace(profile.AppPoolName)) throw new IOException("Application pool name is required.");
         if (profile.TargetMode != "Local Server") throw new IOException("Remote IIS target verification is not supported.");
         DeploymentService.RequireFullIisHostingPath(profile);
         IisEndpoint.Validate(profile);
-        var present = await _deployment.GetSitePhysicalPathAsync(profile, ct);
+        var present = await deployment.GetSitePhysicalPathAsync(profile, ct);
         var browser = strategy is TechnologyBuildStrategy.StaticCopy or TechnologyBuildStrategy.NpmBrowserBuild;
         var classic = strategy is TechnologyBuildStrategy.ClassicMsBuild or TechnologyBuildStrategy.ClassicWebSiteCompiler;
         if (classic) DeploymentService.ValidateClassicHealthPath(profile.HealthPath);
@@ -2291,15 +2252,15 @@ public sealed partial class WizardForm : GwdForm
         {
             if (!allowInitialPlan || profile.BuildMode != "Full IIS Deploy")
                 throw new IOException("IIS site is not present. Open Project / Project IIS Target Settings to select an existing site or explicitly plan a new target for Full IIS Deploy.");
-            _ = await _deployment.PlanInitialIisTargetAsync(profile, ct, allowCachedReservations: true);
+            _ = await deployment.PlanInitialIisTargetAsync(profile, ct, allowCachedReservations: true);
             return false;
         }
         if (profile.IisSiteSelection == "New") throw new IOException("New site name is already in use.");
-        var port = await new IisPortSafety(_runner).InspectAsync(profile, ct, allowCachedReservations: true);
+        var port = await new IisPortSafety(runner).InspectAsync(profile, ct, allowCachedReservations: true);
         if (port.BlocksDeployment) throw new IOException(port.Detail);
-        await _deployment.ValidateExistingIisTargetReadOnlyAsync(profile, present, ct);
-        if (browser) await _deployment.RequireBrowserPoolAsync(profile, ct);
-        else if (classic) await _deployment.RequireClassicPoolAsync(profile, ct);
+        await deployment.ValidateExistingIisTargetReadOnlyAsync(profile, present, ct);
+        if (browser) await deployment.RequireBrowserPoolAsync(profile, ct);
+        else if (classic) await deployment.RequireClassicPoolAsync(profile, ct);
         return true;
     }
 
@@ -2450,14 +2411,15 @@ public sealed partial class WizardForm : GwdForm
         var cancellation = new CancellationTokenSource();
         _v345CleanupCancellation = cancellation;
         var root = _appData.Root;
+        var session = _projectSession;
         _cleanupWorker = Task.Run(async () =>
         {
             try
             {
                 await PostSuccessArtifactCleanup.RunAsync(root, message =>
                 {
-                    if (!IsDisposed && !Disposing && IsHandleCreated)
-                        BeginInvoke(new Action(() => { if (!IsDisposed && !Disposing) AppendLog(message); }));
+                    // Durable cleanup remains global; its old session output never becomes new project activity.
+                    AppendProjectSessionLog(session, message);
                 }, cancellation.Token);
             }
             catch (OperationCanceledException) { }
@@ -3446,6 +3408,7 @@ public sealed partial class WizardForm : GwdForm
     {
         if (_ownedResourcesReleased) return;
         _ownedResourcesReleased = true;
+        _projectSession.Retire();
         CloseIndependentUtilities();
         _liveIisInventory?.Dispose();
         _acceptUiLogLines = false;
@@ -3463,8 +3426,7 @@ public sealed partial class WizardForm : GwdForm
         _traySuccessIcon.Dispose();
         _trayFailureIcon.Dispose();
         StopRuntimeMetrics();
-        _healthMonitor.Updated -= OnHealthUpdated;
-        _healthMonitor.Dispose();
+        RetireProjectHealthMonitor();
         StopVisualResources();
         _healthTip.Dispose();
         _settingsSaveTimer.Dispose();

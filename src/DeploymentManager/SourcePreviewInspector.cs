@@ -122,7 +122,8 @@ public sealed partial class WizardForm
     private async Task<SourcePreview> InspectSourcePreviewAsync(bool prepared, string folder, CancellationToken token, string? preferredProject = null, string buildMode = "Fast Local Test")
     {
         await _sourcePreviewSlots.WaitAsync(token);
-        try { return await Task.Run(() => InspectSourcePreview(_environment, prepared, folder, token, preferredProject,buildMode), token); }
+        var environment = _environment;
+        try { return await Task.Run(() => InspectSourcePreview(environment, prepared, folder, token, preferredProject,buildMode), token); }
         finally { _sourcePreviewSlots.Release(); }
     }
 

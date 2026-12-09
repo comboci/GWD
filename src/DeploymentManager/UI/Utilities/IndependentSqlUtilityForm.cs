@@ -248,6 +248,27 @@ internal sealed partial class IndependentSqlUtilityForm : UtilityWorkspaceForm
         RefreshState();
     }
 
+    // Called only after the project-switch gate has established no pending
+    // work. No SQL command is issued; the form is disposed immediately after.
+    internal void DiscardProjectSession()
+    {
+        if (Busy || ClosingOrDisposed) return;
+        _updatingSelection = true;
+        try
+        {
+            _password.Clear();
+            _session = null;
+            _inventory = null;
+            _catalogSelection = null;
+            _inspectedDatabase = null;
+            _projectConnectionTemplate = null;
+            _initialProjectDatabase = null;
+            _projectDefaultsActive = false;
+            _keepConnection = false;
+        }
+        finally { _updatingSelection = false; }
+    }
+
     private string ConnectionPrompt() => string.IsNullOrWhiteSpace(_instance.Text) ? "Enter an instance to connect." :
         _auth.SelectedIndex != 0 && (string.IsNullOrWhiteSpace(_user.Text) || _password.TextLength == 0) ?
             "Enter the SQL login and password to connect." : "Select Connect to verify these settings.";

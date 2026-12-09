@@ -28,7 +28,7 @@ public sealed partial class WizardForm
     private static int StagePosition(int index) => Array.IndexOf(StageOrder, index);
 
     private bool CanNavigateInteractively() =>
-        !IsDisposed && !Disposing && !_operationRunning && !_autoDeployRunning &&
+        !IsDisposed && !Disposing && !_projectResetting && !_operationRunning && !_autoDeployRunning &&
         !_dependencySyncRunning && !_navigationInProgress && !_pageActionRunning && !_utilityMutationRunning;
 
     private bool IsRemoteTarget => string.Equals(_profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase);
@@ -110,7 +110,13 @@ public sealed partial class WizardForm
         finally { _content.ResumeLayout(true); }
         UpdateNavigationState();
         if (_pageIndex == _steps.Length - 1 && !_autoDeployRunning && !DirectCompileOnly && !ProjectProfileSaved && IsHandleCreated)
-            BeginInvoke(new Action(async () => await OfferReviewSaveAsync()));
+        {
+            var session = _projectSession;
+            BeginInvoke(new Action(async () =>
+            {
+                if (IsCurrentProjectSession(session)) await OfferReviewSaveAsync();
+            }));
+        }
     }
 
     private void DisposeContentControls()

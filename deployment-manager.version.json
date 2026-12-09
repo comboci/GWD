@@ -1,6 +1,6 @@
 {
-  "version": "417.0.0",
+  "version": "418.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V417 GWD-PERF-13: verify current staging namespace at transfer boundaries; close staging handles before cleanup and on attempt disposal."
+  "commitNote": "V418 GWD-V412-PROJECT-SESSION-ISOLATION on V417: unified reset, session-owned services, late callback and profile identity guards."
 }

@@ -34,6 +34,7 @@ internal static class UtilityTestRunner
             case ["--utility-status"]: UtilityStatusFixture.Check(); UtilityStatusFixture.CheckForms(); break;
             case ["--session-log"]: SessionLogTests.RunViewer(); break;
             case ["--source-identity"]: SourceIdentityFixture.Run(); break;
+            case ["--project-session"]: ProjectSessionFixture.Run(); break;
             case ["--portable"]:
                 IisReceiptTests.Run();
                 UtilityStatusFixture.Check();

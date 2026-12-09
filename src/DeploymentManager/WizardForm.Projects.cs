@@ -1,6 +1,7 @@
 using GenericWeb.DeploymentManager.Models;
 using GenericWeb.DeploymentManager.Services;
 using System.Text.Json;
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
@@ -65,9 +66,23 @@ public sealed partial class WizardForm
 
     internal static (DeploymentProfile Profile, bool SourceLocked) ReadProjectProfileFile(string path)
     {
+        var snapshot = ReadProjectProfileSnapshot(path);
+        return (snapshot.Profile, snapshot.SourceLocked);
+    }
+
+    // Hash exactly the bytes that are parsed, under the same read handle.
+    // A later file replacement cannot be mistaken for the loaded configuration.
+    private static (DeploymentProfile Profile, bool SourceLocked, string FileHash) ReadProjectProfileSnapshot(string path)
+    {
         using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (input.Length is < 2 or > 2097152) throw new InvalidDataException("Profile is empty or too large.");
-        using var document = JsonDocument.Parse(input, new JsonDocumentOptions { MaxDepth = 32 });
+        var bytes = new byte[checked((int)input.Length)];
+        input.ReadExactly(bytes);
+        if (input.ReadByte() != -1) throw new IOException("Profile changed while reading.");
+        var fileHash = Convert.ToHexString(SHA256.HashData(bytes));
+        var json = bytes.AsMemory();
+        if (bytes.Length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf) json = json[3..];
+        using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Profile must be a JSON object.");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -148,7 +163,7 @@ public sealed partial class WizardForm
         profile.SqlPassword = "";
         profile.SqlCredentialConfigured = false;
         profile.RemotePassword = "";
-        return (profile, locked);
+        return (profile, locked, fileHash);
     }
 
     private async Task SaveProfileFromMenuAsync()
@@ -159,25 +174,26 @@ public sealed partial class WizardForm
 
     private async Task LoadProfileFromMenuAsync()
     {
-        if (!CanNavigateInteractively()) return;
+        if (!CanStartProjectSwitch()) return;
+        var ownsPageAction = false;
         try
         {
             Directory.CreateDirectory(ProfilesFolder);
             using var dialog = new OpenFileDialog { Title = "Load deployment profile",
                 Filter = "Deployment profile (*.json)|*.json", InitialDirectory = ProfilesFolder };
-            if (dialog.ShowDialog(this) != DialogResult.OK || !CanNavigateInteractively() || !await ConfirmProjectSwitchAsync() || !DrainSettingsSaves()) return;
-            _pageActionRunning = true;
+            if (dialog.ShowDialog(this) != DialogResult.OK || !CanStartProjectSwitch() || !await ConfirmProjectSwitchAsync() || !CanStartProjectSwitch() || !DrainSettingsSaves()) return;
+            _pageActionRunning = ownsPageAction = true;
             UpdateNavigationState();
             var path = await Task.Run(() => new RecentProjectStore(_appData).Import(dialog.FileName));
             // Validate the managed copy before replacing live state.
-            var imported = await Task.Run(() => ReadProjectProfileFile(path));
+            var imported = await Task.Run(() => ReadProjectProfileSnapshot(path));
             if (IsDisposed || Disposing) return;
             ApplyLoadedProject(path, imported);
             AppendLog("[PROFILE] Loaded: " + path + " (credentials must be entered again; global dependency policies unchanged).");
             NotifyUi(UiNoticeKind.Info, "Profile loaded. Source and target checks will be performed again.");
         }
         catch (Exception ex) { InternalDiagnostics.Record(ex, "Load deployment profile"); MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Profile load failed", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-        finally { _pageActionRunning = false; if (!IsDisposed && !Disposing) UpdateNavigationState(); }
+        finally { if (ownsPageAction) { _pageActionRunning = false; if (!IsDisposed && !Disposing) UpdateNavigationState(); } }
     }
 
     private static DeploymentProfile CreateBlankProject(string repository, string workspace, BuildDependencyModes policies)
@@ -198,11 +214,11 @@ public sealed partial class WizardForm
 
     private async Task NewProjectAsync()
     {
-        if (!CanNavigateInteractively()) return;
-        if (!await ConfirmProjectSwitchAsync()) return;
+        if (!CanStartProjectSwitch()) return;
+        if (!await ConfirmProjectSwitchAsync() || !CanStartProjectSwitch()) return;
         if (MessageBox.Show(this, "Start a new blank project? Session credentials will be cleared. Saved profiles, shared settings, logs on disk, IIS, databases, backups and recovery evidence will not be deleted.",
             "New Project", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes ||
-            !CanNavigateInteractively() || !DrainSettingsSaves()) return;
+            !CanStartProjectSwitch() || !DrainSettingsSaves()) return;
         _pageActionRunning = true;
         try
         {
@@ -220,83 +236,139 @@ public sealed partial class WizardForm
 
     private void ResetProjectSession(DeploymentProfile next, bool locked) => ResetProjectSessionCore(next, locked, render: true);
 
-    private void ResetProjectSessionCore(DeploymentProfile next, bool locked, bool render)
+    private void ResetProjectSessionCore(DeploymentProfile next, bool locked, bool render, bool clearLog = true, bool retainSelection = false)
+        => ProjectSessionReset(next, locked, render, clearLog, retainSelection);
+
+    // All entry points use this boundary. Only durable user settings, history,
+    // recovery evidence and validated on-disk caches outlive a project session.
+    private void ProjectSessionReset(DeploymentProfile next, bool locked, bool render, bool clearLog, bool retainSelection)
     {
-        // Cancel old evidence producers and dispose presenters before switching.
-        InvalidateSqlAdvisory();
-        _deployment.CancelSourceInventoryPrefetch();
-        InvalidateNavigationSourceReadiness();
-        CancelBackgroundVerification();
-        CancelEnvironmentScan();
-        _environmentPrefetchAttempt = null;
-        DisposeContentControls();
-        if (_dashboardWindow is { IsDisposed: false }) _dashboardWindow.Close();
-        if (_liveLogWindow is { IsDisposed: false }) _liveLogWindow.Close();
-        if (_noticeWindow is { IsDisposed: false }) _noticeWindow.Close();
-        var previous = _profile;
-        previous.SqlPassword = "";
-        previous.SqlCredentialConfigured = false;
-        previous.RemotePassword = "";
-        _profile = next;
-        RefreshSoftwareOperationPolicy();
-        _standardBuildStrategy=TechnologyBuildStrategy.DotNetPublish;
-        _sourceLocked = locked;
-        _explicitCompileEntry = null;
-        _directCompileResultKey = null;
-        _confirmedSqliteInstall = null;
-        _databaseStageRequested = false;
-        _verifiedIisTarget = null;
-        _iisTargetCheckedAt = _locationCheckedAt = 0;
-        _selectedProjectPath = null;
-        _loadedProjectProfile = false;
-        _iisUtilityReturnPage = null;
-        _prerequisiteUtilityReturnPage = null;
-        _savedProfileFingerprint = null;
-        _savedProfileFileHash = null;
-        _savedIisBinding = null;
-        _autoDeployAllowed = false;
-        _sqlResetAttempted = false;
-        _sql.Connections.Invalidate(_profile, "New or loaded project — verification required");
-        _healthMonitor.ResetForProfile(_profile);
-        _deployment.ResetPerformanceSnapshot();
-        _offlineDependenciesReady = false;
-        _offlineDependenciesDetail = "Not checked";
-        _scanCompleted = false;
-        _verifiedLocation = null;
-        _iisAutoVerified = _runtimesAutoVerified = _deploymentLocationAutoVerified = false;
-        _iisState = new(false, "Not scanned");
-        _hostingState = new(false, "Not scanned");
-        _sdkState = new(false, "Not scanned");
-        _nodeState = new(false, "Not scanned");
-        _sqlInstances = new();
-        _lastErrorReportPath = null;
-        _lastSuccessfulPublishPath = null;
-        _projectOutcomeIsCurrent = false;
-        _persistentState.CurrentProjectHasRecordedResult = false;
-        _autoSelectedSqlInstance = false;
-        // Retain previous unresolved evidence in history, not as a current-project error.
-        _deploymentStatus = "Not started";
-        _historicalRecoveryNoticeLogged = false;
-        _deploymentElapsedText = "Elapsed: 00:00:00";
-        _deploymentUiWork = null;
-        _progress.Style = ProgressBarStyle.Continuous;
-        _progress.Value = 0;
-        _uiLogLines.Clear();
-        _uiLogChars = 0;
-        _log.Clear();
-        lock (_pendingUiLogSync) { _pendingUiLogLines.Clear(); _droppedUiLogLines = 0; }
-        _notices.Clear();
-        _pendingNotices.Clear();
-        _unshownNotices = 0;
-        _lastNotifiedStatus = null;
-        DismissNotice();
-        AcknowledgeTrayAlert();
-        _activity.Text = "Ready";
-        _lastLoggedPageIndex = -1;
-        _lastLogStateSaveUtc = DateTime.MinValue;
-        // Do not leave a blank wizard if log rotation fails.
-        try { _logService.StartNewSession(); }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "New project log session"); }
+        if (_projectResetting || _operationRunning || _autoDeployRunning || _dependencySyncRunning ||
+            _navigationInProgress || _utilityMutationRunning || HasActiveUtilityWork || !_deployment.CanRetireProjectSession)
+            throw new InvalidOperationException("Finish or cancel active work before switching the project session.");
+        if (ReferenceEquals(next, _profile))
+            throw new InvalidOperationException("A new project session requires a fresh profile object.");
+        if (!DrainSettingsSaves())
+            throw new IOException("Pending settings writes must finish before switching projects.");
+
+        var selection = (_selectedProjectPath, _savedProfileFingerprint, _savedProfileFileHash, _savedIisBinding, _loadedProjectProfile);
+        var previousPage = _pageIndex;
+        var retainedRecovery = retainSelection && _projectOutcomeIsCurrent && _persistentState.RequiresRecoveryReview;
+        var disposedPage = false;
+        var replaced = false;
+        _projectResetting = true;
+        try
+        {
+            // Cancel request identities before disposing views. Workers own their
+            // CTS disposal; no cancellation or journal is forcibly resolved.
+            InvalidateSqlAdvisory();
+            _deployment.CancelSourceInventoryPrefetch();
+            InvalidateNavigationSourceReadiness();
+            CancelBackgroundVerification();
+            CancelEnvironmentScan();
+            CancelIisPageReads();
+            _environmentPrefetchAttempt = null;
+            DisposeContentControls();
+            disposedPage = true;
+            // Disposal/Leave may have queued one final edit for the OLD profile.
+            if (!DrainSettingsSaves())
+                throw new IOException("Outgoing project settings are still being saved; retry the switch.");
+            CloseIndependentUtilities();
+            if (_dashboardWindow is { IsDisposed: false }) _dashboardWindow.Close();
+            if (_liveLogWindow is { IsDisposed: false }) _liveLogWindow.Close();
+            if (_noticeWindow is { IsDisposed: false }) _noticeWindow.Close();
+            _dashboardWindow = null;
+            _liveLogWindow = null; _liveLogPath = null;
+            _noticeWindow = null; _noticeHistoryText = null;
+
+            var previous = _profile;
+            previous.SqlPassword = "";
+            previous.SqlCredentialConfigured = false;
+            previous.SqlFullDeployConnectionString = null;
+            previous.RemotePassword = "";
+            next.SqlPassword = "";
+            next.SqlCredentialConfigured = false;
+            next.SqlFullDeployConnectionString = null;
+            next.RemotePassword = "";
+            _sql.Connections.Invalidate(previous, "Project session retired");
+            RetireProjectHealthMonitor();
+
+            // Old command runners retain their original identity and disk log;
+            // fresh services have no previous attempt, staging, SQL or rollback state.
+            AdvanceProjectSession(clearLog);
+            _profile = next;
+            CreateFreshProjectServices();
+            replaced = true;
+            RefreshSoftwareOperationPolicy();
+            _standardBuildStrategy = TechnologyBuildStrategy.DotNetPublish;
+            _sourceLocked = locked;
+            _sourcePresenterFresh = null;
+            _explicitCompileEntry = null;
+            _directCompileResultKey = null;
+            _directCompileResult = "Ready to compile";
+            _directCompileResultColor = Color.DimGray;
+            _confirmedSqliteInstall = null;
+            _databaseStageRequested = false;
+            _verifiedIisTarget = null;
+            _iisPageInventoryTask = null;
+            _iisPageReadLifetime = null;
+            _environmentCheckedAt = _laterChecksCompletedAt = _iisTargetCheckedAt = _locationCheckedAt = 0;
+            _selectedProjectPath = retainSelection ? selection._selectedProjectPath : null;
+            _loadedProjectProfile = retainSelection && selection._loadedProjectProfile;
+            _iisUtilityReturnPage = null;
+            _prerequisiteUtilityReturnPage = null;
+            _savedProfileFingerprint = retainSelection ? selection._savedProfileFingerprint : null;
+            _savedProfileFileHash = retainSelection ? selection._savedProfileFileHash : null;
+            _savedIisBinding = retainSelection ? selection._savedIisBinding : null;
+            _autoDeployAllowed = false;
+            _showFullSqlAfterAuto = false;
+            _sqlResetAttempted = false;
+            _deploymentCancelConfirmationOpen = false;
+            _deploymentCts?.Cancel(); _deploymentCts?.Dispose(); _deploymentCts = null;
+            _autoDeployCts?.Cancel(); _autoDeployCts?.Dispose(); _autoDeployCts = null;
+            _sql.Connections.Invalidate(_profile, "New project session — verification required");
+            _healthMonitor.ResetForProfile(_profile);
+            _deployment.ResetPerformanceSnapshot();
+            _offlineDependenciesReady = false;
+            _offlineDependenciesDetail = "Not checked";
+            _scanCompleted = false;
+            _verifiedLocation = null;
+            _iisAutoVerified = _runtimesAutoVerified = _deploymentLocationAutoVerified = false;
+            _iisState = new(false, "Not scanned");
+            _hostingState = new(false, "Not scanned");
+            _sdkState = new(false, "Not scanned");
+            _nodeState = new(false, "Not scanned");
+            _sqlInstances = new();
+            _lastErrorReportPath = null;
+            _lastSuccessfulPublishPath = null;
+            _projectOutcomeIsCurrent = false;
+            _persistentState.CurrentProjectHasRecordedResult = false;
+            _autoSelectedSqlInstance = false;
+            _deploymentStatus = retainedRecovery ? "PREVIOUS DEPLOYMENT — RECOVERY REVIEW REQUIRED" : "Not started";
+            _historicalRecoveryNoticeLogged = false;
+            _deploymentElapsedText = "Elapsed: 00:00:00";
+            _deploymentUiWork = null;
+            Interlocked.Exchange(ref _lastDeploymentLogStamp, 0);
+            _progress.Style = ProgressBarStyle.Continuous;
+            _progress.Value = 0;
+            _notices.Clear();
+            _pendingNotices.Clear();
+            _unshownNotices = 0;
+            _noticeSequence = 0;
+            _lastNotifiedStatus = null;
+            DismissNotice();
+            AcknowledgeTrayAlert();
+            ResetProjectHealthHeader();
+            _activity.Text = "Ready";
+            _lastLoggedPageIndex = -1;
+            _lastLogStateSaveUtc = DateTime.MinValue;
+        }
+        finally
+        {
+            _projectResetting = false;
+            // Do not leave a disposed presenter if an outgoing save blocked the switch.
+            if (!replaced && disposedPage && !IsDisposed && !Disposing) ShowPage(previousPage);
+        }
         if (render) ShowPage(0);
     }
 

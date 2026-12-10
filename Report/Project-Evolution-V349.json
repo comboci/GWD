@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v421LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "421.0.0",
+    "baseline": "92c79991c3f6c980e5c2eadd0f3992a971da4bcc",
+    "status": "OPEN",
+    "items": [
+      {
+        "id": "LINE-AUD-001",
+        "title": "Retry Website Portal logo after a transient load failure",
+        "status": "OPEN",
+        "source": "src/DeploymentManager/Services/WebsitePortalPage.cs",
+        "notes": "Catalog polling records the logo version before its load completes. The error callback does not clear it, so polling an unchanged catalog never retries the same image until reload or catalog version change."
+      }
+    ]
+  },
   "v420Review": {
     "mission": "GWD-V420-WEBSITE-PORTAL-DIRECT-SCOPE",
     "release": "420.0.0",

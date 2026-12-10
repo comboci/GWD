@@ -15,15 +15,26 @@
     "mission": "GWD-LINE-AUDIT",
     "release": "424.0.0",
     "baseline": "9d55c8d3ff32e0253a6d8d9455f54dcadbd73510",
-    "status": "OPEN",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
     "items": [
       {
         "id": "LINE-AUD-004",
         "title": "Use monotonic timing for process duration and last-output heartbeat",
-        "status": "OPEN",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
         "source": "src/DeploymentManager/Services/CommandRunner.cs",
-        "notes": "Concurrent stdout/stderr callbacks updated a wall-clock value and heartbeat/exit duration used wall-clock subtraction. A backwards clock step can yield negative or suppressed quiet/elapsed measurements; a forwards step can trigger early quiet evidence. The linked timeout and UTC audit timestamps are not changed."
+        "notes": "Concurrent stdout/stderr callbacks updated a wall-clock value and heartbeat/exit duration used wall-clock subtraction. A backwards clock step can yield negative or suppressed quiet/elapsed measurements; a forwards step can trigger early quiet evidence. The linked timeout and UTC audit timestamps are not changed.",
+        "sourceCommit": "50236cbab11904cdbfea5c2c20e0961227eef29a",
+        "verification": "Static only: CommandRunner.cs 130–261, 295–317 at baseline. Build, Runtime, Tests and CI NOT_RUN.",
+        "acceptance": "Use a disposable Windows VM with a controlled clock discontinuity and a timed benign child process. Elapsed and quiet duration remain nonnegative and track monotonic time; cancellation/timeout behavior and UTC log timestamps remain independent."
       }
+    ],
+    "coverage": [
+      "MinimalRollback.cs 1–248",
+      "RecoveryPoints.cs 1–399",
+      "RecoveryPointContract.cs 1–205",
+      "RecoveryReceiptLease.cs 1–62",
+      "RecoverySql.cs 161–240 only",
+      "CommandRunner.cs 130–261 and 295–317 at baseline"
     ]
   },
   "v423LineAudit": {

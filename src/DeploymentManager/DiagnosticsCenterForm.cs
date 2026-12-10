@@ -327,17 +327,25 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
             };
         };
 
+        int PageCount() => total == 0 ? 1 : (total - 1) / pageSize + 1;
+
+        void UpdatePageNavigation()
+        {
+            var canNavigate = !loadingProjects && !loadingPage;
+            previous.Enabled = canNavigate && page > 0;
+            next.Enabled = canNavigate && page < PageCount() - 1;
+        }
+
         void RenderPage()
         {
             if (tab.IsDisposed) return;
-            var pages = total == 0 ? 1 : (total - 1) / pageSize + 1;
+            var pages = PageCount();
             page = Math.Clamp(page, 0, pages - 1);
             grid.RowCount = records.Length;
             grid.ClearSelection();
             grid.Invalidate();
-            previous.Enabled = !loadingPage && page > 0;
-            next.Enabled = !loadingPage && page < pages - 1;
-            pageInfo.Text = $"Page {page + 1}/{pages} — {total} attempt(s)";
+            UpdatePageNavigation();
+            GwdUi.ShowFeedback(pageInfo, GwdUi.Feedback.Info, $"Page {page + 1}/{pages} — {total} attempt(s)");
         }
 
         async Task LoadProjectAsync(int requestedPage = 0)
@@ -364,7 +372,7 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
                 summary.Text = "Loading project history...";
             }
             RenderPage();
-            pageInfo.Text = "Loading...";
+            GwdUi.ShowFeedback(pageInfo, GwdUi.Feedback.Loading, "Loading...");
             try
             {
                 var result = await Task.Run(() => _history.GetHistoryPage(id, requestedPage, pageSize, request.Token), request.Token);
@@ -387,6 +395,7 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
                 loadingPage = false;
                 summary.Text = "Deployment history unavailable: " + SecretRedactor.Redact(ex.Message);
                 RenderPage();
+                GwdUi.ShowFeedback(pageInfo, GwdUi.Feedback.Error, "Unable to load history. Refresh to retry.");
             }
             finally
             {
@@ -401,11 +410,15 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
             loadingProjects = true;
             projects.Enabled = false;
             historyRequest?.Cancel();
+            // The refresh supersedes the pending page. Paging must not supersede
+            // this catalog request while data for the previous catalog is shown.
+            loadingPage = false;
+            UpdatePageNavigation();
             var request = new CancellationTokenSource();
             catalogRequest = request;
             UpdateActionMenuState();
             var requested = ++generation;
-            pageInfo.Text = "Loading projects...";
+            GwdUi.ShowFeedback(pageInfo, GwdUi.Feedback.Loading, "Loading projects...");
             var selectedId = (projects.SelectedItem as ProjectChoice)?.ProjectId;
             try
             {
@@ -436,7 +449,7 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
                 if (requested == generation && !IsDisposed && !Disposing && !tab.IsDisposed)
                 {
                     summary.Text = "Project list unavailable: " + SecretRedactor.Redact(ex.Message);
-                    pageInfo.Text = "Unable to load projects";
+                    GwdUi.ShowFeedback(pageInfo, GwdUi.Feedback.Error, "Unable to load projects. Refresh to retry.");
                 }
             }
             finally
@@ -447,6 +460,7 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
                 if (!IsDisposed && !Disposing && !tab.IsDisposed)
                 {
                     projects.Enabled = true;
+                    UpdatePageNavigation();
                     UpdateActionMenuState();
                 }
             }
@@ -454,12 +468,12 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
 
         projects.SelectedIndexChanged += async (_, _) =>
         {
-            if (!selectingProjects) await LoadProjectAsync();
+            if (!selectingProjects && !loadingProjects) await LoadProjectAsync();
         };
         _tabRefreshActions[tab] = LoadProjectsAsync;
         _tabRefreshAvailable[tab] = () => !loadingProjects;
-        previous.Click += async (_, _) => { if (!loadingPage && page > 0) await LoadProjectAsync(page - 1); };
-        next.Click += async (_, _) => { if (!loadingPage && (long)(page + 1) * pageSize < total) await LoadProjectAsync(page + 1); };
+        previous.Click += async (_, _) => { if (!loadingProjects && !loadingPage && page > 0) await LoadProjectAsync(page - 1); };
+        next.Click += async (_, _) => { if (!loadingProjects && !loadingPage && page < PageCount() - 1) await LoadProjectAsync(page + 1); };
         tab.Disposed += (_, _) =>
         {
             generation++;

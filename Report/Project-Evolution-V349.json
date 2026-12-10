@@ -11,6 +11,33 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v433LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "433.0.0",
+    "baseline": "0b065e30bb2217872af8322d7621b4cfe64290cd",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-013",
+        "title": "Do not let Diagnostic Center paging supersede an explicit catalog refresh",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "src/DeploymentManager/DiagnosticsCenterForm.cs",
+        "notes": "Catalog refresh disabled the project picker but left paging active. A click advanced the shared generation and silently discarded the catalog response. Gate navigation for the whole refresh, then recalculate after the current request. Page failures no longer present zero attempts as a successful read in the footer. No history I/O contracts changed.",
+        "verification": "Static flow only. In isolated Windows review delay catalog read with next/previous formerly active, verify no page load takes over and refresh result publishes; exercise page and catalog errors, closure, and later successful refresh. No build, test, or runtime executed by Dot."
+      }
+    ],
+    "reviewed": [
+      {
+        "path": "src/DeploymentManager/DiagnosticsCenterForm.cs",
+        "ranges": [
+          "141–510"
+        ],
+        "blobSha": "4ba603600c866504052930f03a61fb7a5c19c2fe"
+      }
+    ],
+    "windowsAcceptance": "NOT_RUN",
+    "deliveryVerification": "Verify containing commit and main ref; a commit cannot contain its own SHA."
+  },
   "v432LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "432.0.0",

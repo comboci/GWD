@@ -1,6 +1,6 @@
 {
-  "version": "432.0.0",
+  "version": "433.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V432: show a terminal error when the deployment history catalog or page cannot be loaded."
+  "commitNote": "V433: keep Diagnostic Center paging from superseding a history catalog refresh."
 }

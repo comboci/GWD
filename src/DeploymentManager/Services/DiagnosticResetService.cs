@@ -54,13 +54,15 @@ public static class DiagnosticResetService
              p.PersistentDataRoot, p.RecoveryBackupRoot, p.DatabaseBackupRoot, p.ApplicationBackupRoot,
              p.WorkspaceRoot, p.DeploymentRepositoryFolder, p.InstallerCacheFolder, p.DataProtectionKeyRingPath,
              p.DatabaseFilePath, p.DatabaseCreationDirectory, p.PortfolioAssetRoot];
+        // A destructive diagnostic reset must not use the UI's filtered profile list.
+        var savedProfiles = new RecentProjectStore(data).ReadDiagnosticProtectionProfiles();
         var protectedPaths = new[]
         {
             data.SettingsFile, data.StateFile, data.Projects, data.Cache,
             data.LegacyProjects, data.Profiles, Path.Combine(data.Root,"ProfileArchive"), Path.Combine(data.Root,"ProfileUsage"),
             Path.Combine(data.Root, "IisAttempts"),
             data.GetDeploymentRepositoryFolder(), data.GetWorkspaceRoot(), data.GetManagerReleaseRoot()
-        }.Concat(ProtectedPaths(profile)).Concat(data.ListProjectProfiles().SelectMany(ProtectedPaths))
+        }.Concat(ProtectedPaths(profile)).Concat(savedProfiles.SelectMany(ProtectedPaths))
          .Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         foreach (var root in roots)
             foreach (var path in protectedPaths)

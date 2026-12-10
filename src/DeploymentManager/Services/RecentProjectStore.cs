@@ -29,7 +29,7 @@ internal sealed class RecentProjectStore(AppDataService data)
     private static bool SameSettings(RecentProject a,RecentProject b)=>a.Profile is not null&&b.Profile is not null&&a.SourceLocked==b.SourceLocked&&
         JsonSerializer.Serialize(a.Profile)==JsonSerializer.Serialize(b.Profile);
     private static bool SamePath(string a,string b)=>string.Equals(Path.GetFullPath(a),Path.GetFullPath(b),StringComparison.OrdinalIgnoreCase);
-    private T Locked<T>(Func<T> action)
+    private T Locked<T>(Func<T> action, bool ensureProfilesFolder = true)
     {
         using var lease=new Mutex(false,@"Global\NSP.GWD.ProjectProfileWriter.V1");
         bool acquired=false;
@@ -37,7 +37,7 @@ internal sealed class RecentProjectStore(AppDataService data)
         {
             try{acquired=lease.WaitOne(TimeSpan.FromSeconds(5));}catch(AbandonedMutexException){acquired=true;}
             if(!acquired)throw new IOException("Another profile writer is active.");
-            Directory.CreateDirectory(DeploymentPathSafety.Normalize(ProfilesFolder));
+            if (ensureProfilesFolder) Directory.CreateDirectory(DeploymentPathSafety.Normalize(ProfilesFolder));
             return action();
         }
         finally{if(acquired)lease.ReleaseMutex();}
@@ -193,6 +193,34 @@ internal sealed class RecentProjectStore(AppDataService data)
 
     // An explicit Delete must not run the legacy migration/archive pipeline.
     internal IReadOnlyList<RecentProject> ListCurrent()=>Locked(ListCurrentCore);
+
+    // A destructive read barrier: neither migrate nor discard unverifiable profiles.
+    internal IReadOnlyList<DeploymentProfile> ReadDiagnosticProtectionProfiles()
+        => Locked<IReadOnlyList<DeploymentProfile>>(() =>
+        {
+            var profiles = new List<DeploymentProfile>();
+            void ReadVerifiedDirectory(string folder, bool optional)
+            {
+                var safe = DeploymentPathSafety.Normalize(folder);
+                FileAttributes attributes;
+                try { attributes = File.GetAttributes(safe); }
+                catch (FileNotFoundException) when (optional) { return; }
+                catch (DirectoryNotFoundException) when (optional) { return; }
+                if ((attributes & FileAttributes.Directory) == 0 || (attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Unable to verify saved profile directory before clearing diagnostics.");
+                foreach (var path in Directory.EnumerateFiles(safe, "*.json", SearchOption.TopDirectoryOnly))
+                {
+                    var entry = ReadEntry(path);
+                    if (!entry.Valid || entry.Profile is null)
+                        throw new IOException("Unable to verify saved profile before clearing diagnostics: " + entry.Name + ". " + entry.Detail);
+                    profiles.Add(entry.Profile);
+                }
+            }
+
+            ReadVerifiedDirectory(ProfilesFolder, optional: false);
+            ReadVerifiedDirectory(LegacyFolder, optional: true);
+            return profiles;
+        }, ensureProfilesFolder: false);
 
     private IReadOnlyList<RecentProject> ListCurrentCore()
     {

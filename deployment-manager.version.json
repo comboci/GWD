@@ -1,6 +1,6 @@
 {
-  "version": "445.0.0",
+  "version": "446.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V445: preserve the session list and warning on log directory read failure"
+  "commitNote": "V446: require verifiable profile paths before deleting diagnostic evidence"
 }

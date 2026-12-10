@@ -11,6 +11,45 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v446LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "446.0.0",
+    "baseline": "2f9ffcba8d4ea07eaf7c030b1ae8834aa212ebe3",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-026",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "The destructive diagnostic reset obtained operational exclusions through a profile list that drops unreadable entries and also runs legacy migration. Thus the absence of an operational overlap was not verified when profile reads failed; the preview action could also archive a legacy profile as a side effect of reading exclusions.",
+        "fix": "Before rotation or deletion, read canonical and legacy profile locations without migrations or directory creation and fail closed on unreadable or unverifiable data. Only a genuinely absent legacy catalog is optional. Reuse the profile lock and existing read verification; do not broaden cleanup roots or change recovery protections.",
+        "sources": [
+          {
+            "path": "src/DeploymentManager/Services/DiagnosticResetService.cs",
+            "range": "39–69,74–120,161–170",
+            "blobSha": "559140e23cdee63114ee63f567e284ef7365797f"
+          },
+          {
+            "path": "src/DeploymentManager/Services/RecentProjectStore.cs",
+            "range": "32–75,143–206",
+            "blobSha": "130a16f21764a0ad334384b8b155dc0a17c1632b"
+          },
+          {
+            "path": "src/DeploymentManager/Services/AppDataService.cs",
+            "range": "611–615",
+            "blobSha": "e8981771a271a98a906cafe1a758ee27c064c208"
+          }
+        ],
+        "acceptance": "On isolated Windows use a synthetic diagnostics directory with a sentinel and an unreadable or malformed active/legacy profile. Reset must fail before rotation, preserve bytes and leave both catalogs untouched. Repeat with valid disjoint profiles and an absent legacy directory. Externally editing the profile catalog during Clear is not a supported concurrency contract."
+      }
+    ],
+    "validation": {
+      "source": "exact source read",
+      "build": "NOT_RUN",
+      "tests": "NOT_RUN",
+      "runtime": "NOT_RUN",
+      "actions": "NOT_RUN"
+    }
+  },
   "v445LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "445.0.0",

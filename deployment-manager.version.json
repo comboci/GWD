@@ -1,6 +1,6 @@
 {
-  "version": "422.0.0",
+  "version": "423.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V422 Publish Only: invalidate stale Open Output Folder evidence."
+  "commitNote": "V423: exclude the local Publish Only ownership receipt from the standard IIS copy payload."
 }

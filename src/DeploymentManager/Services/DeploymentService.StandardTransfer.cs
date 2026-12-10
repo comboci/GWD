@@ -554,7 +554,9 @@ public sealed partial class DeploymentService
                 ct.ThrowIfCancellationRequested();
                 var relative = Path.GetRelativePath(source, file);
                 var destination = DeploymentPathSafety.RelativeFile(target, relative);
-                if (MinimalMetadata(relative) || relative.Equals("gwd-release-integrity.json", StringComparison.OrdinalIgnoreCase) ||
+                // Folder Publish receipts describe local source/output paths, not application content.
+                if (MinimalMetadata(relative) || relative.Equals(PublishReceiptName, StringComparison.OrdinalIgnoreCase) ||
+                    relative.Equals("gwd-release-integrity.json", StringComparison.OrdinalIgnoreCase) ||
                     relative.Equals("app_offline.htm", StringComparison.OrdinalIgnoreCase) || MinimalProtected(profile, relative) ||
                     DirectConfiguredData(profile, destination))
                 { preserved++; continue; }

@@ -251,7 +251,7 @@ internal sealed class RecentProjectStore(AppDataService data)
         var path=existing?.Path??UniquePath(name+".json");
         WizardForm.WriteVerifiedProjectProfileFile(path,profile,existing?.SourceLocked??false);
         if(!ReadEntry(path).Valid)throw new IOException("Saved profile could not be verified.");
-        RecordUseCore(path,DateTime.UtcNow);
+        try{RecordUseCore(path,DateTime.UtcNow);}catch(Exception ex){InternalDiagnostics.Record(ex,"Record saved project use");}
         return true;
     });
 
@@ -289,10 +289,14 @@ internal sealed class RecentProjectStore(AppDataService data)
         if(File.Exists(destination)||Directory.Exists(destination))throw new IOException("A profile with that file name already exists.");
         File.Move(entry.Path,destination);
         if(WorkspaceSynchronizer.Hash(destination)!=entry.FileHash)throw new IOException("Renamed file verification failed.");
-        RecordUseCore(destination,entry.LastUseUtc==DateTime.MinValue?DateTime.UtcNow:entry.LastUseUtc);
-        var oldUse=UsePath(entry.Path);
-        try{if(File.Exists(oldUse)){DeploymentPathSafety.Normalize(oldUse);File.Delete(oldUse);}}
-        catch(Exception ex){InternalDiagnostics.Record(ex,"Retire renamed profile usage");}
+        // The verified profile rename is complete. Usage metadata is best effort.
+        try
+        {
+            RecordUseCore(destination,entry.LastUseUtc==DateTime.MinValue?DateTime.UtcNow:entry.LastUseUtc);
+            var oldUse=UsePath(entry.Path);
+            if(File.Exists(oldUse)){DeploymentPathSafety.Normalize(oldUse);File.Delete(oldUse);}
+        }
+        catch(Exception ex){InternalDiagnostics.Record(ex,"Update renamed profile usage");}
         return destination;
     });
 

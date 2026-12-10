@@ -17,6 +17,8 @@ public sealed partial class WizardForm
 
         _diagnosticResetRunning = true;
         _pageActionRunning = true;
+        const string clearingActivity = "Clearing diagnostic history...";
+        string? previousActivity = null;
         var rotated = false;
         DiagnosticResetResult? result = null;
         string? failure = null;
@@ -30,7 +32,8 @@ public sealed partial class WizardForm
             if (_dashboardWindow is { IsDisposed: false }) _dashboardWindow.Close();
 
             var profile = _profile.SnapshotForHealth();
-            _activity.Text = "Clearing diagnostic history...";
+            previousActivity = _activity.Text;
+            _activity.Text = clearingActivity;
             result = await Task.Run(() =>
             {
                 DiagnosticResetService.RequireNoOtherManagerProcesses();
@@ -76,6 +79,12 @@ public sealed partial class WizardForm
                 _activity.Text = "Ready";
                 _reviewView?.ShowActivity("Ready");
                 _resourceUsage.Text = "Waiting for new resource sample...";
+            }
+            else if (!IsDisposed && !Disposing && previousActivity is not null && _activity.Text == clearingActivity)
+            {
+                // Preflight failed before rotation. Restore the owned label without
+                // clearing evidence or overwriting a newer status from another callback.
+                _activity.Text = previousActivity;
             }
             _diagnosticResetRunning = false;
             _pageActionRunning = false;

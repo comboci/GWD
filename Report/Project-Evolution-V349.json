@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v447LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "447.0.0",
+    "baseline": "b5ab1f862a61fa386f6f484f6564bc5b7219a8cc",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-027",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "If diagnostic-reset preflight throws before log rotation, the catch reports failure but the dashboard activity label remained 'Clearing diagnostic history...' after navigation was reenabled.",
+        "fix": "Capture the prior activity label immediately before starting the reset. Restore it only on an unrotated path when the reset still owns the label. Preserve existing log, notification, recovery, deletion and post-rotation behavior.",
+        "source": [
+          "src/DeploymentManager/WizardForm.DiagnosticReset.cs"
+        ],
+        "verification": "Static flow review only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v446LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "446.0.0",

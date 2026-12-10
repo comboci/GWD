@@ -106,6 +106,10 @@ internal static class CliApplication
 
     private static async Task<CliResult> ExecuteAsync(Arguments args)
     {
+        // An omitted mode keeps the legacy default; an explicit mode without a value must not deploy.
+        if (args.Command == "deploy" && args.Has("mode") && string.IsNullOrWhiteSpace(args.Get("mode")))
+            throw new CliFailure(2, "--mode requires a value: full, direct, fast, or prepared.");
+
         if (args.Command == "backups" && args.Subcommand == "plan")
         {
             var root = args.Get("root");

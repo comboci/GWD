@@ -11,6 +11,36 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v429LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "429.0.0",
+    "baseline": "3e1a59fbd3a5ad3670d19cf289e56d41794a6291",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-009",
+        "title": "Reject an explicit empty CLI deployment mode before dispatch",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "src/DeploymentManager.Cli/Program.cs",
+        "notes": "An explicitly supplied --mode with no value was parsed as null, skipped standard-copy dispatch and was silently treated as full deployment. Reject it before reading a profile or taking a lease. An omitted mode still uses the established full default; named modes and IIS/SQL safety checks are unchanged.",
+        "verification": "Static flow only. In isolated Windows dry-run fixtures, verify --mode without a value returns exit 2; omitted and explicit full match; direct/fast/prepared retain the existing target confirmation and routing. No actual deploy."
+      }
+    ],
+    "reviewed": [
+      {
+        "path": "src/DeploymentManager.Cli/Program.cs",
+        "ranges": [
+          "107–174",
+          "282–590",
+          "732–752",
+          "816–825"
+        ],
+        "blobSha": "c81069d5108fe08ea3c86113025bcd3b02c8cb2d"
+      }
+    ],
+    "windowsAcceptance": "NOT_RUN",
+    "deliveryVerification": "Verify containing commit and main ref; a commit cannot contain its own SHA."
+  },
   "v428LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "428.0.0",

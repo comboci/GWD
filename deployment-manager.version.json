@@ -1,6 +1,6 @@
 {
-  "version": "428.0.0",
+  "version": "429.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V428: preserve CLI stdout and the operation exit code when optional result-file output fails."
+  "commitNote": "V429: reject an explicitly empty CLI deployment mode before dispatch."
 }

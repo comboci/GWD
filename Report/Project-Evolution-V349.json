@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v422LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "422.0.0",
+    "baseline": "fdca8389f101ab311fdfa6d481967d720833f66c",
+    "status": "OPEN",
+    "items": [
+      {
+        "id": "LINE-AUD-002",
+        "title": "Do not open a stale folder as an output of the current Publish Only request",
+        "status": "OPEN",
+        "source": "src/DeploymentManager/UI/Pages/PublishOnlyForm.cs",
+        "notes": "A successful prior result persists across edited inputs and subsequent failed/cancelled runs; finally re-enables Open Output Folder for that prior path."
+      }
+    ]
+  },
   "v421LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "421.0.0",

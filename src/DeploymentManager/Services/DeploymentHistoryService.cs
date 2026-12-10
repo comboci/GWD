@@ -165,14 +165,14 @@ public sealed class DeploymentHistoryService
     {
         ct.ThrowIfCancellationRequested();
         var path = GetProjectFile(projectId);
-        if (!File.Exists(path)) return Array.Empty<DeploymentHistoryRecord>();
 
         // Keep only the latest event per attempt while reading. Equal timestamps
         // retain the first event, matching the previous stable OrderBy behavior.
         var latest = new Dictionary<string, DeploymentHistoryRecord>(StringComparer.OrdinalIgnoreCase);
         lock (_sync)
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var stream = OpenExistingHistory(path);
+            if (stream is null) return Array.Empty<DeploymentHistoryRecord>();
             using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
             int lineNumber = 0;
             while (reader.ReadLine() is string line)
@@ -197,6 +197,14 @@ public sealed class DeploymentHistoryService
 
         ct.ThrowIfCancellationRequested();
         return latest.Values.OrderBy(x => x.StartedAtUtc).ToArray();
+    }
+
+    private static FileStream? OpenExistingHistory(string path)
+    {
+        // Only a missing project file represents empty history. Access and I/O
+        // failures, including a missing History root, must reach the caller.
+        try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+        catch (FileNotFoundException) { return null; }
     }
 
     private static void ReportDamagedRow(string path, int lineNumber, string line, JsonException ex)

@@ -11,6 +11,50 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v440LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "440.0.0",
+    "baseline": "6611ff0bc8947ddf13fe51319a22485d52b2a3e0",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-020",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Legacy JSONL reader treated File.Exists=false as no history, including access failures. ReadIndexed returns null on access failure and falls back to this reader.",
+        "fix": "Open the project JSONL directly with existing sharing. Only FileNotFoundException during open represents no project file; access/I/O and missing root propagate to existing unavailable/error UI. No JSONL, index schema, engine or backup changes.",
+        "sources": [
+          {
+            "path": "src/DeploymentManager/Services/DeploymentHistoryService.cs",
+            "range": "164–285,340–383,604",
+            "blobSha": "4ac89f1c3eac4179bc4738f782ada26758076f0c"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.Dashboard.cs",
+            "range": "58–109",
+            "blobSha": "09e72bd646517cb98b5a6c31ffaa84c5a74b5d40"
+          },
+          {
+            "path": "src/DeploymentManager/DeploymentHistoryForm.cs",
+            "range": "182–208,235–262",
+            "blobSha": "94ebaf3a8ff981107aba49a5da9c0434f40fe089"
+          },
+          {
+            "path": "src/DeploymentManager/DiagnosticsCenterForm.cs",
+            "range": "378–404,425–453",
+            "blobSha": "78017f6f0eff9b983a7804b80f2e76182ca2578e"
+          }
+        ],
+        "acceptance": "On isolated History root, compare missing project file, readable valid JSONL, and unreadable existing file; absence is empty only, inaccessible is unavailable. Also verify a missing root is reported unavailable, and source bytes unchanged."
+      }
+    ],
+    "validation": {
+      "source": "exact source read",
+      "build": "NOT_RUN",
+      "tests": "NOT_RUN",
+      "runtime": "NOT_RUN",
+      "actions": "NOT_RUN"
+    }
+  },
   "v439LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "439.0.0",

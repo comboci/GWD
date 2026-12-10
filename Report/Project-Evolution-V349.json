@@ -15,16 +15,20 @@
     "mission": "GWD-LINE-AUDIT",
     "release": "421.0.0",
     "baseline": "92c79991c3f6c980e5c2eadd0f3992a971da4bcc",
-    "status": "OPEN",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
     "items": [
       {
         "id": "LINE-AUD-001",
         "title": "Retry Website Portal logo after a transient load failure",
-        "status": "OPEN",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
         "source": "src/DeploymentManager/Services/WebsitePortalPage.cs",
-        "notes": "Catalog polling records the logo version before its load completes. The error callback does not clear it, so polling an unchanged catalog never retries the same image until reload or catalog version change."
+        "notes": "Catalog polling records the logo version before its load completes. The error callback does not clear it, so polling an unchanged catalog never retries the same image until reload or catalog version change.",
+        "sourceCommit": "86fd33b026406689e31c361719d2c53e17f6914a",
+        "verification": "Static callback and polling control-flow review only. No Build, Tests, Runtime or GitHub Actions.",
+        "acceptance": "In an isolated browser, fail only the first logo request, then return the same catalog logoVersion and a successful PNG. Verify the wordmark is displayed on failure and the same logo loads without page refresh. Verify catalog logo=false does not redisplay an old image."
       }
-    ]
+    ],
+    "coverage": "First batch: Portal page and form, services, and IIS inventory; not a whole-repository acceptance."
   },
   "v420Review": {
     "mission": "GWD-V420-WEBSITE-PORTAL-DIRECT-SCOPE",

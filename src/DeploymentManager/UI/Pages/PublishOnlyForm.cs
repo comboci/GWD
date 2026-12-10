@@ -75,6 +75,8 @@ internal sealed class PublishOnlyForm : GwdForm
             }
             catch (Exception ex) { _status.Text = SecretRedactor.Redact(ex.Message); }
         };
+        foreach (var input in new Control[] { _source, _project, _framework, _runtime, _output, _configuration, _policy, _selfContained })
+            input.TextChanged += (_, _) => { if (_active is null) { _publishedPath = null; _open.Enabled = false; _status.Text = "Ready"; } };
         FormClosing += (_, e) =>
         {
             if (_active is not { } active) return;
@@ -123,6 +125,7 @@ internal sealed class PublishOnlyForm : GwdForm
         if (_active is not null) return;
         using var request = new CancellationTokenSource();
         _active = request;
+        _publishedPath = null;
         var clock = Stopwatch.StartNew();
         using var timer = new System.Windows.Forms.Timer { Interval = 250 };
         timer.Tick += (_, _) => _elapsed.Text = clock.Elapsed.ToString(@"hh\:mm\:ss");

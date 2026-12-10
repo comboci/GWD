@@ -11,6 +11,23 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v426LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "426.0.0",
+    "baseline": "5304a75016a195f30b3491a7ea75d8ff88d8cb69",
+    "status": "OPEN",
+    "items": [
+      {
+        "id": "LINE-AUD-006",
+        "title": "Separate a verified profile change from optional recent-use metadata",
+        "status": "OPEN",
+        "source": "src/DeploymentManager/Services/RecentProjectStore.cs",
+        "notes": "SaveByIdentity and Rename had already saved or renamed the profile and verified it, then could propagate a usage-sidecar write error as if the profile change failed. Match existing explicit Save behavior: log ancillary failures, return the verified outcome and keep old usage metadata if its replacement fails. Leave the primary write, hash checks, locking, and migration unchanged.",
+        "verification": "Static flow only: RecentProjectStore.cs 101–316 at baseline; no Build, Tests, Runtime or Actions.",
+        "acceptance": "In a disposable Windows profile, allow the Profiles folder and block writes only to ProfileUsage. Save-by-identity and rename should complete and preserve correct JSON; diagnostics record sidecar failures. When Profiles is not writable, the profile operation must still fail."
+      }
+    ]
+  },
   "v425LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "425.0.0",

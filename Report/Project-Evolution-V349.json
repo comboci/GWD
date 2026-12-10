@@ -15,14 +15,17 @@
     "mission": "GWD-LINE-AUDIT",
     "release": "423.0.0",
     "baseline": "e68af185c79d3b21f29a67d6635efd0dbd82ba52",
-    "status": "OPEN",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
     "items": [
       {
         "id": "LINE-AUD-003",
         "title": "Do not copy Publish Only ownership receipt into IIS application files",
-        "status": "OPEN",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
         "source": "src/DeploymentManager/Services/DeploymentService.StandardTransfer.cs",
-        "notes": "PublishOwnership.cs writes a root-only ownership receipt with local project and destination paths plus file metadata. StandardTransfer.cs's incoming file loop excluded multiple control files but not this one; it could therefore cross into the IIS target on Prepared IIS Publish."
+        "notes": "PublishOwnership.cs writes a root-only ownership receipt with local project and destination paths plus file metadata. StandardTransfer.cs's incoming file loop excluded multiple control files but not this one; it could therefore cross into the IIS target on Prepared IIS Publish.",
+        "sourceCommit": "bc66137198ae8746fef9791471b906f7068dea20",
+        "verification": "Static flow only: PublishOwnership.cs 11–13, 90–102 and StandardTransfer.cs 510–570 at baseline. Build, Runtime, Tests and CI NOT_RUN.",
+        "acceptance": "Use a non-operational IIS site and trusted Publish Only folder; run Prepared IIS Publish and verify the receipt stays in the source and is not copied into a fresh destination. Existing hosted files must not be deleted."
       }
     ]
   },

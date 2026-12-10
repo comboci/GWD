@@ -25,10 +25,10 @@ public sealed class BuildPerformanceForm : GwdForm
         {
             AutoSize = true,
             Font = GwdUi.DialogHeading,
-            Text = $"Build Performance  |  {trace.BuildMode}  |  Total {trace.TotalElapsed:hh\\:mm\\:ss\\.fff}\r\n" +
+            Text = $"Build Performance  |  {trace.BuildMode}  |  Total {BuildPerformanceTrace.FormatElapsed(trace.TotalElapsed)}\r\n" +
                    $"Dependency Mode: {trace.DependencyMode}   Started: {trace.StartedAt:yyyy-MM-dd HH:mm:ss}\r\n" +
                    $"Build tool runner total (not C# time): {trace.BuildCommandMilliseconds / 1000:F3}s | Publish: {trace.DotNetPublishMilliseconds / 1000:F3}s | Build: {trace.DotNetBuildMilliseconds / 1000:F3}s\r\n" +
-                   $"To SUCCESS: {trace.OperationToSuccessMilliseconds / 1000:F3}s | Outside build: {trace.OutsideBuildMilliseconds / 1000:F3}s\r\n" +
+                   $"To SUCCESS: {BuildPerformanceTrace.FormatObservedSeconds(trace.OperationToSuccessMilliseconds)} | Outside build: {BuildPerformanceTrace.FormatObservedSeconds(trace.OutsideBuildMilliseconds)}\r\n" +
                    "Background Cleanup is timed separately; see cleanup receipts and logs."
         };
         root.Controls.Add(header, 0, 0);
@@ -60,7 +60,7 @@ public sealed class BuildPerformanceForm : GwdForm
         foreach (var stage in trace.Stages.OrderByDescending(x => x.Elapsed))
         {
             var pct = stage.Skipped ? 0 : stage.Elapsed.TotalMilliseconds / totalMs * 100.0;
-            grid.Rows.Add(stage.Name, stage.Elapsed.ToString(@"hh\:mm\:ss\.fff"), stage.Skipped ? "-" : $"{pct:0.0}%", stage.Status, stage.Detail);
+            grid.Rows.Add(stage.Name, BuildPerformanceTrace.FormatElapsed(stage.Elapsed), stage.Skipped ? "-" : $"{pct:0.0}%", stage.Status, stage.Detail);
         }
         root.Controls.Add(grid, 0, 1);
 

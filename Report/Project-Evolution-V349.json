@@ -11,6 +11,43 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v431LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "431.0.0",
+    "baseline": "44683a19fb5b645c5cfe1bb4f62ffb8bd71d23de",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-011",
+        "title": "Do not display missing success timings as a dangling unit or lose whole days",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": [
+          "src/DeploymentManager/BuildPerformanceForm.cs",
+          "src/DeploymentManager/Services/BuildPerformanceTrace.cs"
+        ],
+        "notes": "Formatting optional TimeToSuccess and OutsideBuild displayed a dangling seconds suffix when no successful completion was recorded. Component hh formatting reset after 24 hours. GUI and text report now use shared formatters with NOT_OBSERVED for missing values and a day component when needed. The underlying metrics, exit states and timers are unchanged.",
+        "verification": "Static flow only. In isolated Windows review compare Compile or failed operation with no success timing, an actual zero measurement and a trace lasting >24h (synthetic fixture may be used). No build, test, or runtime executed by Dot."
+      }
+    ],
+    "reviewed": [
+      {
+        "path": "src/DeploymentManager/BuildPerformanceForm.cs",
+        "ranges": [
+          "1–89"
+        ],
+        "blobSha": "10c14e471297a4a53dab48ed6d7f55ca73ad24e0"
+      },
+      {
+        "path": "src/DeploymentManager/Services/BuildPerformanceTrace.cs",
+        "ranges": [
+          "1–247"
+        ],
+        "blobSha": "12595c40e58075a249d0ec75af291188b925fdb2"
+      }
+    ],
+    "windowsAcceptance": "NOT_RUN",
+    "deliveryVerification": "Verify containing commit and main ref; a commit cannot contain its own SHA."
+  },
   "v430LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "430.0.0",

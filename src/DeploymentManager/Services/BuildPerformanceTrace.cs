@@ -178,6 +178,12 @@ public sealed class BuildPerformanceTrace
     private static string AppendError(string detail, Exception ex) =>
         string.IsNullOrWhiteSpace(detail) ? ex.Message : detail + " Error: " + ex.Message;
 
+    internal static string FormatElapsed(TimeSpan elapsed)
+        => elapsed.ToString(elapsed.TotalDays >= 1 ? @"d\.hh\:mm\:ss\.fff" : @"hh\:mm\:ss\.fff");
+
+    internal static string FormatObservedSeconds(double? milliseconds)
+        => milliseconds is double observed ? $"{observed / 1000:F3}s" : "NOT_OBSERVED";
+
     public string ToPlainText()
     {
         var stages = Stages;
@@ -188,7 +194,7 @@ public sealed class BuildPerformanceTrace
             $"Started: {StartedAt:yyyy-MM-dd HH:mm:ss}",
             $"Build mode: {BuildMode}",
             $"Dependency mode: {DependencyMode}",
-            $"BUILD TOTAL: {TotalElapsed:hh\\:mm\\:ss\\.fff}",
+            $"BUILD TOTAL: {FormatElapsed(TotalElapsed)}",
             "",
             "Stage                                      Time          %    Status / Detail",
             new string('-', 100)
@@ -197,14 +203,14 @@ public sealed class BuildPerformanceTrace
         {
             var pct = s.Skipped ? 0 : (s.Elapsed.TotalMilliseconds / total) * 100.0;
             var status = s.Status;
-            lines.Add($"{s.Name,-42} {s.Elapsed:hh\\:mm\\:ss\\.fff} {pct,6:0.0}%  {status}  {s.Detail}".TrimEnd());
+            lines.Add($"{s.Name,-42} {FormatElapsed(s.Elapsed),13} {pct,6:0.0}%  {status}  {s.Detail}".TrimEnd());
         }
         if (stages.Count > 0)
         {
             var top = stages.Where(x => !x.Skipped).OrderByDescending(x => x.Elapsed).Take(3).ToArray();
             lines.Add("");
             lines.Add("Top time consumers:");
-            for (var i = 0; i < top.Length; i++) lines.Add($"{i + 1}. {top[i].Name} — {top[i].Elapsed:hh\\:mm\\:ss\\.fff}");
+            for (var i = 0; i < top.Length; i++) lines.Add($"{i + 1}. {top[i].Name} — {FormatElapsed(top[i].Elapsed)}");
         }
         lines.Add("");
         var commands = Commands;
@@ -225,8 +231,8 @@ public sealed class BuildPerformanceTrace
         var summaries = MsBuildTimingSummaries;
         if (summaries.Count == 0) lines.Add("No MSBuild performance summary captured for this operation.");
         else foreach (var summary in summaries) lines.Add(summary);
-        lines.Add($"Total until SUCCESS status: {OperationToSuccessMilliseconds / 1000:F3} s");
-        lines.Add($"Outside build pipeline (includes IIS, history and other unclassified work): {OutsideBuildMilliseconds / 1000:F3} s");
+        lines.Add($"Total until SUCCESS status: {FormatObservedSeconds(OperationToSuccessMilliseconds)}");
+        lines.Add($"Outside build pipeline (includes IIS, history and other unclassified work): {FormatObservedSeconds(OutsideBuildMilliseconds)}");
         lines.Add("IIS stage cumulative measured durations (all occurrences; BUILD may overlap Build TOTAL):");
         foreach (var item in IisStageMilliseconds) lines.Add($"{item.Key}: {item.Value:F0} ms");
         lines.Add("IIS stage occurrence history (monotonic elapsed; unknown is not zero):");

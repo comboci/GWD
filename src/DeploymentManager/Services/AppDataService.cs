@@ -474,9 +474,30 @@ public sealed class AppDataService
     public string SaveErrorReport(string content)
     {
         Directory.CreateDirectory(ErrorReports);
-        var path = Path.Combine(ErrorReports, $"Deployment-Error-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
-        File.WriteAllText(path, SecretRedactor.Redact(content));
-        return path;
+        var name = $"Deployment-Error-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
+        var path = Path.Combine(ErrorReports, name + ".txt");
+        var temp = Path.Combine(ErrorReports, name + ".tmp");
+        var ownsTemp = false;
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownsTemp = true;
+                using var writer = new StreamWriter(stream);
+                writer.Write(SecretRedactor.Redact(content));
+            }
+            File.Move(temp, path, overwrite: false);
+            ownsTemp = false;
+            return path;
+        }
+        finally
+        {
+            if (ownsTemp)
+            {
+                try { File.Delete(temp); }
+                catch (Exception ex) { InternalDiagnostics.Record(ex, "Clean temporary deployment error report"); }
+            }
+        }
     }
 
     public void SaveState(DeploymentState state) => WriteJsonAtomic(StateFile, state);

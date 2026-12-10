@@ -11,6 +11,40 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v437LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "437.0.0",
+    "baseline": "738c2ad7732c33b9271907f068b8427a55967d06",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-017",
+        "title": "Preserve multiple deployment error reports written in the same second",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": [
+          "src/DeploymentManager/Services/AppDataService.cs"
+        ],
+        "notes": "Timestamp-only names plus WriteAllText overwritten an earlier independent report using the same directory and second. Reserve a unique staging filename with CreateNew, redact content as before, close and then move without overwrite. Failed and partial writes cannot replace a finished report.",
+        "verification": "Static flow only. In isolated Windows review save two reports within one second, verify distinct redacted contents and simulate an interrupted write. Test/Build/Runtime NOT_RUN."
+      }
+    ],
+    "reviewed": [
+      {
+        "path": "src/DeploymentManager/Services/AppDataService.cs",
+        "ranges": [
+          "123–687"
+        ],
+        "blobSha": "dd4a887459de012e0ee138288d798c4c41ef69a2"
+      },
+      {
+        "path": "src/DeploymentManager/WizardForm.cs",
+        "ranges": [
+          "3081–3089"
+        ],
+        "blobSha": "b769881d8fba9f90f15972d342999ca1f25e51e0"
+      }
+    ]
+  },
   "v436LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "436.0.0",

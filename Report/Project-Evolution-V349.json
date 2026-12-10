@@ -11,6 +11,40 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v445LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "445.0.0",
+    "baseline": "57697065b09cb7e4e53b276c5640ca0182d147ef",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-025",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Refreshing Log Utility cleared the historical session selector before enumerating the directory. An I/O failure could discard the prior selection and later polling could replace the visible evidence and erase the enumeration error.",
+        "fix": "Build the candidate list independently, swap only after successful enumeration, preserve selection by ordinal-insensitive Windows path, and retain a redacted list error until a successful refresh. Live tail, bookmarks and snapshot files retain existing behavior. Remove the redundant initial read; successful list load already queues it and the timer stays available.",
+        "sources": [
+          {
+            "path": "src/DeploymentManager/UI/Utilities/IndependentLogUtilityForm.cs",
+            "range": "9–41,92–106,127–188,191–239,351–358",
+            "blobSha": "62d4c74cbbc5b1bbf8f641716a8662d2160a843c"
+          },
+          {
+            "path": "src/DeploymentManager/Services/AppDataService.cs",
+            "range": "21–49",
+            "blobSha": "e8981771a271a98a906cafe1a758ee27c064c208"
+          }
+        ],
+        "acceptance": "On isolated Windows, select historical session and bookmark, cause the log directory listing to fail, refresh and wait for live polling; selection/bookmark and error must persist. Restore access, refresh, recheck current/live and historical reads/exports. No operational evidence mutation."
+      }
+    ],
+    "validation": {
+      "source": "exact source read",
+      "build": "NOT_RUN",
+      "tests": "NOT_RUN",
+      "runtime": "NOT_RUN",
+      "actions": "NOT_RUN"
+    }
+  },
   "v444LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "444.0.0",

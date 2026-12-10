@@ -1,6 +1,6 @@
 {
-  "version": "444.0.0",
+  "version": "445.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V444: detach the log writer even when closing fails"
+  "commitNote": "V445: preserve the session list and warning on log directory read failure"
 }

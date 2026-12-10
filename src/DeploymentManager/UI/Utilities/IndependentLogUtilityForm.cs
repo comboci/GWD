@@ -32,6 +32,7 @@ internal sealed class IndependentLogUtilityForm : GwdForm
     private int _generation;
     private bool _reading, _exporting, _readRequested, _manualRequested, _initial = true, _loadingSessions, _rendering;
     private string? _exportMessage;
+    private string? _sessionListError;
     internal bool HasPendingExport => _exporting;
     private sealed record Choice(string Name, string? Path) { public override string ToString() => Name; }
 
@@ -132,7 +133,7 @@ internal sealed class IndependentLogUtilityForm : GwdForm
         _export.Click += async (_, _) => await ExportAsync();
         _cancelExport.Click += (_, _) => _exportRequest?.Cancel();
         _timer.Tick += async (_, _) => { if (_live.Checked) await ReadAsync(); };
-        Shown += async (_, _) => { LoadSessions(); _timer.Start(); await ReadAsync(); };
+        Shown += (_, _) => { LoadSessions(); _timer.Start(); };
         FormClosing += (_, e) =>
         {
             if (_exporting && e.CloseReason == CloseReason.UserClosing)
@@ -171,21 +172,28 @@ internal sealed class IndependentLogUtilityForm : GwdForm
         {
             var previous = SelectedPath();
             var selected = (_sessions.SelectedItem as Choice)?.Path;
+            // Do not replace the existing list or selection until enumeration succeeds.
+            var choices = new List<Choice> { new("Current live session", null) };
+            foreach (var file in Directory.EnumerateFiles(_directory, "*.log", SearchOption.TopDirectoryOnly).OrderByDescending(Path.GetFileName).Take(100))
+                choices.Add(new Choice(Path.GetFileName(file), file));
             _loadingSessions = true;
             try
             {
-                _sessions.Items.Clear(); _sessions.Items.Add(new Choice("Current live session", null));
-                if (Directory.Exists(_directory))
-                    foreach (var file in Directory.EnumerateFiles(_directory, "*.log", SearchOption.TopDirectoryOnly).OrderByDescending(Path.GetFileName).Take(100))
-                        _sessions.Items.Add(new Choice(Path.GetFileName(file), file));
-                _sessions.SelectedItem = _sessions.Items.Cast<Choice>().FirstOrDefault(x => x.Path == selected) ?? _sessions.Items[0];
+                _sessions.Items.Clear();
+                _sessions.Items.AddRange(choices.ToArray());
+                _sessions.SelectedItem = choices.FirstOrDefault(x => string.Equals(x.Path, selected, StringComparison.OrdinalIgnoreCase)) ?? choices[0];
+                _sessionListError = null;
             }
             finally { _loadingSessions = false; }
             // Refreshing session names alone must not erase the preview bookmarks.
             if (!string.Equals(previous, SelectedPath(), StringComparison.OrdinalIgnoreCase) || _path.Length == 0) Reset();
             else _ = ReadAsync(manual: true);
         }
-        catch (Exception ex) { _status.Text = SecretRedactor.Redact(ex.Message); }
+        catch (Exception ex)
+        {
+            _sessionListError = SecretRedactor.Redact(ex.Message);
+            UpdateStatus();
+        }
     }
 
     private void Reset()
@@ -354,7 +362,8 @@ internal sealed class IndependentLogUtilityForm : GwdForm
         _status.Text = (_path.Length == 0 ? "No session" : Path.GetFileName(_path)) +
             (_live.Checked ? " • Live" : " • Paused") + $" • {_visible.Length:N0} shown • {_preview.BookmarkCount} bookmarks" +
             (_preview.OlderLinesHidden ? " • Earlier preview omitted" : "") +
-            " • Original evidence unchanged" + (_exportMessage is null ? "" : " • " + _exportMessage);
+            " • Original evidence unchanged" + (_exportMessage is null ? "" : " • " + _exportMessage) +
+            (_sessionListError is null ? "" : " • Session list unavailable: " + _sessionListError);
     }
 
     private async Task ExportAsync()

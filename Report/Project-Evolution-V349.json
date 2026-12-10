@@ -11,6 +11,40 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v432LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "432.0.0",
+    "baseline": "c02573561f8674ae2a858cfbc934875a555aba42",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-012",
+        "title": "End the loading state when the history catalog or page fails",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "src/DeploymentManager/DeploymentHistoryForm.cs",
+        "notes": "The page failure wrote an exception in the summary tab but left the status bar loading indefinitely, including on the grid tab. Apply the standard Error feedback inside the existing current-request/lifetime guard. Also apply Error feedback to catalog errors. No data, rows, paths or access rules were changed.",
+        "verification": "Static flow only. In isolated Windows review use separate catalog-read and page-read failure fixtures, verify the terminal error indicator and successful subsequent Refresh; also close or switch requests and confirm no stale error. No build, test, or runtime executed by Dot."
+      }
+    ],
+    "reviewed": [
+      {
+        "path": "src/DeploymentManager/DeploymentHistoryForm.cs",
+        "ranges": [
+          "1–447"
+        ],
+        "blobSha": "46513dd6fc54aeab4b045c540eb094f04db4bdae"
+      },
+      {
+        "path": "src/DeploymentManager/DiagnosticsCenterForm.cs",
+        "ranges": [
+          "1–140"
+        ],
+        "blobSha": "4ba603600c866504052930f03a61fb7a5c19c2fe"
+      }
+    ],
+    "windowsAcceptance": "NOT_RUN",
+    "deliveryVerification": "Verify containing commit and main ref; a commit cannot contain its own SHA."
+  },
   "v431LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "431.0.0",

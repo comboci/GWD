@@ -199,7 +199,7 @@ public sealed class DeploymentHistoryForm : GwdForm
         catch (Exception ex)
         {
             if (!IsDisposed && !Disposing && generation == _generation)
-                _status.Text = "Project list unavailable: " + SecretRedactor.Redact(ex.Message);
+                GwdUi.ShowFeedback(_status, GwdUi.Feedback.Error, "Project list unavailable: " + SecretRedactor.Redact(ex.Message));
         }
         finally
         {
@@ -254,7 +254,10 @@ public sealed class DeploymentHistoryForm : GwdForm
         catch (Exception ex)
         {
             if (!IsDisposed && !Disposing && generation == _generation)
+            {
                 _summary.Text = "Deployment history unavailable: " + SecretRedactor.Redact(ex.Message);
+                GwdUi.ShowFeedback(_status, GwdUi.Feedback.Error, "Deployment history unavailable. Refresh to retry.");
+            }
         }
         finally
         {

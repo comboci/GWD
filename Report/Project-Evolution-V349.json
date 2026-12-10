@@ -11,6 +11,45 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v441LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "441.0.0",
+    "baseline": "e9fd4e3827aeba2845b9b937d81f157201fc48bd",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-021",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "The legacy View Log/Desktop dump used a filename shared by every invocation in the same second and relied on CopySnapshotAsync's overwrite:true default, so a later successful export could replace earlier evidence.",
+        "fix": "Use a per-export identifier in the Desktop filename and explicitly disallow overwrite at the existing atomic publication step. Original log and the independent Log Utility are unchanged.",
+        "sources": [
+          {
+            "path": "src/DeploymentManager/LogForm.cs",
+            "range": "168–188",
+            "blobSha": "a35d31e766232c680113f76cb3ee7535bda74c1b"
+          },
+          {
+            "path": "src/DeploymentManager/Services/LogPreviewReader.cs",
+            "range": "80–116",
+            "blobSha": "14704a541d11d03134ec8b9c9e9635074c83e968"
+          },
+          {
+            "path": "src/DeploymentManager/UI/Utilities/IndependentLogUtilityForm.cs",
+            "range": "359–393",
+            "blobSha": "62d4c74cbbc5b1bbf8f641716a8662d2160a843c"
+          }
+        ],
+        "acceptance": "On isolated Windows, make same-second dumps from two log viewers; compare both exported byte sequences with the respective source snapshot and verify an existing export is unchanged. Check cancellation/export failure separately."
+      }
+    ],
+    "validation": {
+      "source": "exact source read",
+      "build": "NOT_RUN",
+      "tests": "NOT_RUN",
+      "runtime": "NOT_RUN",
+      "actions": "NOT_RUN"
+    }
+  },
   "v440LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "440.0.0",

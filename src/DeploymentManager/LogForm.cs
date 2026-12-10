@@ -173,9 +173,9 @@ public sealed class LogForm : GwdForm
         {
             if (!File.Exists(_logFile)) { MessageBox.Show(this, "There is no current log file yet.", "Log dump", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
             var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            var destination = Path.Combine(desktop, $"NSP-Deployment-Log-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            var destination = Path.Combine(desktop, $"NSP-Deployment-Log-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.txt");
             var token = _lifetime.Token;
-            var copy = Task.Run(() => LogPreviewReader.CopySnapshotAsync(_logFile, destination, token));
+            var copy = Task.Run(() => LogPreviewReader.CopySnapshotAsync(_logFile, destination, token, overwrite: false));
             _copyPending = copy;
             try { await copy; }
             finally { _copyPending = null; }

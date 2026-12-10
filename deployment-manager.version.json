@@ -1,6 +1,6 @@
 {
-  "version": "440.0.0",
+  "version": "441.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V440: distinguish unreadable deployment history from an absent project history"
+  "commitNote": "V441: preserve prior Desktop log snapshots"
 }

@@ -655,19 +655,22 @@ internal static class CliApplication
         var path = "/" + profile.HealthPath.TrimStart('/');
         var url = profile.HttpPort == 80 ? $"http://{host}{path}" : $"http://{host}:{profile.HttpPort}{path}";
         string? error = null;
+        int? lastStatusCode = null;
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
+            lastStatusCode = null;
             try
             {
                 using var client = IisEndpoint.LocalClient(profile, TimeSpan.FromSeconds(15));
                 using var response = await client.GetAsync(url);
-                if (response.IsSuccessStatusCode) return new(url, (int)response.StatusCode, true, attempt, null);
-                error = $"HTTP {(int)response.StatusCode}";
+                lastStatusCode = (int)response.StatusCode;
+                if (response.IsSuccessStatusCode) return new(url, lastStatusCode, true, attempt, null);
+                error = $"HTTP {lastStatusCode}";
             }
-            catch (Exception ex) { error = ex.Message; }
+            catch (Exception ex) { lastStatusCode = null; error = ex.Message; }
             if (attempt < attempts) await Task.Delay(delay);
         }
-        return new(url, null, false, attempts, error);
+        return new(url, lastStatusCode, false, attempts, error);
     }
 
     private static CliResult ListBackups(DeploymentProfile profile) => CliResult.Ok("backups list", profile.ApplicationName, new() { ["backups"] = GetBackups(profile).Select(x => new { path = x, version = DetectVersion(x), createdUtc = Directory.GetCreationTimeUtc(x) }).ToArray() });

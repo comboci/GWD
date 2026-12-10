@@ -11,6 +11,33 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v430LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "430.0.0",
+    "baseline": "3b438eadadeb8e2f31afd58cf7f40c6b252c7859",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-010",
+        "title": "Preserve the final HTTP status in CLI health-check failure data",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "src/DeploymentManager.Cli/Program.cs",
+        "notes": "An actual non-2xx response was put in the error string while the structured health result reported a null status. Retain the last attempt's observed HTTP status, and leave it null for transport/processing failure so a prior response is never misattributed.",
+        "verification": "Static flow only. In isolated Windows fixtures: three HTTP 503s -> statusCode 503, passed false, exit 5; 503 followed by a transport exception on the final attempt -> statusCode null, exit 5; a later HTTP 200 still succeeds with the original attempt count. No deployment required."
+      }
+    ],
+    "reviewed": [
+      {
+        "path": "src/DeploymentManager.Cli/Program.cs",
+        "ranges": [
+          "594–731"
+        ],
+        "blobSha": "4f1c43a290b0e14a4b6eed1190a71224abe1430a"
+      }
+    ],
+    "windowsAcceptance": "NOT_RUN",
+    "deliveryVerification": "Verify containing commit and main ref; a commit cannot contain its own SHA."
+  },
   "v429LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "429.0.0",

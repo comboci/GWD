@@ -11,6 +11,41 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v428LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "428.0.0",
+    "baseline": "c3dd7c8744316a7cb54844b3fcba973b4c86b477",
+    "status": "OPEN",
+    "items": [
+      {
+        "id": "LINE-AUD-008",
+        "title": "Preserve CLI operation outcome when optional result-file output fails",
+        "status": "OPEN",
+        "source": "src/DeploymentManager.Cli/Program.cs",
+        "notes": "An invalid or inaccessible result-file path can throw outside the CLI command catch after an operation has completed, bypass stdout, the original exit code and cleanup-worker dispatch. Report the file failure independently through warning, JSON resultFileStatus and stderr; retain the operation outcome and its cleanup handoff.",
+        "verification": "Static flow only. Windows fixture: perform a read-only command with --output json and a directory as --result-file. Confirm valid stdout, prior operation exit code, resultFileStatus FAILED, and separate warning. Do not retry a completed deployment solely from a report write failure. No Build/Tests/Runtime."
+      }
+    ],
+    "reviewed": [
+      {
+        "path": "src/DeploymentManager.Cli/Program.cs",
+        "ranges": [
+          "11–97",
+          "164–278",
+          "778–836"
+        ],
+        "blobSha": "521a69429d16924b2bf97a807944881264706d07"
+      },
+      {
+        "path": "src/DeploymentManager/Services/MsBuildTimingSummary.cs",
+        "ranges": [
+          "1–55"
+        ],
+        "blobSha": "07b041428d8f574746788af3c1926c28b5956c8a"
+      }
+    ],
+    "windowsAcceptance": "NOT_RUN"
+  },
   "v427LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "427.0.0",

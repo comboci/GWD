@@ -1,6 +1,6 @@
 {
-  "version": "423.0.0",
+  "version": "424.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V423: exclude the local Publish Only ownership receipt from the standard IIS copy payload."
+  "commitNote": "V424: use monotonic process and heartbeat elapsed times."
 }

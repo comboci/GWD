@@ -131,12 +131,24 @@ public sealed class CommandRunner
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
         const int MaxCapturedChars = 256_000;
-        var lastOutputUtc = DateTime.UtcNow;
+        var lastOutputTimestamp = Stopwatch.GetTimestamp();
+        void ObserveOutput()
+        {
+            var stamp = Stopwatch.GetTimestamp();
+            var previous = Interlocked.Read(ref lastOutputTimestamp);
+            // stdout and stderr notifications may race; never move this timestamp backwards.
+            while (stamp > previous)
+            {
+                var current = Interlocked.CompareExchange(ref lastOutputTimestamp, stamp, previous);
+                if (current == previous) return;
+                previous = current;
+            }
+        }
         process.OutputDataReceived += (_, e) =>
         {
             if (e.Data is not null)
             {
-                lastOutputUtc = DateTime.UtcNow;
+                ObserveOutput();
                 AppendBounded(stdout, e.Data, MaxCapturedChars, reportProcessOutput);
                 if (reportProcessOutput)
                 {
@@ -149,7 +161,7 @@ public sealed class CommandRunner
         {
             if (e.Data is not null)
             {
-                lastOutputUtc = DateTime.UtcNow;
+                ObserveOutput();
                 AppendBounded(stderr, e.Data, MaxCapturedChars, reportProcessOutput);
                 if (reportProcessOutput)
                 {
@@ -159,7 +171,8 @@ public sealed class CommandRunner
             }
         };
 
-        var started = DateTime.UtcNow;
+        var processStartedTimestamp = Stopwatch.GetTimestamp();
+        Interlocked.Exchange(ref lastOutputTimestamp, processStartedTimestamp);
         launchedExecutable = psi.FileName;
         processWatch = Stopwatch.StartNew();
         if (!process.Start()) throw new InvalidOperationException($"Could not start {fileName}.");
@@ -188,8 +201,8 @@ public sealed class CommandRunner
                 try { await Task.Delay(TimeSpan.FromSeconds(10), heartbeatCts.Token); }
                 catch (OperationCanceledException) { break; }
                 if (process.HasExited) break;
-                var elapsed = DateTime.UtcNow - started;
-                var quiet = DateTime.UtcNow - lastOutputUtc;
+                var elapsed = Stopwatch.GetElapsedTime(processStartedTimestamp);
+                var quiet = Stopwatch.GetElapsedTime(Interlocked.Read(ref lastOutputTimestamp));
                 Report($"RUNNING: {Path.GetFileName(fileName)} — elapsed {elapsed.ToString(@"hh\:mm\:ss")}; last process output {quiet.TotalSeconds:0}s ago.");
                 if (msBuildDiagnostics && quiet.TotalSeconds >= 9)
                 {
@@ -240,7 +253,7 @@ public sealed class CommandRunner
             catch (Exception ex) { InternalDiagnostics.Record(ex, "Stop process heartbeat"); }
         }
 
-        var duration = DateTime.UtcNow - started;
+        var duration = Stopwatch.GetElapsedTime(processStartedTimestamp);
         Report($"<<< Exit code {process.ExitCode}; duration {duration.TotalSeconds:0.0}s");
         qualityExitCode = process.ExitCode;
         qualityStatus = "Completed";

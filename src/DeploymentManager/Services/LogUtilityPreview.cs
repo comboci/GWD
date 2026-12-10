@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace GenericWeb.DeploymentManager.Services;
 
 // Preview only; source bytes and exported evidence remain untouched. Stable
@@ -26,12 +28,21 @@ internal sealed class LogUtilityPreview
         OlderLinesHidden = _skipInitialFragment = olderBytesHidden;
     }
 
+    // Only a standalone zero count is benign; "0 error" is also a suffix
+    // of "10 errors". Continue looking for diagnostics elsewhere on the line.
+    private static readonly Regex ZeroErrorCount = new(
+        @"(?<![\p{L}\p{N}_])0\s+Errors?\b(?:\(s\))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex ZeroWarningCount = new(
+        @"(?<![\p{L}\p{N}_])0\s+Warnings?\b(?:\(s\))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     internal static string Classify(string text)
     {
         bool Has(string term) => text.Contains(term, StringComparison.OrdinalIgnoreCase);
-        if (Has("[ERROR]") || Has("[FAIL]") || Has("error") && !Has("0 error") ||
+        bool HasDiagnostic(string term, Regex zeroCount) => Has(term) &&
+            zeroCount.Replace(text, "").Contains(term, StringComparison.OrdinalIgnoreCase);
+        if (Has("[ERROR]") || Has("[FAIL]") || HasDiagnostic("error", ZeroErrorCount) ||
             Has("failed") || Has("exception") || Has("unsuccessful")) return "Error";
-        if (Has("warning") && !Has("0 warning") || Has("[WARN]") || Has("[CANCEL]") || Has("cancelled")) return "Warning";
+        if (HasDiagnostic("warning", ZeroWarningCount) || Has("[WARN]") || Has("[CANCEL]") || Has("cancelled")) return "Warning";
         if (Has("[SUCCESS]") || Has("successful") || Has("success") || Has("PASS")) return "Success";
         if (Has("[STAGE-START]") || Has("[STAGE-END]") || Has("[STAGE-SEPARATOR]")) return "Stage";
         return "Info";

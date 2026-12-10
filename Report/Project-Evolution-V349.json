@@ -11,6 +11,40 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v443LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "443.0.0",
+    "baseline": "a5f91714d2b2083920d9471280d906cf1ea8c137",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-023",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Log Utility matched the benign substring '0 error' within '10 Error(s)' (similarly warnings). A zero-count phrase could also suppress a separate real diagnostic on the same line.",
+        "fix": "Exclude only standalone zero-count expressions when searching corresponding diagnostic text. Explicit tags, failure markers, preview bounds, log writes and full export are unchanged.",
+        "sources": [
+          {
+            "path": "src/DeploymentManager/Services/LogUtilityPreview.cs",
+            "range": "1–43, 87–116",
+            "blobSha": "304e0ffd311dd795523825b99ed31b93b5a702e4"
+          },
+          {
+            "path": "src/DeploymentManager/Services/MsBuildTimingSummary.cs",
+            "range": "1–55",
+            "blobSha": "07b041428d8f574746788af3c1926c28b5956c8a"
+          }
+        ],
+        "acceptance": "On isolated Windows, feed plain and timestamped lines with zero, ten and twenty Error(s)/Warning(s), as well as a true diagnostic after a zero-count phrase. Verify filters and original export bytes."
+      }
+    ],
+    "validation": {
+      "source": "exact source read",
+      "build": "NOT_RUN",
+      "tests": "NOT_RUN",
+      "runtime": "NOT_RUN",
+      "actions": "NOT_RUN"
+    }
+  },
   "v442LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "442.0.0",

@@ -15,14 +15,17 @@
     "mission": "GWD-LINE-AUDIT",
     "release": "422.0.0",
     "baseline": "fdca8389f101ab311fdfa6d481967d720833f66c",
-    "status": "OPEN",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
     "items": [
       {
         "id": "LINE-AUD-002",
         "title": "Do not open a stale folder as an output of the current Publish Only request",
-        "status": "OPEN",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
         "source": "src/DeploymentManager/UI/Pages/PublishOnlyForm.cs",
-        "notes": "A successful prior result persists across edited inputs and subsequent failed/cancelled runs; finally re-enables Open Output Folder for that prior path."
+        "notes": "A successful prior result persists across edited inputs and subsequent failed/cancelled runs; finally re-enables Open Output Folder for that prior path.",
+        "sourceCommit": "c66c3d1b1d425f34078fc6538caf620a8348c5c0",
+        "verification": "Static selection and result lifetime review only. No Build, Runtime, Tests or CI.",
+        "acceptance": "Publish to A successfully, change to B, then fail/cancel. The open button must not open A; A remains on disk; only current success enables the button."
       }
     ]
   },

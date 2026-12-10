@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v439LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "439.0.0",
+    "baseline": "69a4aec5cab49aa87ae9b721787b6e68c3b4a189",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-019",
+        "title": "Distinguish unavailable deployment dashboard evidence",
+        "rootCause": "Dashboard treated inaccessible settings fallback as disabled retention, and did not distinguish an unavailable sample from a previous successful measurement.",
+        "sourceFix": "Use the settings fallback marker and the atomic sampling observation, label retained sample and timestamp as last valid, and report unavailable startup state separately from completed deployment history.",
+        "scope": "Read-only dashboard display, no changes to identity, monitoring schedule, Build or recovery controls.",
+        "validation": "Source anchors and GitHub content only. Owner Windows controls: valid and unavailable settings, failed/no/valid metrics and unreadable startup state; no extra monitor probes from ordinary refresh.",
+        "build": "NOT_RUN",
+        "tests": "NOT_RUN",
+        "runtime": "NOT_RUN"
+      }
+    ]
+  },
   "v438LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "438.0.0",

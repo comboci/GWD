@@ -66,7 +66,13 @@ public sealed partial class WizardForm
                 if (scope != DashboardScope()) { box.Text = "The project or target changed. Refresh evidence for the current scope."; return; }
 
                 var health = _healthMonitor.Latest;
-                var resource = _runtimeMetrics.GetLatestSample();
+                var (resource, resourceReadFailed) = _runtimeMetrics.GetLatestObservation();
+                var settings = _profile.KeepPreviousDeploymentForRollback ? null : _appData.GetSettings();
+                var retention = _profile.KeepPreviousDeploymentForRollback || settings?.KeepPreviousDeployment == true
+                    ? "Retention configured; restoration Not Verified here"
+                    : settings?.IsReadOnlyFallback == true
+                        ? "Settings not readable; retention Not Verified here"
+                        : "Retention not selected; restoration Not Verified here";
                 static string At(DateTime? at) => at?.ToString("yyyy-MM-dd HH:mm:ss") ?? "Not checked";
                 static string RecordedAt(DateTime? at) => At(at?.ToLocalTime());
                 static string Value(string? value) => string.IsNullOrWhiteSpace(value) ? "Not Available" : SecretRedactor.Redact(value);
@@ -98,17 +104,21 @@ public sealed partial class WizardForm
                     "History is project-wide; this metadata is not verification of the current target.",
                     "",
                     "Backup: " + (_profile.CreateBackupBeforeDeployment ? "Requested for this profile; copy Not Verified here" : "Not requested for this profile; copy Not Verified here"),
-                    "Previous deployment: " + ((_profile.KeepPreviousDeploymentForRollback || _appData.GetSettings().KeepPreviousDeployment) ? "Retention configured; restoration Not Verified here" : "Retention not selected; restoration Not Verified here"),
+                    "Previous deployment: " + retention,
                     "Recovery: " + (scope.Project is null ? "Not Available" : last?.Result == "RecoveryFailed" || last is { EndedAtUtc: null }
                         ? "Latest project record requires review; inspect diagnostics and recovery evidence." : "Not Verified; consult recovery evidence if indicated."),
                     "",
-                    "GWD process CPU/RAM: " + (resource?.ToDisplayText() ?? "Not Available"),
-                    "Sample time: " + At(resource?.At.LocalDateTime),
+                    "GWD process CPU/RAM: " + (resourceReadFailed
+                        ? resource is null ? "Sampling unavailable" : "Sampling unavailable; last valid: " + resource.ToDisplayText()
+                        : resource?.ToDisplayText() ?? "Not Available"),
+                    (resourceReadFailed && resource is not null ? "Last valid sample time: " : "Sample time: ") + At(resource?.At.LocalDateTime),
                     "Current session's last error: " + (string.IsNullOrWhiteSpace(_lastErrorReportPath)
                         ? "No report recorded in this session" : "A diagnostic report is recorded; see Diagnostics (session scope)."),
                     "Active notifications: " + VisibleNotificationCount,
                     "Session notification history: " + _notices.Count
                 };
+                if (_persistentState.PersistenceReadWarning is not null)
+                    lines.Add("Local deployment state: unavailable at startup; review recovery evidence. The file was not reset.");
                 box.Lines = lines.ToArray();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

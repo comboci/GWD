@@ -1,6 +1,6 @@
 {
-  "version": "438.0.0",
+  "version": "439.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V438: preserve unreadable deployment state and surface the recovery warning"
+  "commitNote": "V439: distinguish unavailable evidence on the deployment dashboard"
 }

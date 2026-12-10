@@ -575,7 +575,7 @@ public sealed class AppDataService
         try { _ = ReadSettingsCore(); return (null, false); }
         catch (SettingsContentException)
         {
-            return ("settings.json is malformed. Existing settings were not overwritten. Restore a valid file or explicitly preserve and reset it in Settings.", true);
+            return ("settings.json is malformed or contains unsupported values. Existing settings were not overwritten. Restore a valid file or explicitly preserve and reset it in Settings.", true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -643,7 +643,8 @@ public sealed class AppDataService
             if (settings.AdditionalFields is { } extra)
                 foreach (var key in extra.Keys.Where(k => k.Equals("GitVerification", StringComparison.OrdinalIgnoreCase)).ToArray()) extra.Remove(key);
             if (settings.BuildCleanup is null) throw new SettingsContentException();
-            settings.BuildCleanup.Validate();
+            try { settings.BuildCleanup.Validate(); }
+            catch (IOException) { throw new SettingsContentException(); }
             return settings;
         }
         catch (FileNotFoundException) { return new(); }

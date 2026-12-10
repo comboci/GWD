@@ -62,9 +62,22 @@ internal static class CliApplication
         var json = JsonSerializer.Serialize(result, JsonOptions);
         if (parsed?.Command != "publish-only" && !(parsed?.Command == "backups" && parsed.Subcommand == "plan") && !string.IsNullOrWhiteSpace(parsed?.Get("result-file")))
         {
-            var file = Path.GetFullPath(parsed.Get("result-file")!);
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllText(file, json, new UTF8Encoding(false));
+            try
+            {
+                var file = Path.GetFullPath(parsed.Get("result-file")!);
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.WriteAllText(file, json, new UTF8Encoding(false));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+            {
+                // A reporting failure must not mask a completed operation or
+                // suppress the handoff of its durable cleanup queue.
+                var warning = "Result file was not written (" + ex.GetType().Name + "). Operation outcome is available on stdout.";
+                result.Warnings.Add(warning);
+                result.Data["resultFileStatus"] = "FAILED";
+                Console.Error.WriteLine("[RESULT FILE] " + warning);
+                json = JsonSerializer.Serialize(result, JsonOptions);
+            }
         }
         if (string.Equals(parsed?.Get("output"), "json", StringComparison.OrdinalIgnoreCase)) Console.Out.WriteLine(json);
         else Console.Out.WriteLine(result.Success ? $"SUCCESS: {result.Operation}" : $"FAILED ({result.ExitCode}): {string.Join("; ", result.Errors)}");

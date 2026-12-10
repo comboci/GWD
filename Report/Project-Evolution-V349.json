@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v423LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "423.0.0",
+    "baseline": "e68af185c79d3b21f29a67d6635efd0dbd82ba52",
+    "status": "OPEN",
+    "items": [
+      {
+        "id": "LINE-AUD-003",
+        "title": "Do not copy Publish Only ownership receipt into IIS application files",
+        "status": "OPEN",
+        "source": "src/DeploymentManager/Services/DeploymentService.StandardTransfer.cs",
+        "notes": "PublishOwnership.cs writes a root-only ownership receipt with local project and destination paths plus file metadata. StandardTransfer.cs's incoming file loop excluded multiple control files but not this one; it could therefore cross into the IIS target on Prepared IIS Publish."
+      }
+    ]
+  },
   "v422LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "422.0.0",

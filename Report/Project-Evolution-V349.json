@@ -11,6 +11,53 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v427LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "427.0.0",
+    "baseline": "af2399a4cd7d5832d327da552d579eb6de2cd953",
+    "status": "OPEN",
+    "items": [
+      {
+        "id": "LINE-AUD-007",
+        "title": "Do not block valid profile catalog migration on recent-use metadata I/O",
+        "status": "OPEN",
+        "source": "src/DeploymentManager/Services/RecentProjectStore.cs",
+        "notes": "A newer legacy or duplicate usage time called RecordUseCore before the original could be archived. A storage or access failure restricted to ProfileUsage escaped Migrate and could block listing, importing or saving profiles on every retry.",
+        "verification": "Static only at baseline. Windows fixture: deny writing only ProfileUsage, keep Profiles and ProfileArchive writable, load a duplicate or legacy entry with newer usage, verify catalog and original archive; archive errors and profile hash mismatches must still surface. Build/Tests/Runtime NOT_RUN."
+      }
+    ],
+    "reviewed": [
+      {
+        "path": "src/DeploymentManager/Services/RecentProjectStore.cs",
+        "ranges": [
+          "1–320"
+        ],
+        "blobSha": "68d6ae9f79e522017c3785129c4e116c2fcac2f3"
+      },
+      {
+        "path": "src/DeploymentManager/Services/IisInventoryReader.cs",
+        "ranges": [
+          "1–203"
+        ],
+        "blobSha": "6a2a4209ae9e1de6b1cd5790a3b08e72d4c5b8e5"
+      },
+      {
+        "path": "src/DeploymentManager/Services/IisInventoryParser.cs",
+        "ranges": [
+          "1–48"
+        ],
+        "blobSha": "219267c32caa9cbb0a8e09c8f2dd657eec10b80c"
+      },
+      {
+        "path": "src/DeploymentManager/Services/IisInventoryParser.Core.cs",
+        "ranges": [
+          "1–59"
+        ],
+        "blobSha": "8cd4edae8c66ffeb3022ccad483cd735c1d35d44"
+      }
+    ],
+    "windowsAcceptance": "NOT_RUN"
+  },
   "v426LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "426.0.0",

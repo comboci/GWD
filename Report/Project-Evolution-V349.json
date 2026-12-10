@@ -11,6 +11,51 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v436LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "436.0.0",
+    "baseline": "788b8630d8e09d39b0b5b31f2f4c67f105ad4114",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-016",
+        "title": "Expose the latest CPU/RAM sample failure in the diagnostics tab without losing history",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": [
+          "src/DeploymentManager/Services/RuntimeMetricsService.cs",
+          "src/DeploymentManager/DiagnosticsCenterForm.cs"
+        ],
+        "notes": "On a failed attempt the worker logged it and Wizard already showed unavailable, but the diagnostics observation had only last successful object identity. The tab could wait indefinitely after a first failure or show the previous measurement without the unavailable state. Snapshot sample and failure flag under the same lock, refresh on transition, preserve last valid and do not enqueue fabricated zero values.",
+        "verification": "Static flow only. In isolated Windows review compare first-sample failure, valid→failure→valid, Refresh while hidden, history integrity and shutdown. Test/Build/Runtime NOT_RUN."
+      }
+    ],
+    "reviewed": [
+      {
+        "path": "src/DeploymentManager/Services/RuntimeMetricsService.cs",
+        "ranges": [
+          "1–112"
+        ],
+        "blobSha": "72077d44d727872c9a97b9c1c57133dc2945877b"
+      },
+      {
+        "path": "src/DeploymentManager/DiagnosticsCenterForm.cs",
+        "ranges": [
+          "625–675"
+        ],
+        "blobSha": "08a1c0565e6ac36ff9ed3a0aa8d31d059fbd8444"
+      },
+      {
+        "path": "src/DeploymentManager/WizardForm.cs",
+        "ranges": [
+          "286–304",
+          "787–818"
+        ],
+        "blobSha": "b769881d8fba9f90f15972d342999ca1f25e51e0"
+      }
+    ],
+    "windowsAcceptance": "NOT_RUN",
+    "deliveryVerification": "Verify containing commit and live main ref."
+  },
   "v435LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "435.0.0",

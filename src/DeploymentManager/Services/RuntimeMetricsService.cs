@@ -19,6 +19,7 @@ public sealed class RuntimeMetricsService : IDisposable
     private readonly Process _process = Process.GetCurrentProcess();
     private readonly Queue<RuntimeMetricSample> _history = new();
     private RuntimeMetricSample? _latestSample;
+    private bool _lastAttemptFailed;
     private readonly object _sync = new();
     private readonly object _sampleSync = new();
     private bool _disposed;
@@ -59,12 +60,14 @@ public sealed class RuntimeMetricsService : IDisposable
             {
                 _history.Enqueue(sample);
                 _latestSample = sample;
+                _lastAttemptFailed = false;
                 while (_history.Count > MaxSamples) _history.Dequeue();
             }
             return sample;
         }
         catch (Exception ex)
         {
+            lock (_sync) _lastAttemptFailed = true;
             InternalDiagnostics.Record(ex, "Runtime metrics sample");
             return new RuntimeMetricSample(DateTimeOffset.Now, 0, 0, 0, GC.GetTotalMemory(false), 0);
         }
@@ -75,6 +78,11 @@ public sealed class RuntimeMetricsService : IDisposable
     public RuntimeMetricSample? GetLatestSample()
     {
         lock (_sync) return _latestSample;
+    }
+
+    internal (RuntimeMetricSample? Sample, bool LastAttemptFailed) GetLatestObservation()
+    {
+        lock (_sync) return (_latestSample, _lastAttemptFailed);
     }
 
     public RuntimeMetricSample[] GetHistory()
@@ -94,6 +102,7 @@ public sealed class RuntimeMetricsService : IDisposable
         {
             _history.Clear();
             _latestSample = null;
+            _lastAttemptFailed = false;
         }
     }
 

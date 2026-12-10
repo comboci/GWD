@@ -633,24 +633,25 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
         var history = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = GwdUi.Mono };
         var note = new Label { AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(1000, 0), Text = "CPU/RAM is sampled by the main Wizard every 5 seconds. This tab displays the latest measured sample and never creates extra samples. History is bounded to 720 measurements; no forced GC runs." };
         root.Controls.Add(current, 0, 0); root.Controls.Add(history, 0, 1); root.Controls.Add(note, 0, 2);
-        DateTimeOffset? lastRenderedAt = null;
+        RuntimeMetricSample? lastRenderedSample = null;
+        bool? lastRenderedFailure = null;
         void Refresh(bool force = false)
         {
             if (tab.IsDisposed || !ReferenceEquals(_tabs.SelectedTab, tab)) return;
-            var sample = _runtimeMetrics.GetLatestSample();
+            var (sample, failed) = _runtimeMetrics.GetLatestObservation();
+            if (!force && ReferenceEquals(lastRenderedSample, sample) && lastRenderedFailure == failed) return;
+
+            lastRenderedSample = sample;
+            lastRenderedFailure = failed;
             if (sample is null)
             {
-                if (force)
-                {
-                    current.Text = "Waiting for the first CPU/RAM measurement...";
-                    history.Text = "No measurements recorded yet.";
-                }
+                current.Text = failed ? "CPU/RAM sampling unavailable" : "Waiting for the first CPU/RAM measurement...";
+                history.Text = "No measurements recorded yet.";
                 return;
             }
-            if (!force && lastRenderedAt == sample.At) return;
 
-            lastRenderedAt = sample.At;
-            current.Text = $"Measured {sample.At:HH:mm:ss} | {sample.ToDisplayText()}";
+            var measured = $"Measured {sample.At:HH:mm:ss} | {sample.ToDisplayText()}";
+            current.Text = failed ? $"CPU/RAM sampling unavailable | Last valid: {measured}" : measured;
             var lines = _runtimeMetrics.GetRecentHistory(240)
                 .Select(x => $"{x.At:HH:mm:ss} | {x.ToDisplayText()}");
             history.Text = string.Join(Environment.NewLine, lines);

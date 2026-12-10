@@ -1,6 +1,6 @@
 {
-  "version": "441.0.0",
+  "version": "442.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V441: preserve prior Desktop log snapshots"
+  "commitNote": "V442: distinguish missing logs from unreadable preview input"
 }

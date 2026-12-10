@@ -11,6 +11,45 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v442LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "442.0.0",
+    "baseline": "9b126827e014baf824890701fee2019b8634fa01",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-022",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Log preview's File.Exists pre-check collapses some permission/I/O failures into an absent file and can clear previously loaded UI evidence. File removal between the check and open is also reported inconsistently.",
+        "fix": "Open the preview file directly and distinguish actual FileNotFoundException from permission, sharing, I/O or missing-directory failures. Consumers already report the read error without resetting the preview cursor or clearing the buffered session. Keep original bytes, reader sharing, exact snapshot exports and the writer unchanged.",
+        "sources": [
+          {
+            "path": "src/DeploymentManager/Services/LogPreviewReader.cs",
+            "range": "16–43",
+            "blobSha": "14704a541d11d03134ec8b9c9e9635074c83e968"
+          },
+          {
+            "path": "src/DeploymentManager/LogForm.cs",
+            "range": "122–166",
+            "blobSha": "5ec2edb9282a1efd01d38352a276dc79a21c1345"
+          },
+          {
+            "path": "src/DeploymentManager/UI/Utilities/IndependentLogUtilityForm.cs",
+            "range": "195–233",
+            "blobSha": "62d4c74cbbc5b1bbf8f641716a8662d2160a843c"
+          }
+        ],
+        "acceptance": "On isolated Windows, open a fresh session before its first write, then append. Separately, make an already-previewed session temporarily unreadable without changing content; both viewers should report an error without clearing the existing view, and resume after access returns. No original log mutation."
+      }
+    ],
+    "validation": {
+      "source": "exact source read",
+      "build": "NOT_RUN",
+      "tests": "NOT_RUN",
+      "runtime": "NOT_RUN",
+      "actions": "NOT_RUN"
+    }
+  },
   "v441LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "441.0.0",

@@ -14,9 +14,8 @@ public static class LogPreviewReader
 
     public static LogPreviewBatch ReadBatch(string path, long offset, bool initial)
     {
-        if (!File.Exists(path)) return new(0, "", true, false, false);
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete, 16 * 1024, FileOptions.SequentialScan);
+        using var stream = OpenPreview(path);
+        if (stream is null) return new(0, "", true, false, false);
         var length = stream.Length;
         var reset = initial || offset < 0 || offset > length;
         var start = reset ? Math.Max(0, length - InitialTailBytes) : offset;
@@ -43,6 +42,21 @@ public static class LogPreviewReader
         var complete = CompleteUtf8Prefix(buffer, first, count);
         return new(start + complete, Encoding.UTF8.GetString(buffer, first, complete - first),
             reset, true, reset && start > 0);
+    }
+
+    private static FileStream? OpenPreview(string path)
+    {
+        try
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, 16 * 1024, FileOptions.SequentialScan);
+        }
+        catch (FileNotFoundException)
+        {
+            // A new session may not have written its first line yet.
+            // Permission, sharing and directory failures are not empty sessions.
+            return null;
+        }
     }
 
     private static int CompleteUtf8Prefix(byte[] bytes, int first, int count)

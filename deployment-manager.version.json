@@ -1,6 +1,6 @@
 {
-  "version": "443.0.0",
+  "version": "444.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V443: preserve nonzero log diagnostics in viewer filters"
+  "commitNote": "V444: detach the log writer even when closing fails"
 }

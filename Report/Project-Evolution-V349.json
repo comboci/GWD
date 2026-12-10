@@ -11,6 +11,41 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v444LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "444.0.0",
+    "baseline": "09a3be2539d75e9e29797212acd16268be4d773d",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-024",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "LogService reset the cached writer only after Dispose returned. A flush or close failure can leave a disposed StreamWriter cached; later active/retired writes then fail instead of reopening the file.",
+        "fix": "Detach the writer under the existing lock before disposing. Propagate the original exception; do not publish a new path or run the rotation callback on failure. Subsequent writes may reopen the still-current path without claiming buffered bytes recovered.",
+        "sources": [
+          {
+            "path": "src/DeploymentManager/Services/LogService.cs",
+            "range": "19–94",
+            "blobSha": "75e6c3973626da6fe799ad6d3d5dcbc9aa598ef0"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.cs",
+            "range": "3430–3440",
+            "blobSha": "3e41252ac3fd835ebc01406dfc16b6a21a32bfd7"
+          }
+        ],
+        "reference": "https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Private.CoreLib/src/System/IO/StreamWriter.cs",
+        "acceptance": "On isolated Windows, induce an I/O failure during session close/rotation; verify the exception remains visible, the path and rotation callback do not advance on failure, and a later write can reopen the old path once storage is writable. Verify normal successful rotation and retired writes."
+      }
+    ],
+    "validation": {
+      "source": "exact source read",
+      "build": "NOT_RUN",
+      "tests": "NOT_RUN",
+      "runtime": "NOT_RUN",
+      "actions": "NOT_RUN"
+    }
+  },
   "v443LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "443.0.0",

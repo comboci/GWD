@@ -25,8 +25,7 @@ public sealed class LogService
         {
             var next = CreateSessionLogPath();
             // Flush and close the prior session before publishing the next path.
-            _sessionWriter?.Dispose();
-            _sessionWriter = null;
+            ReleaseSessionWriter();
             LogFile = next;
             return LogFile;
         }
@@ -50,9 +49,17 @@ public sealed class LogService
     {
         lock (_sync)
         {
-            _sessionWriter?.Dispose();
-            _sessionWriter = null;
+            ReleaseSessionWriter();
         }
+    }
+
+    // Called with _sync held. StreamWriter closes even when flushing fails;
+    // do not leave late writes pointing at that disposed writer.
+    private void ReleaseSessionWriter()
+    {
+        var writer = _sessionWriter;
+        _sessionWriter = null;
+        writer?.Dispose();
     }
 
     // The optional callback only queues already-persisted lines for UI display.

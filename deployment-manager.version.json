@@ -1,6 +1,6 @@
 {
-  "version": "420.0.0",
+  "version": "421.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V420 Website Portal: direct target safety only; remove global recovery-journal and orphan marker attribution from portal workflow."
+  "commitNote": "V421 Website Portal: retry an unchanged logo after a transient browser load failure."
 }

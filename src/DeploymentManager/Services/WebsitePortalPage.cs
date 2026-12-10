@@ -98,12 +98,13 @@ function render(data){
   if(data.logo&&logoKey!==(data.logoVersion||"present")){
     logoKey=data.logoVersion||"present";logo.src="logo.png?v="+encodeURIComponent(logoKey);
   }
-  if(!data.logo){logo.hidden=true;wordmark.hidden=false;logoKey="";}
+  if(!data.logo){logoKey="";logo.removeAttribute("src");logo.hidden=true;wordmark.hidden=false;}
   last=data;
   showAge();
 }
-logo.onload=()=>{logo.hidden=false;wordmark.hidden=true;};
-logo.onerror=()=>{logo.hidden=true;wordmark.hidden=false;};
+logo.onload=()=>{if(!logoKey)return;logo.hidden=false;wordmark.hidden=true;};
+// A transient image failure must not mark this version as already loaded.
+logo.onerror=()=>{logoKey="";logo.hidden=true;wordmark.hidden=false;};
 function showAge(error=false){
   if(!last){notice.textContent="Website catalog unavailable. Ask the server administrator to start GWD and refresh the portal.";return;}
   const at=new Date(last.observedUtc),age=Date.now()-at.getTime();

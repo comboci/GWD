@@ -15,16 +15,17 @@
     "mission": "GWD-LINE-AUDIT",
     "release": "425.0.0",
     "baseline": "18f3274a404ee55ed6a508e7d4f899a7417bd4fa",
-    "status": "OPEN",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
     "items": [
       {
         "id": "LINE-AUD-005",
         "title": "Classify invalid cleanup policy as invalid settings content",
-        "status": "OPEN",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
         "source": "src/DeploymentManager/Services/AppDataService.cs",
         "notes": "An existing, readable settings.json with an unsupported BuildCleanup value raised IOException at validation; the outer access probe misreported it as inaccessible and hid the explicit preserve-and-reset option. Map the exception only around the deterministic value validator, leaving real access errors unchanged.",
         "verification": "Static flow only: AppDataService.cs 39–74, 301–384, 549–690; WizardForm.Settings.cs 1–96; OrderedSettingsWriter.cs 1–71; SettingsForm.cs 33–85 and 253–313; WizardForm.cs 3373–3447; BuildCleanupPolicy.Validate at baseline. Build, Runtime, Tests, Actions NOT_RUN.",
-        "acceptance": "In an isolated Windows profile, use a readable settings.json with TestArtifactRetentionDays=4. Settings identifies unsupported content; cancel preserves original bytes; explicit reset preserves the original and writes defaults. For a genuinely inaccessible file, the reset action stays unavailable."
+        "acceptance": "In an isolated Windows profile, use a readable settings.json with TestArtifactRetentionDays=4. Settings identifies unsupported content; cancel preserves original bytes; explicit reset preserves the original and writes defaults. For a genuinely inaccessible file, the reset action stays unavailable.",
+        "sourceCommit": "0ff624648b84761e9def592696c3a4cc74ad4f7c"
       }
     ]
   },

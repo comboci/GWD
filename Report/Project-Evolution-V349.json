@@ -15,14 +15,14 @@
     "mission": "GWD-LINE-AUDIT",
     "release": "427.0.0",
     "baseline": "af2399a4cd7d5832d327da552d579eb6de2cd953",
-    "status": "OPEN",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
     "items": [
       {
         "id": "LINE-AUD-007",
         "title": "Do not block valid profile catalog migration on recent-use metadata I/O",
-        "status": "OPEN",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
         "source": "src/DeploymentManager/Services/RecentProjectStore.cs",
-        "notes": "A newer legacy or duplicate usage time called RecordUseCore before the original could be archived. A storage or access failure restricted to ProfileUsage escaped Migrate and could block listing, importing or saving profiles on every retry.",
+        "notes": "A newer legacy or duplicate usage time called RecordUseCore before the original could be archived. A storage or access failure restricted to ProfileUsage escaped Migrate and could block listing, importing or saving profiles on every retry. Only usage-metadata I/O/security failures are now non-fatal and logged. Original archive, identity and hash checks are unchanged.",
         "verification": "Static only at baseline. Windows fixture: deny writing only ProfileUsage, keep Profiles and ProfileArchive writable, load a duplicate or legacy entry with newer usage, verify catalog and original archive; archive errors and profile hash mismatches must still surface. Build/Tests/Runtime NOT_RUN."
       }
     ],
@@ -56,7 +56,8 @@
         "blobSha": "8cd4edae8c66ffeb3022ccad483cd735c1d35d44"
       }
     ],
-    "windowsAcceptance": "NOT_RUN"
+    "windowsAcceptance": "NOT_RUN",
+    "sourceCommit": "f681c802664f1c980815a1c9063fd345dc2e3fb9"
   },
   "v426LineAudit": {
     "mission": "GWD-LINE-AUDIT",

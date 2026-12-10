@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v424LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "424.0.0",
+    "baseline": "9d55c8d3ff32e0253a6d8d9455f54dcadbd73510",
+    "status": "OPEN",
+    "items": [
+      {
+        "id": "LINE-AUD-004",
+        "title": "Use monotonic timing for process duration and last-output heartbeat",
+        "status": "OPEN",
+        "source": "src/DeploymentManager/Services/CommandRunner.cs",
+        "notes": "Concurrent stdout/stderr callbacks updated a wall-clock value and heartbeat/exit duration used wall-clock subtraction. A backwards clock step can yield negative or suppressed quiet/elapsed measurements; a forwards step can trigger early quiet evidence. The linked timeout and UTC audit timestamps are not changed."
+      }
+    ]
+  },
   "v423LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "423.0.0",

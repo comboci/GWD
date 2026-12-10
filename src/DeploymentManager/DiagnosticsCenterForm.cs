@@ -738,22 +738,20 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
         _exportCts = request;
         SetExportBusy(true);
         _exportStatus.Text = "Preparing ZIP...";
+        string? publishedPath = null;
+        var reportProgress = true;
         try
         {
             var performance = _deployment.LastPerformanceSnapshot;
             var progress = new Progress<string>(message =>
             {
-                if (_exportBusy && operation == _exportGeneration && !IsDisposed && !Disposing)
+                if (reportProgress && _exportBusy && !request.IsCancellationRequested &&
+                    operation == _exportGeneration && !IsDisposed && !Disposing)
                     _exportStatus.Text = message;
             });
-            var path = await Task.Run(
+            publishedPath = await Task.Run(
                 () => _bundle.ExportSectionToFile(destinationFile, section, _profile, _history, _currentLog,
                     performance, _runtimeMetrics, request.Token, progress), request.Token);
-            if (operation == _exportGeneration && !IsDisposed && !Disposing)
-            {
-                _exportStatus.Text = "Diagnostic export completed.";
-                ShowExportComplete(path);
-            }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
@@ -762,6 +760,7 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
         }
         catch (Exception ex)
         {
+            reportProgress = false;
             InternalDiagnostics.Record(ex, "Diagnostic export: " + section);
             if (operation == _exportGeneration && !IsDisposed && !Disposing)
             {
@@ -774,6 +773,19 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
             if (ReferenceEquals(_exportCts, request)) _exportCts = null;
             if (operation == _exportGeneration && !IsDisposed && !Disposing)
                 SetExportBusy(false);
+        }
+
+        // Publication is already committed. Release progress/cancellation before
+        // opening a nested message loop, and never describe a dialog failure as
+        // failure of the completed ZIP replacement.
+        if (publishedPath is null || operation != _exportGeneration || IsDisposed || Disposing) return;
+        _exportStatus.Text = "Diagnostic export completed.";
+        try { ShowExportComplete(publishedPath); }
+        catch (Exception ex)
+        {
+            InternalDiagnostics.Record(ex, "Show completed diagnostic export");
+            if (operation == _exportGeneration && !IsDisposed && !Disposing)
+                _exportStatus.Text = "Diagnostic ZIP was created; could not open the completion dialog.";
         }
     }
 

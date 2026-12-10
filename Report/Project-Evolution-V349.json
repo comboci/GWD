@@ -11,6 +11,41 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v434LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "434.0.0",
+    "baseline": "d4f0cf5693f25293abdf2cf7994809f09c7ccab9",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-014",
+        "title": "Separate a published diagnostic ZIP from completion-dialog failure",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "src/DeploymentManager/DiagnosticsCenterForm.cs",
+        "notes": "After atomic file replacement returned success, a completion-dialog exception could enter the export-failed handler and falsely say the previous ZIP was preserved. Finish the export and disable cancellation/progress before opening the completion dialog. Distinguish dialog errors and suppress queued progress after cancel. The ZIP worker and file replacement are unchanged.",
+        "verification": "Static flow only. In isolated Windows review compare successful export, cancellation before commit, worker failure before replacement and completion-dialog failure after commit. Verify real file bytes independently and ensure progress never overrides terminal state. No build, test, or runtime executed by Dot."
+      }
+    ],
+    "reviewed": [
+      {
+        "path": "src/DeploymentManager/DiagnosticsCenterForm.cs",
+        "ranges": [
+          "511–end"
+        ],
+        "blobSha": "f7bd540ca514c7bac92e58aeb83e5f807ec25498"
+      },
+      {
+        "path": "src/DeploymentManager/Services/DiagnosticBundleService.cs",
+        "ranges": [
+          "41–83",
+          "121–290"
+        ],
+        "blobSha": "dae423d69d9a0ce1b9c336c685745c588439334c"
+      }
+    ],
+    "windowsAcceptance": "NOT_RUN",
+    "deliveryVerification": "Verify containing commit and main ref; a commit cannot contain its own SHA."
+  },
   "v433LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "433.0.0",

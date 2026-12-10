@@ -1,6 +1,6 @@
 {
-  "version": "433.0.0",
+  "version": "434.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V433: keep Diagnostic Center paging from superseding a history catalog refresh."
+  "commitNote": "V434: preserve the completed ZIP result if the diagnostic completion dialog fails."
 }

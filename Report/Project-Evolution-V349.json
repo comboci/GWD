@@ -11,6 +11,49 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v435LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "435.0.0",
+    "baseline": "c2dffb07a0fdd342b4df22692810d7cfae12fafc",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-015",
+        "title": "Preserve an existing Code Quality report if export writing fails",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "source": "src/DeploymentManager/CodeQualityTab.cs",
+        "notes": "Standalone JSON/Markdown File.WriteAllText opens the selected destination directly and may truncate it before a write failure. Write redacted text to a new file beside the destination, close it, then replace via same-directory move. On failure, only the temporary file created by this attempt is cleaned up. ZIP and Clipboard are unchanged.",
+        "verification": "Static flow only. In isolated Windows review overwrite a known export, verify JSON/Markdown content and redaction, then simulate a write failure and test a locked destination with existing SHA-256 unchanged. Confirm owned temporary cleanup and cancellation without writes. No test, build or runtime executed by Dot."
+      }
+    ],
+    "reviewed": [
+      {
+        "path": "src/DeploymentManager/CodeQualityTab.cs",
+        "ranges": [
+          "1–190"
+        ],
+        "blobSha": "64355dae9daf4c652b7d456cd65ac4376a14abfa"
+      },
+      {
+        "path": "src/DeploymentManager/Services/CodeQualitySession.cs",
+        "ranges": [
+          "1–81"
+        ],
+        "blobSha": "e8a28e81a3d6ecbd9ef1085ade457b9a9369c2f6"
+      },
+      {
+        "path": "src/DeploymentManager/Services/DiagnosticBundleService.cs",
+        "ranges": [
+          "1–40",
+          "84–120",
+          "291–314"
+        ],
+        "blobSha": "dae423d69d9a0ce1b9c336c685745c588439334c"
+      }
+    ],
+    "windowsAcceptance": "NOT_RUN",
+    "deliveryVerification": "Verify containing commit and main ref; a commit cannot contain its own SHA."
+  },
   "v434LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "434.0.0",

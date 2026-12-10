@@ -158,7 +158,8 @@ public sealed partial class DiagnosticsCenterForm
             {
                 if (format.StartsWith("Copy")) { Clipboard.SetText(SecretRedactor.Redact(DiagnosticExport.Handoff(build))); return; }
                 using var dialog = new SaveFileDialog { Filter = format == "JSON" ? "JSON|*.json" : "Markdown|*.md", FileName = "code-quality-" + build.BuildId, AddExtension = true };
-                if (dialog.ShowDialog(this) == DialogResult.OK) File.WriteAllText(dialog.FileName, SecretRedactor.Redact(format == "JSON" ? DiagnosticExport.Json(build) : DiagnosticExport.Markdown(build)));
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                    WriteCodeQualityExport(dialog.FileName, SecretRedactor.Redact(format == "JSON" ? DiagnosticExport.Json(build) : DiagnosticExport.Markdown(build)));
             }
             catch (Exception ex) { InternalDiagnostics.Record(ex, "Code Quality export"); MessageBox.Show(this, SecretRedactor.Redact(ex.Message), "Export failed"); }
         }
@@ -183,6 +184,35 @@ public sealed partial class DiagnosticsCenterForm
         _ = LoadBuildsAsync(); // Starts asynchronously after selection, not in the Diagnostics constructor.
         return tab;
     }
+    // Finish writing and closing the new report before touching any existing export.
+    private static void WriteCodeQualityExport(string destinationFile, string text)
+    {
+        var destination = Path.GetFullPath(destinationFile);
+        var directory = Path.GetDirectoryName(destination)
+            ?? throw new InvalidOperationException("The export directory could not be resolved.");
+        var temporaryFile = Path.Combine(directory, ".gwd-code-quality-" + Guid.NewGuid().ToString("N") + ".tmp");
+        var ownsTemporaryFile = false;
+        try
+        {
+            using (var stream = new FileStream(temporaryFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownsTemporaryFile = true;
+                using var writer = new StreamWriter(stream);
+                writer.Write(text);
+            }
+            File.Move(temporaryFile, destination, overwrite: true);
+            ownsTemporaryFile = false;
+        }
+        finally
+        {
+            if (ownsTemporaryFile)
+            {
+                try { File.Delete(temporaryFile); }
+                catch (Exception ex) { InternalDiagnostics.Record(ex, "Code Quality export temporary file cleanup"); }
+            }
+        }
+    }
+
     private sealed record QualityBuildChoice(BuildDiagnostics Build)
     {
         public override string ToString() => $"{Build.Started.ToLocalTime():g} | {Build.ProjectId} | {Build.Result} | {Build.BuildId[..8]}";

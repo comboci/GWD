@@ -1,6 +1,6 @@
 {
-  "version": "434.0.0",
+  "version": "435.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V434: preserve the completed ZIP result if the diagnostic completion dialog fails."
+  "commitNote": "V435: stage standalone Code Quality exports before replacing the destination."
 }

@@ -126,10 +126,19 @@ internal sealed class RecentProjectStore(AppDataService data)
     }
     private void PreserveLastUse(RecentProject chosen,RecentProject other)
     {
-        var use=UsePath(chosen.Path);
-        var latest=File.Exists(use)?File.GetLastWriteTimeUtc(use):chosen.LastUseUtc;
-        if(other.LastUseUtc<=latest||other.LastUseUtc==DateTime.MinValue)return;
-        RecordUseCore(chosen.Path,other.LastUseUtc);
+        // Recent-use ordering is ancillary: a sidecar failure must not block
+        // access to otherwise valid profiles. Archive still preserves originals.
+        try
+        {
+            var use=UsePath(chosen.Path);
+            var latest=File.Exists(use)?File.GetLastWriteTimeUtc(use):chosen.LastUseUtc;
+            if(other.LastUseUtc<=latest||other.LastUseUtc==DateTime.MinValue)return;
+            RecordUseCore(chosen.Path,other.LastUseUtc);
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            InternalDiagnostics.Record(ex,"Preserve migrated profile usage");
+        }
     }
     private void Migrate()
     {

@@ -1,6 +1,6 @@
 {
-  "version": "426.0.0",
+  "version": "427.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V426: keep verified profile changes successful if recent-use metadata fails."
+  "commitNote": "V427: do not block profile migration when saving recent-use metadata fails."
 }

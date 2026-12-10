@@ -196,7 +196,9 @@ public sealed partial class WizardForm : GwdForm
         _logService = new LogService(_appData);
         _persistentState = _appData.LoadState();
         _projectOutcomeIsCurrent = _persistentState.CurrentProjectHasRecordedResult;
-        _deploymentStatus = !_projectOutcomeIsCurrent
+        _deploymentStatus = _persistentState.PersistenceReadWarning is not null
+            ? "PREVIOUS DEPLOYMENT — RECOVERY REVIEW REQUIRED (state unreadable)"
+            : !_projectOutcomeIsCurrent
             ? "Not started"
             : _persistentState.LastResult switch
         {
@@ -315,6 +317,8 @@ public sealed partial class WizardForm : GwdForm
         AppendLog("Deployment history: " + _history.Root);
         AppendLog("Deployment Repository: " + _profile.DeploymentRepositoryFolder);
         AppendLog("Stable Build Workspace Root: " + _profile.WorkspaceRoot);
+        if (_persistentState.PersistenceReadWarning is string stateWarning)
+            AppendLog("[RECOVERY] " + stateWarning);
         if (_persistentState.LastResult == "InProgress")
             AppendLog("[RECOVERY] Previous deployment has no recorded final result. Verify IIS states, recovery markers, owned backups and HTTP health before retrying. No markers or backups were cleared.");
     }
@@ -3251,7 +3255,8 @@ public sealed partial class WizardForm : GwdForm
             _reviewView?.ShowActivity(latestActivity);
         }
         // Persist the wizard's latest state no more than once every 5 seconds.
-        if (!_operationRunning && (DateTime.UtcNow - _lastLogStateSaveUtc).TotalSeconds >= 5)
+        if (!_operationRunning && _persistentState.PersistenceReadWarning is null &&
+            (DateTime.UtcNow - _lastLogStateSaveUtc).TotalSeconds >= 5)
         {
             _lastLogStateSaveUtc = DateTime.UtcNow;
             _persistentState.LastStage = _steps[Math.Clamp(_pageIndex, 0, _steps.Length - 1)];
@@ -3437,6 +3442,7 @@ public sealed partial class WizardForm : GwdForm
 
     private void RecordClosingState()
     {
+        if (_persistentState.PersistenceReadWarning is not null) return;
         _persistentState.LastStage = _steps[Math.Clamp(_pageIndex,0,_steps.Length-1)];
         _persistentState.LastSourceFolder = _profile.SourceFolder;
         _persistentState.LastSiteName = _profile.SiteName;

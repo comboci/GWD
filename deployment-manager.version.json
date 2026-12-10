@@ -1,6 +1,6 @@
 {
-  "version": "437.0.0",
+  "version": "438.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V437: preservation of separate, fully written deployment error reports."
+  "commitNote": "V438: preserve unreadable deployment state and surface the recovery warning"
 }

@@ -11,6 +11,26 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v438LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "438.0.0",
+    "baseline": "ad7d4c35c3b9be843700714099c1c1fb020aace0",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-018",
+        "title": "Preserve unreadable deployment-state.json",
+        "rootCause": "LoadState returned writable defaults on invalid/null/inaccessible content; periodic or close persistence could overwrite recovery evidence.",
+        "sourceFix": "Classify fallback as read-only, signal startup recovery review, revalidate under a deployment-state writer mutex, and create without overwrite when absent. Existing required pre-operation state commit remains mandatory.",
+        "scope": "AppDataService / WizardForm; no changes to IIS journals, deployment engine, backup or rollback.",
+        "limitations": "Concurrent writers from older GWD binaries or manual same-name edits are not serialized by the new app mutex. Properly close GWD before recovering an invalid file.",
+        "verification": "Static exact-anchor and candidate blob checks only. Owner Windows checks: corrupt/JSON-null/locked file preserved after startup/close and rejected state-dependent operations; missing/valid state writes and independent modes remain functional.",
+        "build": "NOT_RUN",
+        "tests": "NOT_RUN",
+        "runtime": "NOT_RUN"
+      }
+    ]
+  },
   "v437LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "437.0.0",

@@ -500,12 +500,61 @@ public sealed class AppDataService
         }
     }
 
-    public void SaveState(DeploymentState state) => WriteJsonAtomic(StateFile, state);
+    private const string StateContentWarning = "deployment-state.json is invalid. No automatic reset was performed. Preserve the file and restore a valid state before reopening GWD.";
+    private const string StateAccessWarning = "deployment-state.json could not be read. No automatic reset was performed. Check folder permissions or file locks before reopening GWD.";
+
+    public void SaveState(DeploymentState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        if (state.PersistenceReadWarning is string warning) throw new IOException(warning);
+        // Serialize validation and replacement across current GWD instances.
+        using var gate = new Mutex(false, @"Global\NSP.DeploymentManager.DeploymentState.V1");
+        bool acquired = false;
+        try
+        {
+            try { acquired = gate.WaitOne(TimeSpan.FromSeconds(2)); }
+            catch (AbandonedMutexException) { acquired = true; }
+            if (!acquired) throw new IOException("The deployment state file is busy.");
+            var exists = ReadStateCore() is not null;
+            WriteJsonAtomic(StateFile, state, replaceExisting: exists, overwriteOnMove: false);
+        }
+        finally { if (acquired) gate.ReleaseMutex(); }
+    }
 
     public DeploymentState LoadState()
     {
-        try { return File.Exists(StateFile) ? JsonSerializer.Deserialize<DeploymentState>(File.ReadAllText(StateFile)) ?? new() : new(); }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Load deployment state"); return new(); }
+        try { return ReadStateCore() ?? new(); }
+        catch (DeploymentStateContentException ex)
+        {
+            InternalDiagnostics.Record(ex, "Load deployment state");
+            return new() { CurrentProjectHasRecordedResult = false, PersistenceReadWarning = StateContentWarning };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            InternalDiagnostics.Record(new IOException("Deployment state read failed (" + ex.GetType().Name + ")."), "Load deployment state");
+            return new() { CurrentProjectHasRecordedResult = false, PersistenceReadWarning = StateAccessWarning };
+        }
+    }
+
+    private DeploymentState? ReadStateCore()
+    {
+        try
+        {
+            using var input = new FileStream(StateFile, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var state = JsonSerializer.Deserialize<DeploymentState>(input) ?? throw new DeploymentStateContentException();
+            if (state.LastResult is null || state.LastRuntimeVerification is null || state.LastSourceFolder is null ||
+                state.LastSiteName is null || state.LastStage is null)
+                throw new DeploymentStateContentException();
+            return state;
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (JsonException) { throw new DeploymentStateContentException(); }
+    }
+
+    private sealed class DeploymentStateContentException : IOException
+    {
+        internal DeploymentStateContentException() : base(StateContentWarning) { }
     }
 
     // Retained for explicit API compatibility; UI deployment no longer writes a
@@ -678,7 +727,7 @@ public sealed class AppDataService
         WriteJsonAtomic(SettingsFile, settings, flushToDisk: true, replaceExisting: true);
     }
 
-    private static void WriteJsonAtomic<T>(string path, T value, bool flushToDisk = false, bool replaceExisting = false, string? backupPath = null)
+    private static void WriteJsonAtomic<T>(string path, T value, bool flushToDisk = false, bool replaceExisting = false, string? backupPath = null, bool overwriteOnMove = true)
     {
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -692,7 +741,7 @@ public sealed class AppDataService
                 output.Flush(flushToDisk: true);
             }
             else File.WriteAllText(temp, JsonSerializer.Serialize(value, JsonOptions));
-            if (!replaceExisting) File.Move(temp, path, true);
+            if (!replaceExisting) File.Move(temp, path, overwriteOnMove);
             else
             {
                 try { File.Replace(temp, path, backupPath); }
@@ -742,6 +791,9 @@ public sealed class AppDataService
 
 public sealed class DeploymentState
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? PersistenceReadWarning { get; init; }
+
     public string LastSourceFolder { get; set; } = "";
     public string LastSiteName { get; set; } = "";
     public string LastStage { get; set; } = "Welcome";

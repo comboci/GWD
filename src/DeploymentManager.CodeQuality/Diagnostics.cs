@@ -140,6 +140,14 @@ public sealed class DiagnosticStore(string root)
         return (records, skipped);
     }
 
+    private static bool CanDisplay(BuildDiagnostics build) =>
+        build.Items is not null &&
+        build.Items.All(issue => issue is not null && issue.Diagnostic is not null &&
+            issue.Occurrences is not null &&
+            issue.Occurrences.All(occurrence => occurrence is not null && occurrence.Context is not null)) &&
+        build.StageCoverage is not null &&
+        build.StageCoverage.All(stage => stage is not null);
+
     private bool HistoryDirectoryAvailable()
     {
         try
@@ -164,7 +172,7 @@ public sealed class DiagnosticStore(string root)
                 value = JsonSerializer.Deserialize<BuildDiagnostics>(stream);
             }
             catch (JsonException) { } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            if (value is { SchemaVersion: 1 }) yield return value;
+            if (value is { SchemaVersion: 1 } && (!strictDirectory || CanDisplay(value))) yield return value;
             else onSkipped?.Invoke();
         }
     }

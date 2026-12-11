@@ -104,7 +104,9 @@ public sealed partial class DiagnosticsCenterForm
                     }
                 }
                 finally { builds.EndUpdate(); selectingBuild = false; }
-                var projectBuilds = all.Where(b => b.ProjectId == projectId).ToArray();
+                // The summary displays Started, not the last time the report file was rewritten.
+                var projectBuilds = all.Where(b => b.ProjectId == projectId)
+                    .OrderByDescending(b => b.Started).ToArray();
                 var success = projectBuilds.FirstOrDefault(b => b.Result == "Successful");
                 var failed = projectBuilds.FirstOrDefault(b => b.Result == "Failed");
                 var coverage = skipped > 0 ? " readable" : "";

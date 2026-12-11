@@ -11,6 +11,34 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v464LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "464.0.0",
+    "baseline": "93dd69e69c14f375fedcd101553094c800a4a34d",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-044",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Parseable schema-1 history containing a null display dependency can break filtering or details after replacing chooser rows.",
+        "fix": "Display-only reader counts structurally unusable records as skipped before UI binding. Keep regular reads, schema, persisted JSON, retention and handling of short or absent IDs unchanged.",
+        "source": [
+          "src/DeploymentManager.CodeQuality/Diagnostics.cs"
+        ],
+        "verification": "Static flow check; Windows Build, tests and runtime NOT_RUN."
+      },
+      {
+        "id": "LINE-AUD-045",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Last successful/failed used report file write order but displayed build start; rewriting an earlier report could put it first.",
+        "fix": "Order current-project summary by build start, matching displayed timestamp. Preserve chooser and retention order.",
+        "source": [
+          "src/DeploymentManager/CodeQualityTab.cs"
+        ],
+        "verification": "Static flow check; verify with synthetic A/B reports in reverse file write order on Windows. Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v463LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "463.0.0",

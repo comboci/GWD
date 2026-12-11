@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v457LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "457.0.0",
+    "baseline": "0c2457fe601f97bba625fb87131543fb8a49a608",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-037",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "The diagnostic file tabs used Directory.Exists and reported unreadable or inaccessible folders as empty, bypassing their existing error reporting.",
+        "fix": "Enumerate and materialize files directly. Treat directory absence as an empty list; access and other errors use the existing redacted failure feedback without clearing an earlier list. Preserve ordering, the 500-file display cap and originals.",
+        "source": [
+          "src/DeploymentManager/DiagnosticsCenterForm.cs"
+        ],
+        "verification": "Static flow review, exact candidate readback and synchronized version metadata only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v456LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "456.0.0",

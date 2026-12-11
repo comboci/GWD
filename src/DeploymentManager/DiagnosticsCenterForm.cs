@@ -569,9 +569,18 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
             string[] files;
             try
             {
-                files = await Task.Run(() => Directory.Exists(folder)
-                    ? Directory.EnumerateFiles(folder, pattern).OrderByDescending(File.GetLastWriteTime).Take(500).ToArray()
-                    : Array.Empty<string>());
+                files = await Task.Run(() =>
+                {
+                    try
+                    {
+                        return Directory.EnumerateFiles(folder, pattern)
+                            .OrderByDescending(File.GetLastWriteTime).Take(500).ToArray();
+                    }
+                    catch (DirectoryNotFoundException)
+                    {
+                        return Array.Empty<string>();
+                    }
+                });
             }
             catch (Exception ex)
             {

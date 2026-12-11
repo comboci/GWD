@@ -16,6 +16,11 @@ var fixtures = new (string Text, string Code, string Severity, string Category)[
     ("error TS18003: No inputs found", "TS18003", "Error", "Quality"),
     ("(!) module.ts is dynamically imported by x but also statically imported by y", "VITE_IMPORT", "Warning", "Performance"),
     ("(!) Some chunks are larger than 500 kB after minification. Consider:", "VITE_CHUNK_SIZE", "Warning", "Performance"),
+    ("src/error/model.cs(8,3): warning CS8629: Fallback error handling required", "CS8629", "Warning", "Quality"),
+    ("src/model.ts:8:3 - warning TS2322: error value is handled", "TS2322", "Warning", "Quality"),
+    ("(!) error-handler.ts is dynamically imported by this module", "VITE_IMPORT", "Warning", "Performance"),
+    ("warning: error detail is available", "Unclassified", "Warning", "Unclassified"),
+    ("error: warning threshold could not be loaded", "Unclassified", "Error", "Unclassified"),
     ("warning X999: Unknown tool warning", "Unclassified", "Warning", "Unclassified"),
     ("error: unknown failure", "Unclassified", "Error", "Unclassified")
 };

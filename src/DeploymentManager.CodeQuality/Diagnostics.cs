@@ -92,7 +92,18 @@ public static class DiagnosticParser
             "VITE_CHUNK_SIZE" => "Inspect bundle composition and route-level code splitting; verify runtime loading before changing chunks.",
             _ => "Inspect source and tool context, identify the root cause, apply a minimal fix and verify regression behavior."
         };
-        return new(id, Match(text, @"\berror\b").Success || id.StartsWith("TS") ? "Error" : "Warning",
+        // Message text and paths may contain "error" even when the tool
+        // explicitly emitted a warning. Prefer a label before the code.
+        var severity = code.Success
+            ? Match(text[..code.Index], @"\b(?<level>warning|warn|error)\s+$")
+            : System.Text.RegularExpressions.Match.Empty;
+        if (!severity.Success)
+            severity = Match(text, @"^(?<level>warning|warn|error)\b");
+        var isError = severity.Success
+            ? severity.Groups["level"].Value.Equals("error", StringComparison.OrdinalIgnoreCase)
+            : !(performance && text.StartsWith("(!)", StringComparison.Ordinal)) &&
+                (Match(text, @"\berror\b").Success || id.StartsWith("TS", StringComparison.Ordinal));
+        return new(id, isError ? "Error" : "Warning",
             security ? "Security" : performance ? "Performance" : id == "Unclassified" ? "Unclassified" : "Quality", message, file, line, remedy);
     }
     public static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();

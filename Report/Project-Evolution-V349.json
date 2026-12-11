@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v468LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "468.0.0",
+    "baseline": "a0cc5eeec335527821839990fc83ffbda30c0291",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-049",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "The Code Quality parser inferred Error from any occurrence of the word error, including warning message text or a file name, and forced all TS diagnostics to Error even if explicitly labeled warning.",
+        "fix": "Honor a severity token attached to the diagnostic code or the explicit leading severity, and honor the known Vite warning marker. Preserve conservative legacy inference for otherwise unstructured output. No command exit or build result changes.",
+        "source": [
+          "src/DeploymentManager.CodeQuality/Diagnostics.cs",
+          "tests/CodeQuality.Tests/Program.cs"
+        ],
+        "verification": "Static flow review, fixture additions, version alignment and exact Git object verification. All test fixtures, Build, runtime and Actions NOT_RUN."
+      }
+    ]
+  },
   "v467LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "467.0.0",

@@ -1,6 +1,6 @@
 {
-  "version": "467.0.0",
+  "version": "468.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V467: keep parsing and persist stage results after evidence log I/O failures"
+  "commitNote": "V468: preserve explicit diagnostic severity in Code Quality"
 }

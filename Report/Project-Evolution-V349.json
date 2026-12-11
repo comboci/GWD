@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v456LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "456.0.0",
+    "baseline": "099608f02fe98fbfd84b549bd2539140c1f614d2",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-036",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Diagnostic previews used File.Exists, which can return false for denied or invalid paths and prevented the existing read-error handling from receiving the exception.",
+        "fix": "Open the preview file directly and return the missing-file message only for file or directory absence at open time. Other failures use the existing redacted diagnostic feedback. Preserve preview bounds, log sharing, and the original evidence.",
+        "source": [
+          "src/DeploymentManager/DiagnosticsCenterForm.cs"
+        ],
+        "verification": "Static flow review, exact candidate readback and synchronized version metadata only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v455LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "455.0.0",

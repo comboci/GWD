@@ -493,9 +493,15 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
 
     private static string ReadDiagnosticPreview(string path, bool tail)
     {
-        if (!File.Exists(path)) return "No file is available.";
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete);
+        FileStream opened;
+        try
+        {
+            opened = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+        }
+        catch (FileNotFoundException) { return "No file is available."; }
+        catch (DirectoryNotFoundException) { return "No file is available."; }
+        using var stream = opened;
         var offset = tail ? Math.Max(0L, stream.Length - MaxDiagnosticPreviewChars) : 0L;
         stream.Seek(offset, SeekOrigin.Begin);
         using var reader = new StreamReader(stream);

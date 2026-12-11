@@ -47,10 +47,13 @@ public sealed class DiagnosticBundleService
         Directory.CreateDirectory(destinationFolder);
         // Write beside the destination so a failed export cannot destroy an existing bundle.
         var temporaryFile = Path.Combine(destinationFolder, ".gwd-diagnostic-" + Guid.NewGuid().ToString("N") + ".tmp");
+        bool ownsTemporaryFile = false;
         try
         {
-            using (var archive = ZipFile.Open(temporaryFile, ZipArchiveMode.Create))
+            using (var stream = new FileStream(temporaryFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                ownsTemporaryFile = true;
+                using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
                 ct.ThrowIfCancellationRequested();
                 var appData = new AppDataService();
 
@@ -186,11 +189,12 @@ public sealed class DiagnosticBundleService
             progress?.Report("Finalizing diagnostics ZIP...");
             ct.ThrowIfCancellationRequested();
             File.Move(temporaryFile, destinationFile, overwrite: true);
+            ownsTemporaryFile = false;
             return destinationFile;
         }
         finally
         {
-            try { if (File.Exists(temporaryFile)) File.Delete(temporaryFile); }
+            try { if (ownsTemporaryFile) File.Delete(temporaryFile); }
             catch (IOException) { /* Retain a failed temporary export for manual cleanup. */ }
             catch (UnauthorizedAccessException) { /* Preserve the original export exception. */ }
         }

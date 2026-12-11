@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v450LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "450.0.0",
+    "baseline": "9eb02b201a9a65bf94f6f983848380160c8e9a31",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-030",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Diagnostic ZIP cleanup could delete a file at the temporary candidate path even if creating the ZIP failed with an existing file.",
+        "fix": "Acquire temporary ownership only after exclusive CreateNew succeeds. Close the archive and stream before promotion, and clean up only unpromoted output this export created. Existing destination overwrite policy, cancellation checks, and redaction remain unchanged.",
+        "source": [
+          "src/DeploymentManager/Services/DiagnosticBundleService.cs"
+        ],
+        "verification": "Static flow review only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v449LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "449.0.0",

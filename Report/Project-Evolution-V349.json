@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v481LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "481.0.0",
+    "baseline": "b351cfe5c33d510d13b798ad57328c24f4f37dbe",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-062",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Prerequisite inventory hardcoded C:\\Program Files for .NET SDK, Node and npm, unlike the compiler's Windows SpecialFolder lookup. A valid installation under a different Program Files root could be reported missing if it was not on PATH.",
+        "fix": "Resolve the preferred machine directory from Windows ProgramFiles, reject an empty or relative root, and preserve the existing bare-name fallback and tool verification.",
+        "verification": "Static check of the three changed call sites and exact Git files. Windows builds, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v480LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "480.0.0",

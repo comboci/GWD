@@ -1,6 +1,6 @@
 {
-  "version": "480.0.0",
+  "version": "481.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V480: distinguish classic MSBuild discovery from required web targets"
+  "commitNote": "V481: honor the configured Windows Program Files path in SDK and Node inventory"
 }

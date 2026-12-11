@@ -76,7 +76,7 @@ public sealed class EnvironmentService
     public Task<PrerequisiteState> CheckDotNetSdkAsync(int major)
     {
         _sessionLifetime.ThrowIfCancellationRequested();
-        var executable = ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
+        var executable = ResolveProgramFilesExecutable("dotnet.exe", "dotnet");
         var key = MachineToolchainReadiness.SdkKey(executable, major);
         return _toolchain.ReadAsync(key, () => ProbeDotNetSdkAsync(executable, major));
     }
@@ -101,8 +101,8 @@ public sealed class EnvironmentService
     {
         _sessionLifetime.ThrowIfCancellationRequested();
         if (!required) return Task.FromResult(new PrerequisiteState(true, "Not required — no package.json was detected in this source."));
-        var node = ResolveExecutable("node.exe", @"C:\Program Files\nodejs\node.exe");
-        var npm = ResolveExecutable("npm.cmd", @"C:\Program Files\nodejs\npm.cmd");
+        var node = ResolveProgramFilesExecutable("node.exe", "nodejs");
+        var npm = ResolveProgramFilesExecutable("npm.cmd", "nodejs");
         return _toolchain.ReadAsync(MachineToolchainReadiness.NodeKey(node, npm), () => ProbeNodeAsync(node, npm));
     }
 
@@ -393,6 +393,12 @@ public sealed class EnvironmentService
     public string? DetectApiProject(string sourceFolder)
     {
         return GenericSourceDiscovery.Inspect(sourceFolder).StartupProject;
+    }
+
+    private static string ResolveProgramFilesExecutable(string name, string folder)
+    {
+        var root = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        return Path.IsPathFullyQualified(root) ? ResolveExecutable(name, Path.Combine(root, folder, name)) : name;
     }
 
     public static string ResolveExecutable(string name, params string[] candidates)

@@ -1,6 +1,6 @@
 {
-  "version": "460.0.0",
+  "version": "461.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V460: surface diagnostic file and folder open failures"
+  "commitNote": "V461: safely display short or unavailable Code Quality build identifiers"
 }

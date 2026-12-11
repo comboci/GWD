@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v461LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "461.0.0",
+    "baseline": "508867777a60f57bef4a3ba23f0488787b46e844",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-041",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "The Code Quality store reads schema-version-1 diagnostics without requiring an eight-character BuildId, but the build chooser sliced every ID to eight characters, so a short or null ID could interrupt formatting.",
+        "fix": "Safely abbreviate only the display label, render unavailable identifiers explicitly, and leave the exact IDs, saved records, filters and record-selection identity unchanged.",
+        "source": [
+          "src/DeploymentManager/CodeQualityTab.cs",
+          "src/DeploymentManager.CodeQuality/Diagnostics.cs"
+        ],
+        "verification": "Static flow review, exact candidate readback and synchronized metadata only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v460LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "460.0.0",

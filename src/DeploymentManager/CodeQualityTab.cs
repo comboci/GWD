@@ -215,6 +215,11 @@ public sealed partial class DiagnosticsCenterForm
 
     private sealed record QualityBuildChoice(BuildDiagnostics Build)
     {
-        public override string ToString() => $"{Build.Started.ToLocalTime():g} | {Build.ProjectId} | {Build.Result} | {Build.BuildId[..8]}";
+        public override string ToString()
+        {
+            var id = Build.BuildId;
+            var displayId = string.IsNullOrWhiteSpace(id) ? "—" : id[..Math.Min(id.Length, 8)];
+            return $"{Build.Started.ToLocalTime():g} | {Build.ProjectId} | {Build.Result} | {displayId}";
+        }
     }
 }

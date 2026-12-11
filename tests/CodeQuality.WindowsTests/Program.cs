@@ -2,6 +2,9 @@ using GenericWeb.DeploymentManager.CodeQuality;
 using GenericWeb.DeploymentManager.Models;
 using GenericWeb.DeploymentManager.Services;
 using System.IO.Compression;
+using System.Reflection;
+using System.Text.Json;
+using GenericWeb.DeploymentManager;
 
 if (args.Contains("--fixture"))
 {
@@ -47,6 +50,29 @@ try
         Check(record.Items.Any(i => i.Diagnostic.Code == "TS2322"), "real stderr retained " + mode);
         Check(!DiagnosticExport.Json(record).Contains("fixture-secret"), "real stream redaction " + mode);
     }
+    // Inject only an outcome into the real finalization mapper: no IIS, SQL or rollback.
+    var normalize = typeof(WizardForm).GetMethod("NormalizeDeploymentCompletionResult", BindingFlags.NonPublic | BindingFlags.Static)
+        ?? throw new Exception("Deployment completion mapper not found");
+    string Normalize(string? result) => (string)normalize.Invoke(null, new object?[] { result })!;
+    foreach (var expected in new[] { "Successful", "Cancelled", "Failed", "RecoveryFailed" })
+        Check(Normalize(expected) == expected, "deployment completion preserves " + expected);
+    Check(Normalize(null) == "Failed" && Normalize("unknown") == "Failed", "unknown remains failed");
+    var recoveryAttempt = history.BeginAttempt(profile, "");
+    var recoveryQuality = new CodeQualitySession();
+    recoveryQuality.Start(app, profile, recoveryAttempt.ProjectId, recoveryAttempt.AttemptId);
+    var completedBuild = await new CommandRunner { CodeQuality = recoveryQuality }.RunAsync(exe, prefix + "--fixture build", source);
+    Check(completedBuild.ExitCode == 0, "fixture build exit code before synthetic recovery failure");
+    var recoveryOutcome = Normalize("RecoveryFailed");
+    recoveryQuality.Finish(recoveryOutcome);
+    history.CompleteAttempt(recoveryAttempt, profile, recoveryOutcome, TimeSpan.FromSeconds(1), source, null);
+    var recoveryRecord = CodeQualitySession.Store(app).Read().Single(b => b.AttemptId == recoveryAttempt.AttemptId);
+    Check(recoveryRecord.Result == "Successful" && recoveryRecord.DeploymentResult == "RecoveryFailed", "successful build is independent of failed recovery");
+    Check(history.GetAttempts(recoveryAttempt.ProjectId).Any(a => a.AttemptId == recoveryRecord.AttemptId && a.Result == recoveryOutcome), "history and quality preserve outcome and share attempt ID");
+    using (var json = JsonDocument.Parse(DiagnosticExport.Json(recoveryRecord)))
+        Check(json.RootElement.GetProperty("DeploymentResult").GetString() == recoveryOutcome, "JSON preserves failed recovery");
+    foreach (var report in new[] { DiagnosticExport.Markdown(recoveryRecord), DiagnosticExport.Handoff(recoveryRecord) })
+        Check(report.Contains("Build result: Successful") && report.Contains("Operation result: RecoveryFailed"), "handoff preserves successful build and failed recovery");
+
     var disabled = new CodeQualitySession();
     // An uninitialized collector must stay optional.
     var runnerWithoutCollector = new CommandRunner { CodeQuality = disabled };

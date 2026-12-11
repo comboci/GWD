@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v470LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "470.0.0",
+    "baseline": "d131ce8502c39120526701dd9d588d38ad252354",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-051",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "The finalization path collapsed RecoveryFailed to Failed for Code Quality while retaining the distinct outcome in Deployment History.",
+        "fix": "Normalize the finalized outcome once and share it across both consumers, without changing build success, recovery execution or stored history schema.",
+        "source": [
+          "src/DeploymentManager/WizardForm.cs",
+          "tests/CodeQuality.WindowsTests/Program.cs"
+        ],
+        "verification": "Static source review and Git object verification. Synthetic mapper, reporter and history fixture authored. Build, tests, Windows runtime, IIS, SQL and Actions NOT_RUN."
+      }
+    ]
+  },
   "v469LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "469.0.0",

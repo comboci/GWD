@@ -15,6 +15,14 @@ namespace GenericWeb.DeploymentManager;
 
 public sealed partial class WizardForm : GwdForm
 {
+    private static string NormalizeDeploymentCompletionResult(string? result) => result switch
+    {
+        "Successful" => "Successful",
+        "Cancelled" => "Cancelled",
+        "RecoveryFailed" => "RecoveryFailed",
+        _ => "Failed"
+    };
+
     private DeploymentProfile _profile = new();
     private readonly AppDataService _appData = new();
     private readonly LogService _logService;
@@ -2853,17 +2861,16 @@ public sealed partial class WizardForm : GwdForm
                     if (iisAttempt is not null) _deployment.RecordFinalIisStageTimings();
                 }
                 catch (Exception journalEx) { AppendLog("[IIS] Could not finalize attempt journal/timing: " + journalEx.Message); }
-                var qualityResult = _persistentState.LastResult == "Successful" ? "Successful" : _persistentState.LastResult == "Cancelled" ? "Cancelled" : "Failed";
-                await Task.Run(() => codeQuality.Finish(qualityResult));
+                var completionResult = NormalizeDeploymentCompletionResult(_persistentState.LastResult);
+                await Task.Run(() => codeQuality.Finish(completionResult));
                 _runner.CodeQuality = null;
                 deploymentStopwatch.Stop();
                 if (historyAttempt is not null)
                 {
                     try
                     {
-                        var historyResult = _persistentState.LastResult == "Successful" ? "Successful" : (_persistentState.LastResult == "Cancelled" ? "Cancelled" : (_persistentState.LastResult == "RecoveryFailed" ? "RecoveryFailed" : "Failed"));
-                        await Task.Run(() => _history.CompleteAttempt(historyAttempt, _profile, historyResult, deploymentStopwatch.Elapsed, publish ?? _profile.HostingRoot, _deployment.LastPerformanceSnapshot));
-                        AppendLog($"[HISTORY] Deployment attempt finalized: {historyResult}; elapsed {deploymentStopwatch.Elapsed:hh\\:mm\\:ss}.");
+                        await Task.Run(() => _history.CompleteAttempt(historyAttempt, _profile, completionResult, deploymentStopwatch.Elapsed, publish ?? _profile.HostingRoot, _deployment.LastPerformanceSnapshot));
+                        AppendLog($"[HISTORY] Deployment attempt finalized: {completionResult}; elapsed {deploymentStopwatch.Elapsed:hh\\:mm\\:ss}.");
                     }
                     catch (Exception historyEx)
                     {

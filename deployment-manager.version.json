@@ -1,6 +1,6 @@
 {
-  "version": "469.0.0",
+  "version": "470.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V469: preserve operation outcome and stage evidence in Code Quality handoff"
+  "commitNote": "V470: keep failed recovery explicit in Code Quality and history"
 }

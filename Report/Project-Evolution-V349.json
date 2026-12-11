@@ -11,6 +11,26 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v472LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "472.0.0",
+    "baseline": "2252357d4a3e5b2eeef6c3739b470de053667375",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-053",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "CLI rollback and backups restore selected the first directory for a supplied backup name even when shared and historical backup roots contained distinct complete backups with the same name.",
+        "fix": "A named restore must resolve to one distinct full directory. Multiple locations are reported explicitly before invoking the restore engine. Existing latest sorting, completion checks and recovery behavior remain unchanged.",
+        "source": [
+          "src/DeploymentManager.Cli/Program.cs",
+          "src/DeploymentManager.Cli/BackupSelection.cs",
+          "tests/CliBackupSelection.Tests/Program.cs"
+        ],
+        "verification": "Static source review and Git object verification. Six synthetic path-only fixtures authored, NOT_RUN. Build, tests, Windows runtime, IIS, SQL and Actions NOT_RUN."
+      }
+    ]
+  },
   "v471LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "471.0.0",

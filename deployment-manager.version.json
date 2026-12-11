@@ -1,6 +1,6 @@
 {
-  "version": "471.0.0",
+  "version": "472.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V471: reject ambiguous mutating CLI choices before loading profiles"
+  "commitNote": "V472: refuse named rollback when multiple backup roots match"
 }

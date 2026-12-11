@@ -564,7 +564,8 @@ internal static class CliApplication
         using var projectLock = AcquireProjectLock(profile.ApplicationName);
         var backups = GetBackups(profile).ToArray();
         var requested = args.Get("to") ?? "latest";
-        var backup = requested.Equals("latest", StringComparison.OrdinalIgnoreCase) ? backups.FirstOrDefault() : backups.FirstOrDefault(x => Path.GetFileName(x).Equals(requested, StringComparison.OrdinalIgnoreCase));
+        var (backup, ambiguous) = BackupSelection.Select(backups, requested);
+        if (ambiguous) throw new CliFailure(2, "The backup name matches multiple backup directories; no restore was started. Use backups list to review the paths.");
         if (backup is null) throw new CliFailure(9, "Requested backup was not found.");
         var (runner, deployment, _) = CreateEngine();
         runner.Output += line => Console.Error.WriteLine(Redact(line));
@@ -796,7 +797,7 @@ DeploymentManager.exe prepared-copy --project "My Web App" --prepared-folder "D:
   publish and publish-folder are the same explicit-destination operation.
 DeploymentManager.exe deploy --project "My Web App" --mode full --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] [--confirm-overlay-target EXACT_HOSTING_FOLDER] --output json
   The overlay option explicitly allows replacement of conflicting publish paths in the matching dedicated application; protected and unmatched files remain untouched.
-  --non-interactive and --no-auto-rollback are no-value switches. If --to is supplied, use latest or an exact backup name.
+  --non-interactive and --no-auto-rollback are no-value switches. If --to is supplied, use latest or an unambiguous exact backup name.
 DeploymentManager.exe deploy --project "My Web App" --mode direct|fast|prepared --confirm-target "C:\inetpub\wwwroot\MyApp" --non-interactive [--dry-run] --output json
   Modern .NET standard copy modes; fast reports its actual FastPlan. Verified unchanged native or isolated hosted success can return NO_CHANGES; proven independent static/frontend changes can transfer with publish NOT_RUN. Supported backend changes use one incremental MSBuild Publish with affected-project cache repair and frontend reuse; unsupported/invalid proof uses conservative Publish. Transfer copies only new or changed bytes and retires only verified obsolete frontend files. Without an explicit dependency override, fast uses the saved Fast profile policy or the configured Fast mode default. Other technologies use --mode full.
 DeploymentManager.exe status --project "My Web App" --output json

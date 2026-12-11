@@ -255,6 +255,17 @@ internal static class CliApplication
         if (!publish && destination is not null) throw new CliFailure(2, "Compile Only does not accept a publish destination.");
         using var request = new CancellationTokenSource();
         ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; request.Cancel(); };
+        CliResult ArtifactFailure(string status, string error, int exitCode, int? observedCompilerExit = null)
+        {
+            var failed = CliResult.Fail(args.Command, profile.ApplicationName, error, exitCode);
+            failed.Data["artifactStatus"] = status;
+            failed.Data["compilerExitCode"] = observedCompilerExit;
+            failed.Data["deploymentPerformed"] = false;
+            failed.Data["publishPerformance"] = publishOnly ? PublishPerformance(deployment.LastPerformanceSnapshot) : null;
+            failed.Data["compilePerformance"] = !publish ? PublishPerformance(deployment.LastPerformanceSnapshot) : null;
+            return failed;
+        }
+
         if (publishOnly || !publish) Console.CancelKeyPress += cancel;
         try
         {
@@ -268,6 +279,7 @@ internal static class CliApplication
                 ["sourcePath"] = result.SourceRoot, ["projectPath"] = result.ProjectPath,
                 ["publishPath"] = result.PublishPath, ["compilerExitCode"] = result.ValidationOnly ? (int?)null : result.ExitCode,
                 ["operation"] = result.ValidationOnly ? "VALIDATION_ONLY" : args.Command,
+                ["artifactStatus"] = result.ValidationOnly ? "VALIDATION_ONLY" : "SUCCESS",
                 ["requestedFramework"] = result.RequestedFramework, ["requestedRuntime"] = result.RequestedRuntime,
                 ["requestedSelfContained"] = result.RequestedSelfContained,
                 ["deploymentPerformed"] = false,
@@ -278,19 +290,25 @@ internal static class CliApplication
         catch (StandardDotNetCommandException ex)
         {
             // Preserve the actual compiler exit code; no hidden retry or Full promotion.
-            return CliResult.Fail(args.Command, profile.ApplicationName, Redact(ex.Message), ex.ExitCode);
+            return ArtifactFailure("FAILED", Redact(ex.Message), ex.ExitCode, ex.ExitCode);
         }
         catch (PublishRecoveryRequiredException ex) when (publishOnly)
         {
-            return CliResult.Fail(args.Command, profile.ApplicationName, Redact(ex.Message), 3);
+            return ArtifactFailure("RECOVERY_REQUIRED", Redact(ex.Message), 3);
         }
         catch (CompileRecoveryRequiredException ex) when (!publish)
         {
-            return CliResult.Fail(args.Command, profile.ApplicationName, "RECOVERY_REQUIRED: " + Redact(ex.Message), 3);
+            return ArtifactFailure("RECOVERY_REQUIRED", "RECOVERY_REQUIRED: " + Redact(ex.Message), 3);
         }
         catch (OperationCanceledException) when ((publishOnly || !publish) && request.IsCancellationRequested)
         {
-            return CliResult.Fail(args.Command, profile.ApplicationName, "CANCELLED", 130);
+            return ArtifactFailure("CANCELLED", "CANCELLED", 130);
+        }
+        catch (Exception ex) when ((publishOnly || !publish) &&
+            (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException))
+        {
+            Console.Error.WriteLine(Redact(ex.ToString()));
+            return ArtifactFailure("FAILED", Redact(ex.Message), 1);
         }
         finally
         {

@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v477LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "477.0.0",
+    "baseline": "73647dfed35b51094e5164250e3c32eeb434137d",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-058",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "RunStandardArtifactCommandAsync serialized captured Compile/Publish performance evidence only on success; recorded failed, cancelled and uncertain stages were omitted from the final structured response.",
+        "fix": "Report trace where observed and explicit artifact status on known results. Keep compilerExitCode nullable when unknown and preserve exit codes, recovery-marker behavior, and no-deploy contract.",
+        "source": [
+          "src/DeploymentManager.Cli/Program.cs",
+          "README-CLI.md"
+        ],
+        "verification": "Source comparison only. Owner Windows acceptance: a known compiler failure retains observed stages and exact compiler exit; interrupted unconfirmed child yields RECOVERY_REQUIRED and null final compiler exit; a justified cancellation without uncertain process termination retains CANCELLED. No change to marker or files. Build, tests, runtime and Actions NOT_RUN."
+      }
+    ]
+  },
   "v476LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "476.0.0",

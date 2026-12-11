@@ -1,6 +1,6 @@
 {
-  "version": "476.0.0",
+  "version": "477.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V476: refuse remote profiles before local backup or rollback"
+  "commitNote": "V477: preserve artifact failure and recovery evidence"
 }

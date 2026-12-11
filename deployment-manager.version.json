@@ -1,6 +1,6 @@
 {
-  "version": "481.0.0",
+  "version": "482.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V481: honor the configured Windows Program Files path in SDK and Node inventory"
+  "commitNote": "V482: validate the same Node host used by the selected npm shim"
 }

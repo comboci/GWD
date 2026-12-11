@@ -115,9 +115,11 @@ public sealed partial class DeploymentService
         }
         // Ranges, arrays and dynamically evaluated project rules belong to npm/MSBuild.
         // Verify exact local pins, never install or select a generic MSI here.
-        var installedNode = npmExecutable is null ? null : Path.Combine(Path.GetDirectoryName(npmExecutable)!, "node.exe");
+        var installedNode = npmExecutable is null ? "node.exe" :
+            OperatingSystem.IsWindows() ? CommandRunner.ResolveNpmNodeExecutable(Path.GetDirectoryName(npmExecutable)!) :
+            EnvironmentService.ResolveExecutable("node.exe", Path.Combine(Path.GetDirectoryName(npmExecutable)!, "node.exe"));
         if (node is not null || npm is not null)
-            await VerifyVersionAsync(installedNode is not null && File.Exists(installedNode) ? installedNode : "node.exe",
+            await VerifyVersionAsync(installedNode,
                 Path.GetDirectoryName(path)!, "Node", node, ct);
         if (npm is not null)
             await VerifyVersionAsync(npmExecutable ?? "npm.cmd", Path.GetDirectoryName(path)!, "npm", npm, ct);

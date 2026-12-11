@@ -49,6 +49,13 @@ public sealed class CommandRunner
     internal Task<CommandResult> RunUrlAclInventoryAsync(CancellationToken ct)
         => RunCoreAsync("netsh.exe", "http show urlacl", null, ct, TimeSpan.FromSeconds(60), null, reportProcessOutput: false);
 
+    // A selected npm shim and its preflight must use the same Node host.
+    internal static string ResolveNpmNodeExecutable(string npmDirectory)
+    {
+        var adjacent = Path.Combine(npmDirectory, "node.exe");
+        return File.Exists(adjacent) ? adjacent : EnvironmentService.ResolveExecutable("node.exe", @"C:\Program Files\nodejs\node.exe");
+    }
+
     private async Task<CommandResult> RunCoreAsync(string fileName, string arguments, string? workingDirectory,
         CancellationToken ct, TimeSpan? timeout, IReadOnlyDictionary<string, string?>? environment, bool reportProcessOutput)
     {
@@ -97,8 +104,7 @@ public sealed class CommandRunner
             if (npmDirectory is null) throw new FileNotFoundException("Installed npm.cmd was not found.", fileName);
             var npmCli = Path.Combine(npmDirectory, "node_modules", "npm", "bin", "npm-cli.js");
             if (!File.Exists(npmCli)) throw new FileNotFoundException("Installed npm CLI was not found.", npmCli);
-            var node = Path.Combine(npmDirectory, "node.exe");
-            psi.FileName = File.Exists(node) ? node : EnvironmentService.ResolveExecutable("node.exe", @"C:\Program Files\nodejs\node.exe");
+            psi.FileName = ResolveNpmNodeExecutable(npmDirectory);
             psi.Arguments = $"\"{npmCli}\" {arguments}";
         }
         psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";

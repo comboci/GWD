@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v482LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "482.0.0",
+    "baseline": "49aa6defedabe975ce13eedd3eee6f3f029000ae",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-063",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "For a selected npm shim without an adjacent node.exe, Compile Only validated bare node.exe, but CommandRunner could use a different Program Files Node to execute npm.",
+        "fix": "Use one Node-host resolver for the Windows execution and exact pin preflight of a selected npm shim. Existing npm launch priority and implicit native MSBuild checks are unchanged.",
+        "verification": "Static check of both call sites and exact Git files; Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v481LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "481.0.0",

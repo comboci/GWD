@@ -85,6 +85,13 @@ public sealed class RuntimeMetricsService : IDisposable
         lock (_sync) return (_latestSample, _lastAttemptFailed);
     }
 
+    internal (RuntimeMetricSample? Sample, bool LastAttemptFailed, RuntimeMetricSample[] History) GetRecentObservation(int maxSamples)
+    {
+        lock (_sync)
+            return (_latestSample, _lastAttemptFailed,
+                _history.Skip(Math.Max(0, _history.Count - Math.Max(0, maxSamples))).ToArray());
+    }
+
     public RuntimeMetricSample[] GetHistory()
     {
         lock (_sync) return _history.ToArray();

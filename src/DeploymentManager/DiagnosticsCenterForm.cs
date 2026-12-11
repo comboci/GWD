@@ -657,9 +657,10 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
         void Refresh(bool force = false)
         {
             if (tab.IsDisposed || !ReferenceEquals(_tabs.SelectedTab, tab)) return;
-            var (sample, failed) = _runtimeMetrics.GetLatestObservation();
-            if (!force && ReferenceEquals(lastRenderedSample, sample) && lastRenderedFailure == failed) return;
+            var (latest, latestFailed) = _runtimeMetrics.GetLatestObservation();
+            if (!force && ReferenceEquals(lastRenderedSample, latest) && lastRenderedFailure == latestFailed) return;
 
+            var (sample, failed, recent) = _runtimeMetrics.GetRecentObservation(240);
             lastRenderedSample = sample;
             lastRenderedFailure = failed;
             if (sample is null)
@@ -671,8 +672,7 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
 
             var measured = $"Measured {sample.At:HH:mm:ss} | {sample.ToDisplayText()}";
             current.Text = failed ? $"CPU/RAM sampling unavailable | Last valid: {measured}" : measured;
-            var lines = _runtimeMetrics.GetRecentHistory(240)
-                .Select(x => $"{x.At:HH:mm:ss} | {x.ToDisplayText()}");
+            var lines = recent.Select(x => $"{x.At:HH:mm:ss} | {x.ToDisplayText()}");
             history.Text = string.Join(Environment.NewLine, lines);
             history.SelectionStart = history.TextLength;
             history.ScrollToCaret();

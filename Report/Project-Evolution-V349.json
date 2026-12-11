@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v459LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "459.0.0",
+    "baseline": "6a6c6cba1a89dd5d9ed9820c4dfea528d721a35b",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-039",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "The diagnostics resource header and history used separately locked reads. A background sample could be committed between those reads, combining different observations in one view.",
+        "fix": "When the tab needs repainting, capture the latest successful sample, last attempt result, and bounded history in one service read under the existing lock. Unchanged ticks keep the allocation-free probe. No changes to sampling or retained history.",
+        "source": [
+          "src/DeploymentManager/DiagnosticsCenterForm.cs",
+          "src/DeploymentManager/Services/RuntimeMetricsService.cs"
+        ],
+        "verification": "Static flow review, exact candidate readback and synchronized version metadata only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v458LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "458.0.0",

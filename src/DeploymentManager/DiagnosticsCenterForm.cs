@@ -708,7 +708,7 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
                 if (string.IsNullOrWhiteSpace(desktop) || !Directory.Exists(desktop))
                     desktop = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Desktop");
                 Directory.CreateDirectory(desktop);
-                destinationFile = Path.Combine(desktop, DiagnosticBundleService.GetSuggestedFileName(section));
+                destinationFile = Path.Combine(desktop, DiagnosticBundleService.GetAutomaticFileName(section));
             }
             else
             {
@@ -752,7 +752,7 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
             });
             publishedPath = await Task.Run(
                 () => _bundle.ExportSectionToFile(destinationFile, section, _profile, _history, _currentLog,
-                    performance, _runtimeMetrics, request.Token, progress), request.Token);
+                    performance, _runtimeMetrics, request.Token, progress, overwriteDestination: !toDesktop), request.Token);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {

@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v451LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "451.0.0",
+    "baseline": "1370f04309dab34a78db29a95aca3252acf0eb62",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-031",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Two implicit diagnostic exports of the same section within one second can replace each other, even though no overwrite was chosen.",
+        "fix": "Folder and Desktop shortcuts use a distinct name and no-overwrite final move. The explicitly selected Save As path retains its existing overwrite confirmation and behavior.",
+        "source": [
+          "src/DeploymentManager/Services/DiagnosticBundleService.cs",
+          "src/DeploymentManager/DiagnosticsCenterForm.cs"
+        ],
+        "verification": "Static flow review only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v450LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "450.0.0",

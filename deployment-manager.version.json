@@ -1,6 +1,6 @@
 {
-  "version": "450.0.0",
+  "version": "451.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V450: clean up only the temporary diagnostics ZIP created by this export"
+  "commitNote": "V451: prevent unprompted replacement of automatic diagnostic ZIP exports"
 }

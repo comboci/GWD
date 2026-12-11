@@ -27,16 +27,19 @@ public sealed class DiagnosticBundleService
         return $"GWD-{suffix}-{DateTime.Now:yyyyMMdd-HHmmss}.zip";
     }
 
+    internal static string GetAutomaticFileName(DiagnosticExportSection section)
+        => Path.GetFileNameWithoutExtension(GetSuggestedFileName(section)) + "-" + Guid.NewGuid().ToString("N") + ".zip";
+
     public string Export(string destinationFolder, DeploymentProfile profile, DeploymentHistoryService history, string currentLog)
         => ExportSection(destinationFolder, DiagnosticExportSection.All, profile, history, currentLog, null, null);
 
     public string ExportSection(string destinationFolder, DiagnosticExportSection section, DeploymentProfile profile, DeploymentHistoryService history, string currentLog, BuildPerformanceTrace? performance, RuntimeMetricsService? runtimeMetrics)
     {
         Directory.CreateDirectory(destinationFolder);
-        return ExportSectionToFile(Path.Combine(destinationFolder, GetSuggestedFileName(section)), section, profile, history, currentLog, performance, runtimeMetrics);
+        return ExportSectionToFile(Path.Combine(destinationFolder, GetAutomaticFileName(section)), section, profile, history, currentLog, performance, runtimeMetrics, overwriteDestination: false);
     }
 
-    public string ExportSectionToFile(string destinationFile, DiagnosticExportSection section, DeploymentProfile profile, DeploymentHistoryService history, string currentLog, BuildPerformanceTrace? performance, RuntimeMetricsService? runtimeMetrics, CancellationToken ct = default, IProgress<string>? progress = null)
+    public string ExportSectionToFile(string destinationFile, DiagnosticExportSection section, DeploymentProfile profile, DeploymentHistoryService history, string currentLog, BuildPerformanceTrace? performance, RuntimeMetricsService? runtimeMetrics, CancellationToken ct = default, IProgress<string>? progress = null, bool overwriteDestination = true)
     {
         ct.ThrowIfCancellationRequested();
         progress?.Report("Preparing diagnostics ZIP...");
@@ -188,7 +191,7 @@ public sealed class DiagnosticBundleService
             // never replaces an existing destination or leaves a partial ZIP there.
             progress?.Report("Finalizing diagnostics ZIP...");
             ct.ThrowIfCancellationRequested();
-            File.Move(temporaryFile, destinationFile, overwrite: true);
+            File.Move(temporaryFile, destinationFile, overwrite: overwriteDestination);
             ownsTemporaryFile = false;
             return destinationFile;
         }

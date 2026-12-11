@@ -871,6 +871,7 @@ internal sealed class Arguments
     public static Arguments Parse(string[] args)
     {
         var result = new Arguments { Command = args.FirstOrDefault()?.ToLowerInvariant() ?? "" };
+        var singleArtifactSelection = result.Command is "compile" or "publish-only" or "publish-folder" or "publish";
         var index = 1;
         if (result.Command is "projects" or "project" or "backups") { result.Subcommand = index < args.Length && !args[index].StartsWith("--") ? args[index++].ToLowerInvariant() : null; }
         while (index < args.Length)
@@ -878,6 +879,12 @@ internal sealed class Arguments
             var token = args[index++];
             if (!token.StartsWith("--")) throw new CliFailure(2, "Unexpected argument: " + token);
             var name = token[2..];
+            if (singleArtifactSelection && result.Has(name) &&
+                (name.Equals("project", StringComparison.OrdinalIgnoreCase) ||
+                 name.Equals("source", StringComparison.OrdinalIgnoreCase) ||
+                 name.Equals("startup-project", StringComparison.OrdinalIgnoreCase) ||
+                 name.Equals("destination", StringComparison.OrdinalIgnoreCase)))
+                throw new CliFailure(2, "Supply --" + name + " only once for standard artifact production.");
             string? value = null;
             if (index < args.Length && !args[index].StartsWith("--")) value = args[index++];
             result._options[name] = value;

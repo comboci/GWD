@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v478LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "478.0.0",
+    "baseline": "cc8f637e04cf2adf646806b78ea67b25857abaca",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-059",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "The artifact CLI parser silently selected the last value when project, source, startup-project, or destination was repeated. A duplicated selection could replace the intended input or output and then pass the single-selection validation.",
+        "fix": "Reject repeated selection options case-insensitively during parsing for compile, publish-only, publish-folder and publish; keep non-artifact parser behavior and all engines unchanged.",
+        "source": [
+          "src/DeploymentManager.Cli/Program.cs",
+          "README-CLI.md"
+        ],
+        "verification": "Exact source comparison only. Owner Windows acceptance: a repeated selector, including differing casing or identical values, exits 2 before profile load, tool/process invocation or output writes. A single valid selection retains prior behavior. Explicit mixing of managed and source selections stays invalid. Build, tests, runtime and Actions NOT_RUN."
+      }
+    ]
+  },
   "v477LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "477.0.0",

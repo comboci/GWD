@@ -1,6 +1,6 @@
 {
-  "version": "477.0.0",
+  "version": "478.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V477: preserve artifact failure and recovery evidence"
+  "commitNote": "V478: reject ambiguous artifact selection"
 }

@@ -24,21 +24,19 @@ public static class RetentionPlanner
                 var root = DeploymentPathSafety.Normalize(supplied);
                 DeploymentPathSafety.RequirePlainTree(root);
                 total = 0;
-                if (Directory.Exists(root))
+                // Enumerate directly: a missing, file-valued or unreadable root is not an empty directory.
+                foreach (var directory in Directory.EnumerateDirectories(root))
                 {
-                    foreach (var directory in Directory.EnumerateDirectories(root))
+                    long bytes = 0;
+                    foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
                     {
-                        long bytes = 0;
-                        foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
-                        {
-                            DeploymentPathSafety.Normalize(file);
-                            bytes = checked(bytes + new FileInfo(file).Length);
-                        }
-                        total = checked(total.Value + bytes);
-                        artifacts.Add(new(directory, bytes, "PROTECTED", "Active/recovery/lease resolution is not proven; age and a completion manifest do not authorize deletion."));
+                        DeploymentPathSafety.Normalize(file);
+                        bytes = checked(bytes + new FileInfo(file).Length);
                     }
-                    foreach (var file in Directory.EnumerateFiles(root)) total = checked(total.Value + new FileInfo(file).Length);
+                    total = checked(total.Value + bytes);
+                    artifacts.Add(new(directory, bytes, "PROTECTED", "Active/recovery/lease resolution is not proven; age and a completion manifest do not authorize deletion."));
                 }
+                foreach (var file in Directory.EnumerateFiles(root)) total = checked(total.Value + new FileInfo(file).Length);
                 try { free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))!).AvailableFreeSpace; }
                 catch (Exception ex) { warning = "Capacity unavailable: " + ex.Message; }
                 if (free is < 1_073_741_824L) warning = "Low capacity: less than 1 GiB free. No cleanup was performed.";

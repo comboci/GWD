@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v448LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "448.0.0",
+    "baseline": "6bf7d9a34324c7d25a31640752175cf44ef4c3cb",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-028",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "The backups plan path treated Directory.Exists == false as a successful inspection with zero observed bytes, including ordinary file paths and missing roots.",
+        "fix": "Enumerate the explicitly supplied root directly through the existing guarded inspection. Failed inspection reports unknown observed bytes and retains protected status. No deletion, retention-policy or recovery changes.",
+        "source": [
+          "src/DeploymentManager/Services/RetentionPlanner.cs"
+        ],
+        "verification": "Static flow review only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v447LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "447.0.0",

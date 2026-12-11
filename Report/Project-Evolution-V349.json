@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v455LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "455.0.0",
+    "baseline": "7843cf3ee96d90e4877034c1370c86b131d9ffc9",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-035",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "The diagnostic history grid displayed only the hour/minute/second components and dropped complete days from ended attempts.",
+        "fix": "Show completed days alongside hours, minutes and seconds, matching the dedicated Deployment History display. Keep unfinished rows and existing handling of negative elapsed values unchanged.",
+        "source": [
+          "src/DeploymentManager/DiagnosticsCenterForm.cs"
+        ],
+        "verification": "Static flow review, exact candidate readback and version metadata checks only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v454LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "454.0.0",

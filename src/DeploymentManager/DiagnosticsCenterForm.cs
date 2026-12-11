@@ -319,7 +319,7 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
             {
                 0 => a.StartedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
                 1 => DeploymentHistoryService.DescribeAttemptResult(a),
-                2 => a.EndedAtUtc.HasValue ? TimeSpan.FromSeconds(Math.Max(0, a.ElapsedSeconds)).ToString(@"hh\:mm\:ss") : "—",
+                2 => a.EndedAtUtc.HasValue ? FormatAttemptDuration(TimeSpan.FromSeconds(Math.Max(0, a.ElapsedSeconds))) : "—",
                 3 => a.BuildMode,
                 4 => string.IsNullOrWhiteSpace(a.ApplicationVersion) ? "—" : a.ApplicationVersion,
                 5 => a.DeploymentTargetPath,
@@ -856,6 +856,11 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
     private static string DisplayProjectName(DeploymentProjectCatalogEntry s) => string.IsNullOrWhiteSpace(s.SiteName) ? s.ApplicationName : $"{s.ApplicationName} — {s.SiteName}";
     private static string Dash(string value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
     private static string FormatDate(DateTime? utc) => utc.HasValue ? utc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "—";
+    private static string FormatAttemptDuration(TimeSpan duration) =>
+        duration.Days > 0
+            ? $"{duration.Days}d {duration:hh\\:mm\\:ss}"
+            : duration.ToString(@"hh\:mm\:ss");
+
     private static string FormatDuration(TimeSpan duration) => duration.TotalDays >= 1 ? $"{duration.TotalDays:0.0} days" : duration.ToString(@"hh\:mm\:ss");
 
     private static void OpenTarget(string target)

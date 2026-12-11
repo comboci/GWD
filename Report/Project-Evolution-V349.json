@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v469LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "469.0.0",
+    "baseline": "70903e3d87c7e1b34e4233bbcdcae541a0856105",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-050",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Markdown and Copy Handoff exported only the build result, so a failed outer operation after a successful build looked successful; stage outcomes and partial-evidence reasons were omitted.",
+        "fix": "Export build and overall operation results separately, plus ordered stage status, exit code or unavailable and stage note. Keep the JSON schema, diagnostic redaction in export callers and actual build/deployment decisions unchanged.",
+        "source": [
+          "src/DeploymentManager.CodeQuality/Diagnostics.cs",
+          "tests/CodeQuality.Tests/Program.cs"
+        ],
+        "verification": "Static flow review, fixture additions, version alignment and exact Git object verification. All test fixtures, Build, runtime and Actions NOT_RUN."
+      }
+    ]
+  },
   "v468LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "468.0.0",

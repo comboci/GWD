@@ -1,6 +1,6 @@
 {
-  "version": "468.0.0",
+  "version": "469.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V468: preserve explicit diagnostic severity in Code Quality"
+  "commitNote": "V469: preserve operation outcome and stage evidence in Code Quality handoff"
 }

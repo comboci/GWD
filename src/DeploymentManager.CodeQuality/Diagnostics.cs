@@ -384,12 +384,20 @@ public static class DiagnosticExport
     public static string Json(BuildDiagnostics build) => JsonSerializer.Serialize(build, DiagnosticStore.JsonOptions);
     public static string Markdown(BuildDiagnostics build)
     {
-        var text = new StringBuilder($"# Build Code Quality\n\nBuild: {build.BuildId}\nAttempt: {build.AttemptId}\nProject: {build.ProjectId}\nResult: {build.Result}\nCollection: {build.CollectionStatus}\n\n");
+        var text = new StringBuilder($"# Build Code Quality\n\nBuild: {build.BuildId}\nAttempt: {build.AttemptId}\nProject: {build.ProjectId}\nBuild result: {build.Result}\nOperation result: {build.DeploymentResult}\nCollection: {build.CollectionStatus}\n\n");
         text.AppendLine($"Artifact assembly version: {build.ArtifactAssemblyVersion ?? "unavailable"}");
         text.AppendLine($"Artifact MVID: {build.ArtifactMvid ?? "unavailable"}");
         text.AppendLine($"Artifact SHA256: {build.ArtifactSha256 ?? "unavailable"}");
         text.AppendLine($"Reported revision: {build.CommitSha ?? "unavailable"} ({build.CommitEvidence})");
         text.AppendLine($"Artifact disk comparison: {build.ArtifactDiskVerification}; source fingerprint: {build.SourceFingerprint}; live identity: separate.\n");
+        text.AppendLine("## Stage coverage");
+        if (build.StageCoverage.Count == 0) text.AppendLine("No stages recorded.");
+        foreach (var stage in build.StageCoverage)
+        {
+            text.AppendLine($"- {stage.Kind}: {stage.Status} | exit {stage.ExitCode?.ToString() ?? "unavailable"}");
+            if (!string.IsNullOrWhiteSpace(stage.Note)) text.AppendLine($"  Note: {stage.Note}");
+        }
+        text.AppendLine();
         foreach (var issue in build.Items)
             text.AppendLine($"## {issue.Diagnostic.Code} — {issue.Diagnostic.Severity} / {issue.Diagnostic.Category} / risk {issue.Diagnostic.Risk}\n\n{issue.Diagnostic.File}:{issue.Diagnostic.Line}\n\n{issue.Diagnostic.Message}\n\nOccurrences: {issue.Occurrences.Count}\n\nFix: {issue.Diagnostic.Remedy}\n");
         return text.ToString();

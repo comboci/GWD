@@ -91,6 +91,15 @@ try
     var retry = collector.Begin("dotnet", "publish"); collector.End(retry, 0, "Completed");
     collector.Finish("Failed");
     Check(retried.Result == "Successful" && retried.DeploymentResult == "Failed", "successful build retry is independent of later deployment failure");
+    var markdown = DiagnosticExport.Markdown(retried);
+    Check(markdown.Contains("Build result: Successful") && markdown.Contains("Operation result: Failed"), "Markdown separates successful build from a failed operation");
+    Check(markdown.IndexOf("publish: Completed | exit 1", StringComparison.Ordinal) >= 0 &&
+          markdown.IndexOf("publish: Completed | exit 1", StringComparison.Ordinal) <
+          markdown.IndexOf("publish: Completed | exit 0", StringComparison.Ordinal), "Markdown preserves retry order and actual exit codes");
+    var handoff = DiagnosticExport.Handoff(third);
+    Check(handoff.Contains("build: Cancelled | exit unavailable") &&
+          handoff.Contains("restore: Skipped | exit unavailable") &&
+          handoff.Contains("No separate command observed"), "Handoff preserves absent exits and skip reasons");
     store.Retain(2); Check(store.Read().Count() == 2, "retention limits build records");
     File.WriteAllText(Path.Combine(root, "corrupt.json"), "bad JSON");
     Check(store.Read().Count() == 2, "corrupt record does not hide valid builds");

@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v479LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "479.0.0",
+    "baseline": "b58977d8a7f968ba862b09fd894117aebc225f47",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-060",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "CLI performance baselines collapsed validation-only, cancellation and recovery-required results into generic success or failure. GUI Fast Local Test also recorded validation-only as success in its optional performance baseline.",
+        "fix": "Make CLI performance outcomes follow the observed artifact status when present, preserving the existing boolean fallback for other commands; record static validation as VALIDATION_ONLY in the GUI baseline.",
+        "verification": "Source trace of CLI artifact status producers and baseline serialization, GUI status branches, and exact changed Git blobs. Build, tests and Windows runtime NOT_RUN."
+      }
+    ]
+  },
   "v478LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "478.0.0",

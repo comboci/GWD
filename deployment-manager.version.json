@@ -1,6 +1,6 @@
 {
-  "version": "478.0.0",
+  "version": "479.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V478: reject ambiguous artifact selection"
+  "commitNote": "V479: preserve artifact outcome in performance baseline"
 }

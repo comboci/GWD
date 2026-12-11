@@ -100,7 +100,7 @@ public sealed partial class WizardForm
             var result = await Task.Run(() => _deployment.CompileOnlyAsync(selected,
                 new StandardDotNetOptions(NormalizeDependencyMode(selected.DependencyResolutionMode),
                     selected.LocalBuildConfiguration), request.Token));
-            baseline?.Complete("SUCCESS");
+            baseline?.Complete(result.ValidationOnly ? "VALIDATION_ONLY" : "SUCCESS");
             SetDirectCompileStatus(result.ValidationOnly ? "VALIDATION PASSED — no compiler invoked" : "COMPILE PASSED — no deployment performed", Color.ForestGreen);
             _activity.Text = result.ValidationOnly ? "Static validation completed" : "Compile completed";
             _reviewView?.ShowWorkProgress(_activity.Text);

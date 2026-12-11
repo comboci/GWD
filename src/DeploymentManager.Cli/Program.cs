@@ -56,7 +56,13 @@ internal static class CliApplication
         result.DurationSeconds = Math.Round(started.Elapsed.TotalSeconds, 3);
         if (baseline is not null)
         {
-            try { result.Data["performanceBaseline"] = baseline.Complete(result.Success ? "SUCCESS" : "FAILED"); }
+            try
+            {
+                var outcome = result.Data.TryGetValue("artifactStatus", out var rawStatus) && rawStatus is string artifactStatus
+                    ? artifactStatus
+                    : result.Success ? "SUCCESS" : "FAILED";
+                result.Data["performanceBaseline"] = baseline.Complete(outcome);
+            }
             finally { baseline.Dispose(); }
         }
         var json = JsonSerializer.Serialize(result, JsonOptions);

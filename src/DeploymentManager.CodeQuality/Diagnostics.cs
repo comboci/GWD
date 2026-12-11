@@ -243,10 +243,29 @@ public sealed class DiagnosticCollector
         {
             var stage = new Stage { BuildId = Build.BuildId, AttemptId = Build.AttemptId, Tool = _redact(tool), Arguments = _redact(arguments), Name = _redact(Path.GetFileName(tool) + " " + arguments), Kind = StageKind(arguments) };
             Build.StageCoverage.Add(stage);
-            var folder = Path.Combine(_store.Root, Build.BuildId);
-            Directory.CreateDirectory(folder);
-            _evidence[stage.Id] = new StreamWriter(Path.Combine(folder, stage.Id + ".log"), false, new UTF8Encoding(false)) { AutoFlush = true };
-            _store.Save(Build);
+            try
+            {
+                var folder = Path.Combine(_store.Root, Build.BuildId);
+                Directory.CreateDirectory(folder);
+                var writer = new StreamWriter(Path.Combine(folder, stage.Id + ".log"), false, new UTF8Encoding(false));
+                // Establish ownership before enabling AutoFlush, which can fail with I/O errors.
+                _evidence.Add(stage.Id, writer);
+                writer.AutoFlush = true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Build.CollectionStatus = "Partial";
+                stage.Note = "Stage evidence log could not be initialized.";
+            }
+
+            try { _store.Save(Build); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Build.CollectionStatus = "Partial";
+                stage.Note = stage.Note is null ? "Initial stage checkpoint could not be written."
+                    : stage.Note + " Initial stage checkpoint could not be written.";
+            }
+            // Optional evidence failures must not hide the stage handle from the command runner.
             return stage;
         }
     }
@@ -255,7 +274,8 @@ public sealed class DiagnosticCollector
         lock (_sync)
         {
             var safe = _redact(line);
-            _evidence[stage.Id].WriteLine(stream + ": " + safe);
+            if (_evidence.TryGetValue(stage.Id, out var writer))
+                writer.WriteLine(stream + ": " + safe);
             var key = stage.Id + stream;
             var diagnostic = DiagnosticParser.Parse(safe);
             if (diagnostic is null)

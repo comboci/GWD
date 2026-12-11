@@ -11,6 +11,26 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v466LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "466.0.0",
+    "baseline": "efb3b1b25276617a27b9a55cf7ba11fa49c3b2f5",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-047",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "An ordinary evidence-log or initial checkpoint I/O failure during Begin left a Running stage but returned no handle to CommandRunner, so a completed process could be recorded Interrupted in Code Quality.",
+        "fix": "Keep and return the stage on ordinary storage failures, mark collection partial with a safe note, and parse available diagnostics when no evidence writer exists. Actual End status/exit code flows through unchanged; no deployment or retention changes.",
+        "source": [
+          "src/DeploymentManager.CodeQuality/Diagnostics.cs",
+          "src/DeploymentManager/Services/CodeQualitySession.cs",
+          "src/DeploymentManager/Services/CommandRunner.cs"
+        ],
+        "verification": "Static flow review, exact candidate readback and synchronized metadata. Build, .NET tests, runtime and Actions NOT_RUN."
+      }
+    ]
+  },
   "v465LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "465.0.0",

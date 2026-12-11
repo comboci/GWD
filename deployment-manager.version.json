@@ -1,6 +1,6 @@
 {
-  "version": "465.0.0",
+  "version": "466.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V465: finish diagnostic report after an evidence stream close error"
+  "commitNote": "V466: preserve actual command outcome after Code Quality evidence initialization errors"
 }

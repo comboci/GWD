@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v473LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "473.0.0",
+    "baseline": "62bc993424b6e97c5ec8a581558bc3616ad82950",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-054",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "CLI status returned success=true and exit code 0 even when appcmd.exe was missing and no IIS status was observed.",
+        "fix": "Report an unavailable IIS status query with exit code 2 and preserve the existing disk version hint and profile target fields. The successful query, administrator and existing site-not-found paths remain unchanged.",
+        "source": [
+          "src/DeploymentManager.Cli/Program.cs"
+        ],
+        "verification": "Exact static comparison only. Owner Windows acceptance: a profile on a Windows machine without IIS must return exit 2, success=false and existing data hints; a successful IIS query, access denied and not-found keep their prior contracts. Build, test, Runtime, deployment and Actions NOT_RUN."
+      }
+    ]
+  },
   "v472LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "472.0.0",

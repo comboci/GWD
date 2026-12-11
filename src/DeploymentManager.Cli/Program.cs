@@ -637,15 +637,21 @@ internal static class CliApplication
     private static async Task<CliResult> StatusAsync(DeploymentProfile profile)
     {
         var appcmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "inetsrv", "appcmd.exe");
-        string status = "IIS unavailable";
-        if (File.Exists(appcmd))
+        if (!File.Exists(appcmd))
         {
-            var r = await new CommandRunner().RunAsync(appcmd, $"list site /name:\"{profile.SiteName}\"");
-            if (r.ExitCode == 5) throw new CliFailure(8, "Administrator access is required to read IIS status.");
-            if (r.ExitCode != 0 || string.IsNullOrWhiteSpace(r.Output)) throw new CliFailure(9, "IIS site was not found: " + profile.SiteName);
-            status = r.Output.Trim();
+            var unavailable = CliResult.Fail("status", profile.ApplicationName,
+                "IIS appcmd.exe was not found; site status was not observed.", 2);
+            unavailable.Data["site"] = "IIS unavailable";
+            unavailable.Data["targetPath"] = profile.HostingRoot;
+            // Keep the on-disk version hint separate from IIS/HTTP evidence.
+            unavailable.Data["deployedVersion"] = DetectVersion(profile.HostingRoot);
+            return unavailable;
         }
-        return CliResult.Ok("status", profile.ApplicationName, new() { ["site"] = status, ["targetPath"] = profile.HostingRoot, ["deployedVersion"] = DetectVersion(profile.HostingRoot) });
+
+        var r = await new CommandRunner().RunAsync(appcmd, $"list site /name:\"{profile.SiteName}\"");
+        if (r.ExitCode == 5) throw new CliFailure(8, "Administrator access is required to read IIS status.");
+        if (r.ExitCode != 0 || string.IsNullOrWhiteSpace(r.Output)) throw new CliFailure(9, "IIS site was not found: " + profile.SiteName);
+        return CliResult.Ok("status", profile.ApplicationName, new() { ["site"] = r.Output.Trim(), ["targetPath"] = profile.HostingRoot, ["deployedVersion"] = DetectVersion(profile.HostingRoot) });
     }
 
     private static async Task<CliResult> HealthAsync(DeploymentProfile profile)

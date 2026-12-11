@@ -1,6 +1,6 @@
 {
-  "version": "472.0.0",
+  "version": "473.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V472: refuse named rollback when multiple backup roots match"
+  "commitNote": "V473: report unavailable IIS status as an incomplete query"
 }

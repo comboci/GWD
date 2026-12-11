@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v458LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "458.0.0",
+    "baseline": "a8f846d9df08101be3d2fca9e40aa16dc5938544",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-038",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "An asynchronous diagnostic catalog refresh could restore the selection captured before enumeration rather than a newer user choice, and an in-flight file preview could replace a catalog error.",
+        "fix": "Invalidate pending previews when catalog refresh starts or a current refresh fails. Read the selected item when applying the latest catalog and restore it only if still present. Preserve the existing catalog on errors and leave the underlying files unchanged.",
+        "source": [
+          "src/DeploymentManager/DiagnosticsCenterForm.cs"
+        ],
+        "verification": "Static flow review, exact candidate readback and synchronized version metadata only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v457LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "457.0.0",

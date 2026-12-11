@@ -564,7 +564,7 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
         async Task LoadFilesAsync()
         {
             var request = ++listGeneration;
-            var previous = list.SelectedItem as string;
+            ++previewGeneration;
             preview.Text = "Loading diagnostic files...";
             string[] files;
             try
@@ -585,11 +585,15 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
             catch (Exception ex)
             {
                 InternalDiagnostics.Record(ex, "Diagnostics file list: " + folder);
-                if (!tab.IsDisposed && !preview.IsDisposed && request == listGeneration)
+                if (!tab.IsDisposed && !list.IsDisposed && !preview.IsDisposed && request == listGeneration)
+                {
+                    ++previewGeneration;
                     preview.Text = SecretRedactor.Redact(ex.Message);
+                }
                 return;
             }
             if (tab.IsDisposed || list.IsDisposed || preview.IsDisposed || request != listGeneration) return;
+            var currentSelection = list.SelectedItem as string;
             ++previewGeneration;
             list.BeginUpdate();
             try
@@ -599,8 +603,8 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
             }
             finally { list.EndUpdate(); }
             preview.Text = files.Length == 0 ? "No diagnostic files found." : "Select a file. Double-click to open the full original.";
-            if (previous is not null && Array.IndexOf(files, previous) >= 0)
-                list.SelectedItem = previous;
+            if (currentSelection is not null && Array.IndexOf(files, currentSelection) >= 0)
+                list.SelectedItem = currentSelection;
         }
 
         list.SelectedIndexChanged += async (_, _) =>

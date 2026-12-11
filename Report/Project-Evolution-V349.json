@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v460LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "460.0.0",
+    "baseline": "b033937a2708e765cb7b01aecd67a09ed16b7807",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-040",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Failure to open an original diagnostic file or a completed export/folder was logged but silently ignored in the UI.",
+        "fix": "Display a redacted warning owned by the initiating window, without reclassifying the completed ZIP. Dispose the optional process wrapper immediately; shell launches that return no process still retain their existing behavior.",
+        "source": [
+          "src/DeploymentManager/DiagnosticsCenterForm.cs"
+        ],
+        "verification": "Static flow review, exact candidate readback and synchronized version metadata only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v459LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "459.0.0",

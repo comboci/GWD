@@ -1,6 +1,6 @@
 {
-  "version": "459.0.0",
+  "version": "460.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V459: display a consistent CPU and memory snapshot"
+  "commitNote": "V460: surface diagnostic file and folder open failures"
 }

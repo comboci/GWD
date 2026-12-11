@@ -623,7 +623,7 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
                 !string.Equals(list.SelectedItem as string, file, StringComparison.Ordinal)) return;
             preview.Text = text;
         };
-        list.DoubleClick += (_, _) => { if (list.SelectedItem is string file) OpenTarget(file); };
+        list.DoubleClick += (_, _) => { if (list.SelectedItem is string file) OpenTarget(this, file); };
         split.Panel1.Controls.Add(list);
         split.Panel2.Controls.Add(preview);
         tab.Controls.Add(split);
@@ -836,8 +836,8 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
         var openFolder = new Button { Text = "Open Folder", Width = 120 };
         var openFile = new Button { Text = "Open File", Width = 110 };
         close.Click += (_, _) => dialog.Close();
-        openFolder.Click += (_, _) => OpenTarget(Path.GetDirectoryName(path) ?? path);
-        openFile.Click += (_, _) => OpenTarget(path);
+        openFolder.Click += (_, _) => OpenTarget(dialog, Path.GetDirectoryName(path) ?? path);
+        openFile.Click += (_, _) => OpenTarget(dialog, path);
         buttons.Controls.Add(close); buttons.Controls.Add(openFolder); buttons.Controls.Add(openFile);
         root.Controls.Add(buttons, 0, 2);
         dialog.Controls.Add(root);
@@ -882,10 +882,19 @@ public sealed partial class DiagnosticsCenterForm : GwdForm
 
     private static string FormatDuration(TimeSpan duration) => duration.TotalDays >= 1 ? $"{duration.TotalDays:0.0} days" : duration.ToString(@"hh\:mm\:ss");
 
-    private static void OpenTarget(string target)
+    private static void OpenTarget(IWin32Window owner, string target)
     {
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = target, UseShellExecute = true }); }
-        catch (Exception ex) { InternalDiagnostics.Record(ex, "Open diagnostics target: " + target); }
+        try
+        {
+            using var process = System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo { FileName = target, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            InternalDiagnostics.Record(ex, "Open diagnostics target");
+            MessageBox.Show(owner, "Windows could not open the selected file or folder." + Environment.NewLine +
+                SecretRedactor.Redact(ex.Message), "Could not open diagnostics", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private sealed record ProjectChoice(string ProjectId, string Display)

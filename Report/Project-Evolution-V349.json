@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v463LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "463.0.0",
+    "baseline": "a30ceee0958b959815ae66a82dde8006b7ef6ba9",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-043",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Code Quality report save cleaned its candidate path even if creating the temporary file failed; a cleanup I/O error could also replace the original save error.",
+        "fix": "Only delete the temporary JSON after this save successfully created it and did not publish it. Keep the primary save error if best-effort filesystem cleanup fails. Preserve target replacement, serialization, flush and retention behavior.",
+        "source": [
+          "src/DeploymentManager.CodeQuality/Diagnostics.cs"
+        ],
+        "verification": "Static flow review, exact candidate readback and synchronized metadata only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v462LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "462.0.0",

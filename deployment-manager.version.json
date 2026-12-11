@@ -1,6 +1,6 @@
 {
-  "version": "462.0.0",
+  "version": "463.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V462: distinguish incomplete Code Quality history from empty history"
+  "commitNote": "V463: protect Code Quality temporary report ownership and original error"
 }

@@ -108,13 +108,28 @@ public sealed class DiagnosticStore(string root)
         Directory.CreateDirectory(Root);
         var target = Path.Combine(Root, build.BuildId + ".json");
         var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var ownsTemporaryFile = false;
         try
         {
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            { JsonSerializer.Serialize(stream, build, JsonOptions); stream.Flush(true); }
+            {
+                ownsTemporaryFile = true;
+                JsonSerializer.Serialize(stream, build, JsonOptions);
+                stream.Flush(true);
+            }
             File.Move(temp, target, true);
+            ownsTemporaryFile = false;
         }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+        finally
+        {
+            if (ownsTemporaryFile)
+            {
+                // Cleanup is best effort; retain the original save failure.
+                try { File.Delete(temp); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
     }
     public IEnumerable<BuildDiagnostics> Read() => ReadCore(strictDirectory: false, onSkipped: null);
 

@@ -1,6 +1,6 @@
 {
-  "version": "448.0.0",
+  "version": "449.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V448: report unavailable retention roots as unknown, not empty"
+  "commitNote": "V449: clean up only the temporary log snapshot created by this export"
 }

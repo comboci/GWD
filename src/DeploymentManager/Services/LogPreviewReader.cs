@@ -100,6 +100,7 @@ public static class LogPreviewReader
         if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
             throw new IOException("Log snapshot destination must differ from the original evidence file.");
         var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, "." + Guid.NewGuid().ToString("N") + ".tmp");
+        var ownsTemporary = false;
         try
         {
             await using (var input = new FileStream(source, FileMode.Open, FileAccess.Read,
@@ -107,6 +108,8 @@ public static class LogPreviewReader
             await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write,
                 FileShare.None, MaxBatchBytes, FileOptions.Asynchronous))
             {
+                // CreateNew succeeded; only this operation owns the temporary file.
+                ownsTemporary = true;
                 var remaining = input.Length;
                 var buffer = new byte[MaxBatchBytes];
                 while (remaining > 0)
@@ -120,11 +123,15 @@ public static class LogPreviewReader
             }
             ct.ThrowIfCancellationRequested();
             File.Move(temporary, destination, overwrite: overwrite);
+            ownsTemporary = false;
         }
         finally
         {
-            try { if (File.Exists(temporary)) File.Delete(temporary); }
-            catch (Exception ex) { InternalDiagnostics.Record(ex, "Log snapshot temporary cleanup"); }
+            if (ownsTemporary)
+            {
+                try { File.Delete(temporary); }
+                catch (Exception ex) { InternalDiagnostics.Record(ex, "Log snapshot temporary cleanup"); }
+            }
         }
     }
 }

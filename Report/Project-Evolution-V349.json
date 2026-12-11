@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v449LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "449.0.0",
+    "baseline": "096c773bee3afbcf923953763b639e7737a7df36",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-029",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Log snapshot export ran temporary cleanup even when the input open or CreateNew failed. It could delete an existing file at the temporary candidate path without having created it.",
+        "fix": "Only clean up a temporary file after this operation successfully opens it with CreateNew, and end ownership immediately after successful promotion. Keep the original, copy limit, flush and overwrite semantics unchanged.",
+        "source": [
+          "src/DeploymentManager/Services/LogPreviewReader.cs"
+        ],
+        "verification": "Static flow review only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v448LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "448.0.0",

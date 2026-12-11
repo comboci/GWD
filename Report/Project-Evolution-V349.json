@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v465LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "465.0.0",
+    "baseline": "8ce7305d2351ba0878d693dca9bc358d482085b8",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-046",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "One evidence writer close I/O failure during Finish aborts closing all later evidence writers and bypasses final report persistence; the adapter then drops its collector.",
+        "fix": "Attempt to close the remaining writers, mark collection partial, attempt final report persistence and surface the original close error to the fail-open adapter before optional housekeeping. Build outcome, deploy flow and retention rules unchanged.",
+        "source": [
+          "src/DeploymentManager.CodeQuality/Diagnostics.cs",
+          "src/DeploymentManager/Services/CodeQualitySession.cs"
+        ],
+        "verification": "Static flow review, exact candidate readback and synchronized metadata. Build, .NET tests, runtime and Actions NOT_RUN."
+      }
+    ]
+  },
   "v464LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "464.0.0",

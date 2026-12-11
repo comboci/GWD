@@ -1,6 +1,6 @@
 {
-  "version": "464.0.0",
+  "version": "465.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V464: keep damaged Code Quality reports out of the display and sort outcome summaries by build start"
+  "commitNote": "V465: finish diagnostic report after an evidence stream close error"
 }

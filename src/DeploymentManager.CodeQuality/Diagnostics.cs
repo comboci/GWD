@@ -290,7 +290,16 @@ public sealed class DiagnosticCollector
     {
         lock (_sync)
         {
-            foreach (var writer in _evidence.Values) writer.Dispose();
+            Exception? closeFailure = null;
+            foreach (var writer in _evidence.Values)
+            {
+                try { writer.Dispose(); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    closeFailure ??= ex;
+                    Build.CollectionStatus = "Partial";
+                }
+            }
             _evidence.Clear();
             foreach (var stage in Build.StageCoverage.Where(s => s.Status == "Running")) { stage.Status = "Interrupted"; stage.Ended = DateTimeOffset.UtcNow; }
             foreach (var name in new[] { "restore", "build", "publish" })
@@ -305,6 +314,10 @@ public sealed class DiagnosticCollector
             Build.Ended = DateTimeOffset.UtcNow;
             if (Build.CollectionStatus == "Collecting") Build.CollectionStatus = "Completed";
             _store.Save(Build);
+            // Surface the evidence failure to the fail-open adapter only after
+            // attempting to preserve the final report. Do not retain on this path.
+            if (closeFailure is not null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(closeFailure).Throw();
             // Defer optional housekeeping until after the build, and never
             // evict the attempt just saved even when timestamps tie.
             if (_deferredStoreInitialization) _store.Retain(50, Build.BuildId);

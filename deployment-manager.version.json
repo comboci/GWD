@@ -1,6 +1,6 @@
 {
-  "version": "461.0.0",
+  "version": "462.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V461: safely display short or unavailable Code Quality build identifiers"
+  "commitNote": "V462: distinguish incomplete Code Quality history from empty history"
 }

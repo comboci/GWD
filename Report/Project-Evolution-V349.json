@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v462LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "462.0.0",
+    "baseline": "55cbd2a7fef7b62b562fc9a3ec5f0ece6784b3e3",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-042",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Unreadable, malformed or unsupported diagnostic records were skipped without evidence of a partial read. The Code Quality chooser could report no recorded builds, or present only the latest readable record as the latest overall.",
+        "fix": "Use a display-only store read that counts skipped records and distinguishes inaccessible or wrong-kind history roots from absent roots. Label incomplete histories and last readable outcomes; keep prior rows when enumeration fails. Preserve regular readers and all save/retention behavior.",
+        "source": [
+          "src/DeploymentManager/CodeQualityTab.cs",
+          "src/DeploymentManager.CodeQuality/Diagnostics.cs"
+        ],
+        "verification": "Static flow review, exact candidate readback and synchronized metadata only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v461LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "461.0.0",

@@ -88,7 +88,7 @@ public sealed partial class DiagnosticsCenterForm
             try
             {
                 var projectId = _history.GetProjectId(_profile);
-                var all = await Task.Run(() => CodeQualitySession.Store(_appData).Read().ToArray());
+                var (all, skipped) = await Task.Run(() => CodeQualitySession.Store(_appData).ReadForDisplay());
                 if (requested != generation || IsDisposed || Disposing || tab.IsDisposed) return;
                 selectingBuild = true;
                 builds.BeginUpdate();
@@ -107,8 +107,12 @@ public sealed partial class DiagnosticsCenterForm
                 var projectBuilds = all.Where(b => b.ProjectId == projectId).ToArray();
                 var success = projectBuilds.FirstOrDefault(b => b.Result == "Successful");
                 var failed = projectBuilds.FirstOrDefault(b => b.Result == "Failed");
-                summary.Text = $"Current project: {projectId} | Last successful: {success?.Started.ToLocalTime().ToString("g") ?? "—"} | Last failed: {failed?.Started.ToLocalTime().ToString("g") ?? "—"}";
-                if (all.Length == 0) summary.Text += " | No collected builds yet.";
+                var coverage = skipped > 0 ? " readable" : "";
+                summary.Text = $"Current project: {projectId} | Last{coverage} successful: {success?.Started.ToLocalTime().ToString("g") ?? "—"} | Last{coverage} failed: {failed?.Started.ToLocalTime().ToString("g") ?? "—"}";
+                if (skipped > 0)
+                    summary.Text += $" | History incomplete: {skipped} record(s) unreadable or unsupported.";
+                else if (all.Length == 0)
+                    summary.Text += " | No collected builds yet.";
                 UpdateSelectedBuild();
             }
             catch (Exception ex)

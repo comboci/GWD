@@ -116,9 +116,30 @@ public sealed class DiagnosticStore(string root)
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
-    public IEnumerable<BuildDiagnostics> Read()
+    public IEnumerable<BuildDiagnostics> Read() => ReadCore(strictDirectory: false, onSkipped: null);
+
+    public (BuildDiagnostics[] Records, int Skipped) ReadForDisplay()
     {
-        if (!Directory.Exists(Root)) yield break;
+        var skipped = 0;
+        var records = ReadCore(strictDirectory: true, onSkipped: () => skipped++).ToArray();
+        return (records, skipped);
+    }
+
+    private bool HistoryDirectoryAvailable()
+    {
+        try
+        {
+            if ((File.GetAttributes(Root) & FileAttributes.Directory) == 0)
+                throw new IOException("The Code Quality history path is not a directory.");
+            return true;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    private IEnumerable<BuildDiagnostics> ReadCore(bool strictDirectory, Action? onSkipped)
+    {
+        if (!(strictDirectory ? HistoryDirectoryAvailable() : Directory.Exists(Root))) yield break;
         foreach (var file in Directory.EnumerateFiles(Root, "*.json").OrderByDescending(File.GetLastWriteTimeUtc))
         {
             BuildDiagnostics? value = null;
@@ -129,6 +150,7 @@ public sealed class DiagnosticStore(string root)
             }
             catch (JsonException) { } catch (IOException) { } catch (UnauthorizedAccessException) { }
             if (value is { SchemaVersion: 1 }) yield return value;
+            else onSkipped?.Invoke();
         }
     }
     // Run only at attempt start; never remove the currently collecting attempt.

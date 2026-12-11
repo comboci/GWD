@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v474LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "474.0.0",
+    "baseline": "2a1123056de0cbeb0287060716cadb3bc16aa81a",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-055",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Standalone CLI status, health-check, and validate selected local IIS or local HTTP even for a Remote IIS Server profile; local observations could be mistaken for remote evidence.",
+        "fix": "The three read-only checks reject explicitly remote profiles before invoking IIS or HTTP. Local checks, deployment and recovery engines are unchanged.",
+        "source": [
+          "src/DeploymentManager.Cli/Program.cs",
+          "README-CLI.md"
+        ],
+        "verification": "Exact static comparison only. Owner Windows acceptance: a remote profile with wildcard IP and a healthy similarly named local site must fail the three standalone checks with exit 2 before local probes; equivalent local profile behaves as before. Build, test, runtime and Actions NOT_RUN."
+      }
+    ]
+  },
   "v473LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "473.0.0",

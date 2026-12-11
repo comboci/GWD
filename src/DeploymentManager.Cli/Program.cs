@@ -157,6 +157,9 @@ internal static class CliApplication
             return CliResult.Ok("project import-source", projectName, new() { ["sourcePath"] = imported });
         }
         var profile = ResolveProject(appData, projectName);
+        if ((args.Command is "status" or "health-check" or "validate") &&
+            string.Equals(profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase))
+            throw new CliFailure(2, "This CLI check only observes local IIS; the remote target was not checked.");
         if (args.Command == "project" && args.Subcommand == "show") return CliResult.Ok("project show", projectName, PublicProfile(profile));
         if (args.Command == "backups" && args.Subcommand == "list") return ListBackups(profile);
         if (args.Command == "backups" && args.Subcommand is "create" or "restore")

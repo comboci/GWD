@@ -1,6 +1,6 @@
 {
-  "version": "473.0.0",
+  "version": "474.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V473: report unavailable IIS status as an incomplete query"
+  "commitNote": "V474: distinguish remote targets from local CLI observations"
 }

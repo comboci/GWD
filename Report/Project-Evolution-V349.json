@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v480LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "480.0.0",
+    "baseline": "d3d5356a8dfef67356a9ff360f58898ab775e5e7",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-061",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Classic MSBuild discovery instructed explicit non-web compile callers to install Web Build Tools even when Web Application targets were not required.",
+        "fix": "Tailor missing Installer and no eligible MSBuild messages to the actual requireWebTargets policy without changing tool selection or prerequisites.",
+        "verification": "Static check of all three callers and exact Git blobs. Build, tests and Windows runtime NOT_RUN."
+      }
+    ]
+  },
   "v479LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "479.0.0",

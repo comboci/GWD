@@ -315,7 +315,9 @@ public sealed partial class DeploymentService
     private async Task<string> FindClassicMsBuildAsync(string source,string attempt,CancellationToken ct, bool requireWebTargets = true)
     {
         var vswhere=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Microsoft Visual Studio","Installer","vswhere.exe");
-        if(!File.Exists(vswhere))throw new FileNotFoundException("Visual Studio Installer / vswhere is required. Install MSBuild and Web Build Tools.",vswhere);
+        if(!File.Exists(vswhere))throw new FileNotFoundException(requireWebTargets
+            ? "Visual Studio Installer / vswhere is required. Install MSBuild and Web Build Tools."
+            : "Visual Studio Installer / vswhere is required. Install Visual Studio or Build Tools with MSBuild.",vswhere);
         var found=await _runner.RunCheckedAsync(vswhere,"-products * -requires Microsoft.Component.MSBuild -property installationPath",null,ct,TimeSpan.FromSeconds(30));
         foreach(var line in found.Output.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries))
         {
@@ -329,7 +331,9 @@ public sealed partial class DeploymentService
                 .Any(x => File.Exists(Path.Combine(x, "WebApplications", "Microsoft.WebApplication.targets"))))))
                 return executable;
         }
-        throw new InvalidOperationException("No installed Visual Studio MSBuild with Web Application targets found. Install the Web Build Tools workload and required .NET Framework targeting pack.");
+        throw new InvalidOperationException(requireWebTargets
+            ? "No installed Visual Studio MSBuild with Web Application targets found. Install the Web Build Tools workload and required .NET Framework targeting pack."
+            : "No eligible Visual Studio MSBuild installation was found. Install Visual Studio or Build Tools with MSBuild outside the source workspace.");
     }
 
     private async Task<string> BuildLockedBrowserPackageAsync(DeploymentProfile profile,TechnologyPackagePlan plan,string sourceRoot,string work,string attempt,BuildPerformanceTrace trace,CancellationToken ct)

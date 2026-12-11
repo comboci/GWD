@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v453LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "453.0.0",
+    "baseline": "209334a523fa37034d8f27397041d43aa293b4b4",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-033",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Diagnostic dependency-state.txt used Directory.Exists and called denied, invalid and file-valued paths MISSING.",
+        "fix": "Inspect attributes without writing and distinguish directory, absence, non-directory, invalid path, no configured path and unavailable metadata. No changes to filesystem collection, cleanup or deployment.",
+        "source": [
+          "src/DeploymentManager/Services/DiagnosticBundleService.cs"
+        ],
+        "verification": "Static flow review only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v452LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "452.0.0",

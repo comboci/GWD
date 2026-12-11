@@ -217,7 +217,25 @@ public sealed class DiagnosticBundleService
             ("npm cache", Path.Combine(repository, "Node", "npm-cache")),
             ("Build state", Path.Combine(repository, "BuildState"))
         };
-        return string.Join(Environment.NewLine, paths.Select(x => $"{x.Item1}: {(Directory.Exists(x.Item2) ? "PRESENT" : "MISSING")} | {x.Item2}"));
+        return string.Join(Environment.NewLine, paths.Select(x => $"{x.Item1}: {DescribeDirectory(x.Item2)} | {x.Item2}"));
+    }
+
+    private static string DescribeDirectory(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "NOT_CONFIGURED";
+        try
+        {
+            return (File.GetAttributes(path) & FileAttributes.Directory) != 0
+                ? "PRESENT"
+                : "NOT_A_DIRECTORY";
+        }
+        catch (FileNotFoundException) { return "MISSING"; }
+        catch (DirectoryNotFoundException) { return "MISSING"; }
+        catch (IOException) { return "UNAVAILABLE"; }
+        catch (UnauthorizedAccessException) { return "UNAVAILABLE"; }
+        catch (System.Security.SecurityException) { return "UNAVAILABLE"; }
+        catch (ArgumentException) { return "INVALID_PATH"; }
+        catch (NotSupportedException) { return "INVALID_PATH"; }
     }
 
     private static void AddDirectoryTextFiles(ZipArchive archive, string root, string targetRoot, string pattern, CancellationToken ct = default)

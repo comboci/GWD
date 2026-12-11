@@ -126,7 +126,11 @@ public sealed class DiagnosticBundleService
         {
             progress?.Report("Collecting current session log...");
             ct.ThrowIfCancellationRequested();
-            if (File.Exists(currentLog)) AddSanitizedFile(archive, currentLog, "logs/current-session.log", ct);
+            const string entryName = "logs/current-session.log";
+            if (string.IsNullOrWhiteSpace(currentLog))
+                AddText(archive, entryName + ".unavailable.txt", "No current session log path was supplied.");
+            else
+                AddSanitizedFile(archive, currentLog, entryName, ct);
         }
 
         if (section is DiagnosticExportSection.All or DiagnosticExportSection.CrashReports)

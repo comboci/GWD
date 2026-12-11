@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v452LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "452.0.0",
+    "baseline": "219d8687b85345f66ddfea2e615b0716e0b33705",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-032",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Current Log and All diagnostic ZIP exports could silently omit the current session log because File.Exists returns false for missing and inaccessible files.",
+        "fix": "Use the existing redacted read-failure entry for a supplied log path. Record an explicit unavailable entry when no path was supplied. Keep source logs, other collection scopes, and ZIP publication behavior unchanged.",
+        "source": [
+          "src/DeploymentManager/Services/DiagnosticBundleService.cs"
+        ],
+        "verification": "Static flow review only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v451LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "451.0.0",

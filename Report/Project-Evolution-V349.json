@@ -11,6 +11,24 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v454LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "454.0.0",
+    "baseline": "80226ed6a87d7a79ea044a8dc28d848c7db8263e",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-034",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "ZIP output write/dispose errors in AddSanitizedFile were handled as source read errors, allowing a partially created entry to be followed by an unavailable marker and potentially published.",
+        "fix": "Separate source open/read/dispose from ZIP entry output. Failed input still receives a redacted marker. Failed output now aborts temporary archive publication; existing destination and structured history behavior are unchanged.",
+        "source": [
+          "src/DeploymentManager/Services/DiagnosticBundleService.cs"
+        ],
+        "verification": "Static flow review, exact candidate readback and version metadata checks only. Windows Build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v453LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "453.0.0",

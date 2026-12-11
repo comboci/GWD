@@ -1,6 +1,6 @@
 {
-  "version": "453.0.0",
+  "version": "454.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V453: distinguish unavailable dependency paths in diagnostic ZIP exports"
+  "commitNote": "V454: abort diagnostic ZIP publication on output write failure"
 }

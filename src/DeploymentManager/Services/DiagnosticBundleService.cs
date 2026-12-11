@@ -261,22 +261,26 @@ public sealed class DiagnosticBundleService
             AddHistoryFile(archive, source, name, ct);
             return;
         }
+        string contents;
         try
         {
             using var stream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            var contents = reader.ReadToEnd();
-            ct.ThrowIfCancellationRequested();
-            // Arbitrary text can contain multiline registered secrets and regex
-            // matches; do not replace whole-text redaction with unsafe line splits.
-            AddText(archive, name, contents);
+            contents = reader.ReadToEnd();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
+            ct.ThrowIfCancellationRequested();
             InternalDiagnostics.Record(ex, "Diagnostic export file: " + source);
             AddText(archive, name + ".unavailable.txt", ex.Message);
+            return;
         }
+
+        ct.ThrowIfCancellationRequested();
+        // Keep full-text redaction. An output failure must abort the temporary
+        // archive rather than be mistaken for an unreadable source file.
+        AddText(archive, name, contents);
     }
 
     private static void AddHistoryFile(ZipArchive archive, string source, string name, CancellationToken ct)

@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v475LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "475.0.0",
+    "baseline": "bf7f4548fde92710d644ed33d05ff9b3ee87e992",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-056",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "CLI local IIS deployment dry runs accepted an explicit remote profile. Full used local site/pool evidence to compute readyForActualDeploy even though BeginIisAttempt rejects the profile. Direct/Fast/Prepared emitted a local plan for a profile their execution engine rejects.",
+        "fix": "Reject explicit remote profiles in both local CLI command routes before validation, planning, and database placement. Standalone publish, supported local profiles, remote GUI, and shared IIS protections are unchanged.",
+        "source": [
+          "src/DeploymentManager.Cli/Program.cs",
+          "README-CLI.md"
+        ],
+        "verification": "Source comparison only. Owner Windows acceptance: verify exit 2 with no probes for explicit Remote IIS Server across full/direct/fast/prepared dry runs and actual CLI entry; local profiles keep existing behavior. Build, test, runtime and Actions NOT_RUN."
+      }
+    ]
+  },
   "v474LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "474.0.0",

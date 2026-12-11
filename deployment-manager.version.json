@@ -1,6 +1,6 @@
 {
-  "version": "474.0.0",
+  "version": "475.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V474: distinguish remote targets from local CLI observations"
+  "commitNote": "V475: refuse remote profiles in local CLI deployment and plans"
 }

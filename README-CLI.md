@@ -31,6 +31,7 @@ Use `--result-file "C:\Temp\deploy-result.json"` to write the final JSON to a fi
 Actual deploy and rollback require `--non-interactive` and an elevated PowerShell. Dry-run performs no build, backup, IIS action, or target-file change. In a non-elevated shell it can complete inspection but reports `readyForActualDeploy: false`.
 
 `status`, `health-check`, and `validate` observe the local computer only. For a `Remote IIS Server` profile they return exit code 2 and do not query local IIS or HTTP as a substitute for the remote target.
+The local `deploy` (`full`, `direct`, `fast`, `prepared`), `direct-publish`, and `prepared-copy` commands also reject an explicit `Remote IIS Server` profile with exit code 2, including dry runs. Standalone `publish` is not an IIS operation.
 
 ## Exit codes
 

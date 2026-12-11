@@ -158,7 +158,7 @@ internal static class CliApplication
         }
         var profile = ResolveProject(appData, projectName);
         if ((args.Command is "status" or "health-check" or "validate") &&
-            string.Equals(profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase))
+            IsExplicitRemoteProfile(profile))
             throw new CliFailure(2, "This CLI check only observes local IIS; the remote target was not checked.");
         if (args.Command == "project" && args.Subcommand == "show") return CliResult.Ok("project show", projectName, PublicProfile(profile));
         if (args.Command == "backups" && args.Subcommand == "list") return ListBackups(profile);
@@ -311,6 +311,7 @@ internal static class CliApplication
         args.RequireOnlyOptions("project", "confirm-target", "non-interactive", "output", "result-file", "performance-baseline", "prepared-folder", "dependency-mode", "mode", "dry-run");
         RequireNonInteractive(args);
         var profile = appData.LoadProjectProfile(RequireProject(args)) ?? throw new CliFailure(9, "Managed project was not found.");
+        RejectExplicitRemoteProfile(profile, "This CLI command only supports local IIS; no remote operation was started.");
         var confirmation = args.Get("confirm-target");
         if (string.IsNullOrWhiteSpace(confirmation) || !Path.IsPathFullyQualified(confirmation) ||
             !string.Equals(DeploymentPathSafety.Normalize(confirmation), DeploymentPathSafety.Normalize(profile.HostingRoot), StringComparison.OrdinalIgnoreCase))
@@ -391,9 +392,18 @@ internal static class CliApplication
         finally { quality.Finish(result); runner.CodeQuality = null; }
     }
 
+    private static bool IsExplicitRemoteProfile(DeploymentProfile profile) =>
+        string.Equals(profile.TargetMode, "Remote IIS Server", StringComparison.OrdinalIgnoreCase);
+
+    private static void RejectExplicitRemoteProfile(DeploymentProfile profile, string message)
+    {
+        if (IsExplicitRemoteProfile(profile)) throw new CliFailure(2, message);
+    }
+
     private static async Task<CliResult> DeployAsync(DeploymentProfile profile, Arguments args)
     {
         RequireNonInteractive(args);
+        RejectExplicitRemoteProfile(profile, "This CLI command only supports local IIS; no remote operation was started.");
         using var projectLock = AcquireProjectLock(profile.ApplicationName);
         var mode = (args.Get("mode") ?? "full").ToLowerInvariant();
         if (mode != "full") throw new CliFailure(2, "The controlled deployment route requires --mode full.");

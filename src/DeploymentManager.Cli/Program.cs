@@ -162,6 +162,8 @@ internal static class CliApplication
             throw new CliFailure(2, "This CLI check only observes local IIS; the remote target was not checked.");
         if (args.Command == "project" && args.Subcommand == "show") return CliResult.Ok("project show", projectName, PublicProfile(profile));
         if (args.Command == "backups" && args.Subcommand == "list") return ListBackups(profile);
+        if (args.Command == "rollback" || args.Command == "backups" && args.Subcommand is ("create" or "restore"))
+            RejectExplicitRemoteProfile(profile, "This CLI command only supports local IIS; no remote recovery operation was started.");
         if (args.Command == "backups" && args.Subcommand is "create" or "restore")
         {
             RequireNonInteractive(args);

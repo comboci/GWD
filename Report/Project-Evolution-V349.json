@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v476LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "476.0.0",
+    "baseline": "94e0b22725e37d96fab996d85ee86fcd9f45376e",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-057",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "CLI manual application backup or restore accepted the remote profile into local recovery routes. Rollback enumerated local backup roots before rejection; for a versioned layout the engine looked up the local site path before the shared local-target gate.",
+        "fix": "Reject explicit remote profile before entering the local mutating backup/rollback CLI routes. Retain the read-only backup inventory and engine checks; no changes to GUI, manifests, recovery or storage.",
+        "source": [
+          "src/DeploymentManager.Cli/Program.cs",
+          "README-CLI.md"
+        ],
+        "verification": "Source comparison only. Owner Windows acceptance: verify exit 2 for remote application backups create/restore and rollback, before directory inventory, AppCmd or confirmation, and preserve local backup and restore/list behavior. Build, test, runtime and Actions NOT_RUN."
+      }
+    ]
+  },
   "v475LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "475.0.0",

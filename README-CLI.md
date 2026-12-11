@@ -32,6 +32,7 @@ Actual deploy and rollback require `--non-interactive` and an elevated PowerShel
 
 `status`, `health-check`, and `validate` observe the local computer only. For a `Remote IIS Server` profile they return exit code 2 and do not query local IIS or HTTP as a substitute for the remote target.
 The local `deploy` (`full`, `direct`, `fast`, `prepared`), `direct-publish`, and `prepared-copy` commands also reject an explicit `Remote IIS Server` profile with exit code 2, including dry runs. Standalone `publish` is not an IIS operation.
+`backups create`, `backups restore`, and `rollback` require a local IIS profile. An explicit remote profile returns exit code 2 before backup lookup or IIS inspection. `backups list` remains an inventory of configured filesystem backup directories, not a remote IIS check.
 
 ## Exit codes
 

@@ -1,6 +1,6 @@
 {
-  "version": "482.0.0",
+  "version": "483.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V482: validate the same Node host used by the selected npm shim"
+  "commitNote": "V483: discover the Publish Only SDK under the configured Program Files root"
 }

@@ -395,7 +395,7 @@ public sealed class EnvironmentService
         return GenericSourceDiscovery.Inspect(sourceFolder).StartupProject;
     }
 
-    private static string ResolveProgramFilesExecutable(string name, string folder)
+    internal static string ResolveProgramFilesExecutable(string name, string folder)
     {
         var root = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         return Path.IsPathFullyQualified(root) ? ResolveExecutable(name, Path.Combine(root, folder, name)) : name;

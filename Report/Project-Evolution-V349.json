@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v483LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "483.0.0",
+    "baseline": "29e6fa5face1dac4943a841f13d07d493bc7381e",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-064",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Publish Only still used a literal C:\\Program Files SDK path even though machine inventory and Compile Only recognize a system-configured Program Files directory.",
+        "fix": "Use the existing absolute Program Files lookup and bare executable fallback for Publish Only; leave Compile Only, other deployment modes, SDK command and restore ownership unchanged.",
+        "verification": "Static selection-branch comparison and exact Git files. Windows builds, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v482LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "482.0.0",

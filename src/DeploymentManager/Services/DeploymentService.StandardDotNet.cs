@@ -142,7 +142,9 @@ public sealed partial class DeploymentService
                 ? _runner.BeginOfflineNpmEnvironment(GetOfflinePaths(profile).NpmCache) : null;
             var dotnet = compileOnly
                 ? FindPackageTool("dotnet.exe", root, root, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "dotnet.exe"))
-                : EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
+                : publishOnly
+                    ? EnvironmentService.ResolveProgramFilesExecutable("dotnet.exe", "dotnet")
+                    : EnvironmentService.ResolveExecutable("dotnet.exe", @"C:\Program Files\dotnet\dotnet.exe");
 
             if (output is not null)
             {

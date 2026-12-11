@@ -275,7 +275,14 @@ public sealed class DiagnosticCollector
         {
             var safe = _redact(line);
             if (_evidence.TryGetValue(stage.Id, out var writer))
-                writer.WriteLine(stream + ": " + safe);
+            {
+                try { writer.WriteLine(stream + ": " + safe); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    MarkStageEvidencePartial(stage, "Stage evidence log write failed.");
+                    CloseStageEvidence(stage);
+                }
+            }
             var key = stage.Id + stream;
             var diagnostic = DiagnosticParser.Parse(safe);
             if (diagnostic is null)
@@ -302,10 +309,26 @@ public sealed class DiagnosticCollector
         lock (_sync)
         {
             stage.ExitCode = exitCode; stage.Ended = DateTimeOffset.UtcNow; stage.Status = status;
-            if (_evidence.Remove(stage.Id, out var writer)) writer.Dispose();
+            CloseStageEvidence(stage);
             _store.Save(Build);
         }
     }
+    private void CloseStageEvidence(Stage stage)
+    {
+        if (!_evidence.Remove(stage.Id, out var writer)) return;
+        try { writer.Dispose(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MarkStageEvidencePartial(stage, "Stage evidence log close failed.");
+        }
+    }
+
+    private void MarkStageEvidencePartial(Stage stage, string note)
+    {
+        Build.CollectionStatus = "Partial";
+        stage.Note = stage.Note is null ? note : stage.Note + " " + note;
+    }
+
     public void Finish(string result)
     {
         lock (_sync)

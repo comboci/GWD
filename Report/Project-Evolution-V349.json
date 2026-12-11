@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v467LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "467.0.0",
+    "baseline": "b19853cfcb9f96647d6301713a14466733328e7e",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-048",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "An ordinary evidence writer I/O failure skipped parsing the current diagnostic; a flush failure at End skipped the checkpoint with the actual command status.",
+        "fix": "Discontinue a failed evidence writer, record partial evidence on its stage, keep parsing redacted command output, and persist the true stage exit/status even if closing the optional evidence log fails.",
+        "source": [
+          "src/DeploymentManager.CodeQuality/Diagnostics.cs",
+          "src/DeploymentManager/Services/CodeQualitySession.cs"
+        ],
+        "verification": "Static flow review and exact Git object verification. Build, .NET tests, runtime and Actions NOT_RUN."
+      }
+    ]
+  },
   "v466LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "466.0.0",

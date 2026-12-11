@@ -1,6 +1,6 @@
 {
-  "version": "466.0.0",
+  "version": "467.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V466: preserve actual command outcome after Code Quality evidence initialization errors"
+  "commitNote": "V467: keep parsing and persist stage results after evidence log I/O failures"
 }

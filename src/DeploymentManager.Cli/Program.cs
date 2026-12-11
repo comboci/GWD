@@ -106,6 +106,16 @@ internal static class CliApplication
 
     private static async Task<CliResult> ExecuteAsync(Arguments args)
     {
+        // Reject malformed operator intent before loading profiles or acquiring a mutation lease.
+        var backupRestore = args.Command == "backups" && args.Subcommand == "restore";
+        if (args.Command is "deploy" or "rollback" or "direct-publish" or "prepared-copy" ||
+            (args.Command == "backups" && (args.Subcommand is "create" or "restore")))
+            RequireNonInteractive(args);
+        if (args.Command == "deploy" && args.Has("no-auto-rollback") && args.Get("no-auto-rollback") is not null)
+            throw new CliFailure(2, "--no-auto-rollback is a switch and must not have a value.");
+        if ((args.Command == "rollback" || backupRestore) && args.Has("to") && string.IsNullOrWhiteSpace(args.Get("to")))
+            throw new CliFailure(2, "--to requires a named backup or latest.");
+
         // An omitted mode keeps the legacy default; an explicit mode without a value must not deploy.
         if (args.Command == "deploy" && args.Has("mode") && string.IsNullOrWhiteSpace(args.Get("mode")))
             throw new CliFailure(2, "--mode requires a value: full, direct, fast, or prepared.");
@@ -729,7 +739,9 @@ internal static class CliApplication
 
     private static void RequireNonInteractive(Arguments args)
     {
-        if (!args.Has("non-interactive")) throw new CliFailure(2, "Deploy and rollback require --non-interactive in CLI mode.");
+        if (!args.Has("non-interactive")) throw new CliFailure(2, "Mutating operations require --non-interactive in CLI mode.");
+        if (args.Get("non-interactive") is not null)
+            throw new CliFailure(2, "--non-interactive is a switch and must not have a value.");
     }
     private static string RequireProject(Arguments args) => string.IsNullOrWhiteSpace(args.Project) ? throw new CliFailure(2, "--project is required.") : args.Project!;
     private static void EnsureAdministrator() { if (!IsAdministrator()) throw new CliFailure(8, "Administrator access is required."); }
@@ -784,6 +796,7 @@ DeploymentManager.exe prepared-copy --project "My Web App" --prepared-folder "D:
   publish and publish-folder are the same explicit-destination operation.
 DeploymentManager.exe deploy --project "My Web App" --mode full --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] [--confirm-overlay-target EXACT_HOSTING_FOLDER] --output json
   The overlay option explicitly allows replacement of conflicting publish paths in the matching dedicated application; protected and unmatched files remain untouched.
+  --non-interactive and --no-auto-rollback are no-value switches. If --to is supplied, use latest or an exact backup name.
 DeploymentManager.exe deploy --project "My Web App" --mode direct|fast|prepared --confirm-target "C:\inetpub\wwwroot\MyApp" --non-interactive [--dry-run] --output json
   Modern .NET standard copy modes; fast reports its actual FastPlan. Verified unchanged native or isolated hosted success can return NO_CHANGES; proven independent static/frontend changes can transfer with publish NOT_RUN. Supported backend changes use one incremental MSBuild Publish with affected-project cache repair and frontend reuse; unsupported/invalid proof uses conservative Publish. Transfer copies only new or changed bytes and retires only verified obsolete frontend files. Without an explicit dependency override, fast uses the saved Fast profile policy or the configured Fast mode default. Other technologies use --mode full.
 DeploymentManager.exe status --project "My Web App" --output json

@@ -11,6 +11,25 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v471LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "471.0.0",
+    "baseline": "2dcea9056be78c7271280c037935b936da0279f8",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-052",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "CLI presence checks accepted value-bearing non-interactive/rollback-disable switches; an explicit --to with no usable value could also fall through to automatic latest-backup selection.",
+        "fix": "Reject those malformed values before profile loading or mutation leases. Retain the documented bare switches and the default selection only when --to was omitted. Deployment, backup, IIS, SQL and restore engines are untouched.",
+        "source": [
+          "src/DeploymentManager.Cli/Program.cs",
+          "tests/verify-cli-v471-safety.ps1"
+        ],
+        "verification": "Static source review and Git object verification. Six isolated Windows executable negative fixtures authored, NOT_RUN; no Build, tests, Windows runtime, IIS, SQL or Actions."
+      }
+    ]
+  },
   "v470LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "470.0.0",

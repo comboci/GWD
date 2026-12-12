@@ -114,6 +114,11 @@ internal static class CliApplication
     {
         // Reject malformed operator intent before loading profiles or acquiring a mutation lease.
         var backupRestore = args.Command == "backups" && args.Subcommand == "restore";
+        if (args.Has("dry-run") &&
+            (args.Command == "rollback" ||
+             (args.Command == "backups" && (args.Subcommand is "create" or "restore")) ||
+             (args.Command == "project" && args.Subcommand == "import-source")))
+            throw new CliFailure(2, "--dry-run is not supported for this operation. No operation was started.");
         if (args.Command is "deploy" or "rollback" or "direct-publish" or "prepared-copy" ||
             (args.Command == "backups" && (args.Subcommand is "create" or "restore")))
             RequireNonInteractive(args);
@@ -853,6 +858,7 @@ DeploymentManager.exe backups restore --project "My Web App" --to BACKUP_NAME --
 DeploymentManager.exe backups list --project "My Web App" --output json
 DeploymentManager.exe backups plan --root "C:\Deploy" [--keep 5] [--min-age-days 30] --output json
   Read-only stdout report; --result-file is ignored for backups plan.
+  --dry-run is supported for deploy only, not rollback, backups create/restore, or project import-source.
 
 Optional: --result-file "C:\Temp\deploy-result.json"
 For compile, publish-folder, direct-publish, prepared-copy, publish or deploy (not dry-run), add --performance-baseline --output json

@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v484LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "484.0.0",
+    "baseline": "945ec57dcab704cb5c0e4aea35556d4771b6dbcf",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-065",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Legacy CLI rollback, backup creation/restoration and source import silently ignored an explicit --dry-run while routing to a real operation.",
+        "fix": "Reject the unsupported preview flag in the CLI before entering the affected routes, and document the limitation. Existing deploy dry-run and valid command forms are unchanged.",
+        "verification": "Static branch and report checks only; Windows build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v483LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "483.0.0",

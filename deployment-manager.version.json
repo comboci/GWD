@@ -1,6 +1,6 @@
 {
-  "version": "483.0.0",
+  "version": "484.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V483: discover the Publish Only SDK under the configured Program Files root"
+  "commitNote": "V484: reject unsupported CLI dry-run before modifying projects or backups"
 }

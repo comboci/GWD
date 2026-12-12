@@ -594,7 +594,14 @@ internal static class CliApplication
             if (deployment.TryFinalizeRejectedIisPreflight())
                 throw new CliFailure(5, "Deploy failed before IIS or hosted-file mutation; no rollback required: " + ex.Message);
             try { await deployment.CollectIisFailureDiagnosticsAsync(profile); }
-            catch (Exception diagnosticEx) { runner.Report("[DIAGNOSTICS] Collection failed; primary deployment error preserved: " + diagnosticEx.Message); }
+            catch (Exception diagnosticEx)
+            {
+                try { runner.Report("[DIAGNOSTICS] Collection failed; primary deployment error preserved: " + diagnosticEx.Message); }
+                catch (Exception logEx) when (logEx is IOException or ObjectDisposedException)
+                {
+                    try { InternalDiagnostics.Record(logEx, "CLI deployment recovery diagnostics output"); } catch { }
+                }
+            }
             try { await deployment.CleanupFailedDeploymentAsync(profile, target, previousSitePath); }
             catch (Exception recoveryEx) { throw new CliFailure(7, "Deploy failed: " + ex.Message + "; Recovery: " + recoveryEx.Message); }
             throw new CliFailure(5, "Deploy failed: " + ex.Message);

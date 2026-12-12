@@ -11,6 +11,38 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v491LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "491.0.0",
+    "baseline": "d99f90d332c99d256318f8da1fcd2ff571d3789c",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-072",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "CLI IIS deployment attempts to report a diagnostics failure before starting CleanupFailedDeploymentAsync. If its stderr sink raises an I/O or disposed output exception, the catch body can escape before recovery is attempted.",
+        "fix": "Contain I/O and disposed terminal output faults while reporting optional diagnostics. Keep the primary deployment error, the existing recovery path and its exit codes.",
+        "verification": "Static only. No Build, Windows runtime, or tests.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager.Cli/Program.cs",
+            "lines": "481, 590–601",
+            "blobSha": "9831564f6bcc8f14f5c97eb1a2ef30f5e08e0044"
+          },
+          {
+            "path": "src/DeploymentManager/Services/IisDiagnostics.cs",
+            "lines": "1–21",
+            "blobSha": "b12a373a94a01aebe536ec8afc9f0aa348da90d5"
+          },
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.cs",
+            "lines": "4425–4433",
+            "blobSha": "45bef879cf0b17fea0d596ef90fcec80cfcdea60"
+          }
+        ]
+      }
+    ]
+  },
   "v490LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "490.0.0",

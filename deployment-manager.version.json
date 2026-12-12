@@ -1,6 +1,6 @@
 {
-  "version": "494.0.0",
+  "version": "495.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V494: Preserve SQL connection results when optional diagnostics fail"
+  "commitNote": "V495: Preserve committed CLI deployment on cleanup warning output failure"
 }

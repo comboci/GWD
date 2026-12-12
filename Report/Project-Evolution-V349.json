@@ -11,6 +11,38 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v495LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "495.0.0",
+    "baseline": "0a1c3347a9246e0f616e0b11f6b19c9c47ffd8cc",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-076",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "After CLI deployment success and recovery lease resolution, a cleanup warning subscriber writing to stderr can throw and enter the outer deployment failure and recovery handler.",
+        "fix": "Isolate I/O and disposed-writer failures in the best-effort post-success warning only; record both exceptions via last-chance diagnostics. Do not change staging, deployment, cleanup, health verification, recovery policy or pre-activation behavior.",
+        "verification": "Static only; no build, test, IIS, SQL, or Windows runtime.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager.Cli/Program.cs",
+            "range": "480–507, 549–606",
+            "blob": "929fbdcd8074a905e74e8fde53d3f947e7086350"
+          },
+          {
+            "path": "src/DeploymentManager/Services/CommandRunner.cs",
+            "range": "1–90",
+            "blob": "353e9fbbe27f338cd1fa9019e9c6d9a53954b9b0"
+          },
+          {
+            "path": "src/DeploymentManager/Services/InternalDiagnostics.cs",
+            "range": "1–36",
+            "blob": "522afcda62d7c236e6aceb0c0d221937ef146ec2"
+          }
+        ]
+      }
+    ]
+  },
   "v494LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "494.0.0",

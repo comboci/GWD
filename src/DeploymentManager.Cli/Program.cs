@@ -577,7 +577,15 @@ internal static class CliApplication
                 deployment.FinalizeSuccessfulDeployment(profile, target);
                 deployment.CleanupCommittedAttempt(profile);
             }
-            catch (Exception cleanupEx) { runner.Report("[CLEANUP] Post-success bookkeeping warning: " + cleanupEx.Message); }
+            catch (Exception cleanupEx)
+            {
+                try { runner.Report("[CLEANUP] Post-success bookkeeping warning: " + cleanupEx.Message); }
+                catch (Exception logEx) when (logEx is IOException or ObjectDisposedException)
+                {
+                    InternalDiagnostics.Record(new AggregateException(cleanupEx, logEx),
+                        "CLI post-success bookkeeping warning output");
+                }
+            }
             var result = CliResult.Ok("deploy", profile.ApplicationName, new()
             {
                 ["mode"] = deployment.IsFullRedeployRecovery ? "full" : mode, ["sourcePath"] = profile.SourceFolder, ["publishPath"] = target,

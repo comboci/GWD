@@ -155,8 +155,11 @@ internal sealed class CompileOnlyForm : GwdForm
                 var file = line[(arrow + 4)..].Trim();
                 if (Path.IsPathFullyQualified(file) && Path.GetExtension(file).ToLowerInvariant() is (".dll" or ".exe"))
                 {
+                    var entry = (Producer: line[..arrow].Trim(), File: file);
+                    // Repeated evidence is already represented and does not exhaust the distinct-entry budget.
+                    if (outputEvidence.Contains(entry)) continue;
                     if (outputEvidence.Count < 256)
-                        outputEvidence.Add((line[..arrow].Trim(), file));
+                        outputEvidence.Add(entry);
                     else outputEvidenceOverflowed = true;
                 }
             }

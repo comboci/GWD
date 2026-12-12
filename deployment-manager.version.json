@@ -1,6 +1,6 @@
 {
-  "version": "486.0.0",
+  "version": "487.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V486: preserve Publish Only outcome if final timing output closes"
+  "commitNote": "V487: keep duplicate Compile Only output evidence within the distinct-entry budget"
 }

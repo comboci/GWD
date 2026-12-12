@@ -11,6 +11,28 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v487LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "487.0.0",
+    "baseline": "9df5c3bf96115e6622215302f2a604539e5e315c",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-068",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "At the 256-distinct-entry output-evidence limit, a repeated MSBuild arrow line incorrectly marked the preview as overflowed and suppressed Open Build Output despite the existing evidence being complete.",
+        "fix": "Ignore already represented evidence before applying the distinct-entry cap. Keep true overflow or dropped log lines conservative, preserve path and result validation, and do not change command execution.",
+        "verification": "Static scope and metadata checks only; Windows build, tests and runtime NOT_RUN.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/UI/Pages/CompileOnlyForm.cs",
+            "lines": "125–210",
+            "blobSha": "b1c398c1b584c4d3c2727e27b0de59ab3fceb299"
+          }
+        ]
+      }
+    ]
+  },
   "v486LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "486.0.0",

@@ -22,9 +22,18 @@ public sealed partial class DeploymentService
         {
             trace.Complete();
             foreach (var stage in trace.Stages)
-                _runner.Report($"[PUBLISH PERF] {stage.Name}: {stage.Elapsed.TotalMilliseconds:F0} ms ({stage.Status}).");
-            _runner.Report($"[PUBLISH PERF] Total wall time: {trace.TotalElapsed.TotalMilliseconds:F0} ms.");
-            _runner.Report("[PUBLISH PERF] MSBuild target/child timings are overlapping evidence, not summed into total.");
+                ReportPublishTiming($"[PUBLISH PERF] {stage.Name}: {stage.Elapsed.TotalMilliseconds:F0} ms ({stage.Status}).");
+            ReportPublishTiming($"[PUBLISH PERF] Total wall time: {trace.TotalElapsed.TotalMilliseconds:F0} ms.");
+            ReportPublishTiming("[PUBLISH PERF] MSBuild target/child timings are overlapping evidence, not summed into total.");
+
+            // Terminal diagnostics are best effort after the operation has decided its outcome.
+            // Preserve a committed result or the original recovery exception if its log sink closes.
+            void ReportPublishTiming(string message)
+            {
+                try { _runner.Report(message); }
+                catch (IOException) { }
+                catch (ObjectDisposedException) { }
+            }
         }
     }
 

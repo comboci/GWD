@@ -11,6 +11,38 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v486LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "486.0.0",
+    "baseline": "a13399fc94881dc56b191cd6420010af7d9f50fc",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-067",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Publish Only emitted terminal performance logs in finally; a synchronous log sink I/O or disposal exception could replace a committed result or the original recovery exception.",
+        "fix": "Treat only the final timing messages as best-effort for log I/O and disposal failures. Preserve the completed in-memory trace, normal command diagnostics and all artifact ownership, recovery and cleanup paths.",
+        "verification": "Static scope and metadata checks only; Windows build, tests and runtime NOT_RUN.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.PublishOwnership.cs",
+            "lines": "15–30, 104–168",
+            "blobSha": "91f66bbbc1ce53f77130297172f48eb6b2ea0c1a"
+          },
+          {
+            "path": "src/DeploymentManager.Cli/Program.cs",
+            "lines": "240–319",
+            "blobSha": "9831564f6bcc8f14f5c97eb1a2ef30f5e08e0044"
+          },
+          {
+            "path": "src/DeploymentManager/Services/CommandRunner.cs",
+            "lines": "40–41",
+            "blobSha": "353e9fbbe27f338cd1fa9019e9c6d9a53954b9b0"
+          }
+        ]
+      }
+    ]
+  },
   "v485LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "485.0.0",

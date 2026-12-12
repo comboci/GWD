@@ -1,6 +1,6 @@
 {
-  "version": "485.0.0",
+  "version": "486.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V485: reject repeated project and backup selectors before CLI restore"
+  "commitNote": "V486: preserve Publish Only outcome if final timing output closes"
 }

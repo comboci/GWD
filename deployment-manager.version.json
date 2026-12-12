@@ -1,6 +1,6 @@
 {
-  "version": "491.0.0",
+  "version": "492.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V490: Preserve actual copy result when terminal reporting fails"
+  "commitNote": "V492: Report recovery journals with non-object JSON as unverified"
 }

@@ -11,6 +11,28 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v492LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "492.0.0",
+    "baseline": "1d331caa478ace36313fc14303a6e5b3bb7d96c3",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-073",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "For a recovery marker with a matching readable journal path, a syntactically valid non-object JSON root throws InvalidOperationException before the diagnostic can return manual-review status. Marker gates fail closed but the actionable diagnostic is lost.",
+        "fix": "Validate the JSON root kind in the diagnostic-only reader before property access. Retain marker, backup, rollback and ownership checks unchanged.",
+        "verification": "Static only. No Build, Windows runtime, or tests.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/IisDeploymentAttempt.cs",
+            "lines": "224–247, 379–433",
+            "blobSha": "ad97d5281182dd97e39d4c7eb83b3b1c62838af1"
+          }
+        ]
+      }
+    ]
+  },
   "v491LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "491.0.0",

@@ -415,6 +415,8 @@ public sealed class IisDeploymentAttempt : IDisposable
                 return $"attempt={ownerId}; journal={journalPath}; journal unsafe/unreadable; state UNVERIFIED";
             using var doc = JsonDocument.Parse(File.ReadAllText(journalPath));
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return $"attempt={ownerId}; journal={journalPath}; journal root is not an object; state UNVERIFIED; MANUAL_REVIEW_REQUIRED";
             if (!root.TryGetProperty("AttemptId", out var value) ||
                 value.ValueKind != JsonValueKind.String ||
                 !string.Equals(value.GetString(), ownerId, StringComparison.Ordinal))

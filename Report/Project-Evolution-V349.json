@@ -11,6 +11,28 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v489LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "489.0.0",
+    "baseline": "f319d8b72333ab14b2f0e6efde282035de405607",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-070",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Direct IIS Publish reported successful scratch deletion through a synchronous log sink inside the cleanup catch scope. An I/O or disposed output sink could misclassify deleted scratch as OUTPUT_CLEANUP_BLOCKED and suppress a valid Fast receipt.",
+        "fix": "Handle only I/O and disposed terminal-reporting failures at the successful cleanup notification, record diagnostics best effort, and retain actual cleanup and transfer status. Genuine cleanup exceptions, receipt predicates, cancellation, and deployment behavior are unchanged.",
+        "verification": "Static only. No Build, Windows runtime, or tests.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.StandardTransfer.cs",
+            "lines": "331–367",
+            "blobSha": "7e573ed8d2571881f05a13ddb7a5641da8bb497f"
+          }
+        ]
+      }
+    ]
+  },
   "v488LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "488.0.0",

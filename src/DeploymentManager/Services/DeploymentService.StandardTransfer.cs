@@ -339,7 +339,12 @@ public sealed partial class DeploymentService
                     OperationPerformanceBaseline.Current?.MarkPhase("Discard temporary publish output");
                     DeleteStandardPublishDirectory(temporary);
                     if (result is not null) result = result with { CleanupStatus = "SUCCESS" };
-                    _runner.Report("[PUBLISH] No temporary Publish payload or isolated native state retained.");
+                    // Output sink failures cannot change the confirmed filesystem cleanup result.
+                    try { _runner.Report("[PUBLISH] No temporary Publish payload or isolated native state retained."); }
+                    catch (Exception logError) when (logError is IOException or ObjectDisposedException)
+                    {
+                        try { InternalDiagnostics.Record(logError, "Report completed direct publish cleanup"); } catch { }
+                    }
                 }
                 catch (Exception ex)
                 {

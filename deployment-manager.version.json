@@ -1,6 +1,6 @@
 {
-  "version": "488.0.0",
+  "version": "489.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V488: verify direct static source before package completion"
+  "commitNote": "V489: Preserve verified cleanup result when final reporting fails"
 }

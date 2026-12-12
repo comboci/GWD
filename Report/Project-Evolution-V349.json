@@ -11,6 +11,33 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v496LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "496.0.0",
+    "baseline": "fe018ff775d03cda39aa27b86ed15167727e8813",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-077",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "CLI reports Build/publish failed when the SDK/publish step already returned a staging location and only its next progress message threw.",
+        "fix": "Separate publish failure (code 3) from pre-activation output failure (code 5). Retain pre-activation stop, finalization and staging cleanup behavior; do not activate IIS when the warning writer fails.",
+        "verification": "Static only; no build, test, IIS, SQL, or Windows runtime.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager.Cli/Program.cs",
+            "range": "405–424, 478–515",
+            "blob": "9b694573c55571f69b417e94b0b128a8d03e0424"
+          },
+          {
+            "path": "src/DeploymentManager/Services/CommandRunner.cs",
+            "range": "40–41",
+            "blob": "353e9fbbe27f338cd1fa9019e9c6d9a53954b9b0"
+          }
+        ]
+      }
+    ]
+  },
   "v495LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "495.0.0",

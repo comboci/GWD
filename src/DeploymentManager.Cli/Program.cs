@@ -499,12 +499,20 @@ internal static class CliApplication
         try
         {
             stage = await PublishWithQualityAsync(runner, deployment, profile);
-            runner.Report("[PUBLISH] Output produced successfully. IIS file activation is a separate stage.");
         }
         catch (Exception ex)
         {
             deployment.TryFinalizeRejectedIisPreflight();
             throw new CliFailure(3, "Build/publish failed: " + ex.Message);
+        }
+        try
+        {
+            runner.Report("[PUBLISH] Output produced successfully. IIS file activation is a separate stage.");
+        }
+        catch (Exception ex)
+        {
+            deployment.TryFinalizeRejectedIisPreflight();
+            throw new CliFailure(5, "Build/publish succeeded, but CLI output failed before IIS activation; deployment stopped: " + ex.Message);
         }
         deployment.IisStage("BUILD", "PASS");
 

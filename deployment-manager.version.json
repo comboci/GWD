@@ -1,6 +1,6 @@
 {
-  "version": "489.0.0",
+  "version": "490.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V489: Preserve verified cleanup result when final reporting fails"
+  "commitNote": "V490: Preserve actual copy result when terminal reporting fails"
 }

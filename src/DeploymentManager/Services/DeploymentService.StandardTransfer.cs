@@ -626,15 +626,25 @@ public sealed partial class DeploymentService
                 }
             }
             var outcome = changedOnly && copied == 0 ? "NO_CHANGES" : "SUCCESS";
-            _runner.Report($"[COPY] {outcome}: {copied} file(s), {bytes} bytes, {unchanged} identical, {preserved} protected/metadata file(s) skipped. Runtime NOT_VERIFIED.");
+            ReportStandardCopyOutcome($"[COPY] {outcome}: {copied} file(s), {bytes} bytes, {unchanged} identical, {preserved} protected/metadata file(s) skipped. Runtime NOT_VERIFIED.");
             return new(publishStatus, outcome, target, copied, preserved, bytes, UnchangedFiles: unchanged);
         }
         catch (Exception ex)
         {
             var status = copied > 0 ? "PARTIAL" : ex is OperationCanceledException ? "CANCELLED" : "FAILED";
             var error = SecretRedactor.Redact(ex.Message);
-            _runner.Report($"[COPY] {status}: {copied} file(s) copied; {error}. No rollback, IIS restart or automatic re-publish.");
+            ReportStandardCopyOutcome($"[COPY] {status}: {copied} file(s) copied; {error}. No rollback, IIS restart or automatic re-publish.");
             return new(publishStatus, status, target, copied, preserved, bytes, error, UnchangedFiles: unchanged);
+        }
+    }
+
+    // Reporting a terminal result must not change the transfer result already observed.
+    private void ReportStandardCopyOutcome(string message)
+    {
+        try { _runner.Report(message); }
+        catch (Exception logError) when (logError is IOException or ObjectDisposedException)
+        {
+            try { InternalDiagnostics.Record(logError, "Report standard IIS copy outcome"); } catch { }
         }
     }
 

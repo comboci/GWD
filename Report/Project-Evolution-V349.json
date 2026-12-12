@@ -11,6 +11,28 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v490LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "490.0.0",
+    "baseline": "65b1b6d4bbef3c5cb43c715f4f43665d9b38133f",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-071",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Standard direct or prepared copy reported its terminal status through a synchronous log sink inside the copy try/catch. An unavailable sink could turn a complete transfer into PARTIAL or prevent delivery of the actual failure or cancellation result.",
+        "fix": "Guard only the two final copy messages against I/O and disposed output errors, recording diagnostics best-effort. Preserve file writes, locks, guards, status calculation, and runtime verification boundaries.",
+        "verification": "Static only. No Build, Windows runtime, or tests.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.StandardTransfer.cs",
+            "lines": "517–639",
+            "blobSha": "65e4a2bba954f5140983f69d11b7f13652cbd249"
+          }
+        ]
+      }
+    ]
+  },
   "v489LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "489.0.0",

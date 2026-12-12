@@ -11,6 +11,38 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v494LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "494.0.0",
+    "baseline": "600be25f68ad001ef764d4609dc87dbbce1a3eab",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-075",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "After a successful SQL connection is opened and published as verified, an optional output writer throwing (for example CLI stderr I/O failure) is treated as a SQL connection failure and prevents handing back the open connection.",
+        "fix": "Isolate optional post-verification diagnostics from the connection result; retain the verified state and return the opened connection to its owner. No change to connection opening, credentials, fallback, cancellation or validation.",
+        "verification": "Static only; no build, tests, SQL or Windows runtime.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/SqlConnectionStrategy.cs",
+            "lines": "205–285",
+            "blobSha": "0a6161635efa1d774258528dd27f4d95d7b01d4a"
+          },
+          {
+            "path": "src/DeploymentManager/Services/CommandRunner.cs",
+            "lines": "40–41",
+            "blobSha": "353e9fbbe27f338cd1fa9019e9c6d9a53954b9b0"
+          },
+          {
+            "path": "src/DeploymentManager.Cli/Program.cs",
+            "lines": "480–489, 515–518",
+            "blobSha": "929fbdcd8074a905e74e8fde53d3f947e7086350"
+          }
+        ]
+      }
+    ]
+  },
   "v493LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "493.0.0",

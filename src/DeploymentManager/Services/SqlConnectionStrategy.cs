@@ -257,7 +257,10 @@ public sealed class SqlConnectionStrategy
                     DatabaseVerified = state.DatabaseVerified || database.Equals(profile.DatabaseName, StringComparison.Ordinal),
                     Detail = AuthName(integrated) + (state.RequestedIntegrated && !integrated ? " fallback verified" : " verified") };
             }
-            _report("[SQL] " + State(profile).Detail + "; database: " + database);
+            // A failed log subscriber must not invalidate an open connection
+            // or prevent its caller from taking ownership and disposing it.
+            try { _report("[SQL] " + State(profile).Detail + "; database: " + database); }
+            catch (Exception ex) { InternalDiagnostics.Record(ex, "SQL connection completion diagnostics"); }
             return connection;
         }
         catch (OperationCanceledException) { throw; }

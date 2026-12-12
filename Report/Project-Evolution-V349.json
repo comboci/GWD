@@ -11,6 +11,33 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v498LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "498.0.0",
+    "baseline": "8094475abc8844a6cbe55be5aeff087954735090",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-079",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "If GUI recovery itself fails, a second failure writing the recovery warning to the session log escapes the catch and skips the combined deployment/recovery error report.",
+        "fix": "Contain expected log-output failures around that warning only and record both exceptions best effort. Preserve RecoveryFailed and proceed to the existing reporting flow without changing cleanup, backup or rollback.",
+        "verification": "Static only; no build, test, IIS, SQL, or Windows runtime.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/WizardForm.cs",
+            "range": "2803–2855, 3189–3209",
+            "blob": "3cdc6a676730f057a09c083d8ab1ee4434e31337"
+          },
+          {
+            "path": "src/DeploymentManager/Services/LogService.cs",
+            "range": "62–75, 96–101",
+            "blob": "7cdbf48a22dcf0acce6ed5e0a38d7ae889863ae0"
+          }
+        ]
+      }
+    ]
+  },
   "v497LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "497.0.0",

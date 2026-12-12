@@ -2812,7 +2812,11 @@ public sealed partial class WizardForm : GwdForm
                 _deploymentStatus = "DEPLOYMENT FAILED — RECOVERY FAILED";
                 _persistentState.LastResult = "RecoveryFailed";
                 UpdateDeploymentIndicator();
-                AppendLog("[CLEANUP] Recovery FAILED: " + cleanupEx);
+                try { AppendLog("[CLEANUP] Recovery FAILED: " + cleanupEx); }
+                catch (Exception logEx) when (logEx is IOException or ObjectDisposedException or UnauthorizedAccessException)
+                {
+                    InternalDiagnostics.Record(new AggregateException(cleanupEx, logEx), "GUI IIS recovery failure output");
+                }
             }
             ShowTrayDeploymentResult(false);
             _lastErrorReportPath = null;

@@ -1,6 +1,6 @@
 {
-  "version": "497.0.0",
+  "version": "498.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V497: Preserve GUI IIS recovery when optional diagnostics logging fails"
+  "commitNote": "V498: Preserve GUI recovery failure outcome when reporting to the session log fails"
 }

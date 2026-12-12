@@ -67,9 +67,8 @@ public sealed partial class DeploymentService
             {
                 var before = protection.ExtendedSourceVerification
                     ? WorkspaceSynchronizer.Scan(root, ct, _runner.Report, "Static source before packaging") : null;
-                var result = PrepareDirectStaticPackage(profile, root, plan, trace, ct);
-                VerifyExtendedSourceInputs(root, before, ct);
-                return result;
+                return PrepareDirectStaticPackage(profile, root, plan, trace, ct,
+                    () => VerifyExtendedSourceInputs(root, before, ct));
             }
             var useWorkspace = protection.StableWorkspaceSync && !protection.SourceSnapshot;
             var workspaceBase=DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(_appData.Root, "PackageOperations"));
@@ -471,7 +470,7 @@ public sealed partial class DeploymentService
     }
 
     private string PrepareDirectStaticPackage(DeploymentProfile profile, string source, TechnologyPackagePlan plan,
-        BuildPerformanceTrace trace, CancellationToken ct)
+        BuildPerformanceTrace trace, CancellationToken ct, Action verifySource)
     {
         var root = DeploymentPathSafety.RequireExclusiveLocalTarget(Path.Combine(profile.DeploymentRoot, "BuildPackages"));
         DeploymentPathSafety.RequireSeparate(root, source);
@@ -489,6 +488,9 @@ public sealed partial class DeploymentService
         trace.Measure("Direct static source copy", () => CopyDirectStaticAssets(MapInput(source, plan.EntryRelative), payload, ct, allowReviewedConfig: true),
             "No source mirror, dotnet or npm. One copy into the requested local package.");
         ValidateTechnologyPayload(TechnologyBuildStrategy.StaticCopy, payload, ct);
+        // Do not publish a completed receipt or success message until source verification passes.
+        verifySource();
+        ct.ThrowIfCancellationRequested();
         File.WriteAllText(Path.Combine(payload, TechnologyPackageOnlyMarker), "Package-only static output; not deployed.");
         // A package-only local result must not be silently promoted to IIS.
         File.WriteAllText(Path.Combine(attempt, "gwd-package-receipt.json"), JsonSerializer.Serialize(new

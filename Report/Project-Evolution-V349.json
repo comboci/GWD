@@ -11,6 +11,28 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v488LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "488.0.0",
+    "baseline": "da74e2491996cdeb3b892d3e25fdf5eacbb002a2",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-069",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Direct static package preparation could write a completed receipt and report success, then reject changed source when Extended Source Verification ran in the caller.",
+        "fix": "Keep the same source-copy and verification behavior, but require verification and cancellation checks after payload validation and before writing the completion receipt or reporting success. Leave package-only scope, other modes, and cleanup unchanged.",
+        "verification": "Static scope and version metadata only. Windows Build, tests, and runtime NOT_RUN.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.TechnologyPackages.cs",
+            "lines": "63–76, 473–500",
+            "blobSha": "e0a105801a4d0419a10d5e3934869d6d99548c17"
+          }
+        ]
+      }
+    ]
+  },
   "v487LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "487.0.0",

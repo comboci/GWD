@@ -1,6 +1,6 @@
 {
-  "version": "487.0.0",
+  "version": "488.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V487: keep duplicate Compile Only output evidence within the distinct-entry budget"
+  "commitNote": "V488: verify direct static source before package completion"
 }

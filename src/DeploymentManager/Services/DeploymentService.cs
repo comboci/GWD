@@ -1750,8 +1750,9 @@ public sealed partial class DeploymentService
                 if (lease is null) continue;
                 var compile = DeploymentPathSafety.Normalize(lease.Name + ".compile-recovery");
                 var publish = DeploymentPathSafety.Normalize(lease.Name + ".publish-recovery");
-                if (ExistsPublishPath(compile) || ExistsPublishPath(publish))
-                    throw new CompileRecoveryRequiredException("An earlier compile or publish on this checkout requires review: " + lease.Name);
+                var pendingMarker = ExistsPublishPath(compile) ? compile : ExistsPublishPath(publish) ? publish : null;
+                if (pendingMarker is not null)
+                    throw new CompileRecoveryRequiredException("An earlier compile or publish on this checkout requires review. Recovery marker (not the lock file): " + pendingMarker);
             }
             return new CheckoutLease(primary, compatibility);
         }

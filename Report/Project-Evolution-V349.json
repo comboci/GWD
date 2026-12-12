@@ -11,6 +11,33 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v493LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "493.0.0",
+    "baseline": "07a846f24c0139bf7dc51af99a583923549e9bba",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-074",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Direct checkout correctly blocks on a prior compile or publish recovery marker but reports the unrelated lock filename, obscuring which persisted marker triggered RECOVERY_REQUIRED.",
+        "fix": "Report the exact first blocking recovery marker path, distinguish it from the lock file, and retain existing check order and conservative blocking. Never remove any evidence.",
+        "verification": "Static only. No Build, Windows runtime, or tests.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.cs",
+            "lines": "1725–1766",
+            "blobSha": "45bef879cf0b17fea0d596ef90fcec80cfcdea60"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.CompileOnly.cs",
+            "lines": "105–116",
+            "blobSha": "4802f60b735967ba1009e75c93245e91b92a8818"
+          }
+        ]
+      }
+    ]
+  },
   "v492LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "492.0.0",

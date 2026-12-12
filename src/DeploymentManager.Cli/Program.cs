@@ -848,6 +848,7 @@ DeploymentManager.exe prepared-copy --project "My Web App" --prepared-folder "D:
 DeploymentManager.exe deploy --project "My Web App" --mode full --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] [--confirm-overlay-target EXACT_HOSTING_FOLDER] --output json
   The overlay option explicitly allows replacement of conflicting publish paths in the matching dedicated application; protected and unmatched files remain untouched.
   --non-interactive and --no-auto-rollback are no-value switches. If --to is supplied, use latest or an unambiguous exact backup name.
+  For rollback and backups restore, specify --project and --to at most once each.
 DeploymentManager.exe deploy --project "My Web App" --mode direct|fast|prepared --confirm-target "C:\inetpub\wwwroot\MyApp" --non-interactive [--dry-run] --output json
   Modern .NET standard copy modes; fast reports its actual FastPlan. Verified unchanged native or isolated hosted success can return NO_CHANGES; proven independent static/frontend changes can transfer with publish NOT_RUN. Supported backend changes use one incremental MSBuild Publish with affected-project cache repair and frontend reuse; unsupported/invalid proof uses conservative Publish. Transfer copies only new or changed bytes and retires only verified obsolete frontend files. Without an explicit dependency override, fast uses the saved Fast profile policy or the configured Fast mode default. Other technologies use --mode full.
 DeploymentManager.exe status --project "My Web App" --output json
@@ -886,11 +887,16 @@ internal sealed class Arguments
         var singleArtifactSelection = result.Command is "compile" or "publish-only" or "publish-folder" or "publish";
         var index = 1;
         if (result.Command is "projects" or "project" or "backups") { result.Subcommand = index < args.Length && !args[index].StartsWith("--") ? args[index++].ToLowerInvariant() : null; }
+        var singleRecoverySelection = result.Command == "rollback" ||
+            (result.Command == "backups" && result.Subcommand == "restore");
         while (index < args.Length)
         {
             var token = args[index++];
             if (!token.StartsWith("--")) throw new CliFailure(2, "Unexpected argument: " + token);
             var name = token[2..];
+            if (singleRecoverySelection && result.Has(name) &&
+                (name.Equals("project", StringComparison.OrdinalIgnoreCase) || name.Equals("to", StringComparison.OrdinalIgnoreCase)))
+                throw new CliFailure(2, "Supply --" + name + " only once per restore operation.");
             if (singleArtifactSelection && result.Has(name) &&
                 (name.Equals("project", StringComparison.OrdinalIgnoreCase) ||
                  name.Equals("source", StringComparison.OrdinalIgnoreCase) ||

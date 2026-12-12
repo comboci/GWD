@@ -1,6 +1,6 @@
 {
-  "version": "484.0.0",
+  "version": "485.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V484: reject unsupported CLI dry-run before modifying projects or backups"
+  "commitNote": "V485: reject repeated project and backup selectors before CLI restore"
 }

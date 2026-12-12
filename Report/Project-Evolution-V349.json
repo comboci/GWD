@@ -11,6 +11,21 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v485LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "485.0.0",
+    "baseline": "d8395d83b3e95d7d299941643069e53fcc35ec32",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-066",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Restore selectors used the last occurrence after an ambiguous repeat of --project or --to, before any recovery selection checks.",
+        "fix": "Reject repeated project and backup selectors in rollback and backups restore during argument parsing, using the existing case-insensitive options. Keep single and omitted backup selectors and other commands unchanged.",
+        "verification": "Static scope and metadata checks only; Windows build, tests and runtime NOT_RUN."
+      }
+    ]
+  },
   "v484LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "484.0.0",

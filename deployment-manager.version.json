@@ -1,6 +1,6 @@
 {
-  "version": "496.0.0",
+  "version": "497.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V496: Distinguish CLI output failure before activation from publish failure"
+  "commitNote": "V497: Preserve GUI IIS recovery when optional diagnostics logging fails"
 }

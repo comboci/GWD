@@ -2792,7 +2792,14 @@ public sealed partial class WizardForm : GwdForm
             }
             // A proven read-only rejection cannot require live IIS event-log diagnostics.
             try { if (!rejected && iisAttempt is not null) await Task.Run(() => _deployment.CollectIisFailureDiagnosticsAsync(_profile)); }
-            catch (Exception diagnosticEx) { AppendLog("[DIAGNOSTICS] Collection failed; primary deployment error preserved: " + diagnosticEx); }
+            catch (Exception diagnosticEx)
+            {
+                try { AppendLog("[DIAGNOSTICS] Collection failed; primary deployment error preserved: " + diagnosticEx); }
+                catch (Exception logEx) when (logEx is IOException or ObjectDisposedException or UnauthorizedAccessException)
+                {
+                    InternalDiagnostics.Record(new AggregateException(diagnosticEx, logEx), "GUI IIS recovery diagnostics output");
+                }
+            }
             var recoveryFailed = false;
             try
             {

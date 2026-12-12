@@ -11,6 +11,38 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v497LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "497.0.0",
+    "baseline": "c9453326125681c10b45f7c895abadebb1cf2965",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-078",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "In GUI deployment failure handling, IIS diagnostic collection is optional, but the diagnostic warning writes to the same fallible session log before entering cleanup. A second log I/O failure can prevent recovery and mask the deployment error.",
+        "fix": "Keep the diagnostic warning best effort for expected log output failures; retain both exceptions in last-chance diagnostics and proceed to the existing guarded recovery. No change to IIS actions, recovery evidence, or primary error handling.",
+        "verification": "Static only; no build, test, IIS, SQL, or Windows runtime.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/WizardForm.cs",
+            "range": "2788–2804, 3183–3203",
+            "blob": "fc973e05253684cf10ba2069b9e2baa068854fad"
+          },
+          {
+            "path": "src/DeploymentManager/Services/IisDiagnostics.cs",
+            "range": "1–22",
+            "blob": "b12a373a94a01aebe536ec8afc9f0aa348da90d5"
+          },
+          {
+            "path": "src/DeploymentManager/Services/LogService.cs",
+            "range": "62–75, 96–101",
+            "blob": "7cdbf48a22dcf0acce6ed5e0a38d7ae889863ae0"
+          }
+        ]
+      }
+    ]
+  },
   "v496LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "496.0.0",

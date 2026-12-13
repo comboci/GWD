@@ -1,6 +1,6 @@
 {
-  "version": "506.0.0",
+  "version": "507.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V506: Preserve SQL lifecycle receipts on advisory log failure"
+  "commitNote": "V507: Preserve successful output when artifact cleanup advisory logging fails"
 }

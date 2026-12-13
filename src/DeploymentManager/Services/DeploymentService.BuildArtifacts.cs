@@ -50,7 +50,14 @@ public sealed partial class DeploymentService
                 PostSuccessArtifactCleanup.Enqueue(_appData.Root, Path.GetDirectoryName(item.Folder)!, item.Folder,
                     item.Kind, item.Entries, CleanupProtectedPaths(profile), active, 0, markers, item.Id);
             }
-            catch (Exception ex) { _runner.Report("[CLEANUP] Temporary files retained: " + SecretRedactor.Redact(ex.Message)); }
+            catch (Exception ex)
+            {
+                try { _runner.Report("[CLEANUP] Temporary files retained: " + SecretRedactor.Redact(ex.Message)); }
+                catch (Exception logEx) when (logEx is IOException or ObjectDisposedException or UnauthorizedAccessException)
+                {
+                    try { InternalDiagnostics.Record(logEx, "Report retained build artifacts"); } catch { }
+                }
+            }
         }
     }
 

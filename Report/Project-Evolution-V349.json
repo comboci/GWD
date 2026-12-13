@@ -11,6 +11,49 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v507LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "507.0.0",
+    "baseline": "ec419eccd00269ea6adaf2344711f8d883385c0b",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-088",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "After a successful build or a resolved deployment, failure to enqueue optional artifact cleanup is already handled by retaining the artifacts. A second exception from the advisory progress sink can escape that catch, abort registration for remaining artifacts, and fail a successful PublishAsync or skip its caller's next cleanup step.",
+        "fix": "Contain only expected I/O, disposed-writer and access-denied errors while reporting the cleanup warning. Preserve the existing cleanup exception handling, ownership validation, retained artifacts, cancellation behavior, and recovery-marker gates.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.BuildArtifacts.cs",
+            "blob": "d9d2a0c31e09b5817fe35127679885948b9b52e3",
+            "lines": "1–64"
+          },
+          {
+            "path": "src/DeploymentManager/Services/PostSuccessArtifactCleanup.cs",
+            "blob": "18cd07a28384431252c23038c6a53795369e061c",
+            "lines": "108–181"
+          },
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.cs",
+            "blob": "4a7c18864fb1e405f8d39fd45958c6d387a4067f",
+            "lines": "1215–1218, 3426–3461"
+          },
+          {
+            "path": "src/DeploymentManager.Cli/Program.cs",
+            "blob": "4985640e1caf1844a64a807f60cd408a89e3add6",
+            "lines": "405–423, 575–596"
+          }
+        ],
+        "validation": {
+          "source": "Exact source and call-site readback; verify candidate parent, tree and four changed paths.",
+          "build": "NOT_RUN",
+          "tests": "NOT_RUN",
+          "windows": "NOT_RUN",
+          "deployment": "NOT_RUN"
+        }
+      }
+    ]
+  },
   "v506LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "506.0.0",

@@ -1,6 +1,6 @@
 {
-  "version": "500.0.0",
+  "version": "501.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V500: Isolate standalone Publish Only from deployment health polling"
+  "commitNote": "V501: Preserve managed assembly evidence when the progress logger fails"
 }

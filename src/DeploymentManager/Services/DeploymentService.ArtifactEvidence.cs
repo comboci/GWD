@@ -66,12 +66,21 @@ public sealed partial class DeploymentService
         var evidence = TryObserveAssembly(output, declared);
         if (evidence is null)
         {
-            _runner.Report("[ARTIFACT] Managed startup identity UNAVAILABLE; no source or live identity inferred.");
+            ReportArtifactObservation("[ARTIFACT] Managed startup identity UNAVAILABLE; no source or live identity inferred.");
             return;
         }
         trace.ArtifactEvidence = evidence;
         _runner.CodeQuality?.BindArtifactEvidence(evidence);
-        _runner.Report($"[ARTIFACT] assembly_version={evidence.AssemblyVersion}; mvid={evidence.ModuleVersionId}; assembly_sha256={evidence.AssemblySha256}; reported_revision={evidence.ReportedSourceRevision ?? "UNAVAILABLE"}; revision_evidence={(evidence.ReportedSourceRevision is null ? "UNAVAILABLE" : "ARTIFACT_REPORTED_UNVERIFIED")}; disk=PUBLISHED_ONLY. Not full-source or live-process verification.");
+        ReportArtifactObservation($"[ARTIFACT] assembly_version={evidence.AssemblyVersion}; mvid={evidence.ModuleVersionId}; assembly_sha256={evidence.AssemblySha256}; reported_revision={evidence.ReportedSourceRevision ?? "UNAVAILABLE"}; revision_evidence={(evidence.ReportedSourceRevision is null ? "UNAVAILABLE" : "ARTIFACT_REPORTED_UNVERIFIED")}; disk=PUBLISHED_ONLY. Not full-source or live-process verification.");
+    }
+
+    private void ReportArtifactObservation(string message)
+    {
+        try { _runner.Report(message); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            try { InternalDiagnostics.Record(ex, "Report managed artifact observation"); } catch { }
+        }
     }
 
     private static ArtifactReleaseEvidence? TryObserveAssembly(string output, string? declared)
@@ -96,7 +105,7 @@ public sealed partial class DeploymentService
         var evidence = expected with { DiskVerification = status };
         trace.ArtifactEvidence = evidence;
         _runner.CodeQuality?.BindArtifactEvidence(evidence);
-        _runner.Report("[ARTIFACT] disk=" + status + "; staged/hosted managed startup assembly comparison only. Live process identity requires its separate configured verification.");
+        ReportArtifactObservation("[ARTIFACT] disk=" + status + "; staged/hosted managed startup assembly comparison only. Live process identity requires its separate configured verification.");
         if (status == "HOSTED_MISMATCH")
             throw new IOException("Hosted startup assembly differs from the observed published assembly.");
         // Existing runtime/transfer policies still govern an unavailable

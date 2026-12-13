@@ -11,6 +11,48 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v501LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "501.0.0",
+    "baseline": "cb4800300ff65af4f48c92f007bba2aeddd7721a",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-082",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Synchronous logging of supplementary managed assembly observations could discard a successful staging outcome, or mask the specific hosted assembly mismatch exception before the gate throws it.",
+        "fix": "Contain expected I/O, disposed-writer and access-denied errors only for the three diagnostic messages. Preserve staging and hosted evidence and the existing explicit HOSTED_MISMATCH exception. Optional unavailable observations do not become verified, and live verification is unchanged.",
+        "verification": "Static only; no build, test, IIS, SQL, or Windows runtime.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.ArtifactEvidence.cs",
+            "range": "58–104",
+            "blob": "d39bb6500998dc3e7720f66935f31e480ce5fb32"
+          },
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.cs",
+            "range": "1393–1400,1570–1579",
+            "blob": "4a7c18864fb1e405f8d39fd45958c6d387a4067f"
+          },
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.RuntimePolicy.cs",
+            "range": "69–78,139–147",
+            "blob": "e00e0c4bba845232dd904784eecba07bf4e7db47"
+          },
+          {
+            "path": "src/DeploymentManager/Services/CommandRunner.cs",
+            "range": "40–41",
+            "blob": "353e9fbbe27f338cd1fa9019e9c6d9a53954b9b0"
+          },
+          {
+            "path": "src/DeploymentManager/Services/CodeQualitySession.cs",
+            "range": "44–54,76–81",
+            "blob": "e8a28e81a3d6ecbd9ef1085ade457b9a9369c2f6"
+          }
+        ]
+      }
+    ]
+  },
   "v500LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "500.0.0",

@@ -87,11 +87,18 @@ public sealed partial class WizardForm
             if (requested != 5) _databaseStageRequested = false;
             if (_lastLoggedPageIndex != _pageIndex)
             {
-                if (_lastLoggedPageIndex >= 0)
-                    AppendLog($"[STAGE-END] {_steps[_lastLoggedPageIndex]}");
-                AppendLog("[STAGE-SEPARATOR] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-                AppendLog(IndependentUtilityOpen ? "[UTILITY] " + WorkflowPositionCaption : $"[STAGE-START] Step {VisibleStageNumber(_pageIndex)}/{VisibleStageCount} — {_steps[_pageIndex]}");
-                _lastLoggedPageIndex = _pageIndex;
+                try
+                {
+                    if (_lastLoggedPageIndex >= 0)
+                        AppendLog($"[STAGE-END] {_steps[_lastLoggedPageIndex]}");
+                    AppendLog("[STAGE-SEPARATOR] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+                    AppendLog(IndependentUtilityOpen ? "[UTILITY] " + WorkflowPositionCaption : $"[STAGE-START] Step {VisibleStageNumber(_pageIndex)}/{VisibleStageCount} — {_steps[_pageIndex]}");
+                    _lastLoggedPageIndex = _pageIndex;
+                }
+                catch (Exception logFailure) when (logFailure is IOException or ObjectDisposedException or UnauthorizedAccessException)
+                {
+                    Services.InternalDiagnostics.Record(logFailure, "Report wizard stage navigation");
+                }
             }
             _activity.Visible = _pageIndex != _steps.Length - 1;
             UpdateDeploymentIndicator();

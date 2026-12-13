@@ -11,6 +11,38 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v514LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "514.0.0",
+    "baseline": "73f6bc44040dc1ff8b04f72bc859c83c32e18d41",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-095",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "NavigateToPage disposes the outgoing controls, then writes optional stage markers synchronously before rendering the new page. Expected log sink errors can therefore leave the wizard without rendered content.",
+        "fix": "Contain only expected filesystem, access and disposal failures for the three stage markers. Do not mark the stage logged on failure. Preserve outgoing deferred saves, control disposal, page gating, rendering and resume-layout behavior.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/WizardForm.Navigation.cs",
+            "blob": "36cd98299b1e4b4a9e023adaa4efc75702d06601",
+            "lines": "18–98, 99–149"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.cs",
+            "blob": "49bd42d24be86dc7231cf3c375f61ef3ec5bdd1c",
+            "lines": "302–330, 3197–3219"
+          }
+        ],
+        "validation": {
+          "source": "Static transition and exception-scope review",
+          "build": "NOT_RUN",
+          "tests": "NOT_RUN",
+          "windows": "NOT_RUN"
+        }
+      }
+    ]
+  },
   "v513LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "513.0.0",

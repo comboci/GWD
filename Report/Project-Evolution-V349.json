@@ -11,6 +11,48 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v511LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "511.0.0",
+    "baseline": "bfdbd7afa0ec9e10e30098e988c2dc15e6d67c6b",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-092",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "On an unverified binding-only profile save, synchronous log I/O can throw in the catch block before the original reload warning is displayed.",
+        "fix": "Contain only expected log access, I/O and disposal failures at the error diagnostic call; preserve the existing redacted warning, reload guidance, optimistic hash and identity checks, settings writes and finally block.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/WizardForm.IisProfileBinding.cs",
+            "blob": "1e9a19358a837dade11db26a6638354ba0c10a29",
+            "lines": "93–202"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.cs",
+            "blob": "7201098c88673d388841b7ff460dba686351be0b",
+            "lines": "3195–3217"
+          },
+          {
+            "path": "src/DeploymentManager/Services/LogService.cs",
+            "blob": "7cdbf48a22dcf0acce6ed5e0a38d7ae889863ae0",
+            "lines": "67–81, 104–110"
+          },
+          {
+            "path": "src/DeploymentManager/Services/InternalDiagnostics.cs",
+            "blob": "522afcda62d7c236e6aceb0c0d221937ef146ec2",
+            "lines": "17–37"
+          }
+        ],
+        "validation": {
+          "source": "Static exception-path and change-scope review",
+          "build": "NOT_RUN",
+          "tests": "NOT_RUN",
+          "windows": "NOT_RUN"
+        }
+      }
+    ]
+  },
   "v510LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "510.0.0",

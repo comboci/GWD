@@ -181,7 +181,12 @@ public sealed partial class WizardForm
         }
         catch (Exception ex)
         {
-            AppendLog("[PROFILE][IIS] Binding synchronization not verified: " + SecretRedactor.Redact(ex.Message));
+            try
+            {
+                AppendLog("[PROFILE][IIS] Binding synchronization not verified: " + SecretRedactor.Redact(ex.Message));
+            }
+            catch (Exception logFailure) when (logFailure is IOException or ObjectDisposedException or UnauthorizedAccessException)
+            { InternalDiagnostics.Record(logFailure, "Report unverified IIS binding save"); }
             if (!IsDisposed && !Disposing)
                 MessageBox.Show(this, SecretRedactor.Redact(ex.Message) +
                     "\r\nThe profile save was not verified. Inspect/reload the JSON; no IIS change was attempted by this save.",

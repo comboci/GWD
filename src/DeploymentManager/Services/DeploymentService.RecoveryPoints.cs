@@ -178,7 +178,17 @@ public sealed partial class DeploymentService
         _currentRecoveryPointManifestSha=RecoveryPointContract.WriteComplete(receipt,manifest);
         _currentRecoveryPoint=folder;
         _iisAttempt.Observe("RECOVERY_POINT_COMPLETE "+folder+"; DATABASE_STATE="+database.State+"; DATA_RESTORE_NOT_AUTOMATIC");
-        _runner.Report("[RECOVERY POINT] Complete application + "+database.State+" database snapshot: "+folder);
+        ReportCompletedRecovery("[RECOVERY POINT] Complete application + "+database.State+" database snapshot: "+folder);
+    }
+
+    // The receipt and any required journal observation are already durable.
+    private void ReportCompletedRecovery(string message)
+    {
+        try { _runner.Report(message); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            try { InternalDiagnostics.Record(ex, "Report completed recovery"); } catch { }
+        }
     }
 
     public RecoveryPointManifest InspectRecoveryPoint(DeploymentProfile profile,string folder,CancellationToken ct=default)
@@ -393,7 +403,7 @@ public sealed partial class DeploymentService
             schemaVersion=1,recoveryPoint=manifest.Id,attempt=manifest.Attempt,sourceManifestSha256=receipt.Sha256,createdUtc=DateTimeOffset.UtcNow,
             state="RESTORE_DRILL_COMPLETE_NOT_ACTIVATED",application=app,databaseFile,sqlDatabase,detail
         });
-        _runner.Report("[RECOVERY][DRILL] "+detail+" "+drill);
+        ReportCompletedRecovery("[RECOVERY][DRILL] "+detail+" "+drill);
         return new(drill,app,databaseFile,sqlDatabase,detail);
     }
 }

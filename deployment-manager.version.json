@@ -1,6 +1,6 @@
 {
-  "version": "502.0.0",
+  "version": "503.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V502: Contain secondary backup-retention warning errors"
+  "commitNote": "V503: Preserve completed recovery result when terminal diagnostics fail"
 }

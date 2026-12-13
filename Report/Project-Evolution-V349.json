@@ -11,6 +11,33 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v503LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "503.0.0",
+    "baseline": "cd8086bc6ad97c4ecba710ebf37bdb1f273d8385",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-084",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Synchronous terminal diagnostic output could discard an already completed recovery point or restore drill outcome after writing its durable receipt.",
+        "fix": "Contain expected I/O, disposed-writer and access-denied errors only for the two terminal messages. Keep receipt writes, required attempt journal observation, database identity, cancellation, restore checks and pre-drill identity announcement unchanged.",
+        "verification": "Static only; no build, test, IIS, SQL, or Windows runtime.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.RecoveryPoints.cs",
+            "range": "114–228,370–397",
+            "blob": "cdfc87b9419549d38c6578c02fa76e6349efdbff"
+          },
+          {
+            "path": "src/DeploymentManager/Services/CommandRunner.cs",
+            "range": "40–41",
+            "blob": "353e9fbbe27f338cd1fa9019e9c6d9a53954b9b0"
+          }
+        ]
+      }
+    ]
+  },
   "v502LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "502.0.0",

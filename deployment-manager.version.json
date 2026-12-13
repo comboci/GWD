@@ -1,6 +1,6 @@
 {
-  "version": "512.0.0",
+  "version": "513.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V512: Keep Website Portal evidence and failures independent of optional project logging"
+  "commitNote": "V513: Preserve original wizard page errors if optional logging fails"
 }

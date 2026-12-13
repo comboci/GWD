@@ -11,6 +11,43 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v513LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "513.0.0",
+    "baseline": "74e6116a2d3d8533ffd19e47f99800742b238ecb",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-094",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "BusyAsync handles page action failures by synchronously logging before displaying the original redacted error. An expected log sink failure can escape the async event and suppress that feedback.",
+        "fix": "Contain only expected I/O, denied access and disposal failures at the optional failure log. Keep the original error notification and finally state reset, with no change to SQL actions, deploy, verification or storage.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/WizardForm.cs",
+            "blob": "7201098c88673d388841b7ff460dba686351be0b",
+            "lines": "3131–3155, 3195–3217"
+          },
+          {
+            "path": "src/DeploymentManager/Services/LogService.cs",
+            "blob": "7cdbf48a22dcf0acce6ed5e0a38d7ae889863ae0",
+            "lines": "67–81, 104–110"
+          },
+          {
+            "path": "src/DeploymentManager/Services/InternalDiagnostics.cs",
+            "blob": "522afcda62d7c236e6aceb0c0d221937ef146ec2",
+            "lines": "17–37"
+          }
+        ],
+        "validation": {
+          "source": "Static exception-path and change-scope review",
+          "build": "NOT_RUN",
+          "tests": "NOT_RUN",
+          "windows": "NOT_RUN"
+        }
+      }
+    ]
+  },
   "v512LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "512.0.0",

@@ -3138,7 +3138,9 @@ public sealed partial class WizardForm : GwdForm
         try { await action(); }
         catch (Exception ex)
         {
-            AppendLog("ERROR: " + ex);
+            try { AppendLog("ERROR: " + ex); }
+            catch (Exception logFailure) when (logFailure is IOException or ObjectDisposedException or UnauthorizedAccessException)
+            { InternalDiagnostics.Record(logFailure, "Report wizard page action failure"); }
             if (!IsDisposed && !Disposing)
             {
                 NotifyUi(UiNoticeKind.Error, SecretRedactor.Redact(ex.Message));

@@ -237,7 +237,7 @@ public sealed class SqlConnectionStrategy
                 {
                     ct.ThrowIfCancellationRequested();
                     if (Fingerprint(profile) != state.Fingerprint) throw new OperationCanceledException("SQL configuration changed before fallback.");
-                    _report("[SQL] Windows Authentication failed (Integrated authentication). Trying configured SQL Authentication fallback.");
+                    ReportConnectionDiagnostic("[SQL] Windows Authentication failed (Integrated authentication). Trying configured SQL Authentication fallback.");
                     fallbackAttempted = true;
                     integrated = false;
                     connection = await OpenExplicitAsync(instance, database, false, user, password, ct);
@@ -286,6 +286,16 @@ public sealed class SqlConnectionStrategy
         finally { session.Gate.Release(); }
     }
 
+    // A diagnostic sink must not mask a provider error or interrupt an eligible fallback.
+    private void ReportConnectionDiagnostic(string message)
+    {
+        try { _report(message); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            InternalDiagnostics.Record(ex, "SQL connection attempt diagnostics");
+        }
+    }
+
     // Explicit operator-requested reset/recovery is isolated from deployment verification.
     public async Task<SqlConnection> OpenExplicitAsync(string instance, string database, bool integrated, string? user, string? password,
         CancellationToken ct, string applicationName = "GenericWeb.DeploymentManager", bool pooling = true, int connectTimeout = 8)
@@ -300,7 +310,7 @@ public sealed class SqlConnectionStrategy
             catch (Exception ex)
             {
                 await connection.DisposeAsync();
-                _report("[SQL] " + AuthName(integrated) + " failed: " + SecretRedactor.Redact(ex.Message));
+                ReportConnectionDiagnostic("[SQL] " + AuthName(integrated) + " failed: " + SecretRedactor.Redact(ex.Message));
                 if (IsIntegratedAuthenticationFailure(ex) || ex is SqlException { Number: 18456 or 18487 or 18488 or 4060 }) throw;
                 last = ex;
             }

@@ -1,6 +1,6 @@
 {
-  "version": "504.0.0",
+  "version": "505.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V504: Keep verified project saves successful when terminal diagnostics fail"
+  "commitNote": "V505: Preserve SQL provider results when attempt diagnostics fail"
 }

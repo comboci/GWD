@@ -11,6 +11,58 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v505LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "505.0.0",
+    "baseline": "17184f59b3941aef697efa4b75458aa4e9e9a0c1",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-086",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Synchronous SQL attempt diagnostics can mask the original SqlException or interrupt a previously eligible Windows-to-SQL fallback and endpoint iteration when the output sink fails.",
+        "fix": "Contain expected I/O, disposed-writer and access-denied errors at two attempt diagnostic calls. Keep credential eligibility, SQL provider error classification, endpoint order, cancel, configuration guards and connection disposal unchanged.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/SqlConnectionStrategy.cs",
+            "blob": "019a2f7e2acfc6e244d26b46c63b16388d234451",
+            "lines": "1–310"
+          },
+          {
+            "path": "src/DeploymentManager/Services/SqlServerService.cs",
+            "blob": "d75c6e62b38a629371d05d144a6cc8ab6dccbeff",
+            "lines": "12–20"
+          },
+          {
+            "path": "src/DeploymentManager/Services/CommandRunner.cs",
+            "blob": "353e9fbbe27f338cd1fa9019e9c6d9a53954b9b0",
+            "lines": "41"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.cs",
+            "blob": "7201098c88673d388841b7ff460dba686351be0b",
+            "lines": "3195–3217"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.ProjectSession.cs",
+            "blob": "0ef47a2ab52684135296c77da5d05f9e91a89bc9",
+            "lines": "34–45,103–117"
+          },
+          {
+            "path": "src/DeploymentManager/Services/LogService.cs",
+            "blob": "7cdbf48a22dcf0acce6ed5e0a38d7ae889863ae0",
+            "lines": "67–109"
+          },
+          {
+            "path": "src/DeploymentManager/Services/InternalDiagnostics.cs",
+            "blob": "522afcda62d7c236e6aceb0c0d221937ef146ec2",
+            "lines": "1–38"
+          }
+        ],
+        "verification": "Source only; build, tests, Windows runtime and GitHub Actions NOT_RUN. Owner acceptance pending."
+      }
+    ]
+  },
   "v504LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "504.0.0",

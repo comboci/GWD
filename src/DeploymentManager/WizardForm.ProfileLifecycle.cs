@@ -122,7 +122,15 @@ public sealed partial class WizardForm
             }
             finally{_pageActionRunning=wasBusy;if(!IsDisposed&&!Disposing)UpdateNavigationState();}
         }
-        catch(Exception ex){AppendLog("[PROFILE] Save blocked: "+SecretRedactor.Redact(ex.Message));MessageBox.Show(this,SecretRedactor.Redact(ex.Message),"Profile save blocked",MessageBoxButtons.OK,MessageBoxIcon.Error);return false;}
+        catch (Exception ex)
+        {
+            var clean = SecretRedactor.Redact(ex.Message);
+            try { AppendLog("[PROFILE] Save blocked: " + clean); }
+            catch (Exception logError) when (logError is IOException or ObjectDisposedException or UnauthorizedAccessException)
+            { InternalDiagnostics.Record(logError, "Report blocked project save"); }
+            MessageBox.Show(this, clean, "Profile save blocked", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
     }
     private async Task OfferReviewSaveAsync()
     {

@@ -11,6 +11,33 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v515LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "515.0.0",
+    "baseline": "6b6eeff8f435c083b4aadc0b616d9d844b298799",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "task": "LINE-AUD-096",
+    "finding": "An optional synchronous failure log could replace the original project profile save error and prevent its dialog.",
+    "change": "Contain only expected I/O, access and disposal errors from the optional error notice; retain the original redacted dialog and false result. Save, readback and locks unchanged.",
+    "reviewedSource": [
+      {
+        "path": "src/DeploymentManager/WizardForm.ProfileLifecycle.cs",
+        "blob": "509cbfafaa65f9fe2c487183a87fb06d8a7acd85",
+        "ranges": [
+          "68–126"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager/Services/RecentProjectStore.cs",
+        "blob": "d51d478e0df612f3279a939801ed0bfc5197bd00",
+        "ranges": [
+          "257–291",
+          "340–355"
+        ]
+      }
+    ],
+    "validation": "Source only. Build, tests, Windows runtime, IIS and SQL not run."
+  },
   "v514LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "514.0.0",

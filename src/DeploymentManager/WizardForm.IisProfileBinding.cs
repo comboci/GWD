@@ -171,8 +171,13 @@ public sealed partial class WizardForm
             _healthMonitor.ResetForProfile(owner);
             _liveIisInventory?.RequestRefresh();
             persisted = true;
-            AppendLog("[PROFILE][IIS] Verified binding-only save for " + saved.Application + " / " + saved.Site +
-                ": " + saved.Endpoint + " -> " + caption + ". Other pending settings were not saved.");
+            try
+            {
+                AppendLog("[PROFILE][IIS] Verified binding-only save for " + saved.Application + " / " + saved.Site +
+                    ": " + saved.Endpoint + " -> " + caption + ". Other pending settings were not saved.");
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException)
+            { InternalDiagnostics.Record(ex, "Report verified IIS binding save"); }
         }
         catch (Exception ex)
         {

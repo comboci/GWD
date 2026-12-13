@@ -11,6 +11,53 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v504LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "504.0.0",
+    "baseline": "e4892b433c3189432ab77f839fb1c449856e3d5e",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-085",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Synchronous output for a verified project profile or binding-only save can fail after file replacement, verification and state update, causing the save to be reported as blocked or not verified.",
+        "fix": "Contain expected I/O, disposed-writer and access-denied failures only in the two terminal profile success notices. Keep file replacement, verification, pending-edit handling, settings state and primary failure handling unchanged.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/WizardForm.ProfileLifecycle.cs",
+            "blob": "46fa6e8586591b5d76e96d7f2ed8b8eba07d58ad",
+            "lines": "69–124"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.IisProfileBinding.cs",
+            "blob": "c0ac206fcaf634c1e011bc43ed396d79e2ec515e",
+            "lines": "93–198"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.Projects.cs",
+            "blob": "1276bb4de513d2b20fac30378ab03158878b6749",
+            "lines": "12–102"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.cs",
+            "blob": "7201098c88673d388841b7ff460dba686351be0b",
+            "lines": "3195–3217"
+          },
+          {
+            "path": "src/DeploymentManager/Services/LogService.cs",
+            "blob": "7cdbf48a22dcf0acce6ed5e0a38d7ae889863ae0",
+            "lines": "67–81,104–110"
+          },
+          {
+            "path": "src/DeploymentManager/Services/InternalDiagnostics.cs",
+            "blob": "522afcda62d7c236e6aceb0c0d221937ef146ec2",
+            "lines": "17–37"
+          }
+        ],
+        "verification": "Source only; build, tests, Windows runtime and GitHub Actions NOT_RUN. Owner acceptance pending."
+      }
+    ]
+  },
   "v503LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "503.0.0",

@@ -115,7 +115,9 @@ public sealed partial class WizardForm
                 _selectedProjectPath=path;_savedProfileFingerprint=fingerprint;_savedProfileFileHash=verified.FileHash;
                 _savedIisBinding=IisProfileBinding.From(verified.Profile);
                 new RecentProjectStore(_appData).RecordUse(path!);
-                AppendLog("[PROFILE] Verified saved project: "+path+" (credentials excluded).");
+                try { AppendLog("[PROFILE] Verified saved project: "+path+" (credentials excluded)."); }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException)
+                { InternalDiagnostics.Record(ex, "Report verified project save"); }
                 return !ProjectHasUnsavedChanges;
             }
             finally{_pageActionRunning=wasBusy;if(!IsDisposed&&!Disposing)UpdateNavigationState();}

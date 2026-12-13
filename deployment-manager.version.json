@@ -1,6 +1,6 @@
 {
-  "version": "505.0.0",
+  "version": "506.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V505: Preserve SQL provider results when attempt diagnostics fail"
+  "commitNote": "V506: Preserve SQL lifecycle receipts on advisory log failure"
 }

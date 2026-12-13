@@ -88,6 +88,16 @@ internal sealed partial class IndependentSqlUtilityForm
         return accepted;
     }
 
+    private void ReportLifecycleNotice(string message)
+    {
+        // Output is advisory here; a log failure cannot change the SQL result.
+        try { _runner.Report(message); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            InternalDiagnostics.Record(ex, "SQL utility lifecycle diagnostics");
+        }
+    }
+
     private async Task RunLifecycleAsync(string operation, string? selectedAfter,
         Func<CancellationToken, Task<SqlUtilityEngine.LifecycleReceipt?>> work)
     {
@@ -100,7 +110,7 @@ internal sealed partial class IndependentSqlUtilityForm
             await _mutate(async token => { receipt = await work(token); }, ct, false);
             if (receipt is null) { SetStatus("No lifecycle operation performed."); return; }
             var detail = receipt.Detail + (receipt.SafetyBackup is null ? "" : "\r\nSafety backup: " + receipt.SafetyBackup);
-            _runner.Report("[SQL UTILITY] " + operation + ": " + detail);
+            ReportLifecycleNotice("[SQL UTILITY] " + operation + ": " + detail);
             SetStatus(receipt.Detail, GwdUi.Feedback.Success);
             if (!ClosingOrDisposed) MessageBox.Show(this, detail, operation, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }, cancellable: false);
@@ -190,7 +200,7 @@ internal sealed partial class IndependentSqlUtilityForm
             finally
             {
                 plan.Dispose();
-                if (plan.Input.CleanupWarning is not null) _runner.Report("[SQL UTILITY] " + plan.Input.CleanupWarning);
+                if (plan.Input.CleanupWarning is { } warning) ReportLifecycleNotice("[SQL UTILITY] " + warning);
             }
         });
     }

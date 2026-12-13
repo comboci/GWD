@@ -11,6 +11,58 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v506LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "506.0.0",
+    "baseline": "7be3842abf905af9bd2a9a7eecc5c1afa7df5ab5",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-087",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "A synchronous lifecycle success notice can make WorkAsync report a verified SQL Utility operation as failed and skip refresh. The existing-restore cleanup notice can also mask the original return or exception from inside finally.",
+        "fix": "Contain expected I/O, disposed-writer and access-denied errors at those two advisory output sites. Preserve database commands, media disposition and warnings, restoration/backup verification, primary errors, mutation gates, and connection refresh flow.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/UI/Utilities/IndependentSqlUtilityForm.Lifecycle.cs",
+            "blob": "7570bddad280b867bd031373eada8f4dc43341c9",
+            "lines": "91–113,168–196"
+          },
+          {
+            "path": "src/DeploymentManager/Services/SqlUtilityEngine.Backup.cs",
+            "blob": "19c9f2db9fd662cf3a6c324af18f252ebddcc6fe",
+            "lines": "219–237,317–339"
+          },
+          {
+            "path": "src/DeploymentManager/UI/Utilities/IndependentSqlUtilityForm.cs",
+            "blob": "31019960fb1b536408a273d4d5411e7815a8afab",
+            "lines": "60–65,699–703"
+          },
+          {
+            "path": "src/DeploymentManager/UI/Utilities/UtilityWindowUi.cs",
+            "blob": "252d3bcdebb35fd0bbfd20d9d97d726dd378aace",
+            "lines": "250–275"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.IndependentUtilities.cs",
+            "blob": "354c2eb1b1137c5bdbdcad4fcc25c7735d3efa06",
+            "lines": "84–101,129–135"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.ProjectSession.cs",
+            "blob": "0ef47a2ab52684135296c77da5d05f9e91a89bc9",
+            "lines": "103–117"
+          },
+          {
+            "path": "src/DeploymentManager/Services/LogService.cs",
+            "blob": "7cdbf48a22dcf0acce6ed5e0a38d7ae889863ae0",
+            "lines": "67–109"
+          }
+        ],
+        "verification": "Source only; build, tests, Windows runtime and GitHub Actions NOT_RUN. Owner acceptance pending."
+      }
+    ]
+  },
   "v505LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "505.0.0",

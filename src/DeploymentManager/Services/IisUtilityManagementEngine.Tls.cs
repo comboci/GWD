@@ -177,7 +177,7 @@ internal sealed partial class IisUtilityManagementEngine
                 throw new IOException("TLS change not verified; inspect IIS and HTTP.sys before retrying. Configuration backup: " + backup +
                     " (does not include SSL mappings or private keys). " + SecretRedactor.Redact(ex.Message), ex);
             }
-            runner.Report("[IIS UTILITY] IIS and HTTP.sys HTTPS mapping verified; configuration backup: " + backup +
+            ReportVerifiedOperation("[IIS UTILITY] IIS and HTTP.sys HTTPS mapping verified; configuration backup: " + backup +
                 ". Certificate trust and live TLS handshake are not verified.");
             return backup;
         }

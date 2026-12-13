@@ -317,10 +317,20 @@ internal sealed partial class IisUtilityManagementEngine
                 throw new IOException("IIS operation did not verify; refresh live inventory before retrying. " +
                     (backup is null ? "" : "Configuration backup: " + backup + ". ") + SecretRedactor.Redact(ex.Message), ex);
             }
-            runner.Report("[IIS UTILITY] Verified " + change.Action + (backup is null ? "" : "; configuration backup " + backup));
+            ReportVerifiedOperation("[IIS UTILITY] Verified " + change.Action + (backup is null ? "" : "; configuration backup " + backup));
             return backup;
         }
         finally { foreach (var lease in leases) lease.Dispose(); }
+    }
+
+    // Reporting happens only after the operation's verification has succeeded.
+    private void ReportVerifiedOperation(string message)
+    {
+        try { runner.Report(message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            InternalDiagnostics.Record(ex, "IIS utility verified operation log");
+        }
     }
 
     private async Task RequirePortAsync(Change change, bool requireUnused, CancellationToken ct)

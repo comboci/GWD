@@ -11,6 +11,43 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v510LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "510.0.0",
+    "baseline": "193a08c092561f3d5513747b22490864ee5a1978",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-091",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Synchronous project-log errors after native IIS management, configuration restore and HTTPS mapping verification can still mask the verified result before the V509 UI receipt is constructed.",
+        "fix": "Contain expected I/O, access and disposal exceptions in the engine's three post-verification informational log calls. Keep native verification and pre-mutation backup gates unchanged.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/IisUtilityManagementEngine.cs",
+            "blob": "75c4b4abb947fac0863c486f1e5df4df28b88655",
+            "lines": "165–199, 300–326"
+          },
+          {
+            "path": "src/DeploymentManager/Services/IisUtilityManagementEngine.Restore.cs",
+            "blob": "b007058f89fc5c84b8e987469b8c77a0ab42352c",
+            "lines": "234–282"
+          },
+          {
+            "path": "src/DeploymentManager/Services/IisUtilityManagementEngine.Tls.cs",
+            "blob": "1f2adc7af024e90d51040143a322bcd913e5d359",
+            "lines": "124–184"
+          }
+        ],
+        "validation": {
+          "source": "Static call-path and scoped Git readback.",
+          "build": "NOT_RUN",
+          "tests": "NOT_RUN",
+          "windows": "NOT_RUN"
+        }
+      }
+    ]
+  },
   "v509LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "509.0.0",

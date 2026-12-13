@@ -1,6 +1,6 @@
 {
-  "version": "509.0.0",
+  "version": "510.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V509: Preserve IIS utility receipt outcome when the log sink is unavailable"
+  "commitNote": "V510: Preserve verified native IIS outcomes when informational logging fails"
 }

@@ -276,7 +276,7 @@ internal sealed partial class IisUtilityManagementEngine
                 throw new IOException("Restore postcondition could not be verified. Review live IIS and safety backup: " +
                     safety + ". " + SecretRedactor.Redact(ex.Message), ex);
             }
-            runner.Report("[IIS UTILITY] Configuration restore verified: " + selection.Name + "; safety backup: " + safety);
+            ReportVerifiedOperation("[IIS UTILITY] Configuration restore verified: " + selection.Name + "; safety backup: " + safety);
             return safety;
         }
         finally { foreach (var lease in leases) lease.Dispose(); }

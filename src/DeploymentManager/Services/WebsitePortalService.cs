@@ -454,7 +454,7 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
                 if (plan.Relocation is { } changed)
                     relocated = new("edit-binding", Site: changed.Original.Site, SiteId: changed.Original.SiteId,
                         Ip: changed.Ip, Port: changed.Port, Host: changed.Host, Bindings: [changed.Original]);
-                runner.Report("[PORTAL] Portal configuration committed; safety backup: " + created.Backup);
+                ReportPortalNotice("[PORTAL] Portal configuration committed; safety backup: " + created.Backup);
             }
             else
             {
@@ -467,7 +467,7 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
                 if (existing.SiteId == 0)
                 {
                     SaveOwner(appRoot, verifiedOwner);
-                    runner.Report("[PORTAL] Resumed a prepared independent IIS identity after exact topology verification.");
+                    ReportPortalNotice("[PORTAL] Resumed a prepared independent IIS identity after exact topology verification.");
                 }
                 owner = verifiedOwner;
                 InstallAssets(logo);
@@ -489,14 +489,14 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
             await VerifyHttpAsync(activeOwner, ct);
             await _management.SetWebsitePortalAutostartAsync(running.Config, activeOwner.SiteId, enabled: true, operation, ct);
             SaveOwner(appRoot, activeOwner with { Enabled = true });
-            runner.Report("[PORTAL] Verified local HTTP catalog and startup. IIS state is not application health.");
+            ReportPortalNotice("[PORTAL] Verified local HTTP catalog and startup. IIS state is not application health.");
             return new("Website Portal is available at " + Address, relocated);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // No global restore, no orphan marker removal, no adoption of
             // an uncertain relocated-site transaction. Retain the receipt.
-            runner.Report("[PORTAL] Operation blocked or incomplete; see retained evidence and exact error.");
+            ReportPortalNotice("[PORTAL] Operation blocked or incomplete; see retained evidence and exact error.");
             throw new IOException(SecretRedactor.Redact(ex.Message), ex);
         }
         finally { writer?.Dispose(); }
@@ -517,7 +517,15 @@ internal sealed class WebsitePortalService(CommandRunner runner, string appRoot)
         operation.Require(_management, next.Config, false);
         RequireOwned(owner, next.Config, next.Sites);
         await _management.SetWebsitePortalRuntimeAsync(next.Config, owner.SiteId, start: false, operation, ct);
-        runner.Report("[PORTAL] Portal stopped; its configuration, files and port 80 reservation remain. Other sites were not changed.");
+        ReportPortalNotice("[PORTAL] Portal stopped; its configuration, files and port 80 reservation remain. Other sites were not changed.");
+    }
+
+    // Optional reporting must not replace the operation's evidence or failure.
+    private void ReportPortalNotice(string message)
+    {
+        try { runner.Report(message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        { InternalDiagnostics.Record(ex, "Website Portal operation notice"); }
     }
 
     private static void InstallAssets(byte[]? logo)

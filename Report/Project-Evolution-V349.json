@@ -11,6 +11,43 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v512LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "512.0.0",
+    "baseline": "8691f7b1ddd46265b803c98edd5a9bcfeb56e378",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-093",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Synchronous project-log failures after native portal verification or a durable ownership transition can interrupt startup/finalization or report a verified Start/Stop as failed; the error-path notice can mask the underlying exception.",
+        "fix": "Contain only expected I/O, access and disposal failures at the identified optional notice sites. Retain all topology verification, ownership/backup writes, relocation receipt and existing fail-closed paths.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/IisUtilityManagementEngine.WebsitePortal.cs",
+            "blob": "a12a11e4d0a4a233117a8c386560c8d8bffeec01",
+            "lines": "42–165, 182–224"
+          },
+          {
+            "path": "src/DeploymentManager/Services/WebsitePortalService.cs",
+            "blob": "e505d7a1401fd8c34a4bbe3d8b43a39321a7de97",
+            "lines": "394–521"
+          },
+          {
+            "path": "src/DeploymentManager/Services/IisUtilityManagementEngine.cs",
+            "blob": "141c7405eaad3c9f9ea6997c38641e507c9268e1",
+            "lines": "327–334"
+          }
+        ],
+        "validation": {
+          "source": "Static exception-path and change-scope review",
+          "build": "NOT_RUN",
+          "tests": "NOT_RUN",
+          "windows": "NOT_RUN"
+        }
+      }
+    ]
+  },
   "v511LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "511.0.0",

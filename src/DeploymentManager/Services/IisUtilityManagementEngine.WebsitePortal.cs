@@ -152,7 +152,7 @@ internal sealed partial class IisUtilityManagementEngine
                 if (!stable) throw new IOException("The relocated website did not return to its prior observed IIS state.");
             }
             operation.RequireMutation(this, current, move);
-            runner.Report("[PORTAL] Verified configuration transaction and existing website binding preservation. Backup: " + backup);
+            ReportVerifiedOperation("[PORTAL] Verified configuration transaction and existing website binding preservation. Backup: " + backup);
             return new(id, backup);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

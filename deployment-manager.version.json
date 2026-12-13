@@ -1,6 +1,6 @@
 {
-  "version": "511.0.0",
+  "version": "512.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V511: Preserve the original IIS profile save warning when diagnostic logging fails"
+  "commitNote": "V512: Keep Website Portal evidence and failures independent of optional project logging"
 }

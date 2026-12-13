@@ -1,6 +1,6 @@
 {
-  "version": "499.0.0",
+  "version": "500.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V499: Keep Publish Only output checks independent of progress logging"
+  "commitNote": "V500: Isolate standalone Publish Only from deployment health polling"
 }

@@ -1085,7 +1085,8 @@ public sealed partial class WizardForm : GwdForm
     {
         if (_projectResetting || _ownedResourcesReleased || IsDisposed || Disposing) return;
         _liveIisInventory?.SetPaused(_operationRunning || _autoDeployRunning || _utilityMutationRunning || _dependencySyncRunning);
-        if (!_standaloneCompileOpen) _healthMonitor.SubmitProfile(_profile, sqlAdvisoryOnly: IndependentSqlWorkflow);
+        if (!_standaloneCompileOpen && !_standalonePublishOpen)
+            _healthMonitor.SubmitProfile(_profile, sqlAdvisoryOnly: IndependentSqlWorkflow);
         if (IsDisposed || Disposing || _visualResourcesStopped) return;
         RefreshProjectBindingCaption();
         if (IndependentSqlWorkflow && !SimpleIisCopyMode && !DirectCompileOnly) RenderSqlAdvisoryHeader();

@@ -11,6 +11,48 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v500LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "500.0.0",
+    "baseline": "5cc5e8fb5621067c28b15e0d40ad578ce429cfbe",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-081",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Publish Only cancelled wizard prefetch but left the periodic health monitor on the deployment profile. A poll could begin IIS or SQL checks, or an enabled local HTTP probe, while the independent Publish Only window was open.",
+        "fix": "Submit a transient Publish Only monitor profile for the modal lifetime, invalidate and cancel the older health generation, and prevent navigation updates from replacing it. Skip IIS/SQL/HTTP in that monitor mode and restore normal monitor input on close. No change to saved profiles or native Publish pipeline.",
+        "verification": "Static only; no build, test, IIS, SQL, or Windows runtime.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/WizardForm.PublishOnly.cs",
+            "range": "9–29",
+            "blob": "c331da14f9723b9f6a396cead249657cc8767d41"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.cs",
+            "range": "226–230,334–375,1084–1096,1723–1732,1750–1774",
+            "blob": "7bd129412f0f1971e18572fafbd893e0ea55a4d4"
+          },
+          {
+            "path": "src/DeploymentManager/Services/BackgroundHealthMonitor.cs",
+            "range": "48–116,160–224,226–289",
+            "blob": "269d78fdeec4fc6fe0024886d8ff619ba7f7fd60"
+          },
+          {
+            "path": "src/DeploymentManager/WizardForm.CompileOnly.cs",
+            "range": "40–62",
+            "blob": "4802f60b735967ba1009e75c93245e91b92a8818"
+          },
+          {
+            "path": "src/DeploymentManager/Models/BuildDependencyModes.cs",
+            "range": "20",
+            "blob": "1af4b3a03cbceddf7dc63c1f85abcb329f0a7a9b"
+          }
+        ]
+      }
+    ]
+  },
   "v499LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "499.0.0",

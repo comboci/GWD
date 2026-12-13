@@ -99,7 +99,16 @@ public sealed partial class DeploymentService
             if (!string.Equals(observed.Sha256, Convert.ToHexString(SHA256.HashData(expected)), StringComparison.Ordinal))
                 throw new IOException("Published release metadata does not match its current project source.");
         }
-        _runner.Report("[PUBLISH] Output verification passed for startup, runtime/dependencies and declared web/release files. Runtime NOT_VERIFIED.");
+        ReportPublishProgressBestEffort("[PUBLISH] Output verification passed for startup, runtime/dependencies and declared web/release files. Runtime NOT_VERIFIED.");
+    }
+
+    private void ReportPublishProgressBestEffort(string message)
+    {
+        try { _runner.Report(message); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            try { InternalDiagnostics.Record(ex, "Report Publish Only progress"); } catch { }
+        }
     }
 
     private static JsonDocument OpenPublishJson(string directory, string relative)

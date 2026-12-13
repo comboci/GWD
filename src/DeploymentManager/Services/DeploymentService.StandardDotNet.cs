@@ -268,7 +268,10 @@ public sealed partial class DeploymentService
             {
                 if (!Directory.EnumerateFiles(output, "*", SearchOption.TopDirectoryOnly).Any())
                     throw new IOException("Publish returned success but produced no root files.");
-                _runner.Report("[PUBLISH] Standard folder output completed: " + output);
+                if (publishOnly)
+                    ReportPublishProgressBestEffort("[PUBLISH] SDK staging output created; verification pending: " + output);
+                else
+                    _runner.Report("[PUBLISH] Standard folder output completed: " + output);
             }
             else _runner.Report("[COMPILE] PASS — dotnet returned exit code 0.");
 

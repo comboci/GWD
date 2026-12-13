@@ -1,6 +1,6 @@
 {
-  "version": "498.0.0",
+  "version": "499.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V498: Preserve GUI recovery failure outcome when reporting to the session log fails"
+  "commitNote": "V499: Keep Publish Only output checks independent of progress logging"
 }

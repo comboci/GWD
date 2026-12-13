@@ -11,6 +11,48 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v499LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "499.0.0",
+    "baseline": "a00841507d32d4a2ace4f7aec1419e0620b562db",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-080",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Synchronous progress output could throw after successful SDK staging or payload verification, causing Publish Only to discard staging before a receipt was written.",
+        "fix": "Contain expected I/O, disposed-writer and access-denied exceptions only for the two informational Publish Only messages. Keep native command, payload, receipt and finalization failures authoritative. Clarify that staged files are pending verification.",
+        "verification": "Static only; no build, test, IIS, SQL, or Windows runtime.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.PublishVerification.cs",
+            "range": "11–113",
+            "blob": "c252e6394d8beeafd38ff65180e3c90233a09eaa"
+          },
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.StandardDotNet.cs",
+            "range": "249–284",
+            "blob": "4a8a5272534dacf7a29517bde87a4c5bcad1bf61"
+          },
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.PublishOwnership.cs",
+            "range": "89–159",
+            "blob": "4360a21822a98ca7663ee21543d0f591f0a100d1"
+          },
+          {
+            "path": "src/DeploymentManager/Services/CommandRunner.cs",
+            "range": "41",
+            "blob": "353e9fbbe27f338cd1fa9019e9c6d9a53954b9b0"
+          },
+          {
+            "path": "src/DeploymentManager.Cli/Program.cs",
+            "range": "253–264",
+            "blob": "4985640e1caf1844a64a807f60cd408a89e3add6"
+          }
+        ]
+      }
+    ]
+  },
   "v498LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "498.0.0",

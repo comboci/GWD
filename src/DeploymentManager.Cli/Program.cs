@@ -690,12 +690,21 @@ internal static class CliApplication
             }
         }
         data["sourceFreeBytes"] = FreeBytes(profile.SourceFolder);
-        data["targetFreeBytes"] = FreeBytes(Path.GetPathRoot(profile.HostingRoot) ?? profile.HostingRoot);
-        long? backupFreeBytes = requireIisSite && profile.CreateBackupBeforeDeployment
-            ? FreeBytes(ProjectStorage.ApplicationBase(profile)) : null;
+        var targetFreeBytes = FreeBytes(profile.HostingRoot);
+        data["targetFreeBytes"] = targetFreeBytes;
+        var requiresBackupSpace = requireIisSite && profile.CreateBackupBeforeDeployment;
+        long? backupFreeBytes = requiresBackupSpace ? FreeBytes(ProjectStorage.ApplicationBase(profile)) : null;
         data["backupFreeBytes"] = backupFreeBytes;
-        if (requireIisSite && (long)data["targetFreeBytes"]! < 1_073_741_824L) errors.Add("Less than 1 GB is free on the target drive.");
-        if (backupFreeBytes is < 1_073_741_824L) errors.Add("Less than 1 GB is free on the backup drive.");
+        if (requireIisSite)
+        {
+            if (targetFreeBytes is null) errors.Add("Free space on the target drive could not be determined.");
+            else if (targetFreeBytes is < 1_073_741_824L) errors.Add("Less than 1 GB is free on the target drive.");
+        }
+        if (requiresBackupSpace)
+        {
+            if (backupFreeBytes is null) errors.Add("Free space on the backup drive could not be determined.");
+            else if (backupFreeBytes is < 1_073_741_824L) errors.Add("Less than 1 GB is free on the backup drive.");
+        }
         if (errors.Count == 0) return new(true, 0, errors, data);
         var notFound = errors.Any(x => x.Contains("not found", StringComparison.OrdinalIgnoreCase));
         return new(false, notFound ? 9 : 2, errors, data);
@@ -820,7 +829,16 @@ internal static class CliApplication
     private static string RequireProject(Arguments args) => string.IsNullOrWhiteSpace(args.Project) ? throw new CliFailure(2, "--project is required.") : args.Project!;
     private static void EnsureAdministrator() { if (!IsAdministrator()) throw new CliFailure(8, "Administrator access is required."); }
     private static bool IsAdministrator() { try { using var id = WindowsIdentity.GetCurrent(); return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator); } catch { return false; } }
-    private static long FreeBytes(string path) { try { var root = Path.GetPathRoot(Path.GetFullPath(path)); return root is null ? 0 : new DriveInfo(root).AvailableFreeSpace; } catch { return 0; } }
+    private static long? FreeBytes(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(path));
+            return string.IsNullOrEmpty(root) ? null : new DriveInfo(root).AvailableFreeSpace;
+        }
+        catch { return null; }
+    }
     private static string SafeName(string value) { foreach (var c in Path.GetInvalidFileNameChars()) value = value.Replace(c, '-'); return value.Trim(); }
     private static string? DetectVersion(string folder)
     {

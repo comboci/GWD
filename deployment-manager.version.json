@@ -1,6 +1,6 @@
 {
-  "version": "507.0.0",
+  "version": "508.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V507: Preserve successful output when artifact cleanup advisory logging fails"
+  "commitNote": "V508: Distinguish unknown CLI disk capacity from low capacity"
 }

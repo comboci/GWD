@@ -11,6 +11,38 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v508LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "508.0.0",
+    "baseline": "14ba162184c45bf060bda23fb41a4bdc58511317",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-089",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "CLI validation maps unavailable disk capacity to 0 bytes; an unreadable target/backup volume is reported as genuinely low on free space and the JSON misstates the observation.",
+        "fix": "Use null for unmeasured disk capacity, report unavailable capacity separately for required volumes, and preserve the fail-closed IIS validation, floor, backup condition, and existing exit mapping.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager.Cli/Program.cs",
+            "blob": "4985640e1caf1844a64a807f60cd408a89e3add6",
+            "lines": "392–401, 434–457, 651–702, 818–824"
+          },
+          {
+            "path": "README-CLI.md",
+            "blob": "8fae1914332c3ca8dfddd20452c8f90fd52ff6bc",
+            "lines": "29–48, 75–91, 104–108"
+          }
+        ],
+        "validation": {
+          "source": "Exact source/readback, parent, tree and scoped paths.",
+          "build": "NOT_RUN",
+          "tests": "NOT_RUN",
+          "windows": "NOT_RUN"
+        }
+      }
+    ]
+  },
   "v507LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "507.0.0",

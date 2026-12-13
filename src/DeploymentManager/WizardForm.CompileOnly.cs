@@ -61,6 +61,13 @@ public sealed partial class WizardForm
         }
     }
 
+    private void TryAppendCompileOutcomeLog(string message)
+    {
+        // A terminal diagnostic must not replace the status or original compile error.
+        try { AppendLog(message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException) { }
+    }
+
     private async Task RunDirectCompileOnlyAsync()
     {
         if (!CanNavigateInteractively() || !DirectCompileOnly || !RequireRegularBuildWindow()) return;
@@ -111,7 +118,7 @@ public sealed partial class WizardForm
         {
             baseline?.Complete("RECOVERY_REQUIRED");
             SetDirectCompileStatus("RECOVERY_REQUIRED — check build processes and outputs", Color.DarkOrange);
-            AppendLog("[COMPILE] RECOVERY_REQUIRED: " + SecretRedactor.Redact(ex.Message));
+            TryAppendCompileOutcomeLog("[COMPILE] RECOVERY_REQUIRED: " + SecretRedactor.Redact(ex.Message));
             _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = 0;
         }
@@ -120,7 +127,7 @@ public sealed partial class WizardForm
             baseline?.Complete("CANCELLED");
             SetDirectCompileStatus("COMPILE CANCELLED", Color.DarkOrange);
             _reviewView?.ShowWorkProgress("Compile cancelled");
-            AppendLog("[COMPILE] Cancelled; no deployment or recovery operation was performed.");
+            TryAppendCompileOutcomeLog("[COMPILE] Cancelled; no deployment or recovery operation was performed.");
             _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = 0;
         }
@@ -130,7 +137,7 @@ public sealed partial class WizardForm
             var detail = SecretRedactor.Redact(ex.Message);
             SetDirectCompileStatus("COMPILE FAILED — see Log", Color.Firebrick);
             _reviewView?.ShowWorkProgress("Compile failed");
-            AppendLog("[COMPILE] FAILED: " + detail);
+            TryAppendCompileOutcomeLog("[COMPILE] FAILED: " + detail);
             _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = 0;
             if (!IsDisposed && !Disposing) NotifyUi(UiNoticeKind.Error, detail);
@@ -149,7 +156,7 @@ public sealed partial class WizardForm
                 _progress.AccessibleName = "Compile result; not a deployment result";
                 UpdateNavigationState();
             }
-            AppendLog("[COMPILE] Elapsed: " + stopwatch.Elapsed.ToString("c"));
+            TryAppendCompileOutcomeLog("[COMPILE] Elapsed: " + stopwatch.Elapsed.ToString("c"));
         }
     }
 }

@@ -11,6 +11,47 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v516LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "516.0.0",
+    "baseline": "98ee00b2beef391132ab14740af8c28a55631ae6",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "task": "LINE-AUD-097",
+    "finding": "Synchronous diagnostic I/O in Direct Compile Only can skip progress reset and the original error dialog, or fault finalization after an outcome.",
+    "change": "Contain only expected I/O, access and disposal errors in optional terminal messages. Keep compile, cancellation, recovery, native locks and existing redacted UI result unchanged.",
+    "reviewedSource": [
+      {
+        "path": "src/DeploymentManager/WizardForm.CompileOnly.cs",
+        "blob": "4802f60b735967ba1009e75c93245e91b92a8818",
+        "ranges": [
+          "76–153"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager/WizardForm.cs",
+        "blob": "49bd42d24be86dc7231cf3c375f61ef3ec5bdd1c",
+        "ranges": [
+          "3197–3219"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager/Services/LogService.cs",
+        "blob": "7cdbf48a22dcf0acce6ed5e0a38d7ae889863ae0",
+        "ranges": [
+          "65–81",
+          "104–111"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager/Services/DeploymentService.CompileOnly.cs",
+        "blob": "acdbfd7569fb1eabe464a5eb650d45f1f99a5546",
+        "ranges": [
+          "12–55"
+        ]
+      }
+    ],
+    "validation": "Source only. Build, tests, Windows runtime, IIS and SQL not run."
+  },
   "v515LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "515.0.0",

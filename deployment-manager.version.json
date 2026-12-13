@@ -1,6 +1,6 @@
 {
-  "version": "515.0.0",
+  "version": "516.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V515: Preserve the original project profile save error if optional logging fails"
+  "commitNote": "V516: Preserve the direct compile outcome if optional logging fails"
 }

@@ -11,6 +11,43 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v502LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "502.0.0",
+    "baseline": "2fdc82fe60fb5562aaff9e5e0ced19bc931a2909",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-083",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "While falling back to retaining a backup, any of three diagnostic warning writes could itself throw. Before transfer this could abort safe continuation, and after success it could interrupt finalization or skip the independent proof registration.",
+        "fix": "Contain expected I/O, disposed-writer and access-denied errors only for backup retention fallback warnings and record both exceptions best effort. No change to ownership requirements, marker checks, backup authorization, or cancellation.",
+        "verification": "Static only; no build, test, IIS, SQL, or Windows runtime.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.BackupRetention.cs",
+            "range": "22–86",
+            "blob": "885f16be55ba69ddcd269f0d881b42d765e30d10"
+          },
+          {
+            "path": "src/DeploymentManager/Services/DeploymentService.cs",
+            "range": "2682–2689,3429–3436",
+            "blob": "4a7c18864fb1e405f8d39fd45958c6d387a4067f"
+          },
+          {
+            "path": "src/DeploymentManager/Services/IisDeploymentAttempt.cs",
+            "range": "599–608",
+            "blob": "30e4ae3d92fb86922513416af76b3207cdfca6eb"
+          },
+          {
+            "path": "src/DeploymentManager/Services/CommandRunner.cs",
+            "range": "40–41",
+            "blob": "353e9fbbe27f338cd1fa9019e9c6d9a53954b9b0"
+          }
+        ]
+      }
+    ]
+  },
   "v501LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "501.0.0",

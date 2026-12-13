@@ -10,6 +10,16 @@ public sealed partial class DeploymentService
     private ApplicationPayloadProof? _previousApplicationPublishProof;
     private string? _applicationPublishStage;
 
+    private void ReportBackupRetentionWarning(string message, Exception primaryError)
+    {
+        try { _runner.Report("[BACKUP RETENTION] " + message + SecretRedactor.Redact(primaryError.Message)); }
+        catch (Exception logError) when (logError is IOException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            try { InternalDiagnostics.Record(primaryError, "Backup retention"); } catch { }
+            try { InternalDiagnostics.Record(logError, "Report backup retention warning"); } catch { }
+        }
+    }
+
     private string ApplicationPublishProofPath(DeploymentProfile profile)
     {
         var identity = System.Text.Json.JsonSerializer.Serialize(new[] {
@@ -49,7 +59,7 @@ public sealed partial class DeploymentService
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            _runner.Report("[BACKUP RETENTION] Publish ownership evidence unavailable; backup will be retained: " + SecretRedactor.Redact(ex.Message));
+            ReportBackupRetentionWarning("Publish ownership evidence unavailable; backup will be retained: ", ex);
         }
     }
 
@@ -69,7 +79,7 @@ public sealed partial class DeploymentService
         }
         catch (Exception ex)
         {
-            _runner.Report("[BACKUP RETENTION] Registration skipped; backup retained: " + SecretRedactor.Redact(ex.Message));
+            ReportBackupRetentionWarning("Registration skipped; backup retained: ", ex);
         }
         try
         {
@@ -82,7 +92,7 @@ public sealed partial class DeploymentService
         }
         catch (Exception ex)
         {
-            _runner.Report("[BACKUP RETENTION] Publish proof not saved; future backups remain protected: " + SecretRedactor.Redact(ex.Message));
+            ReportBackupRetentionWarning("Publish proof not saved; future backups remain protected: ", ex);
         }
     }
 }

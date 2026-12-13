@@ -1,6 +1,6 @@
 {
-  "version": "501.0.0",
+  "version": "502.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V501: Preserve managed assembly evidence when the progress logger fails"
+  "commitNote": "V502: Contain secondary backup-retention warning errors"
 }

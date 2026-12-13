@@ -11,6 +11,43 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v509LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "509.0.0",
+    "baseline": "92dab924c78028660b56aa4a5736edd35c51a7d2",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "items": [
+      {
+        "id": "LINE-AUD-090",
+        "status": "IMPLEMENTED_PENDING_VALIDATION",
+        "finding": "Synchronous project-log failure after setting the IIS operation receipt can turn a verified change into a UI error and skip the inventory refresh; in the error branch it can replace the original exception.",
+        "fix": "Contain expected I/O, access and disposal failures only at the optional receipt logging call, retaining the visible receipt and original verified or unverified outcome.",
+        "reviewedSource": [
+          {
+            "path": "src/DeploymentManager/UI/Utilities/IndependentIisUtilityForm.cs",
+            "blob": "b093c52c8a115ba9aec2ea4188b722b7cb6e20d6",
+            "lines": "595–655"
+          },
+          {
+            "path": "src/DeploymentManager/UI/Utilities/IisOperationReceipt.cs",
+            "blob": "d0669ccaecf6713b1d81cb8d958fefcea51b1747",
+            "lines": "36–57"
+          },
+          {
+            "path": "src/DeploymentManager/UI/Utilities/UtilityWindowUi.cs",
+            "blob": "252d3bcdebb35fd0bbfd20d9d97d726dd378aace",
+            "lines": "250–274"
+          }
+        ],
+        "validation": {
+          "source": "Static call-path and scoped Git readback.",
+          "build": "NOT_RUN",
+          "tests": "NOT_RUN",
+          "windows": "NOT_RUN"
+        }
+      }
+    ]
+  },
   "v508LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "508.0.0",

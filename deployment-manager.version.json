@@ -1,6 +1,6 @@
 {
-  "version": "508.0.0",
+  "version": "509.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V508: Distinguish unknown CLI disk capacity from low capacity"
+  "commitNote": "V509: Preserve IIS utility receipt outcome when the log sink is unavailable"
 }

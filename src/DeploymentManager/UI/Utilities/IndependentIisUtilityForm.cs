@@ -652,7 +652,12 @@ internal sealed class IndependentIisUtilityForm : UtilityWorkspaceForm
             _operationSummary.Select(0, 0);
             _operationDetails.Enabled = true;
         }
-        _runner.Report("[IIS UTILITY] " + receipt.FullText);
+        // The verified operation and its visible receipt must survive an unavailable log sink.
+        try { _runner.Report("[IIS UTILITY] " + receipt.FullText); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            InternalDiagnostics.Record(ex, "IIS utility receipt log");
+        }
     }
 
     private Task SiteActionAsync(string action)

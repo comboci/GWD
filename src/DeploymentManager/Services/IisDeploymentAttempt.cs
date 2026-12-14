@@ -221,6 +221,7 @@ public sealed class IisDeploymentAttempt : IDisposable
             }
             // Fail closed when marker attributes are unreadable: File.Exists can
             // silently return false for access-denied paths.
+            var resolvedMarkers = new List<string>();
             foreach (var path in _unresolved)
             {
                 DeploymentPathSafety.Normalize(path);
@@ -229,7 +230,11 @@ public sealed class IisDeploymentAttempt : IDisposable
                 catch (FileNotFoundException) { continue; }
                 if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
                     throw new IOException("IIS_UNRESOLVED_ATTEMPT: unsafe recovery marker; manual inspection required: " + path);
-                if (resolvedRecoveryOwner is not null && IsResolvedOwner(path, journalRoot, resolvedRecoveryOwner)) continue;
+                if (resolvedRecoveryOwner is not null && ReadRecoveryOwner(path) == resolvedRecoveryOwner)
+                {
+                    resolvedMarkers.Add(path);
+                    continue;
+                }
                 if (allowFullRedeployRecovery && resolvedRecoveryOwner is null)
                 {
                     var owner = ReadRecoveryOwner(path);
@@ -239,6 +244,8 @@ public sealed class IisDeploymentAttempt : IDisposable
                 throw new IOException("IIS_UNRESOLVED_ATTEMPT: deployment blocked; inspect prior backup, IIS and HTTP before manual resolution. Marker: "
                     + path + "; " + DescribeUnresolvedMarker(path, journalRoot));
             }
+            if (resolvedRecoveryOwner is not null && resolvedMarkers.Count > 0)
+                RequireResolvedRecoveryTarget(resolvedRecoveryOwner, journalRoot, resolvedMarkers);
             if (_inheritedMarkers.Count > 0)
             {
                 // All leases are held before inspecting prior ownership. A
@@ -333,34 +340,53 @@ public sealed class IisDeploymentAttempt : IDisposable
             throw new IOException("Legacy recovery ownership is incomplete or ambiguous; no files or markers changed.");
     }
 
-    private static bool IsResolvedOwner(string path, string journalRoot, string owner)
+    private void RequireResolvedRecoveryTarget(string owner, string journalRoot, IReadOnlyCollection<string> markers)
     {
-        if (!System.Text.RegularExpressions.Regex.IsMatch(owner, @"\A[A-Za-z0-9_-]{1,80}\z")) return false;
-        DeploymentPathSafety.Normalize(path);
-        if (File.ReadAllText(path).Trim() != owner) return false;
-        var journal = Path.Combine(journalRoot, owner + ".json");
-        DeploymentPathSafety.Normalize(journal);
+        if (_contentRoot is null || !System.Text.RegularExpressions.Regex.IsMatch(owner, @"\A[A-Za-z0-9_-]{1,80}\z"))
+            throw new IOException("Resolved recovery target is invalid; recovery markers retained.");
+        var journal = DeploymentPathSafety.Normalize(Path.Combine(journalRoot, owner + ".json"));
         var info = new FileInfo(journal);
-        if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.Length > 4194304) return false;
+        if (!info.Exists || info.Length is < 2 or > 4194304 ||
+            (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new IOException("Resolved recovery journal unavailable; recovery markers retained.");
         using var doc = JsonDocument.Parse(File.ReadAllText(journal));
-        return doc.RootElement.GetProperty("AttemptId").GetString() == owner
-            && doc.RootElement.GetProperty("Resolved").GetBoolean();
+        var root = doc.RootElement;
+        if (root.GetProperty("AttemptId").GetString() != owner || !root.GetProperty("Resolved").GetBoolean())
+            throw new IOException("Prior attempt is not the selected resolved recovery owner.");
+        if (root.TryGetProperty("TargetKeys", out var keys))
+        {
+            var prior = keys.EnumerateArray().Select(x => x.GetString()).Order(StringComparer.Ordinal).ToArray();
+            if (!prior.SequenceEqual(_targetKeys.Order(StringComparer.Ordinal)) ||
+                !string.Equals(root.GetProperty("ContentRoot").GetString(), _contentRoot, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Resolved attempt belongs to a different IIS target; recovery markers retained.");
+            return;
+        }
+        // A shared volume marker cannot prove legacy ownership. Match the exact
+        // site, pool, and path markers plus the physical sibling under the leases.
+        if (root.TryGetProperty("ContentRoot", out _) || _targetKeys.Length != 3 ||
+            !root.GetProperty("MutationStarted").GetBoolean() ||
+            !_unresolved.Take(_targetKeys.Length).All(path => markers.Contains(path, StringComparer.OrdinalIgnoreCase)) ||
+            !markers.Contains(_contentRoot + ".gwd.unresolved", StringComparer.OrdinalIgnoreCase))
+            throw new IOException("Legacy resolved recovery ownership is incomplete or ambiguous; recovery markers retained.");
     }
 
     public void ArchiveVerifiedRecovery(string owner, string journalRoot, string contentRoot)
     {
         AssertOwnership();
+        if (!string.Equals(DeploymentPathSafety.Normalize(contentRoot), _contentRoot, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Recovery archive target changed; recovery markers retained.");
         var owned = new List<string>();
         foreach (var path in _unresolved)
         {
             DeploymentPathSafety.Normalize(path);
             FileAttributes attrs;
             try { attrs = File.GetAttributes(path); } catch (FileNotFoundException) { continue; }
-            if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 || !IsResolvedOwner(path, journalRoot, owner))
+            if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 || ReadRecoveryOwner(path) != owner)
                 throw new IOException("Unverified recovery marker: " + path);
             owned.Add(path);
         }
         if (owned.Count == 0) throw new IOException("No owned recovery markers; manual review required.");
+        RequireResolvedRecoveryTarget(owner, journalRoot, owned);
         var incomplete = Path.Combine(contentRoot, ".deployment-incomplete");
         DeploymentPathSafety.Normalize(incomplete);
         var marker = DeploymentService.ReadIncompletePayloadMarker(contentRoot);

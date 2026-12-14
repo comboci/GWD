@@ -1,6 +1,6 @@
 {
-  "version": "521.0.0",
+  "version": "522.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V521: Preserve incomplete payload markers owned by another IIS attempt"
+  "commitNote": "V522: Bind resolved IIS recovery review to the verified target"
 }

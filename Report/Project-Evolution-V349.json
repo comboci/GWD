@@ -11,6 +11,27 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v522LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "522.0.0",
+    "baseline": "fb7fb6f916bb73643bced1470a2a96925a259085",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "task": "LINE-AUD-103",
+    "finding": "Explicit verification of a resolved IIS attempt accepted same-owner markers without binding the journal to the current target; the volume marker is shared and current IIS/HTTP health is not proof of historical ownership.",
+    "change": "Before admitting resolved markers and again before moving any, require exact modern TargetKeys and ContentRoot. A legacy journal without either field requires mutation evidence and the exact three target markers plus physical sibling under leases. Refuse ambiguous ownership, keep the direct-transfer marker check, and retain automatic recovery behavior.",
+    "reviewedSource": [
+      {
+        "path": "src/DeploymentManager/Services/IisDeploymentAttempt.cs",
+        "blob": "4dbbf12e16d3fe365b48cc8c333c6ec079f70247",
+        "ranges": [
+          "181–259",
+          "294–375",
+          "724"
+        ]
+      }
+    ],
+    "verification": "Pinned source and expected tree/diff only. Runtime, build, tests, Windows/IIS and Actions NOT_RUN."
+  },
   "v521LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "521.0.0",

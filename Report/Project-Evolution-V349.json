@@ -11,6 +11,42 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v518LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "518.0.0",
+    "baseline": "fcae4d03a64b212a14e72408d6b5b7e8a790ec11",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "task": "LINE-AUD-099",
+    "finding": "Legacy fresh-folder Publish attempts output cleanup after uncertain SDK interruption, although descendant termination is not confirmed.",
+    "change": "Durably mark its checkout before the existing SDK invocation; preserve output and marker on uncertainty, report RECOVERY_REQUIRED in GUI/CLI, and preserve cleanup after verified nonzero exits or ordinary preflight failures. Independent Publish Only, Compile Only and IIS paths unchanged.",
+    "reviewedSource": [
+      {
+        "path": "src/DeploymentManager/Services/DeploymentService.StandardDotNet.cs",
+        "blob": "b1340bfacfb685685e7b32a2be5bc09789b5409a",
+        "ranges": [
+          "44–78",
+          "124–164",
+          "237–287"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager/WizardForm.StandardFolderPublish.cs",
+        "blob": "2ea74fa2527454b98c59631409ea299e41d23e9d",
+        "ranges": [
+          "107–118",
+          "138–155"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager.Cli/Program.cs",
+        "blob": "0795f29af45a20c64259fcab91129ea7465136ce",
+        "ranges": [
+          "281–333"
+        ]
+      }
+    ],
+    "verification": "Pinned source-only inspection; Build, tests, Windows runtime and GitHub Actions NOT_RUN."
+  },
   "v517LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "517.0.0",

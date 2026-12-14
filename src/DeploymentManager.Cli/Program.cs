@@ -303,7 +303,7 @@ internal static class CliApplication
             // Preserve the actual compiler exit code; no hidden retry or Full promotion.
             return ArtifactFailure("FAILED", Redact(ex.Message), ex.ExitCode, ex.ExitCode);
         }
-        catch (PublishRecoveryRequiredException ex) when (publishOnly)
+        catch (PublishRecoveryRequiredException ex) when (publish)
         {
             return ArtifactFailure("RECOVERY_REQUIRED", Redact(ex.Message), 3);
         }

@@ -63,9 +63,14 @@ public sealed partial class DeploymentService
         Directory.CreateDirectory(output);
         try
         {
-            return await RunStandardDotNetAsync(selected, output, options, ct);
+            return await RunStandardDotNetAsync(selected, output, options, ct, legacyFolderPublish: true);
         }
-        catch
+        catch (PublishRecoveryRequiredException)
+        {
+            // An uncertain SDK invocation can still own the output.
+            throw;
+        }
+        catch (Exception failure)
         {
             try { DeleteStandardPublishDirectory(output); }
             catch (Exception ex)
@@ -73,6 +78,8 @@ public sealed partial class DeploymentService
                 try { _runner.Report("[PUBLISH] OUTPUT_CLEANUP_BLOCKED: " + SecretRedactor.Redact(ex.Message)); }
                 catch (Exception logError) { try { InternalDiagnostics.Record(logError, "Report blocked folder publish cleanup"); } catch { } }
             }
+            if (failure is CompileRecoveryRequiredException)
+                throw new PublishRecoveryRequiredException("RECOVERY_REQUIRED: " + failure.Message, failure);
             throw;
         }
     }
@@ -96,7 +103,7 @@ public sealed partial class DeploymentService
     private async Task<StandardDotNetResult> RunStandardDotNetAsync(DeploymentProfile selected, string? output,
         StandardDotNetOptions options, CancellationToken ct, bool checkoutLeaseHeld = false,
         string? isolatedNativePath = null, StandardFastInputs? preparedFrontend = null,
-        BuildPerformanceTrace? operationTrace = null, bool publishOnly = false, bool compileInputVerified = false, bool compileOnly = false, string? compileRecoveryMarker = null)
+        BuildPerformanceTrace? operationTrace = null, bool publishOnly = false, bool compileInputVerified = false, bool compileOnly = false, string? compileRecoveryMarker = null, bool legacyFolderPublish = false)
     {
         var publish = output is not null;
         ct.ThrowIfCancellationRequested();
@@ -252,7 +259,12 @@ public sealed partial class DeploymentService
                 result = await trace.MeasureAsync(operation, () => compileOnly
                     ? RunOwnedCompileCommandAsync(compileRecoveryMarker ?? throw new IOException("Missing compile checkout lease."),
                         dotnet, arguments, sdkWorkingDirectory, ct, TimeSpan.FromMinutes(options.TimeoutMinutes ?? 30), invocationEnvironment)
-                    : _runner.RunAsync(dotnet, arguments, sdkWorkingDirectory, ct,
+                    : legacyFolderPublish
+                        ? RunLegacyFolderPublishCommandAsync(
+                            lease ?? throw new IOException("Missing Folder Publish checkout lease."),
+                            output ?? throw new IOException("Missing Folder Publish output."),
+                            dotnet, arguments, sdkWorkingDirectory, ct)
+                        : _runner.RunAsync(dotnet, arguments, sdkWorkingDirectory, ct,
                         timeout: publishOnly ? TimeSpan.FromMinutes(30) : null, environment: invocationEnvironment));
             }
             catch (Exception ex) when (publishOnly)
@@ -284,6 +296,31 @@ public sealed partial class DeploymentService
                 trace.Complete();
                 _runner.Report($"[PERF] Standard artifact pipeline total: {trace.TotalElapsed:hh\\:mm\\:ss\\.fff}.");
             }
+        }
+    }
+
+    private async Task<CommandResult> RunLegacyFolderPublishCommandAsync(CheckoutLease lease, string output,
+        string tool, string arguments, string work, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var marker = DeploymentPathSafety.Normalize(lease.Name + ".publish-recovery");
+        using (var stream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            System.Text.Json.JsonSerializer.Serialize(stream, new { output, ownerPid = Environment.ProcessId, startedUtc = DateTimeOffset.UtcNow });
+            stream.Flush(flushToDisk: true);
+        }
+
+        try
+        {
+            var result = await _runner.RunAsync(tool, arguments, work, ct);
+            File.Delete(marker);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            // A best-effort process-tree stop does not prove that descendants are gone.
+            throw new PublishRecoveryRequiredException(
+                $"RECOVERY_REQUIRED: Folder Publish completion or marker removal is uncertain. Output was preserved: {output}. Checkout recovery marker: {marker}", ex);
         }
     }
 }

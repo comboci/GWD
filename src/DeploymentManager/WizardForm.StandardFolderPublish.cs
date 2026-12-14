@@ -145,13 +145,14 @@ public sealed partial class WizardForm
         }
         catch (Exception ex)
         {
-            baseline?.Complete("FAILED");
-            _activity.Text = "Publish / Copy failed";
+            var recovery = ex is PublishRecoveryRequiredException;
+            baseline?.Complete(recovery ? "RECOVERY_REQUIRED" : "FAILED");
+            _activity.Text = recovery ? "Folder Publish requires recovery review" : "Publish / Copy failed";
             _reviewView?.ShowStatus(_activity.Text, Color.Firebrick);
             _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = 0;
             var detail = SecretRedactor.Redact(ex.Message);
-            AppendLog("[PUBLISH] FAILED: " + detail);
+            AppendLog("[PUBLISH] " + (recovery ? "RECOVERY_REQUIRED: " : "FAILED: ") + detail);
             if (!IsDisposed && !Disposing) NotifyUi(UiNoticeKind.Error, detail);
         }
         finally

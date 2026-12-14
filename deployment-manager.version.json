@@ -1,6 +1,6 @@
 {
-  "version": "518.0.0",
+  "version": "519.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V518: Preserve legacy Folder Publish output after uncertain SDK interruption"
+  "commitNote": "V519: Preserve precise rollback identity evidence without promoting skipped probes"
 }

@@ -4145,13 +4145,15 @@ public sealed partial class DeploymentService
             ExistsRegularFile(Path.Combine(restoredRoot, BrowserReleaseManifest)) ||
             ExistsRegularFile(Path.Combine(restoredRoot, ClassicReleaseManifest)))
         {
-            var api = await VerifyRunningApiReleaseAsync(profile, restoredRoot, recoveryToken);
+            var api = await VerifyRunningApiReleaseEvidenceAsync(profile, restoredRoot, recoveryToken, recoveryProbe: false);
             if (!api.Ok) throw new IOException("Rollback API identity verification failed: " + api.Detail);
-            var frontend = await VerifyRunningFrontendReleaseAsync(profile, restoredRoot, recoveryToken);
+            var frontend = await VerifyRunningFrontendReleaseEvidenceAsync(profile, restoredRoot, recoveryToken, recoveryProbe: false);
             if (!frontend.Ok) throw new IOException("Rollback frontend identity verification failed: " + frontend.Detail);
-            const string verified = "FILES_RESTORED / HTTP_HEALTH_PASS / RELEASE_IDENTITY_VERIFIED";
-            _iisAttempt?.RecordRecovery(verified);
-            _runner.Report("[ROLLBACK] " + verified);
+            // A successful optional probe can mean skipped, compatible, or only
+            // a marker/label match. Retain the actual evidence, not an aggregate claim.
+            var evidence = $"{reachable} / API_EVIDENCE={api.Evidence} / FRONTEND_EVIDENCE={frontend.Evidence}";
+            _iisAttempt?.RecordRecovery(evidence);
+            _runner.Report("[ROLLBACK] " + evidence);
         }
         else _runner.Report("[ROLLBACK] " + reachable + " (legacy release without manifest).");
 

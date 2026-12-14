@@ -11,6 +11,34 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v519LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "519.0.0",
+    "baseline": "a088aaa422b24332cea104010d29900c7001c794",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "task": "LINE-AUD-100",
+    "finding": "On rollback, a successful HTTP health check and manifest presence can be logged as RELEASE_IDENTITY_VERIFIED even when optional API/frontend probes return NOT_VERIFIED or API compatibility reports no version.",
+    "change": "Keep the distinct files and HTTP recovery evidence, journal exact API and frontend evidence codes, and retain the existing check policy and probe failure handling. Do not equate any label/marker match to live assembly identity.",
+    "reviewedSource": [
+      {
+        "path": "src/DeploymentManager/Services/DeploymentService.cs",
+        "blob": "4a7c18864fb1e405f8d39fd45958c6d387a4067f",
+        "ranges": [
+          "3244–3316",
+          "3323–3424",
+          "4116–4158"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager/Services/IisDeploymentAttempt.cs",
+        "blob": "30e4ae3d92fb86922513416af76b3207cdfca6eb",
+        "ranges": [
+          "665–723"
+        ]
+      }
+    ],
+    "verification": "Pinned source-only inspection; Build, tests, Windows runtime and GitHub Actions NOT_RUN."
+  },
   "v518LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "518.0.0",

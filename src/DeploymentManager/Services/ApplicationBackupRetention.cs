@@ -449,6 +449,19 @@ internal static class ApplicationBackupRetention
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
+    // An armed retirement is not an intact retained backup. PayloadRemoved is
+    // recorded separately before sidecars are removed, so a failed finalization
+    // must not be presented as retention or as completed cleanup.
+    private static string ReportedStatus(Job job)
+    {
+        if (job.Status == "Completed" || !job.DeletionStarted) return job.Status;
+        if (job.PayloadRemoved)
+            return "Payload removal recorded; finalization unconfirmed (" + job.Status + ")";
+        if (job.Status == "Retained" || job.Status == "Pending")
+            return "Retirement armed; backup integrity unconfirmed (" + job.Status + ")";
+        return job.Status;
+    }
+
     internal static string ReadStatus(string appRoot)
     {
         var queue = Queue(appRoot);
@@ -460,7 +473,7 @@ internal static class ApplicationBackupRetention
             {
                 using var receipt = RecoveryReceiptLease<Job>.Open(path);
                 var job = receipt.Value;
-                rows.Add($"{job.Status} | ApplicationBackup | due={job.DueUtc?.ToString("u") ?? "not evaluated"}\r\n{job.Folder}\r\n" +
+                rows.Add($"{ReportedStatus(job)} | ApplicationBackup | due={job.DueUtc?.ToString("u") ?? "not evaluated"}\r\n{job.Folder}\r\n" +
                     $"Files={job.FilesDeleted}; folders={job.DirectoriesDeleted}; logical bytes={job.LogicalBytesDeleted}; " +
                     $"free before={job.FreeBytesBefore?.ToString() ?? "unavailable"}; free after={job.FreeBytesAfter?.ToString() ?? "unavailable"}; observed free-space delta={(job.FreeBytesAfter - job.FreeBytesBefore)?.ToString() ?? "unavailable"}; elapsed={job.ElapsedMs} ms\r\n{job.Detail}");
             }
@@ -612,7 +625,7 @@ internal static class ApplicationBackupRetention
             catch (Exception ex)
             {
                 if (job is not null) { job.Status = "Retained"; job.Detail = SecretRedactor.Redact(ex.Message); }
-                report("[APPLICATION BACKUP CLEANUP] Retained: " + SecretRedactor.Redact(ex.Message));
+                report("[APPLICATION BACKUP CLEANUP] " + (job is null ? "Receipt unavailable" : ReportedStatus(job)) + ": " + SecretRedactor.Redact(ex.Message));
             }
             finally
             {
@@ -620,8 +633,13 @@ internal static class ApplicationBackupRetention
                 {
                     job.ElapsedMs += elapsed.ElapsedMilliseconds;
                     job.FreeBytesAfter = FreeBytes(job.Folder);
-                    try { Save(receiptPath, job); } catch (Exception ex) { report("[APPLICATION BACKUP CLEANUP] Receipt write warning: " + SecretRedactor.Redact(ex.Message)); }
-                    report($"[APPLICATION BACKUP CLEANUP] {job.Status}: files={job.FilesDeleted}; folders={job.DirectoriesDeleted}; logicalBytes={job.LogicalBytesDeleted}; freeBefore={job.FreeBytesBefore}; freeAfter={job.FreeBytesAfter}; elapsedMs={job.ElapsedMs}; {job.Detail}");
+                    var receiptSaved = false;
+                    try { Save(receiptPath, job); receiptSaved = true; }
+                    catch (Exception ex) { report("[APPLICATION BACKUP CLEANUP] Receipt write warning: " + SecretRedactor.Redact(ex.Message)); }
+                    var reported = !receiptSaved && job.Status == "Completed"
+                        ? "Removal finished; completed receipt not confirmed"
+                        : ReportedStatus(job);
+                    report($"[APPLICATION BACKUP CLEANUP] {reported}: files={job.FilesDeleted}; folders={job.DirectoriesDeleted}; logicalBytes={job.LogicalBytesDeleted}; freeBefore={job.FreeBytesBefore}; freeAfter={job.FreeBytesAfter}; elapsedMs={job.ElapsedMs}; {job.Detail}");
                 }
             }
         }

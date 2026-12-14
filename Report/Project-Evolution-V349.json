@@ -11,6 +11,37 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v523LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "523.0.0",
+    "baseline": "fc227e0e01b373b4484c0cea0f491751d7460623",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "task": "LINE-AUD-104",
+    "finding": "After retirement is armed, a later catch or retry can persist Retained even after the receipt records payload removal. ReadStatus and the background completion report could present a misleading intact/finished status; the ordinary restore guard still rejects unresolved retirement and demands a valid completion manifest.",
+    "change": "Differentiate receipt-recorded payload removal with unconfirmed finalization from pre-retirement Retained, and identify interruption after the retirement was armed without assuming bytes were removed. Warn rather than assert durable completion if writing the completion receipt fails. Preserve job state, retention/recovery decisions, lease checks and every file-deletion path.",
+    "reviewedSource": [
+      {
+        "path": "src/DeploymentManager/Services/ApplicationBackupRetention.cs",
+        "blob": "aeb2374725bf88aa0efa7b44130d9645bd094851",
+        "ranges": [
+          "14–42",
+          "75–128",
+          "197–216",
+          "387–403",
+          "452–523",
+          "574–627"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager/Services/PostSuccessArtifactCleanup.cs",
+        "blob": "18cd07a28384431252c23038c6a53795369e061c",
+        "ranges": [
+          "299–346"
+        ]
+      }
+    ],
+    "verification": "Pinned source/diff and immutable Git objects only. Build, tests, runtime, IIS and Actions NOT_RUN. Verify on isolated Windows by interrupting retirement after payload-removal receipt and separately by refusing only the final receipt write; compare status with restore eligibility without touching a live backup."
+  },
   "v522LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "522.0.0",

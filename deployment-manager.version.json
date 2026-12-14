@@ -1,6 +1,6 @@
 {
-  "version": "523.0.0",
+  "version": "524.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V523: Report incomplete application backup retirement accurately"
+  "commitNote": "V524: Reject unscoped drive and share roots in backup planning"
 }

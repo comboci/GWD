@@ -22,6 +22,11 @@ public static class RetentionPlanner
             try
             {
                 var root = DeploymentPathSafety.Normalize(supplied);
+                // Normalize trims the last separator. Reject volume/share roots
+                // before a Windows drive root can be treated as drive-relative.
+                var volumeRoot = Path.GetPathRoot(Path.GetFullPath(supplied))!.TrimEnd('\\', '/');
+                if (string.Equals(root, volumeRoot, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Backup planning requires an artifact container below the drive or share root.");
                 DeploymentPathSafety.RequirePlainTree(root);
                 total = 0;
                 // Enumerate directly: a missing, file-valued or unreadable root is not an empty directory.

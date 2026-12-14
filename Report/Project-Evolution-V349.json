@@ -11,6 +11,40 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v524LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "524.0.0",
+    "baseline": "0c1d7b2d42d4e7d9e8e3f20bc45ed5ebfeddb2a5",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "task": "LINE-AUD-105",
+    "finding": "Read-only backups plan admits a fully qualified drive root at the CLI. Normalize trims the final slash, so a drive-only root becomes drive-relative before plain-tree validation and can be misreported as an incomplete inspection. A bare UNC share is not an explicitly scoped artifact container either.",
+    "change": "Reject drive and UNC share roots after validating the supplied path but before any recursive traversal. Preserve existing missing/file/unreadable semantics and normal subfolder handling. No delete, restore, ownership or deployment changes.",
+    "reviewedSource": [
+      {
+        "path": "src/DeploymentManager/Services/RetentionPlanner.cs",
+        "blob": "233b0e557dbe26d122518192fe11fe2656a90dc8",
+        "ranges": [
+          "1–54"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager/Services/DeploymentPathSafety.cs",
+        "blob": "025a878aad8b4fecdaa2d4b25fadb1ca261222a8",
+        "ranges": [
+          "59–82",
+          "96–137"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager.Cli/Program.cs",
+        "blob": "7c24be2ad75f2edd128a6a8ba41bfbffd941d208",
+        "ranges": [
+          "134–143"
+        ]
+      }
+    ],
+    "verification": "Pinned source/diff and immutable Git readback only. Build, tests, Windows runtime, IIS and Actions NOT_RUN. Verify on Windows with drive root, bare share, known artifact subfolder, empty container, and absent container; compare PROTECTED, observed bytes and absence of mutation."
+  },
   "v523LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "523.0.0",

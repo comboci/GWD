@@ -34,7 +34,7 @@ public sealed partial class DeploymentService
 
     // Legacy staging/folder-swap markers contain timestamps. Direct transfer
     // writes its attempt ID instead. Neither format alone authorizes recovery.
-    private static string? ReadIncompletePayloadMarker(string root)
+    internal static string? ReadIncompletePayloadMarker(string root)
     {
         var marker = DeploymentPathSafety.Normalize(Path.Combine(root, ".deployment-incomplete"));
         if (!SourceMetadata.OptionalFile(marker)) return null;

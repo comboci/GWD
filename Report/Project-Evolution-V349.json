@@ -11,6 +11,48 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v521LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "521.0.0",
+    "baseline": "298cfa1a32d0ae91d7a6db9cd8c24842ad1384f7",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "task": "LINE-AUD-102",
+    "finding": "Explicit review of a resolved IIS attempt archives a regular in-root incomplete payload marker without validating its content, including a direct-transfer marker belonging to a different attempt.",
+    "change": "Before any archival, read and validate the bounded in-root marker using the existing recovery parser. Refuse a different explicit attempt ID and unknown/unsafe metadata. Preserve the existing legacy timestamp handling; do not infer timestamp ownership.",
+    "reviewedSource": [
+      {
+        "path": "src/DeploymentManager/Services/IisDeploymentAttempt.cs",
+        "blob": "30e4ae3d92fb86922513416af76b3207cdfca6eb",
+        "ranges": [
+          "225–248",
+          "336–374"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager/Services/DeploymentService.PersistentData.cs",
+        "blob": "96a268447c5a60de393ecd16e85b05db71968080",
+        "ranges": [
+          "33–48"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager/Services/DeploymentService.Minimal.cs",
+        "blob": "9574ec92a31ab2a7f720ea45fdec4d064347933f",
+        "ranges": [
+          "477–497"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager/Services/DeploymentService.cs",
+        "blob": "9b9daecc0c2e0a33edf7b0ace3e6eba3c2841144",
+        "ranges": [
+          "144–173",
+          "4195–4228"
+        ]
+      }
+    ],
+    "verification": "Pinned source and five-file diff review. Build, tests, Windows/IIS runtime and GitHub Actions NOT_RUN."
+  },
   "v520LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "520.0.0",

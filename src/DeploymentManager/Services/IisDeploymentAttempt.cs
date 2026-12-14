@@ -363,11 +363,15 @@ public sealed class IisDeploymentAttempt : IDisposable
         if (owned.Count == 0) throw new IOException("No owned recovery markers; manual review required.");
         var incomplete = Path.Combine(contentRoot, ".deployment-incomplete");
         DeploymentPathSafety.Normalize(incomplete);
-        try {
-            var attrs = File.GetAttributes(incomplete);
-            if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) throw new IOException("Unsafe incomplete marker.");
+        var marker = DeploymentService.ReadIncompletePayloadMarker(contentRoot);
+        if (marker is not null)
+        {
+            // New direct transfers identify their attempt in the payload marker,
+            // independently of the resolved attempt's sibling/volume markers.
+            if (Guid.TryParseExact(marker, "N", out _) && !string.Equals(marker, owner, StringComparison.Ordinal))
+                throw new IOException("Incomplete payload marker belongs to another attempt; recovery markers retained.");
             owned.Add(incomplete);
-        } catch (FileNotFoundException) { }
+        }
         Observe("Operator verified prior resolved attempt " + owner + "; archiving markers.");
         foreach (var path in owned.AsEnumerable().Reverse())
             File.Move(path, path + ".reviewed-" + Guid.NewGuid().ToString("N"));

@@ -1,6 +1,6 @@
 {
-  "version": "516.0.0",
+  "version": "517.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V516: Preserve the direct compile outcome if optional logging fails"
+  "commitNote": "V517: Validate direct Publish Only source input before managed profiles"
 }

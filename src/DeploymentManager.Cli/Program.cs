@@ -211,7 +211,10 @@ internal static class CliApplication
             "framework", "runtime", "self-contained", "output", "result-file", "performance-baseline", "artifact-only", "destination", "platform", "timeout-minutes");
         if (args.Has("artifact-only") && args.Command != "publish")
             throw new CliFailure(2, "--artifact-only is an alias option for publish only.");
+        var publishOnly = args.Command == "publish-only";
         bool explicitSource = args.Has("source") || args.Has("startup-project");
+        if (publishOnly && !explicitSource)
+            throw new CliFailure(2, "Publish Only requires explicit --source and --startup-project paths.");
         DeploymentProfile profile;
         if (explicitSource)
         {
@@ -256,11 +259,8 @@ internal static class CliApplication
         runner.Output += line => Console.Error.WriteLine(Redact(line));
         OperationPerformanceBaseline.Current?.MarkPhase("Standard artifact production");
         var publish = args.Command != "compile";
-        var publishOnly = args.Command == "publish-only";
         if (publishOnly && args.Has("result-file"))
             throw new CliFailure(2, "Publish Only writes its result to stdout; --result-file is not allowed.");
-        if (publishOnly && !explicitSource)
-            throw new CliFailure(2, "Publish Only requires explicit --source and --startup-project paths.");
         var destination = Value("destination");
         if (publish && destination is null) throw new CliFailure(2, "Publish Folder requires --destination NEW_ABSOLUTE_FOLDER.");
         if (!publish && destination is not null) throw new CliFailure(2, "Compile Only does not accept a publish destination.");

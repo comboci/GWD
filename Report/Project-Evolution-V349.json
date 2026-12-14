@@ -11,6 +11,27 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v517LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "517.0.0",
+    "baseline": "19914f724554ece5f80f3f64ec4d35bd2da74130",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "task": "LINE-AUD-098",
+    "finding": "Publish Only CLI with neither explicit source argument enters managed-profile discovery first and can request forbidden --project or report an unrelated missing profile (exit code 9).",
+    "change": "Reject absent explicit source and startup-project inputs before the shared profile lookup; keep partial/conflicting input guards, other commands, stdout-only behavior and the Publish engine intact.",
+    "reviewedSource": [
+      {
+        "path": "src/DeploymentManager.Cli/Program.cs",
+        "blob": "3837c762260667672c423f778a6a830675bc5dbe",
+        "ranges": [
+          "207–321",
+          "829",
+          "878"
+        ]
+      }
+    ],
+    "verification": "Source-only review; build, tests, Windows runtime and GitHub Actions NOT_RUN."
+  },
   "v516LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "516.0.0",

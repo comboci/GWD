@@ -161,10 +161,14 @@ public sealed partial class DeploymentService
         if (string.IsNullOrWhiteSpace(actual) || !PathsEqual(actual, target)) throw new IOException("IIS path mismatch.");
         var health = await HealthCheckAsync(profile, ct);
         if (!health.Ok) throw new IOException(health.Detail);
-        var api = await VerifyRunningApiReleaseAsync(profile, target, ct, recoveryProbe: true);
+        var api = await VerifyRunningApiReleaseEvidenceAsync(profile, target, ct, recoveryProbe: true);
         if (!api.Ok) throw new IOException(api.Detail);
-        var frontend = await VerifyRunningFrontendReleaseAsync(profile, target, ct, recoveryProbe: true);
+        if (api.Evidence == "NOT_VERIFIED")
+            throw new IOException("Recovery review requires an actual API release check; recovery markers retained. " + api.Detail);
+        var frontend = await VerifyRunningFrontendReleaseEvidenceAsync(profile, target, ct, recoveryProbe: true);
         if (!frontend.Ok) throw new IOException(frontend.Detail);
+        if (frontend.Evidence == "NOT_VERIFIED")
+            throw new IOException("Recovery review requires an actual frontend release check; recovery markers retained. " + frontend.Detail);
         lease.ArchiveVerifiedRecovery(owner, journalRoot, target);
     }
 

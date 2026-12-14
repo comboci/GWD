@@ -1,6 +1,6 @@
 {
-  "version": "519.0.0",
+  "version": "520.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V519: Preserve precise rollback identity evidence without promoting skipped probes"
+  "commitNote": "V520: Preserve recovery markers when explicit release checks are skipped"
 }

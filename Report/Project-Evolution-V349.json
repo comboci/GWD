@@ -11,6 +11,42 @@
     "buildOwner": "USER",
     "runtimeOwner": "USER"
   },
+  "v520LineAudit": {
+    "mission": "GWD-LINE-AUDIT",
+    "release": "520.0.0",
+    "baseline": "efc12b250cc2376e3cddc886c4aed8bc7bdb5a48",
+    "status": "IMPLEMENTED_PENDING_VALIDATION",
+    "task": "LINE-AUD-101",
+    "finding": "The explicit previous-deployment review can archive recovery markers after HTTP health even when both release probes are skipped by the extended release policy; the UI promises the checks will run.",
+    "change": "Consume the existing typed API/frontend evidence; block archiving if either returns NOT_VERIFIED. Real browser/classic/compatible evidence and the ordinary deployment and rollback policies are unchanged.",
+    "reviewedSource": [
+      {
+        "path": "src/DeploymentManager/Services/DeploymentService.cs",
+        "blob": "90e0b91e0b23f67c77801d31867410fb76f25016",
+        "ranges": [
+          "144–169",
+          "3244–3318",
+          "3323–3424"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager/Services/IisDeploymentAttempt.cs",
+        "blob": "30e4ae3d92fb86922513416af76b3207cdfca6eb",
+        "ranges": [
+          "196–255",
+          "337–375"
+        ]
+      },
+      {
+        "path": "src/DeploymentManager/WizardForm.Iis.cs",
+        "blob": "1241ef32ae8cc842a4191003c8c1b52fe5d52d81",
+        "ranges": [
+          "230–266"
+        ]
+      }
+    ],
+    "verification": "Pinned source and exact four-file diff review; Build, tests, Windows runtime and GitHub Actions NOT_RUN."
+  },
   "v519LineAudit": {
     "mission": "GWD-LINE-AUDIT",
     "release": "519.0.0",

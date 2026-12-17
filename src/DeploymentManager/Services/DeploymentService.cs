@@ -406,11 +406,17 @@ public sealed partial class DeploymentService
         using var sha = SHA256.Create();
         // Reuse scratch space for all files; identical byte stream and SHA256.
         var buffer = new byte[64 * 1024];
-        foreach (var file in files.Where(File.Exists).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+        // All callers enumerate existing files. Open directly so a disappearing
+        // input fails verification instead of silently dropping out of the digest.
+        foreach (var file in files.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
         {
             var rel = Path.GetRelativePath(root, file).Replace('\\','/');
-            var name = System.Text.Encoding.UTF8.GetBytes(rel + "\n");
-            sha.TransformBlock(name, 0, name.Length, null, 0);
+            var utf8 = System.Text.Encoding.UTF8;
+            var header = utf8.GetMaxByteCount(rel.Length) < buffer.Length
+                ? buffer : new byte[utf8.GetByteCount(rel) + 1];
+            int length = utf8.GetBytes(rel.AsSpan(), header.AsSpan());
+            header[length++] = (byte)'\n';
+            sha.TransformBlock(header, 0, length, null, 0);
             using var fs = File.OpenRead(file);
             int read;
             while ((read = fs.Read(buffer, 0, buffer.Length)) > 0) sha.TransformBlock(buffer, 0, read, null, 0);

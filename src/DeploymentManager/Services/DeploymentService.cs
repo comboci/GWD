@@ -2156,7 +2156,10 @@ public sealed partial class DeploymentService
     private static string BuildNpmInstallArguments(string mode, string cache, string command, bool ignoreScripts)
     {
         mode = NormalizeDependencyMode(mode);
-        var scriptOption = ignoreScripts ? " --ignore-scripts" : " --foreground-scripts";
+        // Let npm schedule dependency scripts normally for locked installs.
+        // Preserve explicit script policy for repairs and unlocked installs.
+        var scriptOption = ignoreScripts ? " --ignore-scripts" :
+            command == "ci" ? string.Empty : " --foreground-scripts";
         return mode switch
         {
             "Offline Only" => $"{command} --offline --cache \"{cache}\" --no-audit --no-fund{scriptOption} --loglevel=error",

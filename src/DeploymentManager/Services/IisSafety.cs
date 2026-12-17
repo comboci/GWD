@@ -33,7 +33,19 @@ public sealed class IisSafety
             if (string.IsNullOrEmpty(hresult) && result.ExitCode < 0) hresult = $"0x{unchecked((uint)result.ExitCode):X8}";
             var managementFailure = text.Contains("0x80010006", StringComparison.OrdinalIgnoreCase)
                 || text.Contains("bogus state", StringComparison.OrdinalIgnoreCase);
-            _log($"[IIS] command={command}; exit={result.ExitCode}; HRESULT={hresult}; management_failure={managementFailure}; elapsed_ms={(DateTime.UtcNow-started).TotalMilliseconds:F0}; stdout={result.Output}; stderr={result.Error}");
+            // Keep the full inventory for parsing and validation. Only compact
+            // successful large XML reads in the UI and attempt journal.
+            var loggedOutput = result.Output;
+            if (result.ExitCode == 0 && !managementFailure && string.IsNullOrEmpty(hresult)
+                && string.IsNullOrWhiteSpace(result.Error)
+                && (command is "list site /xml" or "list vdir /xml")
+                && loggedOutput.Length > 1024
+                && !loggedOutput.Contains("[... earlier process output omitted", StringComparison.Ordinal))
+            {
+                var digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(loggedOutput));
+                loggedOutput = $"[inventory XML chars={loggedOutput.Length} sha256={Convert.ToHexString(digest)}]";
+            }
+            _log($"[IIS] command={command}; exit={result.ExitCode}; HRESULT={hresult}; management_failure={managementFailure}; elapsed_ms={(DateTime.UtcNow-started).TotalMilliseconds:F0}; stdout={loggedOutput}; stderr={result.Error}");
             if (result.ExitCode != 0 || managementFailure || !string.IsNullOrWhiteSpace(result.Error))
             {
                 var denied = result.ExitCode == 5 || hresult.Equals("0x80070005", StringComparison.OrdinalIgnoreCase)

@@ -4612,16 +4612,27 @@ public sealed partial class DeploymentService
         DeploymentPathSafety.Normalize(sourceDir);
         DeploymentPathSafety.Normalize(destinationDir);
         Directory.CreateDirectory(destinationDir);
-        foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.TopDirectoryOnly))
+        // Capture subdirectories in the same scan, keeping files before children
+        // and closing the search handle before descending.
+        List<string>? children = null;
+        foreach (var entry in new DirectoryInfo(sourceDir).EnumerateFileSystemInfos())
         {
             ct.ThrowIfCancellationRequested();
+            if (entry is DirectoryInfo)
+            {
+                (children ??= new List<string>()).Add(entry.FullName);
+                continue;
+            }
+            var file = entry.FullName;
+            var target = Path.Combine(destinationDir, entry.Name);
             DeploymentPathSafety.Normalize(file);
-            DeploymentPathSafety.Normalize(Path.Combine(destinationDir, Path.GetFileName(file)));
-            File.Copy(file, Path.Combine(destinationDir, Path.GetFileName(file)), overwrite: true);
+            DeploymentPathSafety.Normalize(target);
+            File.Copy(file, target, overwrite: true);
             if (copiedEntries is not null)
                 copiedEntries.Add(PostSuccessArtifactCleanup.Describe(inventoryRoot!, file, false));
         }
-        foreach (var directory in Directory.EnumerateDirectories(sourceDir, "*", SearchOption.TopDirectoryOnly))
+        if (children is null) return;
+        foreach (var directory in children)
         {
             ct.ThrowIfCancellationRequested();
             if (copiedEntries is not null)

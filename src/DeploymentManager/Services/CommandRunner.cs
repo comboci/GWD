@@ -172,7 +172,10 @@ public sealed class CommandRunner
                 if (reportProcessOutput)
                 {
                     quality?.Line(qualityStage, "stderr", e.Data);
-                    Report("ERR: " + e.Data);
+                    var directiveWarning = e.Data.Contains(
+                        "Module level directives cause errors when bundled, \"use client\" in \"", StringComparison.Ordinal)
+                        && e.Data.Contains("\" was ignored.", StringComparison.Ordinal);
+                    Report((directiveWarning ? "WARN: " : "ERR: ") + e.Data);
                 }
             }
         };

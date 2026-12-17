@@ -2181,7 +2181,9 @@ public sealed partial class DeploymentService
             if (File.Exists(Path.Combine(folder, "npm-shrinkwrap.json"))) return null;
             using var manifest = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "package.json")));
             var root = manifest.RootElement;
-            if (!root.TryGetProperty("name", out var name) || name.GetString() != "@nsp/portfolio-module" ||
+            // Portfolio refuses a lock-only receipt for overrides and workspaces.
+            if (root.TryGetProperty("overrides", out _) || root.TryGetProperty("workspaces", out _) ||
+                !root.TryGetProperty("name", out var name) || name.GetString() != "@nsp/portfolio-module" ||
                 !root.TryGetProperty("scripts", out var scripts) ||
                 !scripts.TryGetProperty("build", out var build) || build.GetString() != "node build/build.mjs")
                 return null;

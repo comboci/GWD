@@ -91,6 +91,8 @@ public static class EmailNotificationService
                     {
                         System.Net.Sockets.SocketError.HostNotFound or System.Net.Sockets.SocketError.NoData or
                         System.Net.Sockets.SocketError.TryAgain or System.Net.Sockets.SocketError.NoRecovery => "SMTP_DNS_ERROR",
+                        System.Net.Sockets.SocketError.ConnectionReset => "SMTP_CONNECTION_RESET",
+                        System.Net.Sockets.SocketError.ConnectionAborted => "SMTP_CONNECTION_ABORTED",
                         System.Net.Sockets.SocketError.ConnectionRefused => "SMTP_CONNECTION_REFUSED",
                         System.Net.Sockets.SocketError.TimedOut => "SMTP_TIMEOUT",
                         System.Net.Sockets.SocketError.NetworkUnreachable or System.Net.Sockets.SocketError.HostUnreachable => "SMTP_NETWORK_UNREACHABLE",
@@ -123,6 +125,8 @@ public static class EmailNotificationService
 
     public static string FailureAdvice(string category) => category switch
     {
+        "SMTP_TRANSPORT_IO_ERROR" or "SMTP_CONNECTION_RESET" or "SMTP_CONNECTION_ABORTED" =>
+            "SMTP transport interrupted. Delivery uncertain; check relay logs before resending. Verify STARTTLS port (usually 587, not implicit TLS 465) and run Test Email from this host.",
         "SMTP_DNS_ERROR" => "Check SMTP hostname and DNS on this computer.",
         "SMTP_CONNECTION_REFUSED" or "SMTP_NETWORK_UNREACHABLE" or "SMTP_NETWORK_ERROR" =>
             "Check outbound network/firewall access and the configured STARTTLS port.",

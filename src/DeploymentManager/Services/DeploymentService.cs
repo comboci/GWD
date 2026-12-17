@@ -558,10 +558,10 @@ public sealed partial class DeploymentService
     {
         if (!Directory.Exists(root))
             throw new IOException("FRONTEND_PAYLOAD_UNVERIFIED: wwwroot is missing.");
-        var files = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
-            .Where(file => !string.Equals(
-                Path.GetRelativePath(root, file).Replace('\\', '/'),
-                "gwd-frontend-release.json", StringComparison.OrdinalIgnoreCase))
+        var absoluteRoot = Path.GetFullPath(root);
+        var marker = Path.Combine(absoluteRoot, "gwd-frontend-release.json");
+        var files = Directory.EnumerateFiles(absoluteRoot, "*", SearchOption.AllDirectories)
+            .Where(file => !string.Equals(file, marker, StringComparison.OrdinalIgnoreCase))
             .ToArray();
         if (files.Length == 0)
             throw new IOException("FRONTEND_PAYLOAD_UNVERIFIED: wwwroot has no application files.");

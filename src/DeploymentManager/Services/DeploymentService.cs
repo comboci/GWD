@@ -2082,6 +2082,7 @@ public sealed partial class DeploymentService
         var command = File.Exists(Path.Combine(clientFolder, "package-lock.json")) ||
             File.Exists(Path.Combine(clientFolder, "npm-shrinkwrap.json")) ? "ci" : "install";
         DeploymentPathSafety.Normalize(Path.Combine(clientFolder, "node_modules"));
+        var portfolioLock = command == "ci" ? PortfolioInstallIdentity(clientFolder) : null;
         var arguments = BuildNpmInstallArguments(mode, cache, command, ignoreScripts: false);
         if (command == "ci") arguments += " --include=dev --include=optional --include=peer";
         if (mode == "Offline Only")
@@ -2132,7 +2133,52 @@ public sealed partial class DeploymentService
                 return;
             }
         }
+        // Only a successful clean install can supply the project's lock receipt.
+        if (portfolioLock != null && portfolioLock == PortfolioInstallIdentity(clientFolder))
+        {
+            try
+            {
+                var modules = Path.Combine(clientFolder, "node_modules");
+                if ((File.GetAttributes(modules) & FileAttributes.ReparsePoint) == 0 &&
+                    File.Exists(Path.Combine(modules, "typescript", "bin", "tsc")) &&
+                    File.Exists(Path.Combine(modules, "vite", "package.json")) &&
+                    File.Exists(Path.Combine(modules, "esbuild", "package.json")))
+                {
+                    using (var receipt = new FileStream(Path.Combine(modules, ".portfolio-lock"),
+                        FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        receipt.Write(System.Text.Encoding.ASCII.GetBytes(portfolioLock));
+                    _runner.Report("[FRONTEND] Portfolio lock receipt created after npm ci.");
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _runner.Report("[FRONTEND] Portfolio receipt unavailable; project will validate dependencies.");
+            }
+        }
         _runner.Report("[FRONTEND] npm dependency restore/repair completed.");
+    }
+
+    private static string? PortfolioInstallIdentity(string folder)
+    {
+        try
+        {
+            if (File.Exists(Path.Combine(folder, "npm-shrinkwrap.json"))) return null;
+            using var manifest = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "package.json")));
+            var root = manifest.RootElement;
+            if (!root.TryGetProperty("name", out var name) || name.GetString() != "@nsp/portfolio-module" ||
+                !root.TryGetProperty("scripts", out var scripts) ||
+                !scripts.TryGetProperty("build", out var build) || build.GetString() != "node build/build.mjs")
+                return null;
+            var script = File.ReadAllText(Path.Combine(folder, "build", "build.mjs"));
+            if (!script.Contains("node_modules/.portfolio-lock", StringComparison.Ordinal) ||
+                !script.Contains("fs.writeFileSync(installed,lockHash)", StringComparison.Ordinal)) return null;
+            return Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(
+                Path.Combine(folder, "package-lock.json")))).ToLowerInvariant();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private async Task RepairBrokenEsbuildAndRetryAsync(string npm, string arguments, string clientFolder, CancellationToken ct, TimeSpan? timeout)

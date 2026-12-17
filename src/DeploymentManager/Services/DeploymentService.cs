@@ -518,18 +518,28 @@ public sealed partial class DeploymentService
     {
         if (!Directory.Exists(publishFolder))
             throw new IOException("API_PAYLOAD_UNVERIFIED: release directory is missing.");
-        var files = Directory.EnumerateFiles(publishFolder, "*", SearchOption.AllDirectories)
-            .Where(file =>
+        // Only the top-level wwwroot is excluded from API evidence.
+        // Nested directories of the same name still contribute to the digest.
+        static IEnumerable<string> ApiCandidates(string root)
+        {
+            foreach (var entry in new DirectoryInfo(root).EnumerateFileSystemInfos())
             {
-                var relative = Path.GetRelativePath(publishFolder, file).Replace('\\', '/');
-                if (relative.StartsWith("wwwroot/", StringComparison.OrdinalIgnoreCase)) return false;
-                return relative.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
-                    || relative.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-                    || relative.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase)
-                    || relative.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase)
-                    || relative.EndsWith(".so", StringComparison.OrdinalIgnoreCase)
-                    || relative.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase);
-            }).ToArray();
+                if (entry is DirectoryInfo directory)
+                {
+                    if (directory.Name.Equals("wwwroot", StringComparison.OrdinalIgnoreCase)) continue;
+                    foreach (var file in Directory.EnumerateFiles(directory.FullName, "*", SearchOption.AllDirectories))
+                        yield return file;
+                }
+                else yield return entry.FullName;
+            }
+        }
+        var files = ApiCandidates(publishFolder)
+            .Where(file => file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                    || file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                    || file.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase)
+                    || file.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase)
+                    || file.EndsWith(".so", StringComparison.OrdinalIgnoreCase)
+                    || file.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase)).ToArray();
         if (!files.Any(file => file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
             || file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
             throw new IOException("API_PAYLOAD_UNVERIFIED: published API has no executable assembly.");

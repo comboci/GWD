@@ -163,6 +163,7 @@ public sealed class CommandRunner
                 }
             }
         };
+        int ignoredDirectiveCount = 0;
         process.ErrorDataReceived += (_, e) =>
         {
             if (e.Data is not null)
@@ -175,7 +176,8 @@ public sealed class CommandRunner
                     var directiveWarning = e.Data.Contains(
                         "Module level directives cause errors when bundled, \"use client\" in \"", StringComparison.Ordinal)
                         && e.Data.Contains("\" was ignored.", StringComparison.Ordinal);
-                    Report((directiveWarning ? "WARN: " : "ERR: ") + e.Data);
+                    if (!directiveWarning || Interlocked.Increment(ref ignoredDirectiveCount) <= 3)
+                        Report((directiveWarning ? "WARN: " : "ERR: ") + e.Data);
                 }
             }
         };
@@ -263,6 +265,8 @@ public sealed class CommandRunner
         }
 
         var duration = Stopwatch.GetElapsedTime(processStartedTimestamp);
+        if (ignoredDirectiveCount > 3)
+            Report($"WARN: {ignoredDirectiveCount} ignored use-client directives in total (first 3 shown).");
         Report($"<<< Exit code {process.ExitCode}; duration {duration.TotalSeconds:0.0}s");
         qualityExitCode = process.ExitCode;
         qualityStatus = "Completed";

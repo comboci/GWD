@@ -16,8 +16,12 @@ if ($Configuration -ne 'Release' -and -not $LocalUnverified) {
     throw 'Debug output requires -LocalUnverified and cannot replace official release outputs.'
 }
 if (-not $LocalUnverified) {
-    $candidate = (& git -C $originalRoot rev-parse --verify HEAD 2>$null | Select-Object -First 1)
-    if ($LASTEXITCODE -ne 0 -or $candidate -notmatch '^[a-fA-F0-9]{40,64}$') {
+    # Consume the native output fully; Select-Object -First can stop the pipeline
+    # before PowerShell records the process exit code.
+    $headOutput = @(& git -C $originalRoot rev-parse --verify HEAD 2>$null)
+    $headExit = $LASTEXITCODE
+    $candidate = if ($headOutput.Count -eq 1) { [string]$headOutput[0] } else { '' }
+    if ($headExit -ne 0 -or $candidate -notmatch '^[a-fA-F0-9]{40,64}$') {
         throw 'Official packaging needs a Git checkout. Use -LocalUnverified for a source ZIP.'
     }
     $commit = $candidate.Trim()

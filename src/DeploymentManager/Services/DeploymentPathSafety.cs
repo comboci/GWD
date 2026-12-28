@@ -6,45 +6,76 @@ public static class DeploymentPathSafety
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
     private static extern uint QueryDosDevice(string deviceName, System.Text.StringBuilder targetPath, int maximumLength);
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GetVolumeNameForVolumeMountPoint(string mountPoint, System.Text.StringBuilder volumeName, int capacity);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GetVolumePathNamesForVolumeName(string volumeName,
+        [System.Runtime.InteropServices.Out] char[] paths, uint capacity, out uint required);
+
+    private static string RequireFixedVolumeIdentity(string root)
+    {
+        if (!OperatingSystem.IsWindows() || root.Length != 3 || root[1] != ':' ||
+            new DriveInfo(root).DriveType != DriveType.Fixed)
+            throw new IOException("Exclusive deployment requires a local fixed-volume path; UNC and mapped targets require a verified coordination mechanism.");
+
+        // The DOS-device namespace is not readable from every standard token.
+        // If readable, retain the original alias rejection. If access is denied,
+        // require independent mount-manager proof, never trust the drive letter.
+        var device = new System.Text.StringBuilder(4096);
+        if (QueryDosDevice(root[..2], device, device.Capacity) != 0)
+        {
+            if (!device.ToString().StartsWith(@"\Device\HarddiskVolume", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Deployment drive alias cannot establish stable volume-root ownership: " + root);
+        }
+        else if (System.Runtime.InteropServices.Marshal.GetLastWin32Error() != 5)
+            throw new IOException("The local drive identity could not be established: " + root);
+
+        // Both GUI and CLI use the same canonical GUID identity. Requiring the
+        // drive root to appear among the actual mount points rejects SUBST and
+        // other path aliases even when QueryDosDevice is inaccessible.
+        var name = new System.Text.StringBuilder(1024);
+        if (!GetVolumeNameForVolumeMountPoint(root, name, name.Capacity))
+            throw new IOException("The local volume GUID could not be established: " + root);
+        var volume = name.ToString();
+        const string prefix = @"\\?\Volume{";
+        if (!volume.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !volume.EndsWith(@"}\", StringComparison.Ordinal) ||
+            !Guid.TryParseExact(volume.Substring(prefix.Length, volume.Length - prefix.Length - 2), "D", out _))
+            throw new IOException("Unexpected local volume identity: " + root);
+        var paths = new char[4096];
+        if (!GetVolumePathNamesForVolumeName(volume, paths, (uint)paths.Length, out var required))
+        {
+            if (System.Runtime.InteropServices.Marshal.GetLastWin32Error() != 234 || required <= paths.Length || required > 1024 * 1024)
+                throw new IOException("The volume mount points could not be established: " + root);
+            paths = new char[required];
+            if (!GetVolumePathNamesForVolumeName(volume, paths, (uint)paths.Length, out _))
+                throw new IOException("The volume mount points could not be established: " + root);
+        }
+        if (!new string(paths).Split('\0', StringSplitOptions.RemoveEmptyEntries).Contains(root, StringComparer.OrdinalIgnoreCase))
+            throw new IOException("The drive is not an actual mount point for its volume: " + root);
+        return volume;
+    }
+
     public static string RequireExclusiveLocalTarget(string path)
     {
         var full = RequireApplicationDirectory(path);
-        var root = Path.GetPathRoot(Path.GetFullPath(full))!;
-        // UNC/share aliases and mapped/SUBST drives cannot be proven to share
-        // the same stable volume-root lease. Keep profiles intact, but fail closed.
-        if (!OperatingSystem.IsWindows() || root.Length != 3 || root[1] != ':'
-            || new DriveInfo(root).DriveType != DriveType.Fixed)
-            throw new IOException("Exclusive deployment requires a local fixed-volume path; UNC and mapped targets require a verified coordination mechanism.");
-        var device = new System.Text.StringBuilder(4096);
-        if (QueryDosDevice(root[..2], device, device.Capacity) == 0)
-            throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
-        if (!device.ToString().StartsWith(@"\Device\HarddiskVolume", StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Deployment drive alias cannot establish stable volume-root ownership: " + root);
+        _ = RequireFixedVolumeIdentity(Path.GetPathRoot(Path.GetFullPath(full))!);
         return full;
     }
 
-    // Compare the actual DOS-device volume identity as well as the path.
-    // Two drive letters assigned to the same fixed volume are not independent.
-    // This is a local filesystem identity check, not an IIS/SQL probe.
+    // Compare canonical volume identities as well as relative paths. Distinct
+    // drive letters mounted to one physical volume are not independent.
     internal static void RequireSeparateLocalVolumePaths(string first, string second)
     {
         static (string Device, string Relative) Identity(string path)
         {
             var full = Normalize(path);
-            // Normalize removes the final separator; recover the drive-root
-            // spelling before asking the platform for the local volume identity.
             var root = Path.GetPathRoot(Path.GetFullPath(path))!;
-            if (!OperatingSystem.IsWindows() || root.Length != 3 || root[1] != ':' ||
-                new DriveInfo(root).DriveType != DriveType.Fixed)
-                throw new IOException("A configured local publish path must be on a fixed volume.");
-            var device = new System.Text.StringBuilder(4096);
-            if (QueryDosDevice(root[..2], device, device.Capacity) == 0)
-                throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
-            var value = device.ToString().Split('\0', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
-            if (!value.StartsWith(@"\Device\HarddiskVolume", StringComparison.OrdinalIgnoreCase) || value.Contains('\0'))
-                throw new IOException("A local drive alias cannot establish a stable publish path.");
+            var volume = RequireFixedVolumeIdentity(root);
             var relative = full.Length <= 2 ? "" : full[2..].Trim('\\', '/');
-            return (value, relative);
+            return (volume, relative);
         }
         var a = Identity(first);
         var b = Identity(second);

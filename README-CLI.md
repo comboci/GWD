@@ -1,6 +1,6 @@
-# Deployment Manager CLI V54
+# Deployment Manager CLI (V525)
 
-`DeploymentManager.exe` is the official headless PowerShell entry point. It shares the deployment services used by the WinForms application and never opens a window, MessageBox, prompt, or file picker.
+`cli\DeploymentManager.exe` inside a versioned release (or `dotnet cli\DeploymentManager.dll`) is the official headless entry point. `invoke-deployment-manager.ps1` in that release invokes only this CLI and returns its native exit code. The release-root `DeploymentManager.exe` and `GenericWeb.DeploymentManager.exe` are WinForms launchers, not CLI tools. The CLI shares deployment services and never opens a window, MessageBox, prompt, or file picker. Compile Only and Publish Only must run under a standard Windows token; actual local IIS operations require Administrator. Existing checkout lock identities are shared by both interfaces and may be exclusively opened for read by standard users; no lock or recovery marker is removed to bypass an access failure.
 
 ## First-time project registration
 
@@ -13,17 +13,17 @@ For isolated automation/tests, `GWDM_APPDATA_ROOT` can select a different settin
 ## Commands
 
 ```powershell
-& ".\DeploymentManager.exe" projects list --output json
-& ".\DeploymentManager.exe" project show --project "NSP Office" --output json
-& ".\DeploymentManager.exe" validate --project "NSP Office" --output json
-& ".\DeploymentManager.exe" publish --project "NSP Office" --output json
-& ".\DeploymentManager.exe" deploy --project "NSP Office" --mode full --non-interactive --output json
-& ".\DeploymentManager.exe" deploy --project "NSP Office" --mode fast --non-interactive --output json
-& ".\DeploymentManager.exe" deploy --project "NSP Office" --mode full --non-interactive --dry-run --output json
-& ".\DeploymentManager.exe" status --project "NSP Office" --output json
-& ".\DeploymentManager.exe" health-check --project "NSP Office" --output json
-& ".\DeploymentManager.exe" backups list --project "NSP Office" --output json
-& ".\DeploymentManager.exe" rollback --project "NSP Office" --to latest --non-interactive --output json
+& ".\cli\DeploymentManager.exe" projects list --output json
+& ".\cli\DeploymentManager.exe" project show --project "NSP Office" --output json
+& ".\cli\DeploymentManager.exe" validate --project "NSP Office" --output json
+& ".\cli\DeploymentManager.exe" publish --project "NSP Office" --output json
+& ".\cli\DeploymentManager.exe" deploy --project "NSP Office" --mode full --non-interactive --output json
+& ".\cli\DeploymentManager.exe" deploy --project "NSP Office" --mode fast --non-interactive --output json
+& ".\cli\DeploymentManager.exe" deploy --project "NSP Office" --mode full --non-interactive --dry-run --output json
+& ".\cli\DeploymentManager.exe" status --project "NSP Office" --output json
+& ".\cli\DeploymentManager.exe" health-check --project "NSP Office" --output json
+& ".\cli\DeploymentManager.exe" backups list --project "NSP Office" --output json
+& ".\cli\DeploymentManager.exe" rollback --project "NSP Office" --to latest --non-interactive --output json
 ```
 
 Use `--result-file "C:\Temp\deploy-result.json"` to write the final JSON to a file. Operational messages go to stderr. With `--output json`, stdout contains one final JSON document.

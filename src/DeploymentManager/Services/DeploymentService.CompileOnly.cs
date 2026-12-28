@@ -12,6 +12,8 @@ public sealed partial class DeploymentService
         StandardDotNetOptions? options = null, CancellationToken ct = default)
     {
         WindowsOperationPrivilege.RequireStandardBuildToken();
+        if (!_appData.GetSettings().IsReadableForOperations)
+            throw new IOException("Software settings are unreadable; operation was not started.");
         if (_iisAttempt is { IsDisposed: false })
             throw new IOException("Compile Only cannot run inside a deployment attempt.");
         options ??= new();

@@ -28,6 +28,8 @@ public sealed partial class DeploymentService
         StandardDotNetOptions? options = null, CancellationToken ct = default)
     {
         WindowsOperationPrivilege.RequireStandardBuildToken();
+        if (!_appData.GetSettings().IsReadableForOperations)
+            throw new IOException("Software settings are unreadable; operation was not started.");
         return PublishOwnedFolderAsync(selected, destination, options ?? new(), ct);
     }
 
@@ -38,6 +40,8 @@ public sealed partial class DeploymentService
         string destination, StandardDotNetOptions? options = null, CancellationToken ct = default)
     {
         WindowsOperationPrivilege.RequireStandardBuildToken();
+        if (!_appData.GetSettings().IsReadableForOperations)
+            throw new IOException("Software settings are unreadable; operation was not started.");
         return PublishStandardFolderCoreAsync(selected, destination, options ?? new(), ct);
     }
 

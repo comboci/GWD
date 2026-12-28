@@ -56,6 +56,7 @@ try {
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version in the selected source.' }
     $major = ($version -split '\.')[0]
     $project = Join-Path $sourceRoot 'src\DeploymentManager\DeploymentManager.csproj'
+    $cliProject = Join-Path $sourceRoot 'src\DeploymentManager.Cli\DeploymentManager.Cli.csproj'
     $releaseRoot = Join-Path $DestinationRoot ("releases\$version")
     $latest = Join-Path $DestinationRoot 'latest'
     $staging = Join-Path $DestinationRoot ('.staging-v' + $major + '-' + [Guid]::NewGuid().ToString('N'))
@@ -67,6 +68,14 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed with exit code $LASTEXITCODE." }
         & dotnet publish $project -c $Configuration -r win-x64 --no-restore --self-contained false -p:NuGetAudit=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $staging
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE." }
+        $cliStage = Join-Path $staging 'cli'
+        & dotnet publish $cliProject -c $Configuration -r win-x64 --self-contained false -p:NuGetAudit=false -o $cliStage
+        if ($LASTEXITCODE -ne 0) { throw "CLI publish failed with exit code $LASTEXITCODE." }
+        foreach ($cliFile in @('DeploymentManager.exe', 'DeploymentManager.dll', 'DeploymentManager.runtimeconfig.json')) {
+            if (!(Test-Path -LiteralPath (Join-Path $cliStage $cliFile) -PathType Leaf)) {
+                throw "CLI publication is incomplete: $cliFile"
+            }
+        }
     } finally { Pop-Location }
 
     foreach ($name in @('README-CLI.md', 'invoke-deployment-manager.ps1', "CHANGELOG-V$major.md", "TEST-REPORT-V$major.md")) {
@@ -77,7 +86,9 @@ try {
     $exe = Join-Path $staging 'GenericWeb.DeploymentManager.exe'
     $exeSha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
     [ordered]@{ version=$version; buildDateUtc=[DateTimeOffset]::UtcNow.ToString('O'); commit=$commit;
-        sourceProvenance=$sourceProvenance; executableSha256=$exeSha256; configuration=$Configuration } |
+        sourceProvenance=$sourceProvenance; executableSha256=$exeSha256;
+        cliAssemblySha256=(Get-FileHash -LiteralPath (Join-Path $staging 'cli\DeploymentManager.dll') -Algorithm SHA256).Hash;
+        cliRelativePath='cli\DeploymentManager.exe'; configuration=$Configuration } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $staging 'deployment-manager.version.json') -Encoding utf8
 
     # A same-version republish must not merge obsolete files into an existing release.
@@ -91,6 +102,9 @@ try {
         Get-ChildItem -LiteralPath $staging | Copy-Item -Destination $nextRelease -Recurse -Force -ErrorAction Stop
         if (-not (Test-Path -LiteralPath (Join-Path $nextRelease 'GenericWeb.DeploymentManager.exe') -PathType Leaf)) {
             throw 'Versioned release replacement is missing the GUI executable.'
+        }
+        if (!(Test-Path -LiteralPath (Join-Path $nextRelease 'cli\DeploymentManager.exe') -PathType Leaf)) {
+            throw 'Versioned release replacement is missing the CLI executable.'
         }
         if (Test-Path -LiteralPath $releaseRoot) {
             Move-Item -LiteralPath $releaseRoot -Destination $previousRelease -ErrorAction Stop
@@ -123,6 +137,9 @@ try {
         $candidateGui = Join-Path $nextLatest 'GenericWeb.DeploymentManager.exe'
         if (-not (Test-Path -LiteralPath $candidateGui -PathType Leaf)) {
             throw "Published GUI executable was not found at '$candidateGui'. Previous latest was preserved."
+        }
+        if (!(Test-Path -LiteralPath (Join-Path $nextLatest 'cli\DeploymentManager.exe') -PathType Leaf)) {
+            throw 'Latest replacement is missing the CLI executable. Previous latest was preserved.'
         }
         if (Test-Path -LiteralPath $latest) {
             Move-Item -LiteralPath $latest -Destination $previousLatest -ErrorAction Stop
@@ -199,6 +216,7 @@ try {
     Write-Host "Deployment Manager $version published successfully."
     Write-Host "Latest EXE: $(Join-Path $DestinationRoot 'DeploymentManager.exe')"
     Write-Host "Versioned EXE: $(Join-Path $DestinationRoot "DeploymentManager-V$major.exe")"
+    Write-Host "Versioned CLI: $(Join-Path $releaseRoot 'cli\DeploymentManager.exe')"
     Write-Host "Destination: $DestinationRoot"
 }
 finally {

@@ -1742,6 +1742,21 @@ public sealed partial class DeploymentService
         return selected;
     }
 
+    // The persistent file is a lock identity, not a mutable record. A read
+    // handle with FileShare.None excludes every reader/writer, including old
+    // elevated GUI releases that request a read/write handle. Existing locks
+    // can therefore be reused by standard users with read-only inherited ACLs.
+    // CreateNew never truncates an existing file; a concurrent creation fails
+    // closed instead of creating a second identity or clearing recovery markers.
+    private static FileStream OpenCheckoutLock(string path)
+    {
+        try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None); }
+        catch (FileNotFoundException)
+        {
+            return new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        }
+    }
+
     private CheckoutLease AcquireDirectCheckoutLease(DeploymentProfile profile)
     {
         var selected = DeploymentPathSafety.Normalize(profile.SourceFolder);
@@ -1759,12 +1774,12 @@ public sealed partial class DeploymentService
         var compatibilityRoot = DeploymentPathSafety.Normalize(ResolveCanonicalSourceRoot(selected,
             string.IsNullOrWhiteSpace(profile.ApiProjectPath) ? null : profile.ApiProjectPath));
         var compatibilityPath = Path.Combine(locks, Key(compatibilityRoot) + ".lock");
-        var primary = new FileStream(DeploymentPathSafety.Normalize(primaryPath), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var primary = OpenCheckoutLock(DeploymentPathSafety.Normalize(primaryPath));
         FileStream? compatibility = null;
         try
         {
             if (!PathsEqual(primaryPath, compatibilityPath))
-                compatibility = new FileStream(DeploymentPathSafety.Normalize(compatibilityPath), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                compatibility = OpenCheckoutLock(DeploymentPathSafety.Normalize(compatibilityPath));
             foreach (var lease in new[] { primary, compatibility })
             {
                 if (lease is null) continue;

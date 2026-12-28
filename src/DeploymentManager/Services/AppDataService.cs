@@ -816,6 +816,11 @@ public sealed class DeploymentManagerSettings
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool IsReadOnlyFallback { get; set; }
 
+    // Public, read-only view of the same snapshot used by operation policy.
+    // Do not serialize it or allow callers to override the fail-closed state.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsReadableForOperations => !IsReadOnlyFallback;
+
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, JsonElement>? AdditionalFields { get; set; }
     public Guid Revision { get; set; }

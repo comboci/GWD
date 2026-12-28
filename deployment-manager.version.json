@@ -1,6 +1,6 @@
 {
-  "version": "524.0.0",
+  "version": "525.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V524: Reject unscoped drive and share roots in backup planning"
+  "commitNote": "V525: Repair standalone CLI settings validation and shared checkout locks"
 }

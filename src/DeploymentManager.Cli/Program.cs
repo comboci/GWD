@@ -211,6 +211,8 @@ internal static class CliApplication
             "framework", "runtime", "self-contained", "output", "result-file", "performance-baseline", "artifact-only", "destination", "platform", "timeout-minutes");
         if (args.Has("artifact-only") && args.Command != "publish")
             throw new CliFailure(2, "--artifact-only is an alias option for publish only.");
+        if (!appData.GetSettings().IsReadableForOperations)
+            throw new CliFailure(2, "Protection settings are unreadable.");
         var publishOnly = args.Command == "publish-only";
         bool explicitSource = args.Has("source") || args.Has("startup-project");
         if (publishOnly && !explicitSource)
@@ -453,7 +455,7 @@ internal static class CliApplication
         if (!validation.Success) throw new CliFailure(validation.ExitCode, string.Join("; ", validation.Errors));
         var previousVersion = DetectVersion(profile.HostingRoot);
         var settings = new AppDataService().GetSettings();
-        if (settings.IsReadOnlyFallback) throw new CliFailure(2, "Protection settings are unreadable.");
+        if (!settings.IsReadableForOperations) throw new CliFailure(2, "Protection settings are unreadable.");
         var dryRunData = new Dictionary<string, object?>(validation.Data)
         {
             ["mode"] = mode,

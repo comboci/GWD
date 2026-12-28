@@ -61,7 +61,9 @@ try {
     $major = ($version -split '\.')[0]
     $project = Join-Path $sourceRoot 'src\DeploymentManager\DeploymentManager.csproj'
     $cliProject = Join-Path $sourceRoot 'src\DeploymentManager.Cli\DeploymentManager.Cli.csproj'
-    $releaseRoot = Join-Path $DestinationRoot ("releases\$version")
+    $releasesRoot = Join-Path $DestinationRoot 'releases'
+    New-Item -ItemType Directory -Path $releasesRoot -Force -ErrorAction Stop | Out-Null
+    $releaseRoot = Join-Path $releasesRoot $version
     $latest = Join-Path $DestinationRoot 'latest'
     $staging = Join-Path $DestinationRoot ('.staging-v' + $major + '-' + [Guid]::NewGuid().ToString('N'))
 

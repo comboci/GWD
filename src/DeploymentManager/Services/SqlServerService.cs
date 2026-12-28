@@ -479,6 +479,66 @@ END;";
         return result;
     }
 
+    // Same exact application-connection invariant as the Full Deploy wizard.
+    // A hosted credential is only eligible after the caller has independently
+    // observed the saved IIS physical path and explicitly selected reuse.
+    // No password is persisted, returned, passed as an argument or reset.
+    public async Task VerifyExistingFullDeploySqlAsync(DeploymentProfile profile, string? verifiedHostedRoot = null,
+        CancellationToken ct = default)
+    {
+        DatabaseContract.RequireSelection(profile);
+        if (profile.BuildMode != "Full IIS Deploy" || profile.TargetMode != "Local Server" ||
+            profile.DeploymentLayout != "Single Folder" || !DatabaseContract.NeedsSql(profile) ||
+            profile.UseDefaultIisWebsite)
+            throw new InvalidOperationException("Exact existing SQL verification requires a dedicated local Full IIS Deploy profile.");
+        profile.SqlFullDeployConnectionString = null;
+        try
+        {
+            SqlConnectionStringBuilder exact;
+            if (verifiedHostedRoot is not null)
+            {
+                var root = DeploymentPathSafety.RequireExclusiveLocalTarget(verifiedHostedRoot);
+                if (!string.Equals(root, DeploymentPathSafety.Normalize(profile.HostingRoot), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Hosted SQL credential source differs from the saved hosting path.");
+                // The actual hosted config is the existing application contract,
+                // not an arbitrary file or a credential for another endpoint.
+                exact = new SqlConnectionStringBuilder(DatabaseContract.SelectedConnection(profile, root));
+                SecretRedactor.Register(exact.Password);
+                if (!string.Equals(exact.DataSource, profile.SqlInstance, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(exact.InitialCatalog, profile.DatabaseName, StringComparison.OrdinalIgnoreCase) ||
+                    exact.IntegratedSecurity != profile.UseWindowsAuthentication ||
+                    (!exact.IntegratedSecurity && (!string.Equals(exact.UserID, profile.SqlUserName, StringComparison.Ordinal) || string.IsNullOrEmpty(exact.Password))) ||
+                    !string.IsNullOrEmpty(exact.AttachDBFilename) || exact.UserInstance ||
+                    exact.Authentication != SqlAuthenticationMethod.NotSpecified || !string.IsNullOrEmpty(exact.FailoverPartner))
+                    throw new InvalidOperationException("Hosted SQL declaration does not match the exact selected instance, database and authentication.");
+            }
+            else
+                exact = SqlDatabaseAdvisoryProbe.BuildConnection(profile, DatabaseContract.SelectedConnection(profile), forProbe: false);
+            profile.SqlPassword = exact.IntegratedSecurity ? "" : exact.Password;
+            profile.SqlCredentialConfigured = !exact.IntegratedSecurity && !string.IsNullOrEmpty(exact.Password);
+            profile.SqlFullDeployConnectionString = exact.ConnectionString;
+            // ExactFullDeployBuilder verifies the profile binding on every open.
+            // Verify the actual target catalog before any build or hosted mutation.
+            await using (var connection = await Connections.OpenAsync(profile, profile.DatabaseName, ct))
+            {
+                await using var check = connection.CreateCommand();
+                check.CommandText = "SELECT DB_NAME()";
+                if (!string.Equals(Convert.ToString(await check.ExecuteScalarAsync(ct)), profile.DatabaseName, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("SQL connected to a different database.");
+            }
+            if (!await VerifyExistingDatabaseForActivationAsync(profile, ct))
+                throw new InvalidOperationException("The selected SQL database does not exist. No database creation is authorized.");
+        }
+        catch
+        {
+            profile.SqlFullDeployConnectionString = null;
+            profile.SqlPassword = "";
+            profile.SqlCredentialConfigured = false;
+            Connections.Invalidate(profile, "Exact existing SQL verification failed");
+            throw;
+        }
+    }
+
     public sealed record DatabasePlacement(bool Exists,string[] Files,string DefaultDataPath,string DefaultLogPath);
 
     public static bool HasCreationSelection(DeploymentProfile profile) =>

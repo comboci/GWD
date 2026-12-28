@@ -85,7 +85,13 @@ internal static class CliApplication
                 json = JsonSerializer.Serialize(result, JsonOptions);
             }
         }
-        if (string.Equals(parsed?.Get("output"), "json", StringComparison.OrdinalIgnoreCase)) Console.Out.WriteLine(json);
+        // Parsing itself may have rejected a duplicate or malformed argument.
+        // Honor an explicit JSON-output request even before Arguments exists.
+        var requestedJson = string.Equals(parsed?.Get("output"), "json", StringComparison.OrdinalIgnoreCase) ||
+            (parsed is null && args.Zip(args.Skip(1)).Any(pair =>
+                pair.First.Equals("--output", StringComparison.OrdinalIgnoreCase) &&
+                pair.Second.Equals("json", StringComparison.OrdinalIgnoreCase)));
+        if (requestedJson) Console.Out.WriteLine(json);
         else Console.Out.WriteLine(result.Success ? $"SUCCESS: {result.Operation}" : $"FAILED ({result.ExitCode}): {string.Join("; ", result.Errors)}");
         // Output and measured operation duration have already been published.
         // A separate worker owns the durable queue; CLI does not wait for cleanup.
@@ -114,6 +120,10 @@ internal static class CliApplication
     {
         // Reject malformed operator intent before loading profiles or acquiring a mutation lease.
         var backupRestore = args.Command == "backups" && args.Subcommand == "restore";
+        if (args.Has("reuse-hosted-sql") && (args.Command != "deploy" ||
+            !string.Equals(args.Get("mode") ?? "full", "full", StringComparison.OrdinalIgnoreCase) ||
+            args.Get("reuse-hosted-sql") is not null))
+            throw new CliFailure(2, "--reuse-hosted-sql is a switch for local Full Deploy only.");
         if (args.Has("dry-run") &&
             (args.Command == "rollback" ||
              (args.Command == "backups" && (args.Subcommand is "create" or "restore")) ||
@@ -453,6 +463,33 @@ internal static class CliApplication
         profile.BuildMode = mode == "fast" ? "Fast IIS Update" : "Full IIS Deploy";
         var validation = await ValidateAsync(profile, !dryRun, true);
         if (!validation.Success) throw new CliFailure(validation.ExitCode, string.Join("; ", validation.Errors));
+        var reuseHostedSql = args.Has("reuse-hosted-sql");
+        if (reuseHostedSql && (!requireExistingSql || !IsAdministrator() || profile.UseDefaultIisWebsite))
+            throw new CliFailure(2, "Hosted SQL reuse requires an Administrator, existing SQL and a dedicated local IIS target.");
+        var sqlVerified = false;
+        if (requireExistingSql && (!dryRun || IsAdministrator()))
+        {
+            var (_, reader, sqlReader) = CreateEngine();
+            string? verifiedHostedRoot = null;
+            if (reuseHostedSql)
+            {
+                var physical = await reader.GetSitePhysicalPathAsync(profile);
+                if (string.IsNullOrWhiteSpace(physical) || !string.Equals(DeploymentPathSafety.Normalize(physical),
+                        DeploymentPathSafety.Normalize(profile.HostingRoot), StringComparison.OrdinalIgnoreCase))
+                    throw new CliFailure(2, "Observed IIS site path does not match the saved dedicated hosting target.");
+                verifiedHostedRoot = physical;
+            }
+            try
+            {
+                await sqlReader.VerifyExistingFullDeploySqlAsync(profile, verifiedHostedRoot);
+                sqlVerified = true;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
+            {
+                // No build or IIS mutation has begun. Never echo connection strings.
+                throw new CliFailure(2, "Exact existing SQL verification failed; no operation was started. " + Redact(ex.Message));
+            }
+        }
         var previousVersion = DetectVersion(profile.HostingRoot);
         var settings = new AppDataService().GetSettings();
         if (!settings.IsReadableForOperations) throw new CliFailure(2, "Protection settings are unreadable.");
@@ -468,7 +505,9 @@ internal static class CliApplication
                 keepPreviousDeployment = settings.KeepPreviousDeployment,
                 automaticRollback = settings.EffectiveAutomaticRollback && !args.Has("no-auto-rollback") },
             ["administrator"] = IsAdministrator(),
-            ["readyForActualDeploy"] = validation.Success && IsAdministrator(),
+            ["existingSqlVerified"] = requireExistingSql ? sqlVerified : null,
+            ["hostedSqlReuseRequested"] = reuseHostedSql,
+            ["readyForActualDeploy"] = validation.Success && IsAdministrator() && (!requireExistingSql || sqlVerified),
             ["plannedActions"] = new[] { "validate", "build/publish to staging", "validate artifacts", "stop IIS site and application pool", profile.CreateBackupBeforeDeployment ? "backup" : "no backup (disabled)", "preserve production settings", "activate files", "start IIS", "apply advanced runtime verification policy", "automatic rollback only under selected recovery policy" },
             ["previousVersion"] = previousVersion
         };
@@ -888,7 +927,7 @@ DeploymentManager.exe prepared-copy --project "My Web App" --prepared-folder "D:
   direct-publish defaults to Native SDK (optional --dependency-mode), copies files, and discards temporary output even on failure.
   prepared-copy only copies the selected input; no build and no input deletion.
   publish and publish-folder are the same explicit-destination operation.
-DeploymentManager.exe deploy --project "My Web App" --mode full --non-interactive [--dry-run] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] [--confirm-overlay-target EXACT_HOSTING_FOLDER] --output json
+DeploymentManager.exe deploy --project "My Web App" --mode full --non-interactive [--dry-run] [--reuse-hosted-sql] [--no-auto-rollback] [--confirm-path-from OLD --confirm-path-to NEW] [--confirm-overlay-target EXACT_HOSTING_FOLDER] --output json
   The overlay option explicitly allows replacement of conflicting publish paths in the matching dedicated application; protected and unmatched files remain untouched.
   --non-interactive and --no-auto-rollback are no-value switches. If --to is supplied, use latest or an unambiguous exact backup name.
   For rollback and backups restore, specify --project and --to at most once each.
@@ -937,6 +976,8 @@ internal sealed class Arguments
             var token = args[index++];
             if (!token.StartsWith("--")) throw new CliFailure(2, "Unexpected argument: " + token);
             var name = token[2..];
+            if (result.Has(name) && name.Equals("reuse-hosted-sql", StringComparison.OrdinalIgnoreCase))
+                throw new CliFailure(2, "Supply --reuse-hosted-sql only once.");
             if (singleRecoverySelection && result.Has(name) &&
                 (name.Equals("project", StringComparison.OrdinalIgnoreCase) || name.Equals("to", StringComparison.OrdinalIgnoreCase)))
                 throw new CliFailure(2, "Supply --" + name + " only once per restore operation.");

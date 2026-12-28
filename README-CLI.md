@@ -1,4 +1,4 @@
-# Deployment Manager CLI (V525)
+# Deployment Manager CLI (V526)
 
 `cli\DeploymentManager.exe` inside a versioned release (or `dotnet cli\DeploymentManager.dll`) is the official headless entry point. `invoke-deployment-manager.ps1` in that release invokes only this CLI and returns its native exit code. The release-root `DeploymentManager.exe` and `GenericWeb.DeploymentManager.exe` are WinForms launchers, not CLI tools. The CLI shares deployment services and never opens a window, MessageBox, prompt, or file picker. Compile Only and Publish Only must run under a standard Windows token; actual local IIS operations require Administrator. Existing checkout lock identities are shared by both interfaces and may be exclusively opened for read by standard users; no lock or recovery marker is removed to bypass an access failure.
 
@@ -106,3 +106,7 @@ are the defaults. This is separate from Direct IIS Publish and does not deploy.
 With JSON output, the artifact result distinguishes `SUCCESS`, `VALIDATION_ONLY`, `FAILED`, `CANCELLED`, and `RECOVERY_REQUIRED` as applicable. Compile Only and Publish Only preserve any observed performance trace on recognized failure, cancellation, and recovery paths. The artifact `compilerExitCode` remains `null` when the compiler response is unknown or no compiler ran; this does not change the process exit code or imply any deploy.
 
 For standard artifact commands (`compile`, `publish-only`, `publish-folder`, and `publish`), each of `--project`, `--source`, `--startup-project`, and `--destination` may be supplied at most once (case-insensitive). Ambiguous selections fail with exit code 2 before loading a profile or starting a tool. This does not change legacy IIS deploy or copy arguments.
+
+### Exact existing SQL preflight (V526)
+
+For dedicated local Full Deploy using an existing SQL database, the CLI verifies the exact application connection and database *before* build or activation. A dry-run under Administrator also performs this read-only SQL verification. `--reuse-hosted-sql` is an explicit switch for an existing dedicated local IIS Full Deploy: it verifies the actual IIS physical path matches the saved target, reads the active application declaration, rejects any different instance/catalog/authentication/login, and retains the verified connection only in process memory. No credential is accepted through arguments or stored in the profile; no reset, fallback login, database creation or connection output is allowed by this option. Without the switch the selected source declaration must provide matching credentials. A dry-run performs no build, backup, IIS action or target-file mutation.

@@ -6,7 +6,7 @@ namespace GenericWeb.DeploymentManager;
 public sealed class LogForm : GwdForm
 {
     private const int MaxUiChars = 500_000;
-    private readonly RichTextBox _box = new() { ReadOnly = true, ScrollBars = RichTextBoxScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill, Font = GwdUi.MonoReading, BackColor = Color.White };
+    private readonly TextBoxBase _box;
     private readonly Font _boldLogFont;
     private readonly string _logFile;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 750 };
@@ -28,25 +28,44 @@ public sealed class LogForm : GwdForm
         GwdUi.ConfigureForm(this);
         _logFile = logFile;
         _cliMonitor = cliMonitor;
+        // A native multiline edit control avoids invisible RichEdit formatting in the CLI observer.
+        // Set explicit contrast and wrap long command lines so a short log never scrolls horizontally off screen.
+        _box = cliMonitor
+            ? new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
+                WordWrap = true, Dock = DockStyle.Fill, Font = GwdUi.MonoReading,
+                ForeColor = Color.Black, BackColor = Color.White, HideSelection = false }
+            : new RichTextBox { ReadOnly = true, ScrollBars = RichTextBoxScrollBars.Both,
+                WordWrap = false, Dock = DockStyle.Fill, Font = GwdUi.MonoReading, BackColor = Color.White };
         _boldLogFont = new Font(_box.Font, FontStyle.Bold);
         Text = cliMonitor ? $"GWD {ProductInfo.DisplayVersion} - CLI live operation log (read-only)" : "Deployment Manager - View Log"; Width = 1100; Height = 720; StartPosition = FormStartPosition.CenterParent;
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); } };
-        Controls.Add(_box);
-        var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, Padding = new Padding(8), AutoScroll = true, WrapContents = false };
+        // Explicit rows prevent the toolbar/banner from covering the first lines of a short log.
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1,
+            RowCount = cliMonitor ? 3 : 2, GrowStyle = TableLayoutPanelGrowStyle.FixedSize,
+            Margin = Padding.Empty, Padding = Padding.Empty };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));
+        if (cliMonitor) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        Controls.Add(layout);
+        var top = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty,
+            Padding = new Padding(8), AutoScroll = true, WrapContents = false };
         var refresh = new Button { Text = "Refresh", AutoSize = true };
         var open = new Button { Text = "Open log folder", AutoSize = true };
         var dump = new Button { Text = "Dump current log to Desktop", AutoSize = true };
         var latest = new Button { Text = "Jump to Latest", AutoSize = true };
         top.Controls.AddRange(new Control[] { refresh, latest, _pause, open, dump, _status });
-        Controls.Add(top); top.BringToFront();
+        layout.Controls.Add(top, 0, 0);
         if (cliMonitor)
         {
-            var banner = new Label { Dock = DockStyle.Top, Height = 32,
+            var banner = new Label { Dock = DockStyle.Fill, Margin = Padding.Empty,
                 Text = "Command prompt operation | Read-only monitor | Closing this window does not cancel deployment.",
                 Padding = new Padding(8, 7, 0, 0), ForeColor = Color.RoyalBlue };
-            Controls.Add(banner); banner.BringToFront();
+            layout.Controls.Add(banner, 0, 1);
         }
+        _box.Margin = Padding.Empty;
+        layout.Controls.Add(_box, 0, cliMonitor ? 2 : 1);
         GwdUi.StyleTree(this);
         refresh.Click += (_, _) => ResetTail();
         latest.Click += (_, _) => ResetTail();
@@ -105,6 +124,11 @@ public sealed class LogForm : GwdForm
     // Append one run per adjacent style, not one native RichTextBox call per line.
     private void AppendColorized(string text)
     {
+        if (_box is not RichTextBox rich)
+        {
+            _box.AppendText(text);
+            return;
+        }
         var run = new StringBuilder();
         var style = (Color: Color.DimGray, Bold: false);
         void Flush()
@@ -112,8 +136,8 @@ public sealed class LogForm : GwdForm
             if (run.Length == 0) return;
             _box.SelectionStart = _box.TextLength;
             _box.SelectionLength = 0;
-            _box.SelectionColor = style.Color;
-            _box.SelectionFont = style.Bold ? _boldLogFont : _box.Font;
+            rich.SelectionColor = style.Color;
+            rich.SelectionFont = style.Bold ? _boldLogFont : _box.Font;
             _box.AppendText(run.ToString());
             run.Clear();
         }
@@ -128,8 +152,8 @@ public sealed class LogForm : GwdForm
             start = end;
         }
         Flush();
-        _box.SelectionColor = _box.ForeColor;
-        _box.SelectionFont = _box.Font;
+        rich.SelectionColor = _box.ForeColor;
+        rich.SelectionFont = _box.Font;
     }
 
     private async Task ReadNextAsync()
@@ -164,8 +188,14 @@ public sealed class LogForm : GwdForm
                 _box.Select(0, _box.TextLength - MaxUiChars / 2);
                 _box.SelectedText = "[... older preview hidden; original log is unchanged ...]\r\n";
             }
-            _box.SelectionStart = _box.TextLength;
+            // Keep a short monitor log at the top. Only follow the tail after it exceeds the viewport.
+            var visibleLines = Math.Max(1, _box.ClientSize.Height / Math.Max(1, _box.Font.Height) - 1);
+            _box.SelectionStart = _cliMonitor && _box.GetLineFromCharIndex(_box.TextLength) < visibleLines
+                ? 0 : _box.TextLength;
+            _box.SelectionLength = 0;
             _box.ScrollToCaret();
+            _box.Invalidate();
+            _box.Update();
             _status.Text = _cliMonitor ? "CLI log - final result appears at the end" : "Live - bounded preview; full log on disk";
         }
         catch (Exception ex)

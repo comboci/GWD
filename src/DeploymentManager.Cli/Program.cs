@@ -472,14 +472,17 @@ internal static class CliApplication
         var requireExistingSql = profile.TargetMode == "Local Server" &&
             profile.DeploymentLayout == "Single Folder" && DatabaseContract.NeedsSql(profile);
         profile.BuildMode = mode == "fast" ? "Fast IIS Update" : "Full IIS Deploy";
+        if (args.Has("show-ui")) Console.Error.WriteLine("[CLI STAGE] Validating saved project, source and IIS target.");
         var validation = await ValidateAsync(profile, !dryRun, true);
         if (!validation.Success) throw new CliFailure(validation.ExitCode, string.Join("; ", validation.Errors));
+        if (args.Has("show-ui")) Console.Error.WriteLine("[CLI STAGE] Project and target validation passed.");
         var reuseHostedSql = args.Has("reuse-hosted-sql");
         if (reuseHostedSql && (!requireExistingSql || !IsAdministrator() || profile.UseDefaultIisWebsite))
             throw new CliFailure(2, "Hosted SQL reuse requires an Administrator, existing SQL and a dedicated local IIS target.");
         var sqlVerified = false;
         if (requireExistingSql && (!dryRun || IsAdministrator()))
         {
+            if (args.Has("show-ui")) Console.Error.WriteLine("[CLI STAGE] Verifying the existing SQL target.");
             var (_, reader, sqlReader) = CreateEngine();
             string? verifiedHostedRoot = null;
             if (reuseHostedSql)
@@ -494,6 +497,7 @@ internal static class CliApplication
             {
                 await sqlReader.VerifyExistingFullDeploySqlAsync(profile, verifiedHostedRoot);
                 sqlVerified = true;
+                if (args.Has("show-ui")) Console.Error.WriteLine("[CLI STAGE] Existing SQL target verified.");
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
             {
@@ -524,11 +528,13 @@ internal static class CliApplication
         };
         if (dryRun)
         {
+            if (args.Has("show-ui")) Console.Error.WriteLine("[CLI STAGE] Dry run finished. No build, IIS or database change was performed.");
             var result = CliResult.Ok("deploy", profile.ApplicationName, dryRunData);
             if (!IsAdministrator()) result.Warnings.Add("Dry run made no changes. Administrator access will be required for an actual deployment.");
             return result;
         }
 
+        if (args.Has("show-ui")) Console.Error.WriteLine("[CLI STAGE] Preflight passed. Starting the deployment engine.");
         var (runner, deployment, sql) = CreateEngine();
         runner.Output += line => Console.Error.WriteLine(Redact(line));
         OperationPerformanceBaseline.Current?.MarkPhase("Database placement");

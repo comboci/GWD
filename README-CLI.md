@@ -1,4 +1,4 @@
-# Deployment Manager CLI (V527)
+# Deployment Manager CLI (V528)
 
 `cli\DeploymentManager.exe` inside a versioned release (or `dotnet cli\DeploymentManager.dll`) is the official headless entry point. `invoke-deployment-manager.ps1` in that release invokes only this CLI and returns its native exit code. The release-root `DeploymentManager.exe` and `GenericWeb.DeploymentManager.exe` are WinForms launchers, not CLI tools. The CLI remains headless by default. Optional Full Deploy --show-ui launches a separate, read-only live log viewer, with the same single CLI operation and unchanged stdout/exit-code contract. Compile Only and Publish Only must run under a standard Windows token; actual local IIS operations require Administrator. Existing checkout lock identities are shared by both interfaces and may be exclusively opened for read by standard users; no lock or recovery marker is removed to bypass an access failure.
 

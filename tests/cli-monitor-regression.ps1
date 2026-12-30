@@ -37,4 +37,5 @@ if($Project){
     Check $match.Success 'success run has unique log'
     $successLog=Get-Content -LiteralPath $match.Groups[1].Value.Trim() -Raw
     Check ($successLog.Contains($Project) -and $successLog.Contains('[CLI RESULT] SUCCESS | exit code 0')) 'actual success visible in log'
+    Check ($successLog.Contains('[CLI STAGE] Existing SQL target verified.') -and $successLog.Contains('No build, IIS or database change was performed.')) 'real preflight stages and no-mutation boundary are logged'
 }

@@ -6,7 +6,7 @@ namespace GenericWeb.DeploymentManager;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         // Avoid native SNI deployment failures (Microsoft.Data.SqlClient.SNI.dll / 0x8007007E)
         // in the deployment tool itself. The manager primarily connects to local SQL Server instances,
@@ -18,8 +18,38 @@ internal static class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => SaveCrash(e.Exception, "UI thread");
         AppDomain.CurrentDomain.UnhandledException += (_, e) => SaveCrash(e.ExceptionObject as Exception ?? new Exception(e.ExceptionObject?.ToString()), "AppDomain");
+        // The CLI observer is read-only and never loads the deployment wizard.
+        if (args.Length == 2 && args[0].Equals("--watch-cli-run", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!Guid.TryParseExact(args[1], "N", out var runId))
+            {
+                MessageBox.Show("Invalid CLI run identifier.", "GWD CLI monitor");
+                return;
+            }
+            var log = CliRunLog.PathFor(new AppDataService(), runId);
+            if (!File.Exists(log))
+            {
+                MessageBox.Show("The selected CLI log does not exist.", "GWD CLI monitor");
+                return;
+            }
+            using var monitor = new LogForm(log, cliMonitor: true);
+            monitor.MakePrimary();
+            Application.Run(monitor);
+            return;
+        }
+        var directProject = args.Length == 2 && args[0].Equals("--project", StringComparison.OrdinalIgnoreCase);
+        if (args.Length != 0 && (!directProject || string.IsNullOrWhiteSpace(args[1])))
+        {
+            MessageBox.Show("Use --project \"Saved Project Name\" or launch GWD without arguments.", "GWD command line");
+            return;
+        }
         if (!WindowsOperationPrivilege.IsElevated())
         {
+            if (directProject)
+            {
+                MessageBox.Show("Opening a deployment project requires an already elevated GWD process. No operation was started.", "GWD command line");
+                return;
+            }
             using var standard = new StandardToolsLauncher();
             standard.MakePrimary();
             Application.Run(standard);
@@ -31,12 +61,30 @@ internal static class Program
         var appData = new Services.AppDataService();
         using var liveIis = new IisLiveInventory(appData.Root);
         liveIis.Start();
-        using var start = new StartWindow(appData);
-        start.MakePrimary();
-        if (start.ShowDialog() != DialogResult.OK) return;
+        string? selectedPath;
+        if (directProject)
+        {
+            try
+            {
+                selectedPath = appData.ResolveManagedProjectPath(args[1]);
+                if (selectedPath is null) throw new IOException("Saved project not found.");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(SecretRedactor.Redact(ex.Message), "GWD command line", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+        }
+        else
+        {
+            using var start = new StartWindow(appData);
+            start.MakePrimary();
+            if (start.ShowDialog() != DialogResult.OK) return;
+            selectedPath = start.SelectedProfile;
+        }
         using var main = new WizardForm(liveIis);
         main.MakePrimary();
-        main.InitializeStartupProject(start.SelectedProfile);
+        main.InitializeStartupProject(selectedPath);
         Application.Run(main);
     }
 

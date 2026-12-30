@@ -22,12 +22,14 @@ public sealed class LogForm : GwdForm
     private Task? _copyPending;
     private bool _lifetimeDisposed;
 
-    public LogForm(string logFile)
+    private readonly bool _cliMonitor;
+    public LogForm(string logFile, bool cliMonitor = false)
     {
         GwdUi.ConfigureForm(this);
         _logFile = logFile;
+        _cliMonitor = cliMonitor;
         _boldLogFont = new Font(_box.Font, FontStyle.Bold);
-        Text = "Deployment Manager — View Log"; Width = 1100; Height = 720; StartPosition = FormStartPosition.CenterParent;
+        Text = cliMonitor ? $"GWD {ProductInfo.DisplayVersion} - CLI live operation log (read-only)" : "Deployment Manager - View Log"; Width = 1100; Height = 720; StartPosition = FormStartPosition.CenterParent;
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); } };
         Controls.Add(_box);
@@ -38,6 +40,13 @@ public sealed class LogForm : GwdForm
         var latest = new Button { Text = "Jump to Latest", AutoSize = true };
         top.Controls.AddRange(new Control[] { refresh, latest, _pause, open, dump, _status });
         Controls.Add(top); top.BringToFront();
+        if (cliMonitor)
+        {
+            var banner = new Label { Dock = DockStyle.Top, Height = 32,
+                Text = "Command prompt operation | Read-only monitor | Closing this window does not cancel deployment.",
+                Padding = new Padding(8, 7, 0, 0), ForeColor = Color.RoyalBlue };
+            Controls.Add(banner); banner.BringToFront();
+        }
         GwdUi.StyleTree(this);
         refresh.Click += (_, _) => ResetTail();
         latest.Click += (_, _) => ResetTail();
@@ -157,7 +166,7 @@ public sealed class LogForm : GwdForm
             }
             _box.SelectionStart = _box.TextLength;
             _box.ScrollToCaret();
-            _status.Text = "Live — bounded preview; full log on disk";
+            _status.Text = _cliMonitor ? "CLI log - final result appears at the end" : "Live - bounded preview; full log on disk";
         }
         catch (Exception ex)
         {

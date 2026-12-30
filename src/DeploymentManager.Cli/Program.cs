@@ -1,4 +1,5 @@
 using GenericWeb.DeploymentManager.Models;
+using GenericWeb.DeploymentManager.Cli;
 using GenericWeb.DeploymentManager.Services;
 using System.Diagnostics;
 using System.Net;
@@ -19,6 +20,7 @@ internal static class CliApplication
         var started = Stopwatch.StartNew();
         Arguments? parsed = null;
         OperationPerformanceBaseline? baseline = null;
+        CliVisualSession? visual = null;
         CliResult result;
         try
         {
@@ -41,6 +43,13 @@ internal static class CliApplication
             {
                 baseline = OperationPerformanceBaseline.Begin("CLI " + parsed.Command);
                 baseline.MarkPhase("Profile loading / validation");
+            }
+            if (parsed.Has("show-ui"))
+            {
+                if (parsed.Command != "deploy" || parsed.Get("show-ui") is not null ||
+                    !string.Equals(parsed.Get("mode") ?? "full", "full", StringComparison.OrdinalIgnoreCase))
+                    throw new CliFailure(2, "--show-ui is a switch for Full Deploy only.");
+                visual = CliVisualSession.TryStart(RequireProject(parsed), "full", parsed.Has("dry-run"));
             }
             result = await ExecuteAsync(parsed);
         }
@@ -101,6 +110,8 @@ internal static class CliApplication
             try { StartDetachedCleanupWorker(); }
             catch (Exception ex) { Console.Error.WriteLine("[CLEANUP] Pending (worker launch failed): " + Redact(ex.Message)); }
         }
+        visual?.Complete(result.Success, result.ExitCode, result.DurationSeconds, result.Errors);
+        visual?.Dispose();
         return result.ExitCode;
     }
 
@@ -944,6 +955,7 @@ DeploymentManager.exe backups plan --root "C:\Deploy" [--keep 5] [--min-age-days
   --dry-run is supported for deploy only, not rollback, backups create/restore, or project import-source.
 
 Optional: --result-file "C:\Temp\deploy-result.json"
+For Full Deploy (including dry-run), add --show-ui to open a read-only live CLI log window.
 For compile, publish-folder, direct-publish, prepared-copy, publish or deploy (not dry-run), add --performance-baseline --output json
 to include observed operation phases, runner invocations and IIS journal timings. No extra process is launched.
 """.Replace("{VERSION}", Version.Split('.')[0]);
@@ -976,8 +988,8 @@ internal sealed class Arguments
             var token = args[index++];
             if (!token.StartsWith("--")) throw new CliFailure(2, "Unexpected argument: " + token);
             var name = token[2..];
-            if (result.Has(name) && name.Equals("reuse-hosted-sql", StringComparison.OrdinalIgnoreCase))
-                throw new CliFailure(2, "Supply --reuse-hosted-sql only once.");
+            if (result.Has(name) && (name.Equals("reuse-hosted-sql", StringComparison.OrdinalIgnoreCase) || name.Equals("show-ui", StringComparison.OrdinalIgnoreCase)))
+                throw new CliFailure(2, "Supply --" + name + " only once.");
             if (singleRecoverySelection && result.Has(name) &&
                 (name.Equals("project", StringComparison.OrdinalIgnoreCase) || name.Equals("to", StringComparison.OrdinalIgnoreCase)))
                 throw new CliFailure(2, "Supply --" + name + " only once per restore operation.");

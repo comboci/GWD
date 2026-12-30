@@ -1,6 +1,12 @@
-# Deployment Manager CLI (V526)
+# Deployment Manager CLI (V527)
 
-`cli\DeploymentManager.exe` inside a versioned release (or `dotnet cli\DeploymentManager.dll`) is the official headless entry point. `invoke-deployment-manager.ps1` in that release invokes only this CLI and returns its native exit code. The release-root `DeploymentManager.exe` and `GenericWeb.DeploymentManager.exe` are WinForms launchers, not CLI tools. The CLI shares deployment services and never opens a window, MessageBox, prompt, or file picker. Compile Only and Publish Only must run under a standard Windows token; actual local IIS operations require Administrator. Existing checkout lock identities are shared by both interfaces and may be exclusively opened for read by standard users; no lock or recovery marker is removed to bypass an access failure.
+`cli\DeploymentManager.exe` inside a versioned release (or `dotnet cli\DeploymentManager.dll`) is the official headless entry point. `invoke-deployment-manager.ps1` in that release invokes only this CLI and returns its native exit code. The release-root `DeploymentManager.exe` and `GenericWeb.DeploymentManager.exe` are WinForms launchers, not CLI tools. The CLI remains headless by default. Optional Full Deploy --show-ui launches a separate, read-only live log viewer, with the same single CLI operation and unchanged stdout/exit-code contract. Compile Only and Publish Only must run under a standard Windows token; actual local IIS operations require Administrator. Existing checkout lock identities are shared by both interfaces and may be exclusively opened for read by standard users; no lock or recovery marker is removed to bypass an access failure.
+
+## Command-prompt visibility
+
+Launch the elevated GUI directly using `GenericWeb.DeploymentManager.exe --project "NSP Office"` to open a uniquely saved project without the Open Project picker. It does not initiate deployment.
+
+For Full Deploy (or non-mutating dry run) add `--show-ui` to the CLI command. The dedicated log window shows the project, mode, progress, and final CLI exit code. Closing it does not cancel the CLI. Default headless behavior and JSON stdout are preserved. Each run has a separate redacted live log.
 
 ## First-time project registration
 

@@ -567,6 +567,8 @@ public sealed class AppDataService
         return FindManagedProfile(projectName)?.Profile;
     }
 
+    internal string? ResolveManagedProjectPath(string projectName) => FindManagedProfile(projectName)?.Path;
+
     private RecentProject? FindManagedProfile(string projectName)
     {
         if (string.IsNullOrWhiteSpace(projectName)) return null;

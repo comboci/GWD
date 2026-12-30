@@ -26,13 +26,16 @@ internal static class Program
                 MessageBox.Show("Invalid CLI run identifier.", "GWD CLI monitor");
                 return;
             }
-            var log = CliRunLog.PathFor(new AppDataService(), runId);
+            var appDataForMonitor = new AppDataService();
+            var log = CliRunLog.PathFor(appDataForMonitor, runId);
             if (!File.Exists(log))
             {
                 MessageBox.Show("The selected CLI log does not exist.", "GWD CLI monitor");
                 return;
             }
-            using var monitor = new LogForm(log, cliMonitor: true);
+            using var inbox = new CliMonitorInbox(appDataForMonitor.Root);
+            if (!inbox.OpenOrForward(runId)) return;
+            using var monitor = new LogForm(log, cliMonitor: true, inbox: inbox, appData: appDataForMonitor);
             monitor.MakePrimary();
             Application.Run(monitor);
             return;

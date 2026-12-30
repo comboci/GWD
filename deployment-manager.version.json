@@ -1,6 +1,6 @@
 {
-  "version": "526.0.0",
+  "version": "529.0.0",
   "buildDateUtc": null,
   "commit": null,
-  "commitNote": "V526: Verify exact existing SQL connection before build or activation"
+  "commitNote": "V529: Reuse the CLI monitor and display per-run history and elapsed minutes"
 }

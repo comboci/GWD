@@ -72,7 +72,10 @@ internal sealed class CliVisualSession : IDisposable
             var first = error.Split('\n')[0].Trim();
             Record("[CLI ERROR] " + first[..Math.Min(first.Length, 2000)]);
         }
-        Record($"[CLI RESULT] {(success ? "SUCCESS" : "FAILED")} | exit code {exitCode} | {seconds:F3} seconds");
+        // DurationSeconds is already rounded to milliseconds by the CLI result contract.
+        var minutes = Math.Floor(seconds / 60);
+        var remainder = seconds - minutes * 60;
+        Record(FormattableString.Invariant($"[CLI RESULT] {(success ? "SUCCESS" : "FAILED")} | exit code {exitCode} | {seconds:F3} seconds ({minutes:0} min {remainder:F3} sec)"));
     }
 
     public void Dispose()
